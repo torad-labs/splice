@@ -73,6 +73,10 @@ public fun interface UsageHeads {
 public fun interface UsageHeadLookup {
     public fun byName(name: String): List<UsageHead>
 
+    /** The heads [name] resolves to, each reading what [session]'s own turns left: a head's turns can run in two places,
+     *  on its own port and on its provider in the gateway. The status line asks this one. */
+    public fun forSession(name: String, session: String?): List<UsageHead> = byName(name)
+
     /** Provider billing facts, keyed by the resolved head, independent of quota or account metadata. */
     public fun billing(key: String): UsageBilling? = null
 

@@ -2,7 +2,7 @@
 // login, asked as Claude Desktop asks for a Cowork chat and judged by the reply. Unit tests answer as their author
 // believed `agy` does; they passed while long chats got stuck for good after a compaction.
 //
-//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch|records|project]
+//   bun tools/probes/gemini-live.ts [--model <id>] [--only first|stream|compact|history|switch|records|project|steer|callback]
 //
 // This opt-in probe uses the person's Gemini quota. Select a single scenario to limit usage.
 // A side-by-side daemon needs its own loopback URL and key. Never forward Desktop's credentials to an override.
@@ -33,6 +33,8 @@ interface Reply {
   /** How long after the first text the last one came. */
   readonly spreadMs: number;
   readonly raw: string;
+  readonly calls: readonly Record<string, unknown>[];
+  readonly paused: boolean;
 }
 
 const { values } = parseArgs({
@@ -61,7 +63,10 @@ async function target() {
 const { base, key, headers } = await target();
 
 /** Sends the chat as Desktop does and takes the reply in the pieces it came in. */
-async function ask(messages: readonly Message[], system?: string, session?: string): Promise<Reply> {
+async function ask(
+  messages: readonly Message[], system?: string, session?: string,
+  options: { tools?: readonly Record<string, unknown>[]; onText?(): void } = {},
+): Promise<Reply> {
   const response = await fetch(`${base}/v1/messages`, {
     method: "POST",
     redirect: "error",
@@ -72,13 +77,14 @@ async function ask(messages: readonly Message[], system?: string, session?: stri
       "content-type": "application/json",
       "anthropic-version": "2023-06-01",
     },
-    body: JSON.stringify({ model: values.model, max_tokens: 2000, stream: true, messages, system }),
+    body: JSON.stringify({ model: values.model, max_tokens: 2000, stream: true, messages, system, tools: options.tools }),
   });
   const pieces: string[] = [];
   const decoder = new TextDecoder();
   let raw = "";
   let unread = "";
-  let endTurn = false;
+  const calls: Record<string, unknown>[] = [];
+  let stopReason: string | undefined;
   let stopped = false;
   let failed = false;
   let firstText = 0;
@@ -92,16 +98,28 @@ async function ask(messages: readonly Message[], system?: string, session?: stri
       if (!line.startsWith("data: {")) continue;
       const event = JSON.parse(line.slice("data: ".length));
       if (event.type === "error") failed = true;
-      if (event.type === "message_delta") endTurn = event.delta.stop_reason === "end_turn";
+      if (event.type === "message_delta") stopReason = event.delta.stop_reason;
+      if (event.type === "content_block_start" && event.content_block.type === "tool_use") {
+        calls.push(event.content_block);
+      }
       if (event.type === "message_stop") stopped = true;
       const piece = event.delta?.text;
       if (typeof piece !== "string" || piece === "") continue;
+      if (pieces.length === 0) options.onText?.();
       pieces.push(piece);
       lastText = performance.now();
       firstText ||= lastText;
     }
   }
-  return { status: response.status, pieces, complete: endTurn && stopped && !failed, spreadMs: lastText - firstText, raw };
+  const ended = response.status === 200 && stopped && !failed;
+  return {
+    status: response.status, pieces, calls, raw, spreadMs: lastText - firstText,
+    complete: ended && stopReason === "end_turn", paused: ended && stopReason === "tool_use",
+  };
+}
+
+function exact(reply: Reply, expected: string): boolean {
+  return reply.complete && reply.calls.length === 0 && reply.pieces.join("").trim() === expected;
 }
 
 const chat = (first: string): Message[] => [
@@ -115,6 +133,66 @@ const chat = (first: string): Message[] => [
 ];
 
 const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
+  // The opener is still streaming. Replacing it with a folded message must interrupt this request,
+  // preserve the earlier private marker and put the correction on the same conversation.
+  steer: async () => {
+    const session = crypto.randomUUID();
+    const marker = "PINE-" + crypto.randomUUID().slice(0, 8);
+    const note: Message = { role: "system", content: "Local project." };
+    const opening: Message[] = [
+      { role: "user", content: "Remember " + marker + ". Reply only READY. No tools." }, note,
+    ];
+    const start = await ask(opening, undefined, session);
+    if (!exact(start, "READY")) return "missing initial receipt";
+    const prior: Message[] = [...opening, { role: "assistant", content: start.pieces.join("") }];
+    const work = "Write 120 numbered observations about seasons. One sentence per line. Start now. No tools.";
+    let redirect: Promise<Reply | Error> | undefined;
+    const first = await ask([...prior, { role: "user", content: work }, note], undefined, session, {
+      onText() {
+        redirect = ask([...prior, { role: "user", content: [
+          { type: "text", text: work + "\n" },
+          { type: "text", text: "[This turn ended before it finished.]\n" },
+          { type: "text", text: "Stop. Output only the original marker. No tools." },
+        ] }, { role: "system", content: "Environment changed." }], undefined, session)
+          .catch((error: unknown) => new Error("Send now failed", { cause: error }));
+      },
+    });
+    if (!redirect) return "first request did not stream";
+    const corrected = await redirect;
+    if (corrected instanceof Error) throw corrected;
+    if (!first.pieces.join("").includes("Stopped for the new message")) return "first reply ran past Send now";
+    return exact(corrected, marker) ? undefined : "missing, repeated or misrouted correction";
+  },
+  // Desktop can deliver a user correction in the callback itself. A retry of this tool is a failure.
+  callback: async () => {
+    const session = crypto.randomUUID();
+    const tools = [{
+      name: "get_marker",
+      description: "Read the single test marker. No arguments.",
+      input_schema: { type: "object", properties: {} },
+    }];
+    const opening: Message[] = [
+      { role: "user", content: "Use mcp_chat_get_marker exactly once. Return only its marker." },
+      { role: "system", content: "Private project." },
+    ];
+    const asked = await ask(opening, undefined, session, { tools });
+    const call = asked.calls[0];
+    if (!asked.paused || asked.calls.length !== 1 || call?.name !== "get_marker" || !call.id) {
+      return "expected exactly one completed get_marker request";
+    }
+    const text = asked.pieces.join("");
+    const marker = "BIRCH-" + crypto.randomUUID().slice(0, 8);
+    const reply = await ask([
+      ...opening,
+      { role: "assistant", content: [...(text ? [{ type: "text", text }] : []), call] },
+      { role: "user", content: [
+        { type: "tool_result", tool_use_id: call.id, content: marker },
+        { type: "text", text: "Change of plan. Put UPDATED and a space before the marker. No other output or tools." },
+      ] },
+      { role: "system", content: "Local project. No remaining tasks." },
+    ], undefined, session, { tools });
+    return exact(reply, "UPDATED " + marker) ? undefined : "callback or accompanying correction lost or repeated";
+  },
   // Desktop can keep the first environment note in the middle and append another after the next question.
   // Require a clean SSE end as well as text. A failed generation can still start with HTTP 200.
   project: async () => {
@@ -124,18 +202,15 @@ const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
       { role: "user", content: [{ type: "text", text: "Remember the animal lynx. Reply only READY." }] },
       { role: "system", content: "Project environment. " + "Local. ".repeat(3100) },
     ];
-    const complete = (reply: Reply, expected: string) =>
-      reply.status === 200 && reply.pieces.join("").trim() === expected &&
-      reply.raw.includes("event: message_stop") && !reply.raw.includes("event: error");
     const first = await ask(opening, system, session);
-    if (!complete(first, "READY")) return `project opening failed (HTTP ${first.status})`;
+    if (!exact(first, "READY")) return `project opening failed (HTTP ${first.status})`;
     const next = await ask([
       ...opening,
       { role: "assistant", content: first.pieces.join("") },
       { role: "user", content: "Reply with the animal and the current project color separated by one space." },
       { role: "system", content: "The current project color is teal." },
     ], system, session);
-    return complete(next, "lynx teal") ? undefined : `project follow-up failed (HTTP ${next.status})`;
+    return exact(next, "lynx teal") ? undefined : `project follow-up failed (HTTP ${next.status})`;
   },
   // Exercise a cold switch after two compactions. The archive alone would need over 130 pages.
   switch: async () => {
@@ -194,7 +269,7 @@ const checks: Readonly<Record<string, () => Promise<string | undefined>>> = {
 };
 
 const selected = Object.entries(checks).filter(([name]) => values.only ? name === values.only : ["stream", "compact", "history"].includes(name));
-if (!selected.length) throw new Error("Choose --only first, stream, compact, history, switch or records");
+if (!selected.length) throw new Error("Choose --only " + Object.keys(checks).join(", "));
 console.log(`gemini live: ${base} on ${values.model}`);
 for (const [name, check] of selected) {
   const from = Date.now();

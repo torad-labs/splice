@@ -3,18 +3,12 @@
  *  what the real client and that runtime each saw of a turn through it.
  *
  *  serve <log>                      a llama-server-shaped OpenAI chat runtime on 127.0.0.1: one model,
- *                                   RUNTIME_MODEL, served for any id; every request appended to <log>
+ *                                   boreal-2-27b, served for any id; every request appended to <log>
  *                                   with the status it got. Like the Boreal chat template it refuses a
  *                                   `reasoning_effort` (the row's quirk says it raises). Answers ANSWER
- *                                   with PROMPT_TOKENS of prompt usage. Prints {"port": N} once listening.
- *  quiet <file>                     no [claude-code:unrecognized_model] line in a print-mode stderr or an
- *                                   interactive session's debug log.
+ *                                   with the prompt usage the last SIZE:<tokens> in the request names, so a
+ *                                   session fills its window by saying so. Prints {"port": N} once listening.
  *  answer <stdout>                  print-mode text output is the runtime's answer and nothing else.
- *  window <stdout-json> <served> <log> <from>
- *                                   print-mode JSON: the client's window for the row and the input it
- *                                   counted for every prompt the runtime saw since line <from> of <log>
- *                                   put its compaction at <served> of the runtime's own tokens (a
- *                                   presented row: its table's 200k with the counts scaled to match).
  *  served <log> <model> <from>      every chat request since line <from> named <model>, carried nothing
  *                                   the runtime refuses or does not speak, and was answered 200.
  *
@@ -24,9 +18,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { check, runVerb, type Verbs } from "./lib.ts";
 
 export const ANSWER = "Hello from the runtime.";
-/** 24576 x 200000 / 245760 = 20000 exactly: scaled to a presented row's 200k, the count stays whole. */
-export const PROMPT_TOKENS = 24_576;
-const UNRECOGNIZED = "[claude-code:unrecognized_model]";
+/** The prompt usage of a request that names no size. */
+const PROMPT_TOKENS = 24_576;
 /** Keys an Anthropic request carries that an OpenAI chat runtime does not speak: the head translates
  *  them or drops them, and one arriving here would be the head passing the client's shape through. */
 const ANTHROPIC_ONLY = ["thinking", "output_config", "context_management", "anthropic_beta", "system"];
@@ -43,8 +36,8 @@ function sse(chunk: unknown): string {
   return `data: ${JSON.stringify(chunk)}\n\n`;
 }
 
-function completion(model: string, stream: boolean): Response {
-  const usage = { prompt_tokens: PROMPT_TOKENS, completion_tokens: 5, total_tokens: PROMPT_TOKENS + 5 };
+function completion(model: string, stream: boolean, prompt: number): Response {
+  const usage = { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 };
   const base = { id: "chatcmpl-runtime", object: "chat.completion", created: 0, model };
   if (!stream) {
     const choice = { index: 0, message: { role: "assistant", content: ANSWER }, finish_reason: "stop" };
@@ -65,7 +58,7 @@ const verbs: Verbs = {
   serve(argv) {
     const [log] = argv;
     check(log, "usage: serve <log>");
-    const model = process.env["RUNTIME_MODEL"] ?? "boreal-2-27b";
+    const model = "boreal-2-27b";
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -83,7 +76,8 @@ const verbs: Verbs = {
           const message = `raise_exception('Unexpected reasoning effort ${String(body["reasoning_effort"])}')`;
           res = Response.json({ error: { code: 500, message, type: "server_error" } }, { status: 500 });
         } else {
-          res = completion(model, body["stream"] === true);
+          const size = [...text.matchAll(/SIZE:(\d+)/g)].at(-1)?.[1];
+          res = completion(model, body["stream"] === true, size === undefined ? PROMPT_TOKENS : Number(size));
         }
         appendFileSync(log, JSON.stringify({ path, status: res.status, body }) + "\n");
         return res;
@@ -92,41 +86,12 @@ const verbs: Verbs = {
     console.log(JSON.stringify({ port: server.port }));
   },
 
-  quiet(argv) {
-    const [file] = argv;
-    check(file, "usage: quiet <stderr-or-debug-log>");
-    const lines = readFileSync(file, "utf8").split("\n");
-    const hits = lines.filter((l) => l.includes(UNRECOGNIZED));
-    console.log(hits.length > 0 ? hits.join("\n") : `no such line in ${lines.filter(Boolean).length} line(s)`);
-    check(hits.length === 0, `the client printed ${UNRECOGNIZED}`);
-  },
-
   answer(argv) {
     const [stdout] = argv;
     check(stdout, "usage: answer <stdout>");
     const text = readFileSync(stdout, "utf8");
     console.log(JSON.stringify(text));
     check(text.trim() === ANSWER, `stdout is not the answer alone: ${JSON.stringify(text.slice(0, 400))}`);
-  },
-
-  window(argv) {
-    const [stdout, served, log, from] = argv;
-    check(stdout && served && log && from, "usage: window <stdout-json> <served> <log> <from>");
-    const result = JSON.parse(readFileSync(stdout, "utf8")) as { modelUsage?: Record<string, Record<string, number>> };
-    const rows = Object.entries(result.modelUsage ?? {});
-    const [only] = rows;
-    check(rows.length === 1 && only !== undefined, `the client reported ${rows.length} modelUsage rows, not the one row`);
-    const [id, row] = only;
-    const window = row["contextWindow"] ?? 0;
-    const counted = (row["inputTokens"] ?? 0) + (row["cacheReadInputTokens"] ?? 0) + (row["cacheCreationInputTokens"] ?? 0);
-    const raw = logged(log, Number(from)).filter((r) => r.status === 200).length * PROMPT_TOKENS;
-    // The client compacts when counted / window reaches 1, and counted is raw x scale, so in the
-    // runtime's own tokens it compacts at window x raw / counted.
-    const ceiling = counted > 0 ? (window * raw) / counted : 0;
-    console.log(`${id}: contextWindow ${window}, the runtime saw ${raw} prompt tokens, the client counted ${counted}; ` +
-      `it compacts at ${ceiling} of the runtime's tokens`);
-    check(raw > 0, "the runtime answered no prompt in this run");
-    check(Math.abs(ceiling - Number(served)) <= 1, `the client compacts at ${ceiling}, not the runtime's ${served}`);
   },
 
   served(argv) {

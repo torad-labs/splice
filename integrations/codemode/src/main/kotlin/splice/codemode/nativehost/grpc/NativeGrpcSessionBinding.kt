@@ -15,6 +15,9 @@ internal class NativeGrpcSessionBinding(
 ) : AutoCloseable {
     val closing = AtomicBoolean()
     val closed = AtomicBoolean()
+
+    /** The host has given this session up. It is still to be ended here, and takes no new request. */
+    val withdrawn = AtomicBoolean()
     private val subscription = AtomicReference<NativeGrpcCall?>()
     private val ready = CompletableDeferred<Unit>()
 

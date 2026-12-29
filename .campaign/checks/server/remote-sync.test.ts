@@ -4,9 +4,8 @@
 // unlinks the ones it drops, leaving the laptop's other commands alone.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Splice, freePort, mockHead } from "./lib/harness.ts";
+import { helperOf } from "./lib/launch.ts";
 import { COMMAND, MODEL, Server } from "./lib/server.ts";
 
 const TWO = "claude-two";
@@ -39,22 +38,6 @@ async function recipe(command: string): Promise<{ status: number; env: Record<st
   const r = await laptop.api(`/launch/${command}`, { method: "POST", body: body.toString(), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" } });
   if (r.status !== 200) return { status: r.status, env: {}, argv: [] };
   return { status: 200, ...((await r.json()) as { env: Record<string, string>; argv: string[] }) };
-}
-
-function helperOf(rec: { env: Record<string, string>; argv: string[] }): string | null {
-  const i = rec.argv.indexOf("--settings");
-  const sources: string[] = [];
-  if (i >= 0 && rec.argv[i + 1]) {
-    const v = rec.argv[i + 1]!;
-    sources.push(v.trim().startsWith("{") ? v : existsSync(v) ? readFileSync(v, "utf8") : "{}");
-  }
-  const dir = rec.env.CLAUDE_CONFIG_DIR;
-  if (dir && existsSync(join(dir, "settings.json"))) sources.push(readFileSync(join(dir, "settings.json"), "utf8"));
-  for (const s of sources) {
-    const h = (JSON.parse(s) as { apiKeyHelper?: string }).apiKeyHelper;
-    if (h) return h;
-  }
-  return null;
 }
 
 /** The commands `splice remote` lists on the laptop. */

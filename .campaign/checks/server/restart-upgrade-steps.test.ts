@@ -4,21 +4,10 @@
 // "Waiting for running turns". Through the real Settings page against a stub daemon, fed the lines `splice upgrade`
 // prints once restart-at-once is built (ANSI already stripped by the route, as UpgradeRuns.kt does).
 
-import { afterAll, beforeAll, test } from "bun:test";
-import { chromium, expect, type Browser, type Page } from "@playwright/test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./lib/harness.ts";
+import { test } from "bun:test";
+import { expect, type Page } from "@playwright/test";
+import { UPGRADE, browserBeside, unscripted } from "./lib/console-stub.ts";
 
-const consoleDir = join(ROOT, "app/src/main/resources/console");
-const UPGRADE = {
-  installed: "0.4.0",
-  latest: null,
-  latest_unavailable_reason: "not checked",
-  rollback_target: null,
-  rollback_unavailable_reason: null,
-  checked_at_epoch_millis: null,
-};
 const CHECKED = [
   "splice upgrade: from github.com/torad-labs/splice releases",
   "  ✓ splice.jar      sha256 ok",
@@ -48,30 +37,15 @@ const server = Bun.serve({
     if (path === "/api/upgrade") return Response.json(UPGRADE);
     if (path === "/api/daemon/restart") return Response.json({ status: "idle", drain_ms: 45_000, hands_over: true });
     if (path === "/api/heads") return Response.json({ heads: [{ key: "alpha", label: "alpha", hands_over: true }] });
-    if (path === "/api/models") return Response.json({ heads: [] });
-    if (path === "/api/config") return Response.json({ layers: {} });
-    if (path === "/api/perf/turns") return Response.json({ heads: [] });
-    if (path.startsWith("/api/")) return Response.json({});
-    const file = join(consoleDir, path === "/" ? "settings.html" : path.slice(1));
-    return existsSync(file) && file.startsWith(consoleDir) ? new Response(Bun.file(file)) : new Response("no", { status: 404 });
+    return unscripted(path);
   },
 });
 
-let browser: Browser;
-beforeAll(async () => {
-  browser = await chromium.launch({
-    executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-    args: ["--no-sandbox", "--disable-background-networking"],
-  });
-}, 60_000);
-afterAll(async () => {
-  await browser?.close();
-  server.stop(true);
-});
+const browser = browserBeside(server);
 
 async function withRun(state: string, output: string[]): Promise<Page> {
   run = { state, output };
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser().newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.port}/settings.html`);
   await page.locator('[data-part="splice"]').click();
   await expect(panel(page)).toBeVisible({ timeout: 15_000 });

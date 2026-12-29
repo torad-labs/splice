@@ -175,7 +175,7 @@ no-entrance	.campaign/checks/server/affinity.test.ts	3
 no-entrance	.campaign/checks/server/budgets.test.ts	5
 no-entrance	.campaign/checks/server/client-header.test.ts	2
 no-entrance	.campaign/checks/server/client-version.test.ts	4
-no-entrance	.campaign/checks/server/export.test.ts	5
+no-entrance	.campaign/checks/server/export.test.ts	3
 no-entrance	.campaign/checks/server/fixed-cost.test.ts	4
 no-entrance	.campaign/checks/server/keepalive.test.ts	3
 no-entrance	.campaign/checks/server/keys.test.ts	8
@@ -432,7 +432,7 @@ no-entrance	core/src/test/kotlin/splice/core/model/ListedRowsTest.kt	2
 no-entrance	core/src/test/kotlin/splice/core/model/LiveWindowsCatalogTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/model/ModelCatalogTest.kt	22
 no-entrance	core/src/test/kotlin/splice/core/model/ModelListWireTest.kt	4
-no-entrance	core/src/test/kotlin/splice/core/model/PresentedRowWindowTest.kt	6
+no-entrance	core/src/test/kotlin/splice/core/model/PresentedRowWindowTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/model/PublishedRatesRefreshTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/model/ReadableIdsTest.kt	9
 no-entrance	core/src/test/kotlin/splice/core/model/SelectorShapedIdsTest.kt	5

@@ -1,18 +1,14 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { macLanes } from "../src/ci/platforms.ts";
+import { dockerLanes, macLanes } from "../src/ci/platforms.ts";
 import { layout } from "../src/lib/repo.ts";
 
 const docker = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows/e2e-docker.yml"), "utf8")) as {
-  on: { push: Record<string, unknown>; pull_request: { paths: string[] } };
+  on: Record<string, unknown>;
   jobs: Record<string, { needs?: string; if?: string; strategy?: { matrix: { lane: string } } }>;
 };
-
-/** As GitHub reads `paths`: of the patterns a file matches, the last one decides, and one file is enough. */
-const startsDocker = (changed: string[]) => changed.some((path) =>
-  docker.on.pull_request.paths.reduce((runs, pattern) =>
-    new Bun.Glob(pattern.replace(/^!/, "")).match(path) ? !pattern.startsWith("!") : runs, false));
+const startsDocker = (changed: string[]) => dockerLanes(changed).length > 0;
 
 test("only PRs narrow or parallelize platform work", () => {
   expect(macLanes()).toEqual(["all"]);
@@ -22,11 +18,13 @@ test("only PRs narrow or parallelize platform work", () => {
     "app/src/main/resources/console/view.js", "tools/console/accounts.test.ts"];
   expect(macLanes(inert)).toEqual([]);
   expect(startsDocker(inert)).toBe(false);
-  // Main has no filter: whatever a pull request skipped runs there.
+  // Main has no filter: whatever a pull request skipped runs there. A pull request's journeys start from ci.yml alone.
+  expect(Object.keys(docker.on)).toEqual(["push", "workflow_call", "workflow_dispatch"]);
   expect(docker.on.push).toEqual({ branches: ["main"] });
-  const lanes = new Function("github", "fromJSON", `return ${/^\$\{\{(.*)\}\}$/.exec(docker.jobs["docker-e2e"]!.strategy!.matrix.lane)![1]}`);
-  expect(lanes({ event_name: "pull_request" }, JSON.parse)).toEqual(["fresh", "upgrade"]);
-  for (const event_name of ["push", "workflow_dispatch"]) expect(lanes({ event_name }, JSON.parse)).toEqual(["all"]);
+  expect(dockerLanes()).toEqual([]);
+  const lanes = new Function("inputs", "fromJSON", `return ${/^\$\{\{(.*)\}\}$/.exec(docker.jobs["docker-e2e"]!.strategy!.matrix.lane)![1]}`);
+  expect(lanes({ lanes: JSON.stringify(dockerLanes(["new/x"])) }, JSON.parse)).toEqual(["fresh", "upgrade", "sessions"]);
+  expect(lanes({}, JSON.parse)).toEqual(["all"]);
 });
 
 test("platform and test changes select only affected lanes", () => {

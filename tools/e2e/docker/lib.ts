@@ -191,7 +191,7 @@ const verbs: Verbs = {
     check(env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] === "1", "model discovery is not on");
     check(env["ANTHROPIC_MODEL"] === model, clean(`ANTHROPIC_MODEL is ${String(env["ANTHROPIC_MODEL"])}`));
     check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] === String(window), clean(`CLAUDE_CODE_MAX_CONTEXT_TOKENS is ${String(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"])}`));
-    check(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] === undefined, "the launch plants a compaction window of a head's own");
+    check(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] === String(window), clean(`CLAUDE_CODE_AUTO_COMPACT_WINDOW is ${String(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])}`));
     check(env["ANTHROPIC_AUTH_TOKEN"] === terminalKey, "the session does not hold the terminal's key");
     check(terminalKey !== mgmtKey && !JSON.stringify(env).includes(mgmtKey), "the session env holds the management key");
     check(strings(recipe["unset"]).includes("ANTHROPIC_API_KEY"), "an outer ANTHROPIC_API_KEY is not scrubbed");

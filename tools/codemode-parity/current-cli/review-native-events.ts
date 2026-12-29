@@ -10,13 +10,14 @@ export type NativeReviewCompletion = NativeCompletion & {
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
-function completed(conversation: Conversation): ObjectValue | undefined {
+/** The one start and the one end a conversation recorded. A review's parent records its child's start, then its own end. */
+function completed(conversation: Conversation): { start: ObjectValue; end: ObjectValue } | undefined {
   const events = conversation.rows.filter(row => row.type === "event_msg").map(row => row.payload);
   if (events.some(event => ["turn_aborted", "error"].includes(String(event?.type)))) return;
   const starts = events.filter(event => event?.type === "task_started");
   const ends = events.filter(event => event?.type === "task_complete");
-  if (starts.length !== 1 || ends.length !== 1 || events.indexOf(starts[0]) >= events.indexOf(ends[0]) || starts[0]!.turn_id !== ends[0]!.turn_id) return;
-  return ends[0];
+  if (starts.length !== 1 || ends.length !== 1 || events.indexOf(starts[0]) >= events.indexOf(ends[0])) return;
+  return { start: starts[0]!, end: ends[0]! };
 }
 
 /** A review owns exactly a user conversation and its explicitly linked native review child. */
@@ -52,8 +53,11 @@ export function nativeReviewCompletion(home: string, cwd: string, expectedReview
     const parent = parents[0]!, child = children[0]!;
     if (parent.meta.id === child.meta.id || child.meta.parent_thread_id !== parent.meta.id ||
       child.meta.cli_version !== parent.meta.cli_version) return null;
-    const parentEnd = completed(parent), childEnd = completed(child);
-    if (!parentEnd || !childEnd || typeof parentEnd.turn_id !== "string" || !uuid.test(parentEnd.turn_id) ||
+    const parentRun = completed(parent), childRun = completed(child);
+    if (!parentRun || !childRun) return null;
+    const parentEnd = parentRun.end, childEnd = childRun.end;
+    if (parentRun.start.turn_id !== childEnd.turn_id || childRun.start.turn_id !== childEnd.turn_id ||
+      typeof parentEnd.turn_id !== "string" || !uuid.test(parentEnd.turn_id) ||
       parentEnd.root_turn_id !== parentEnd.turn_id || childEnd.root_turn_id !== parentEnd.turn_id ||
       typeof childEnd.turn_id !== "string" || !uuid.test(childEnd.turn_id) || childEnd.turn_id === parentEnd.turn_id ||
       childEnd.last_agent_message !== expectedReviewText ||

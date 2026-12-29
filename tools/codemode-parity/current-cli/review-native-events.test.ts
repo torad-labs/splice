@@ -17,7 +17,7 @@ function fixture() {
   const rows = (id: string, nested: boolean) => [
     { type: "session_meta", payload: { id, cwd, cli_version: "0.165.0", source: nested ? { subagent: "review" } : "exec",
       thread_source: nested ? "subagent" : "user", ...(nested ? { parent_thread_id: parent } : {}) } },
-    { type: "event_msg", payload: { type: "task_started", turn_id: nested ? childTurn : rootTurn } },
+    { type: "event_msg", payload: { type: "task_started", turn_id: childTurn } },
     { type: "event_msg", payload: { type: "task_complete", root_turn_id: rootTurn,
       turn_id: nested ? childTurn : rootTurn, last_agent_message: nested ? finalText : null } },
   ];
@@ -37,7 +37,7 @@ test("review completion retains separate native parent and child authority", () 
 });
 
 test("review rejects another parent, root, output, workspace, role or unfinished child", () => {
-  for (const change of ["parent", "root", "started_turn", "output", "cwd", "role", "abort", "unfinished", "duplicate_meta", "truncated"]) {
+  for (const change of ["parent", "root", "started_turn", "parent_started_turn", "output", "cwd", "role", "abort", "unfinished", "duplicate_meta", "truncated"]) {
     const f = fixture();
     try {
       const rows = readFileSync(f.childFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
@@ -51,6 +51,7 @@ test("review rejects another parent, root, output, workspace, role or unfinished
       if (change === "unfinished") rows.pop();
       if (change === "duplicate_meta") rows.push(rows[0]);
       f.write(f.childFile, rows);
+      if (change === "parent_started_turn") writeFileSync(f.parentFile, readFileSync(f.parentFile, "utf8").replace(childTurn, rootTurn));
       if (change === "truncated") writeFileSync(f.childFile, readFileSync(f.childFile, "utf8").trimEnd());
       expect(nativeReviewCompletion(f.home, f.cwd, finalText), change).toBeNull();
     } finally { f.close(); }

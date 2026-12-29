@@ -119,6 +119,8 @@ internal data class GatewayBooks(
     val runtime: ProviderRuntime? = null,
     /** The provider's account pool as a read, null where it keeps none. */
     val accounts: HeadAccountPoolSource? = null,
+    /** Each session's window and its last reply's real counts, as the provider's turns left them. */
+    val clientWindows: ClientWindows? = null,
 )
 
 /** How the provider is paid for: [authKind] as splice.toml spells it and its [family] (ProviderFamilyRule; `local` runs

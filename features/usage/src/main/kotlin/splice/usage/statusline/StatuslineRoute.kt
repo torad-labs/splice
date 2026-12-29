@@ -34,7 +34,9 @@ public class StatuslineRoute(
 
     public suspend fun statusline(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()
-        val managed = heads.byName(key).singleOrNull()
+        val stdin = StatuslineBodyRead.readOrRespond(call) ?: return
+        val sessionId = sessionId(stdin)
+        val managed = heads.forSession(key, sessionId).singleOrNull()
         if (managed == null) {
             // A session launched under a command splice no longer has (the Claude head was keyed `claude-splice` until
             // Nov 13, 2026) keeps that name in its status-line command until it is started again: say so, rather than
@@ -42,7 +44,6 @@ public class StatuslineRoute(
             call.respondText(UNKNOWN_HEAD_LINE, ContentType.Text.Plain)
             return
         }
-        val stdin = StatuslineBodyRead.readOrRespond(call) ?: return
         // getConfig(KEY), not the global view: everything else here is this head's (label, usage,
         // warn thresholds) and statuslineGitRoots is per-head overridable, so the unkeyed read
         // silently ignored [heads.<key>.overrides].statuslineGitRoots. Found by
@@ -65,7 +66,6 @@ public class StatuslineRoute(
                 ),
             )
         }
-        val sessionId = sessionId(stdin)
         // V4-274: the usage a post carries is another head's last turn until this head answers the session.
         val unanswered = usageOwner.unanswered(managed.key, sessionId, managed.sinks.perf as? HeadSessionPerfSource)
         val warn = StatuslineWarn(managed.warn.warnPct, managed.warn.warnTokens5h)

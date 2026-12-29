@@ -95,8 +95,12 @@ class PooledAccountHoldPersistenceTest {
         val rebuilt = requireNotNull(pools.build(wired, trackers(tmp), files.forAccounts("head", wired)))
         val unstored = requireNotNull(pools.build(wired, trackers(tmp)))
 
+        // The holds keep their duration. The pool reports the first whole second at or after the earliest return.
+        val holds = rebuilt.members.map { it.cooldown.providerUnavailableForMs() }
+        for (hold in holds) assertTrue(hold in SIX_DAYS_MS - 60_000..SIX_DAYS_MS, "$hold")
         val remaining = rebuilt.providerResetForMs
-        assertTrue(remaining in SIX_DAYS_MS - 60_000..SIX_DAYS_MS, "$remaining")
+        val earliest = rebuilt.members.minOf { it.cooldown.providerUnavailableForMs() }
+        assertTrue(remaining in earliest until holds.min() + 1_000L, "pool: $remaining ms, holds: $holds")
         assertEquals(0L, unstored.providerResetForMs, "no store, no memory")
     }
 

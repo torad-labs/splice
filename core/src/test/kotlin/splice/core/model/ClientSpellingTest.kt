@@ -37,14 +37,12 @@ class ClientSpellingTest {
             ModelEntry("k3[1m]", "K3", contextWindow = 1_000_000L),
             ModelEntry("boreal-500k[500k]", "Boreal", contextWindow = 500_000L),
             ModelEntry("claude-opus-4-6", "Opus", contextWindow = 1_000_000L),
-            ModelEntry("presented", "Presented", contextWindow = 900_000L, clientModel = "claude-sonnet-4-6"),
         )
         val spelling = ClientSpelling(cat)
 
         assertEquals("k3[1m]", spelling.of("k3[1m]"), "already carries the hint")
         assertEquals("boreal-500k[500k]", spelling.of("boreal-500k[500k]"), "a tier hint the operator wrote")
         assertEquals("claude-opus-4-6", spelling.of("claude-opus-4-6"), "the client's own id has its own rule")
-        assertEquals("presented", spelling.of("presented"), "a presented row is resolved as a Claude model")
         assertEquals("not-served", spelling.of("not-served"), "a row this head does not serve is not ours")
     }
 

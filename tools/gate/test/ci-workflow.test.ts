@@ -9,7 +9,7 @@ import { macLanes } from '../src/ci/platforms.ts';
 import { gradleModules } from '../src/lib/modes.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the required gate joins all worker results without advisory workflows, and every check main requires reports on every pull request and in the merge queue',()=>{
- expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos']);
+ expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos','docker']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
  expect(workflow.jobs['test-workers'].strategy['fail-fast']).toBe(false);
@@ -107,13 +107,13 @@ test("the macOS job and gate require planned journeys even with no extra platfor
   function passes(overrides: Record<string, string>) {
     const env = { GITHUB_EVENT_NAME: "pull_request", PLAN: "success", WORKERS: "success",
       TESTS: '{"include":[{"worker":"jvm-0"}]}', TEST_WORKERS: "success",
-      MACOS_MATRIX: empty, MACOS: "skipped", ...overrides };
+      MACOS_MATRIX: empty, MACOS: "skipped", DOCKER_LANES: '["fresh"]', DOCKER: "success", ...overrides };
     return Bun.spawnSync(["bash", "-ec", check.run], { env }).exitCode === 0;
   }
   expect(passes({})).toBe(true);
   expect(passes({ MACOS_MATRIX: selected })).toBe(false);
   expect(passes({ MACOS_MATRIX: selected, MACOS: "success" })).toBe(true);
-  for (const job of ["PLAN", "WORKERS", "TEST_WORKERS", "MACOS"]) {
+  for (const job of ["PLAN", "WORKERS", "TEST_WORKERS", "MACOS", "DOCKER"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       expect(passes({ MACOS_MATRIX: selected, MACOS: "success", [job]: result }), `${job}=${result}`).toBe(false);
       if (job !== "MACOS") expect(passes({ [job]: result }), `${job}=${result} without macOS`).toBe(false);
@@ -122,6 +122,8 @@ test("the macOS job and gate require planned journeys even with no extra platfor
   expect(passes({ TESTS: '{"include":[]}', TEST_WORKERS: "skipped" })).toBe(true);
   expect(passes({ TESTS: "", TEST_WORKERS: "skipped" })).toBe(false);
   expect(passes({ MACOS_MATRIX: "" })).toBe(false);
+  expect(passes({ DOCKER_LANES: "[]", DOCKER: "skipped" })).toBe(true);
+  expect(passes({ DOCKER_LANES: "", DOCKER: "skipped" })).toBe(false);
   expect(passes({ MACOS_MATRIX: JSON.stringify(macMatrix(["portable"], [])) })).toBe(false);
   expect(passes({ MACOS_MATRIX: JSON.stringify(macMatrix(["packaged"], [])), MACOS: "failure" })).toBe(false);
   expect(passes({ GITHUB_EVENT_NAME: "push" })).toBe(false);

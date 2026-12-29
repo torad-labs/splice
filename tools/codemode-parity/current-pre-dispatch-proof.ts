@@ -89,7 +89,8 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
   const termination = protobuf.filter((frame: any) => frame.method === "Terminate" && frame.direction === "host-to-client");
   assert.equal(termination.length, 1); assert.ok(termination[0].value.includes(`cell_id: "${hostCellId}"`)); assert.ok(termination[0].value.includes("terminated {"));
   assert.equal(protobuf.filter((frame: any) => frame.direction === "client-to-host" && frame.method === "Execute").length, 3);
-  const durableNoticeCount = await preDispatchDurableNotices(candidate.files.filter(pin => pin.path.startsWith(resolve(candidate.directory, "records") + "/") && pin.path.endsWith(".jsonl")), runId);
+  // The cell journals lie in records itself; records/history keeps the conversation, whose calls quote the notice in their source.
+  const records = resolve(candidate.directory, "records"), durableNoticeCount = await preDispatchDurableNotices(candidate.files.filter(pin => dirname(pin.path) === records && pin.path.endsWith(".jsonl")), runId);
   const process = events.find(event => event.kind === "native_process")!.value;
   assert.equal(process.exeSha256, preDispatchControl.nativeHostSha256);
   const startTicks = process.stat.slice(process.stat.lastIndexOf(")") + 2).split(" ")[19];
@@ -101,7 +102,8 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
 export async function preDispatchFacts(witness: PreDispatchWitness, expected: PreDispatchOptions): Promise<PreDispatchFacts> {
   const source = await json(witness.source.receipt), candidate = await json(witness.candidate.result), candidateReceipt = await json(witness.candidate.receipt);
   const sourceEvents = rows(await preDispatchChecked(witness.source.controls)), candidateEvents = rows(await preDispatchChecked(witness.candidate.events));
-  assertPreDispatchSourceControls(source, sourceEvents, (await preDispatchChecked(witness.source.mi)).toString());
+  const build = await json(expected.sourceBuild) as CliSourceBuildProof;
+  assertPreDispatchSourceControls(source, sourceEvents, (await preDispatchChecked(witness.source.mi)).toString(), build.binary.sha256);
   const profile: ClientProfileProof = await json(witness.profile.proof), mappings = await json(profile.mappings);
   const exact = mappings.mappings.filter((row: any) => row.id === preDispatchControl.sourceUnit.id); assert.equal(exact.length, 1);
   const requests = (await json(witness.source.requests)).filter((request: any) => !request.title), posted = await json(witness.candidate.posted);
@@ -112,7 +114,7 @@ export async function preDispatchFacts(witness: PreDispatchWitness, expected: Pr
   const nativeRows = rows(await preDispatchChecked(witness.source.nativeEvents)) as any[];
   const facts = await nativeCandidateFacts(witness.candidate, witness.runId);
   return { runId: witness.runId, inputSha256: witness.inputSha256, sourcePid: source.pid, profilePid: Number(basename(profile.profraw.path, ".profraw")), sourceStartTicks: source.startTicks,
-    sourceCliSha256: source.before.cli.sha256, candidateJarSha256: candidate.candidateJar.sha256, expectedCandidateJarSha256: expected.candidateJar.sha256,
+    sourceCliSha256: source.before.cli.sha256, expectedSourceCliSha256: build.binary.sha256, candidateJarSha256: candidate.candidateJar.sha256, expectedCandidateJarSha256: expected.candidateJar.sha256,
     probeRunnerSha256: candidateReceipt.probeRunner?.sha256, expectedProbeRunnerSha256: expected.probeRunner.sha256,
     sourceUnit: { id: exact[0].id, sha256: exact[0].sha256 }, sourceCount: exact[0].count, sourceEvents, candidateEvents,
     sourceTaskRequests: requests.length, candidateTaskRequests: posted.length,

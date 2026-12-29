@@ -20,7 +20,12 @@ import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 // why: drain stdout during the timed wait to let a child write more than the pipe can hold.
 internal const val STDOUT_DRAIN_MS = 25L
@@ -41,6 +46,21 @@ internal class BoundedTextSource(
     private val http = lazy {
         HttpClients().jdk(Duration.ofSeconds(spec.timeoutSeconds))
     }
+
+    // A file system that has stopped answering holds the thread that asked it, whatever interrupts it, so a file is
+    // read on a thread of the source's own and only waited for here.
+    private val files = lazy {
+        val threads = Executors.defaultThreadFactory()
+        Executors.newSingleThreadExecutor { task ->
+            threads.newThread(task).apply {
+                name = "splice-${spec.noun}-file"
+                isDaemon = true
+            }
+        }
+    }
+
+    // The read a caller stopped waiting for, which the next one waits on in turn.
+    private var unanswered: Future<String>? = null
     private val oversized = "${spec.noun} output is too large"
     private val httpTimeout = "${spec.noun} HTTP request timed out"
 
@@ -48,7 +68,7 @@ internal class BoundedTextSource(
         val file = spec.file
         val url = spec.url
         return when {
-            file != null -> runInterruptible { readFile(configDir.resolve(file)) }
+            file != null -> runInterruptible { awaitFile(configDir.resolve(file)) }
             url != null -> readUrl(url.trim())
             else -> runInterruptible { readCommand(checkNotNull(spec.command)) }
         }
@@ -65,6 +85,22 @@ internal class BoundedTextSource(
 
     fun close() {
         if (http.isInitialized()) http.value.shutdownNow()
+        if (files.isInitialized()) files.value.shutdownNow()
+    }
+
+    private fun awaitFile(path: Path): String {
+        val read = unanswered ?: files.value.submit(Callable { readFile(path) })
+        unanswered = read
+        val text = try {
+            read.get(spec.timeoutSeconds, TimeUnit.SECONDS)
+        } catch (failure: ExecutionException) {
+            unanswered = null
+            throw checkNotNull(failure.cause) { "a failed file read names no cause: $failure" }
+        } catch (failure: TimeoutException) {
+            throw BoundedTextReadFailure("${spec.noun} file read timed out", failure)
+        }
+        unanswered = null
+        return text
     }
 
     private fun readFile(path: Path): String {
@@ -120,4 +156,4 @@ internal class BoundedTextSource(
     }
 }
 
-private class BoundedTextReadFailure(val reason: String) : IOException(reason)
+private class BoundedTextReadFailure(val reason: String, cause: Throwable? = null) : IOException(reason, cause)

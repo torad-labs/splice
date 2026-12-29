@@ -63,6 +63,23 @@ class StopPeerSeatTest {
         }
 
     @Test
+    fun `a peer that moved while the seats were listed is retired only with the seat it has now`(@TempDir dir: Path) =
+        testApplication {
+            lateinit var rig: PeerSelfRig
+            val moving = Meanwhile { rig.peer(SEATED, seat = "seat-b") }
+            val seatd = RigSeatd(listOf("seat-a", "seat-b"), mapOf("list" to moving))
+            rig = PeerSelfRig(dir, RigOutside(seatd = seatd))
+            rig.caller()
+            rig.peer(SEATED, seat = "seat-a")
+            application { routing { rig.mount(this) } }
+
+            val answer = rig.tool(client, rig.key("caller"), "stop_peer_session", """{"to":"$SEATED"}""")
+
+            assertEquals(SEATED, JsonScalars.str(answer, "retired"), "$answer")
+            assertEquals("seat-b", JsonScalars.str(answer, "stopped"), "the retired peer's own seat: $answer")
+        }
+
+    @Test
     fun `the peer of the stopped seat is retired, also when its key was rotated meanwhile`(@TempDir dir: Path) =
         testApplication {
             lateinit var rig: PeerSelfRig

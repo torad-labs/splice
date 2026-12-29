@@ -54,16 +54,17 @@ async function unless(status: number, work: Promise<unknown>): Promise<boolean> 
 const OPEN = `query($endCursor: String) { viewer { login } repository(owner: "torad-labs", name: "splice") {
   pullRequests(states: OPEN, baseRefName: "main", first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
     number body isDraft isCrossRepository mergeStateStatus headRefName headRefOid author { login }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`;
+    commits(last: 1) { nodes { commit { statusCheckRollup { state } status { context(name: "batch") { state } } } } } } } } }`;
 
 interface OpenPull {
   number: number; body: string; isDraft: boolean; isCrossRepository: boolean; mergeStateStatus: string;
   headRefName: string; headRefOid: string; author: { login: string } | null;
-  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null; status: { context: { state: string } | null } | null } }[] };
 }
 
-/** The open pull requests that can land now, lowest number first, and the batches that are not finished. Only this account's
- *  own branches count: nobody else's pull request lands because its checks are green. A draft is its author's "not yet". */
+/** The open pull requests that can land now, lowest number first, and the batches that are not finished. A pull request joins
+ *  when its session has put a passed `batch` check on the commit, as merge.sh does: green alone is not a yes, and a new push has
+ *  no such check. Only this account's own branches count. */
 export async function look(): Promise<{ ready: Member[]; unfinished: Trial[] }> {
   const pages = JSON.parse(await gh(["graphql", "--paginate", "--slurp", "-f", `query=${OPEN}`])) as {
     data: { viewer: { login: string }; repository: { pullRequests: { nodes: OpenPull[] } } };
@@ -71,11 +72,15 @@ export async function look(): Promise<{ ready: Member[]; unfinished: Trial[] }> 
   const me = pages[0]!.data.viewer.login;
   const mine = pages.flatMap((page) => page.data.repository.pullRequests.nodes)
     .filter((pull) => !pull.isCrossRepository && pull.author?.login === me);
-  const ready = mine
+  const named = mine
     .filter((pull) => !pull.isDraft && !["BLOCKED", "DIRTY"].includes(pull.mergeStateStatus) &&
-      pull.commits.nodes[0]?.commit.statusCheckRollup?.state === "SUCCESS")
+      pull.commits.nodes[0]?.commit.status?.context?.state === "SUCCESS" && pull.commits.nodes[0].commit.statusCheckRollup?.state === "SUCCESS")
     .map((pull) => ({ number: pull.number, sha: pull.headRefOid }))
     .sort((a, b) => a.number - b.number);
+  // Named before its checks started, a commit has nothing but the `batch` check, and that alone counts as all passed.
+  const gates = await Promise.all(named.map((member) =>
+    call<{ check_runs: { conclusion: string | null }[] }>("GET", `commits/${member.sha}/check-runs?check_name=gate`)));
+  const ready = named.filter((_, i) => gates[i]!.check_runs.some((run) => run.conclusion === "success"));
   const unfinished = mine.filter((pull) => pull.headRefName.startsWith(ALL))
     .map((pull) => trialOf(pull.number, pull.headRefOid, pull.body));
   return { ready, unfinished };
@@ -169,7 +174,7 @@ export async function mainFailures(): Promise<string[]> {
 export const isMerged = async (member: Member): Promise<boolean> =>
   (await call<Pull>("GET", `pulls/${member.number}`)).merged_at !== null;
 
-/** Puts a failed `batch` check on the commit, which keeps the pull request out of every batch until something is pushed. */
+/** Puts a failed `batch` check on the commit, which keeps the pull request out until a commit of it is named again. */
 export const refuse = (member: Member, trial: Trial, description: string): Promise<unknown> =>
   call("POST", `statuses/${member.sha}`, { state: "failure", context: "batch", description, target_url: link(trial) });
 

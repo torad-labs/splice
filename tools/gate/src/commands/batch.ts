@@ -1,5 +1,5 @@
-// `gate batch` — tests every pull request that is ready to land together, once, and lands them when that passes. Each of them
-// passed alone; on Dec 29, 2026 two that did turned main red together.
+// `gate batch` — tests the pull requests their sessions have named for landing together, once, and lands them when that passes.
+// Each of them passed alone; on Dec 29, 2026 two that did turned main red together.
 //
 // When a batch fails, the pull requests before the first one that breaks it land, that one gets a failed `batch` check and a
 // comment naming the pull request it clashes with, and the ones after it go into the next batch. The search runs beside the
@@ -7,31 +7,29 @@
 import { closeTrial, comment, isMerged, link, look, type Member, mainFailures, mainSha, openTrial, refuse, type Trial, verdictOf, wasTold } from "../batch/github.ts";
 import { errorMessage } from "../lib/handled-error.ts";
 
-export const usage = "batch --land-with <script> [--watch] [--only N,N] [--no-land]   test the ready pull requests together, then land them";
+export const usage = "batch --land-with <script> [--watch] [--no-land]   test the pull requests named for landing together, then land them";
 
 /** How many parts of a failed batch are tested at once. Three find the culprit among 4 in one round and among 16 in two. */
 const PARTS_AT_ONCE = 3;
 
 interface Options {
-  /** Merges one pull request: called with its number and its tested commit, as the campaign's merge.sh is. */
+  /** Merges one pull request: called with `--now`, its number and its tested commit. */
   readonly landWith: string;
   readonly watch: boolean;
-  readonly only?: ReadonlySet<number>;
   readonly land: boolean;
   readonly wait: () => Promise<void>;
 }
 
 function parse(argv: readonly string[]): Options | undefined {
-  let landWith: string | undefined, only: Set<number> | undefined, seconds = 60, watch = false, land = true;
+  let landWith: string | undefined, seconds = 60, watch = false, land = true;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--watch") watch = true;
     else if (argv[i] === "--no-land") land = false;
     else if (argv[i] === "--land-with") landWith = argv[++i];
-    else if (argv[i] === "--only") only = new Set((argv[++i] ?? "").split(",").map(Number));
     else if (argv[i] === "--poll-seconds") seconds = Number(argv[++i]);
     else return undefined;
   }
-  return landWith === undefined ? undefined : { landWith, watch, land, wait: () => Bun.sleep(seconds * 1000), ...(only && { only }) };
+  return landWith === undefined ? undefined : { landWith, watch, land, wait: () => Bun.sleep(seconds * 1000) };
 }
 
 const names = (members: readonly Member[]): string => members.map((member) => `#${member.number}`).join(", ");
@@ -41,7 +39,7 @@ async function land(members: readonly Member[], options: Options): Promise<void>
   if (!options.land) return console.log(`${names(members)} would land now (--no-land).`);
   for (const member of members) {
     if (await isMerged(member)) continue;
-    await Bun.spawn([options.landWith, String(member.number), member.sha], { stdout: "inherit", stderr: "inherit" }).exited;
+    await Bun.spawn([options.landWith, "--now", String(member.number), member.sha], { stdout: "inherit", stderr: "inherit" }).exited;
   }
 }
 
@@ -79,11 +77,12 @@ async function split(batch: Trial, jobs: readonly string[], options: Options): P
   console.log(`#${culprit.number} breaks the batch (${jobs.join(", ")}). Finding what it clashes with.`);
   const partner = await firstFailing(-1, before.length, (count) => passes([...before.slice(0, count), culprit]), async () => {});
   const other = partner === 0 ? "main" : `#${before[partner - 1]!.number}`;
-  const told = `Clashes with ${other}. Bring main in, fix it and push.`;
+  const told = `Clashes with ${other}. Fix it and push, or name this commit again.`;
   console.log(`#${culprit.number} clashes with ${other}.`);
   if (await wasTold(culprit, told)) return;
   await comment(culprit, `This passes alone and fails together with ${other}${partner === 0 ? " as it is now" : ""}: ${jobs.join(", ")} ([the batch](${link(batch)})). ` +
-    `It was left out. Merge main into this branch${partner === 0 ? "" : ` once ${other} has landed`}, fix it and push: the new commit joins the next batch by itself.`);
+    `It was left out. Merge main into this branch${partner === 0 ? "" : ` once ${other} has landed`}, fix it, push, and name the new commit with merge.sh. ` +
+    `If ${other} is what changed since, no push is needed: name this commit again (merge.sh ${culprit.number} ${culprit.sha.slice(0, 10)}) and it goes into the next batch.`);
   await refuse(culprit, batch, told);
 }
 
@@ -107,7 +106,7 @@ export async function batch(argv: readonly string[]): Promise<number> {
       const red = await mainFailures();
       if (verdict.jobs.every((job) => red.includes(job))) {
         redMain = await mainSha();
-        console.log(`main itself is red (${red.join(", ")}). Merge its fix alone with ${options.landWith}; the next batch starts when main changes.`);
+        console.log(`main itself is red (${red.join(", ")}). Merge its fix alone with ${options.landWith} --now; the next batch starts when main changes.`);
       } else {
         const search = split(trial, verdict.jobs, options).then(() => closeTrial(trial))
           .catch((error) => {
@@ -128,7 +127,7 @@ export async function batch(argv: readonly string[]): Promise<number> {
     let trial = unfinished.find(({ number }) => !active.has(number));
     if (trial === undefined) {
       const busy = new Set([...active.values()].flatMap(({ members }) => members.map(({ number }) => number)));
-      const members = ready.filter(({ number }) => !busy.has(number) && (options.only?.has(number) ?? true));
+      const members = ready.filter(({ number }) => !busy.has(number));
       const main = await mainSha();
       if (members.length === 0 || main === redMain) return false;
       trial = await openTrial(main, members);
@@ -146,7 +145,7 @@ export async function batch(argv: readonly string[]): Promise<number> {
   };
 
   if (!options.watch) {
-    if (!(await step())) console.log("No pull request is ready to land.");
+    if (!(await step())) console.log("No pull request that is named for landing has passed its checks yet.");
     await Promise.all(searches);
     return stopped ? 1 : 0;
   }

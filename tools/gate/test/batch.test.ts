@@ -13,7 +13,7 @@ interface State {
   flaky: boolean;
   redMain: boolean;
   dieAfterLanding?: number;
-  pulls: { number: number; ref: string; sha: string; state: string; body: string; base: string; merged: boolean; draft: boolean; red: boolean }[];
+  pulls: { number: number; ref: string; sha: string; state: string; body: string; base: string; merged: boolean; draft: boolean; red: boolean; named: boolean; gate: boolean }[];
   branches: Record<string, { sha: string; holds: number[] }>;
   attempts: Record<string, number>;
   comments: { number: number; body: string }[];
@@ -34,7 +34,7 @@ const done = (value) => { writeFileSync(file, JSON.stringify(s)); if (value !== 
 const refuse = (status) => { console.error("gh: refused (HTTP " + status + ")"); process.exit(1); };
 if (argv[0] === "graphql") done([{ data: { viewer: { login: "me" }, repository: { pullRequests: { nodes: s.pulls.filter((p) => p.state === "open" && p.base === "main").map((p) => ({
   number: p.number, body: p.body, isDraft: p.draft, isCrossRepository: false, mergeStateStatus: "CLEAN", headRefName: p.ref, headRefOid: p.sha, author: { login: "me" },
-  commits: { nodes: [{ commit: { statusCheckRollup: { state: p.red ? "FAILURE" : "SUCCESS" } } }] } })) } } } }]);
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: p.red ? "FAILURE" : "SUCCESS" }, status: { context: p.named ? { state: p.red ? "FAILURE" : "SUCCESS" } : null } } }] } })) } } } }]);
 const method = argv[1], path = argv[2].replace("repos/torad-labs/splice/", ""), body = JSON.parse(input);
 const has = (sha) => Object.values(s.branches).find((b) => b.sha === sha)?.holds ?? s.pulls.find((p) => p.sha === sha).holds;
 const red = (holds) => s.clash.some((c) => c.every((n) => n === 0 || holds.includes(n)));
@@ -55,11 +55,12 @@ if (path.startsWith("actions/workflows/ci.yml/runs")) done({ workflow_runs: [{ i
 if ((m = /^statuses\/(\w+)$/.exec(path))) { const p = s.pulls.find((q) => q.sha === m[1]); p.red = true; p.told = body.description; done({}); }
 if ((m = /^commits\/(\w+)\/status$/.exec(path))) { const p = s.pulls.find((q) => q.sha === m[1]); done({ statuses: [{ context: "batch", description: p.told }] }); }
 if ((m = /^issues\/(\d+)\/comments$/.exec(path))) { s.comments.push({ number: Number(m[1]), body: body.body }); done({}); }
+if ((m = /^commits\/(\w+)\/check-runs\?check_name=gate$/.exec(path))) done({ check_runs: s.pulls.find((q) => q.sha === m[1]).gate ? [{ conclusion: "success" }] : [] });
 refuse(404);
 `;
 
-const LAND = TURN + String.raw`const p = s.pulls.find((q) => q.number === Number(process.argv[2]));
-if (p.sha !== process.argv[3]) { console.log("#" + p.number + " NOT MERGED: its head is " + p.sha); process.exit(1); }
+const LAND = TURN + String.raw`const p = s.pulls.find((q) => q.number === Number(process.argv[3]));
+if (process.argv[2] !== "--now" || p.sha !== process.argv[4]) { console.log("#" + p.number + " NOT MERGED: its head is " + p.sha); process.exit(1); }
 p.merged = true; p.state = "closed"; s.landed.push(p.number); s.main = "main" + s.landed.length;
 const die = s.dieAfterLanding === p.number; if (die) delete s.dieAfterLanding;
 writeFileSync(file, JSON.stringify(s));
@@ -74,7 +75,7 @@ function github(ready: number[], also: Partial<State> = {}) {
   const file = join(dir, "github.json"), merge = join(dir, "merge");
   const state: State = {
     main: "main0", clash: [], flaky: false, redMain: false, branches: {}, attempts: {}, comments: [], landed: [],
-    pulls: ready.map((number) => ({ number, ref: `pr${number}`, sha: `sha${number}`, state: "open", body: "", base: "main", merged: false, draft: false, red: false })),
+    pulls: ready.map((number) => ({ number, ref: `pr${number}`, sha: `sha${number}`, state: "open", body: "", base: "main", merged: false, draft: false, red: false, named: true, gate: true })),
     ...also,
   };
   writeFileSync(file, JSON.stringify(state));
@@ -85,7 +86,8 @@ function github(ready: number[], also: Partial<State> = {}) {
     });
     return { exit: proc.exitCode, out: proc.stdout.toString() + proc.stderr.toString() };
   };
-  return { run, now: () => JSON.parse(readFileSync(file, "utf8")) as State, remove: () => rmSync(dir, { recursive: true }) };
+  return { run, now: () => JSON.parse(readFileSync(file, "utf8")) as State,
+    change: (edit: (now: State) => void) => { const now = JSON.parse(readFileSync(file, "utf8")) as State; edit(now); writeFileSync(file, JSON.stringify(now)); }, remove: () => rmSync(dir, { recursive: true }) };
 }
 
 test("pull requests that pass together land in order after one run, and leave nothing temporary behind", () => {
@@ -133,9 +135,24 @@ test("a red main blames no pull request, and says how its fix lands", () => {
   hub.remove();
 });
 
-test("--only and --no-land test the named pull requests and merge nothing", () => {
-  const hub = github([1, 2, 3]);
-  expect(hub.run("--only", "1,3", "--no-land").out).toContain("#1, #3 would land now");
+test("only a named commit whose checks have passed joins, and one that was left out joins again when it is named again", () => {
+  const hub = github([1, 2, 3, 4], { clash: [[1, 2]] });
+  hub.change((now) => { now.pulls[2]!.named = false; now.pulls[3]!.gate = false; });
+  hub.run();
+  expect(hub.now().landed).toEqual([1]);
+  expect(hub.now().comments[0]!.body).toContain("merge.sh 2 sha2");
+  hub.run();
+  expect(hub.now().landed).toEqual([1]);
+  // #1 was reverted, and the session names the same commit of #2 again.
+  hub.change((now) => { now.clash = []; now.pulls[1]!.red = false; });
+  hub.run();
+  expect(hub.now().landed).toEqual([1, 2]);
+  hub.remove();
+});
+
+test("--no-land tests them together and merges nothing", () => {
+  const hub = github([1, 3]);
+  expect(hub.run("--no-land").out).toContain("#1, #3 would land now");
   expect(hub.now().landed).toEqual([]);
   hub.remove();
 });

@@ -106,12 +106,12 @@ export async function judgeIn(
     return RUN_ALREADY_OPEN_EXIT;
   }
 
-  // The commits of a machine that names a runner were not linted there (commitGate), so the push is.
-  const lint = namesRunner({ buildRoot: lay.repoRoot, env: Bun.env }) ? await lintLeg(root, changed) : undefined;
-
   // Publication needs the history and policy checks, not a local reconstruction of the CI build graph.
   if (featurePush(lay.repoRoot, refs[0])) {
     const checks = publicationLegs(legs, changed);
+    // The commits of a machine that names a runner were not linted there (commitGate), so the push is. Any other push has gradle
+    // lint every module in scope.
+    const lint = namesRunner({ buildRoot: lay.repoRoot, env: Bun.env }) ? await lintLeg(root, changed) : undefined;
     const [failed, linted] = await Promise.all([runDirectLegs(root, checks), runLegsElsewhere(root, lint === undefined ? [] : [lint])]);
     const moved = movedRefs(lay.repoRoot, refs);
     const errors = [...failed, ...linted.failed].map(leg => leg.task);
@@ -241,7 +241,7 @@ export async function judgeIn(
   }
   // There, the legs that read the commit and need nothing of this machine go through its runner too, in one job before
   // gradle starts: the walls and the no-Python scan are ast-grep over the whole tree, and a few pushes at once took every core here.
-  const sentLegs = [...(offHere ? directLegs.filter((leg) => !NEEDS_THIS_MACHINE.has(leg.task)) : []), ...(lint === undefined ? [] : [lint])];
+  const sentLegs = offHere ? directLegs.filter((leg) => !NEEDS_THIS_MACHINE.has(leg.task)) : [];
   const noCodeLegs = directLegs.filter((leg) => NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
   const codeLegs = directLegs.filter((leg) => !NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
   // Every other direct leg runs alongside gradle, so a leg never waits for the slot. The verdict reads both.

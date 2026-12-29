@@ -1250,6 +1250,7 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
       delete Bun.env.SPLICE_GRADLE_HERE;
       return await work();
     } finally {
+      git(root, ["config", "--local", "--unset", "splice.gradleRunnerPortable"]);
       for (const [key, value] of Object.entries(before)) {
         if (value === undefined) delete Bun.env[key];
         else Bun.env[key] = value;

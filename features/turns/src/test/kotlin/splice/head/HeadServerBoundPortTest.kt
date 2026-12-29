@@ -13,6 +13,10 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -75,7 +79,8 @@ class HeadServerBoundPortTest {
             assertTrue(bound > 0, "a head built on port 0 must report the OS-assigned port, got $bound")
             Socket("127.0.0.1", bound).use { assertTrue(it.isConnected, "nothing accepts on :$bound") }
             val body = client.get("http://127.0.0.1:$bound/health").bodyAsText()
-            assertTrue(body.contains("\"port\":$bound"), "/health must report the bound port: $body")
+            val reported = Json.parseToJsonElement(body).jsonObject.getValue("port").jsonPrimitive.int
+            assertEquals(bound, reported, "/health must report the bound port: $body")
             assertEquals(bound, head.healthSnapshot().port, "the control plane's snapshot must report it too")
         } finally {
             head.stop()

@@ -9,6 +9,7 @@ import io.ktor.server.routing.post
 import kotlinx.coroutines.withContext
 import splice.app.control.ObservationPorts
 import splice.app.control.mount.ControlGuard
+import splice.observability.profile.ProfileManager
 
 internal class PerfProfileRoutes(
     private val ports: ObservationPorts,
@@ -72,11 +73,15 @@ internal class PerfProfileRoutes(
         return null
     }
 
-    private suspend fun artifact(call: ApplicationCall, id: String) = withContext(work.io) {
+    private suspend fun artifact(call: ApplicationCall, id: String) {
         val profiles = ports.performance?.inspection?.profiles
-        val reader = profiles?.openArtifact(id)
+        if (profiles == null) work.respond(call, null) { work.unavailable() } else artifact(call, profiles, id)
+    }
+
+    private suspend fun artifact(call: ApplicationCall, profiles: ProfileManager, id: String) = withContext(work.io) {
+        val reader = profiles.openArtifact(id)
         if (reader == null) {
-            if (profiles?.artifact(id) != null) {
+            if (profiles.artifact(id) != null) {
                 work.refusal(call, "busy", "artifact_reader_capacity", HttpStatusCode.TooManyRequests)
             } else {
                 work.refusal(call, "expired", "profile_artifact_unavailable", HttpStatusCode.Gone)

@@ -25,6 +25,10 @@
     const host = raw.startsWith('0.0.0.0:') ? 'localhost:' + raw.slice('0.0.0.0:'.length) : raw;
     return `${scheme}://${host}`;
   };
+  /** the address as a teammate's own machine has to spell it: a server that listens everywhere has no name to give, and
+   *  localhost there is theirs */
+  const TEAM_HOST = 'YOUR-SERVER';
+  const teamOrigin = st => originOf(st).replace('//localhost:', `//${TEAM_HOST}:`);
 
   let state = {
     status: null,
@@ -36,6 +40,7 @@
     upstreams: [],
     upstreamState: null,
     usage: [],
+    usageOf: '',  // what the usage rows are grouped by, which is what was asked for when they were
     audit: [],
     failed: {},  // why each dashboard read failed, by the name of what it reads
     readOk: null,
@@ -55,7 +60,10 @@
     tlsOpen: false,
   };
 
-  let mintedSecret = '';
+  /** the keys minted here, [{ person, key }]: each is shown once, so each stays until it is dismissed */
+  let minted = [];
+  /** the person whose offboarding waits for a yes */
+  let offboarding = '';
   let importOpen = false;
   let onboardOpen = false;
   let busy = false;
@@ -66,6 +74,13 @@
   function tell(name, res, done, refused) {
     feedback[name] = res.ok ? done : `${refused}: ${why(res)}`;
     feedback[name + 'Err'] = !res.ok;
+  }
+  /** Says under the form of [name] what [field] still needs, with everything typed left in place. */
+  function ask(name, field, words) {
+    feedback[name] = words;
+    feedback[name + 'Err'] = true;
+    drawIfChanged();
+    field.focus();
   }
   const note = name => h('div', 'srv-note' + (feedback[name + 'Err'] ? ' is-err' : ' is-ok'), feedback[name]);
   /** What an empty list says: why its read failed, or [none] when there is nothing to list. */
@@ -109,11 +124,12 @@
   }
 
   async function loadRunningData() {
+    const by = usageBy;
     const [kr, br, ur, us, ar] = await Promise.all([
       API.get('/api/server/keys'),
       API.get('/api/server/budgets'),
       API.get('/api/server/upstreams'),
-      API.get('/api/server/usage?by=' + enc(usageBy) + '&since=7d'),
+      API.get('/api/server/usage?by=' + enc(by) + '&since=7d'),
       API.get('/api/server/audit?tail=50'),
     ]);
     if (!kr.ok && kr.status === 409) {
@@ -129,7 +145,8 @@
     keep('budgets', br, body => body.budgets);
     keep('upstreams', ur, body => body.upstreams);
     state.upstreamState = (ur.ok && ur.body.state) || state.status.state || null;
-    keep('usage', us, body => body.groups);
+    // another grouping was picked while this one was on its way: its own answer is the one to show
+    if (by === usageBy) { keep('usage', us, body => body.groups); state.usageOf = by; }
     keep('audit', ar, body => body.entries);
   }
 
@@ -177,11 +194,16 @@
     const digest = JSON.stringify({
       status: state.status, enabled: state.enabled, running: state.running, offReason: state.offReason, readOk: state.readOk,
       keys: state.keys, budgets: state.budgets, upstreams: state.upstreams, upstreamState: state.upstreamState,
-      usage: state.usage, audit: state.audit, failed: state.failed, readError: state.readError, mintedSecret, importOpen, onboardOpen, busy, feedback, usageBy,
+      usage: state.usage, usageOf: state.usageOf, audit: state.audit, failed: state.failed, readError: state.readError, minted, offboarding, importOpen, onboardOpen, busy, feedback, usageBy,
     });
     if (digest === drawnDigest) return;
     drawnDigest = digest;
+    // the forms are the same elements in every drawing, so a field being typed in is only put back in focus
+    // and each list stays where it was scrolled to, so a row pressed in it is still under the pointer
+    const at = document.activeElement, tops = Deck.$$('#srvBody .srv-list').map(list => list.scrollTop);
     draw();
+    Deck.$$('#srvBody .srv-list').forEach((list, i) => { list.scrollTop = tops[i] ?? 0; });
+    if (at !== document.activeElement && at.isConnected) at.focus({ preventScroll: true });
   }
 
   function draw() {
@@ -597,7 +619,7 @@
 
   function onboardingCard() {
     const st = state.status || {};
-    const origin = originOf(st);
+    const origin = teamOrigin(st);
     const cmd = (st.commands && st.commands[0]) || 'claude-team';
     const box = h('section', 'srv-onboard');
     const head = h('div', 'srv-panel-head');
@@ -619,6 +641,7 @@
       s.append(sh, h('code', '', snippet));
       grid.append(s);
     });
+    if (origin.includes(TEAM_HOST)) box.append(h('div', 'srv-note', `Replace ${TEAM_HOST} with the name or address your team reaches this machine by.`));
     box.append(grid);
     return box;
   }
@@ -640,6 +663,153 @@
     return row;
   }
 
+  /* The forms are made once and placed again in every drawing: what is typed in one stays until splice took it. */
+  function makeMintForm() {
+    const form = h('form', 'srv-form');
+    const email = h('input', 'srv-in'); email.placeholder = 'person@team.example'; email.setAttribute('aria-label', 'Person email');
+    const label = h('input', 'srv-in'); label.placeholder = 'Key label (optional)'; label.setAttribute('aria-label', 'Key label');
+    const expires = h('input', 'srv-in is-num'); expires.placeholder = 'Expires (90d)'; expires.setAttribute('aria-label', 'Key expiry');
+    const create = h('button', 'btn primary press', 'Mint key'); create.type = 'submit';
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!email.value.trim()) { ask('key', email, 'Enter who the key is for'); return; }
+      const payload = { person: email.value.trim() };
+      if (label.value.trim()) payload.name = label.value.trim();
+      if (expires.value.trim()) payload.expires = expires.value.trim();
+      // a disabled submit button also stops Enter, so a second press never mints a second key
+      create.disabled = true;
+      const res = await API.post('/api/server/keys', payload);
+      create.disabled = false;
+      if (res.ok) {
+        minted = [...minted, { person: payload.person, key: res.body.key }];
+        feedback.key = '';
+        form.reset();
+        await read();
+      } else {
+        feedback.key = why(res); feedback.keyErr = true; drawIfChanged();
+      }
+    });
+    form.append(email, label, expires, create);
+    return form;
+  }
+
+  function makeImportForm() {
+    const form = h('form', 'srv-form');
+    const person = h('input', 'srv-in'); person.placeholder = 'person@team.example'; person.setAttribute('aria-label', 'Import person email');
+    const prefix = h('input', 'srv-in'); prefix.placeholder = 'Prefix (e.g. ri_Ab12Cd)'; prefix.setAttribute('aria-label', 'Import key prefix');
+    const hash = h('input', 'srv-in'); hash.placeholder = 'SHA-256 hex (64 chars)'; hash.setAttribute('aria-label', 'Import SHA-256 hash');
+    const team = h('input', 'srv-in is-num'); team.placeholder = 'Team'; team.setAttribute('aria-label', 'Import team');
+    const device = h('input', 'srv-in is-num'); device.placeholder = 'Device'; device.setAttribute('aria-label', 'Import device');
+    const submit = h('button', 'btn primary press', 'Import hash'); submit.type = 'submit';
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      for (const [field, words] of [[person, 'Enter who the key is for'], [prefix, 'Enter the key prefix'], [hash, 'Enter the SHA-256 hash']]) {
+        if (!field.value.trim()) { ask('key', field, words); return; }
+      }
+      const payload = { person: person.value.trim(), prefix: prefix.value.trim(), hash: hash.value.trim() };
+      if (team.value.trim()) payload.team = team.value.trim();
+      if (device.value.trim()) payload.device = device.value.trim();
+      const res = await API.post('/api/server/keys/import', payload);
+      if (res.ok) {
+        feedback.key = `Imported key ${payload.prefix} for ${payload.person}`;
+        feedback.keyErr = false;
+        importOpen = false;
+        form.reset();
+        await read();
+      } else {
+        feedback.key = why(res); feedback.keyErr = true; drawIfChanged();
+      }
+    });
+    form.append(person, prefix, hash, team, device, submit);
+    return form;
+  }
+
+  function makePersonForm() {
+    const form = h('form', 'srv-form');
+    const person = h('input', 'srv-in'); person.placeholder = 'person@team.example'; person.setAttribute('aria-label', 'Member email');
+    const team = h('input', 'srv-in is-num'); team.placeholder = 'Team'; team.setAttribute('aria-label', 'Member team');
+    const upstream = h('input', 'srv-in is-num'); upstream.placeholder = 'Upstream'; upstream.setAttribute('aria-label', 'Preferred upstream');
+    const inflight = h('input', 'srv-in is-num'); inflight.placeholder = 'In-flight'; inflight.setAttribute('aria-label', 'In-flight cap');
+    const rpm = h('input', 'srv-in is-num'); rpm.placeholder = 'RPM'; rpm.setAttribute('aria-label', 'RPM cap');
+    const tpm = h('input', 'srv-in is-num'); tpm.placeholder = 'TPM'; tpm.setAttribute('aria-label', 'TPM cap');
+    const save = h('button', 'btn press', 'Set person'); save.type = 'submit';
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const who = person.value.trim();
+      if (!who) { ask('person', person, 'Enter the person to set'); return; }
+      const body = {};
+      if (team.value.trim()) body.team = team.value.trim();
+      if (upstream.value.trim()) body.upstream = upstream.value.trim();
+      for (const [cap, field, least, word] of [['inflight', inflight, 0, 'In-flight'], ['rpm', rpm, 0, 'RPM'], ['tpm', tpm, 1, 'TPM']]) {
+        const typed = field.value.trim();
+        if (!typed) continue;
+        const n = Number(typed);
+        // sent as it is, a word would become null, which takes the cap away
+        if (!Number.isInteger(n) || n < least) { ask('person', field, `${word} must be a whole number, ${least ? '1 or more' : '0 (no cap) or more'}`); return; }
+        body[cap] = n;
+      }
+      const res = await API.put('/api/server/people/' + enc(who), body);
+      tell('person', res, `Updated ${who}`, `${who} was not updated`);
+      if (res.ok) form.reset();
+      await read();
+    });
+    form.append(person, team, upstream, inflight, rpm, tpm, save);
+    return form;
+  }
+
+  function makeTeamForm() {
+    const form = h('form', 'srv-form');
+    const name = h('input', 'srv-in'); name.placeholder = 'Team name'; name.setAttribute('aria-label', 'Team name');
+    const cmds = h('input', 'srv-in'); cmds.placeholder = 'Commands (comma-separated)'; cmds.setAttribute('aria-label', 'Team commands');
+    const save = h('button', 'btn quiet press', 'Set team'); save.type = 'submit';
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const team = name.value.trim();
+      if (!team) { ask('person', name, 'Enter the team name'); return; }
+      const list = cmds.value.split(',').map(x => x.trim()).filter(Boolean);
+      const res = await API.put('/api/server/teams/' + enc(team), { commands: list });
+      tell('person', res, `Updated team ${team}`, `Team ${team} was not updated`);
+      if (res.ok) form.reset();
+      await read();
+    });
+    form.append(name, cmds, save);
+    return form;
+  }
+
+  function makeBudgetForm() {
+    const form = h('form', 'srv-form');
+    const scope = h('select', 'srv-in is-num'); scope.setAttribute('aria-label', 'Budget scope');
+    ['person', 'team'].forEach(v => { const o = h('option', '', v); o.value = v; scope.append(o); });
+    const name = h('input', 'srv-in'); name.placeholder = 'Email or team'; name.setAttribute('aria-label', 'Budget target');
+    const daily = h('input', 'srv-in is-num'); daily.placeholder = 'Daily USD'; daily.setAttribute('aria-label', 'Daily USD');
+    const monthly = h('input', 'srv-in is-num'); monthly.placeholder = 'Monthly USD'; monthly.setAttribute('aria-label', 'Monthly USD');
+    const action = h('select', 'srv-in is-num'); action.setAttribute('aria-label', 'Budget action');
+    ['block', 'warn'].forEach(v => { const o = h('option', '', v); o.value = v; action.append(o); });
+    const save = h('button', 'btn press', 'Set budget'); save.type = 'submit';
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const target = name.value.trim();
+      if (!target) { ask('budget', name, 'Enter the person or team the budget is for'); return; }
+      if (!daily.value.trim() && !monthly.value.trim()) { ask('budget', daily, 'Enter a daily or a monthly amount'); return; }
+      const payload = { scope: scope.value, name: target, action: action.value };
+      for (const [limit, field, word] of [['daily_usd', daily, 'Daily'], ['monthly_usd', monthly, 'Monthly']]) {
+        const typed = field.value.trim();
+        if (!typed) continue;
+        const n = Number(typed.replace(/^\$/, ''));
+        // sent as it is, a word would become null, which takes the limit away
+        if (!Number.isFinite(n) || n <= 0) { ask('budget', field, `${word} must be an amount in USD above 0, such as 5 or 12.50`); return; }
+        payload[limit] = n;
+      }
+      const res = await API.put('/api/server/budgets', payload);
+      tell('budget', res, `Saved budget for ${target}`, `The budget for ${target} was not saved`);
+      if (res.ok) form.reset();
+      await read();
+    });
+    form.append(scope, name, daily, monthly, action, save);
+    return form;
+  }
+  const mintForm = makeMintForm(), importForm = makeImportForm(), personForm = makePersonForm(), teamForm = makeTeamForm(), budgetForm = makeBudgetForm();
+
   function keysPanel() {
     const p = h('section', 'srv-panel');
     const head = h('div', 'srv-panel-head');
@@ -653,68 +823,19 @@
     p.append(head);
     if (feedback.backup) p.append(note('backup'));
 
-    if (!importOpen) {
-      const form = h('form', 'srv-form');
-      const email = h('input', 'srv-in'); email.placeholder = 'person@team.example'; email.setAttribute('aria-label', 'Person email');
-      const label = h('input', 'srv-in'); label.placeholder = 'Key label (optional)'; label.setAttribute('aria-label', 'Key label');
-      const expires = h('input', 'srv-in is-num'); expires.placeholder = 'Expires (90d)'; expires.setAttribute('aria-label', 'Key expiry');
-      const create = h('button', 'btn primary press', 'Mint key'); create.type = 'submit';
-      form.addEventListener('submit', async e => {
-        e.preventDefault();
-        if (!email.value.trim()) return;
-        const payload = { person: email.value.trim() };
-        if (label.value.trim()) payload.name = label.value.trim();
-        if (expires.value.trim()) payload.expires = expires.value.trim();
-        const res = await API.post('/api/server/keys', payload);
-        if (res.ok && res.body && res.body.key) {
-          mintedSecret = res.body.key;
-          feedback.key = ''; feedback.keyErr = false;
-          await read();
-        } else {
-          feedback.key = why(res); feedback.keyErr = true; drawIfChanged();
-        }
-      });
-      form.append(email, label, expires, create);
-      p.append(form);
-    } else {
-      const impForm = h('form', 'srv-form');
-      const person = h('input', 'srv-in'); person.placeholder = 'person@team.example'; person.setAttribute('aria-label', 'Import person email');
-      const prefix = h('input', 'srv-in'); prefix.placeholder = 'Prefix (e.g. ri_Ab12Cd)'; prefix.setAttribute('aria-label', 'Import key prefix');
-      const hash = h('input', 'srv-in'); hash.placeholder = 'SHA-256 hex (64 chars)'; hash.setAttribute('aria-label', 'Import SHA-256 hash');
-      const team = h('input', 'srv-in is-num'); team.placeholder = 'Team'; team.setAttribute('aria-label', 'Import team');
-      const device = h('input', 'srv-in is-num'); device.placeholder = 'Device'; device.setAttribute('aria-label', 'Import device');
-      const submit = h('button', 'btn primary press', 'Import hash'); submit.type = 'submit';
-      impForm.addEventListener('submit', async e => {
-        e.preventDefault();
-        if (!person.value.trim() || !prefix.value.trim() || !hash.value.trim()) return;
-        const payload = { person: person.value.trim(), prefix: prefix.value.trim(), hash: hash.value.trim() };
-        if (team.value.trim()) payload.team = team.value.trim();
-        if (device.value.trim()) payload.device = device.value.trim();
-        const res = await API.post('/api/server/keys/import', payload);
-        if (res.ok) {
-          feedback.key = `Imported key ${prefix.value.trim()} for ${person.value.trim()}`;
-          feedback.keyErr = false;
-          importOpen = false;
-          await read();
-        } else {
-          feedback.key = why(res); feedback.keyErr = true; drawIfChanged();
-        }
-      });
-      impForm.append(person, prefix, hash, team, device, submit);
-      p.append(impForm);
-    }
+    p.append(importOpen ? importForm : mintForm);
 
-    if (mintedSecret) {
+    minted.forEach(m => {
       const ban = h('div', 'srv-banner');
       const banActs = h('div', 'srv-row-acts');
       const cp = h('button', 'btn press', 'Copy'); cp.type = 'button';
-      cp.addEventListener('click', () => copyText(mintedSecret, cp));
+      cp.addEventListener('click', () => copyText(m.key, cp));
       const dismiss = h('button', 'btn quiet press', 'Dismiss'); dismiss.type = 'button';
-      dismiss.addEventListener('click', () => { mintedSecret = ''; drawIfChanged(); });
+      dismiss.addEventListener('click', () => { minted = minted.filter(x => x !== m); drawIfChanged(); });
       banActs.append(cp, dismiss);
-      ban.append(h('span', '', `New key (shown once): ${mintedSecret}`), banActs);
+      ban.append(h('span', '', `New key for ${m.person} (shown once): ${m.key}`), banActs);
       p.append(ban);
-    }
+    });
     if (feedback.key) p.append(note('key'));
 
     const list = h('div', 'srv-list');
@@ -753,60 +874,33 @@
     const p = h('section', 'srv-panel');
     const head = h('div', 'srv-panel-head'); head.append(h('h2', '', 'People & Teams')); p.append(head);
 
-    const pf = h('form', 'srv-form');
-    const person = h('input', 'srv-in'); person.placeholder = 'person@team.example'; person.setAttribute('aria-label', 'Member email');
-    const team = h('input', 'srv-in is-num'); team.placeholder = 'Team'; team.setAttribute('aria-label', 'Member team');
-    const upstream = h('input', 'srv-in is-num'); upstream.placeholder = 'Upstream'; upstream.setAttribute('aria-label', 'Preferred upstream');
-    const inflight = h('input', 'srv-in is-num'); inflight.placeholder = 'In-flight'; inflight.setAttribute('aria-label', 'In-flight cap');
-    const rpm = h('input', 'srv-in is-num'); rpm.placeholder = 'RPM'; rpm.setAttribute('aria-label', 'RPM cap');
-    const tpm = h('input', 'srv-in is-num'); tpm.placeholder = 'TPM'; tpm.setAttribute('aria-label', 'TPM cap');
-    const saveP = h('button', 'btn press', 'Set person'); saveP.type = 'submit';
-    pf.addEventListener('submit', async e => {
-      e.preventDefault();
-      if (!person.value.trim()) return;
-      const body = {};
-      if (team.value.trim()) body.team = team.value.trim();
-      if (upstream.value.trim()) body.upstream = upstream.value.trim();
-      if (inflight.value.trim()) body.inflight = Number(inflight.value.trim());
-      if (rpm.value.trim()) body.rpm = Number(rpm.value.trim());
-      if (tpm.value.trim()) body.tpm = Number(tpm.value.trim());
-      const res = await API.put('/api/server/people/' + enc(person.value.trim()), body);
-      tell('person', res, `Updated ${person.value.trim()}`, `${person.value.trim()} was not updated`);
-      await read();
-    });
-    pf.append(person, team, upstream, inflight, rpm, tpm, saveP);
-    p.append(pf);
-
-    const tf = h('form', 'srv-form');
-    const tName = h('input', 'srv-in'); tName.placeholder = 'Team name'; tName.setAttribute('aria-label', 'Team name');
-    const cmds = h('input', 'srv-in'); cmds.placeholder = 'Commands (comma-separated)'; cmds.setAttribute('aria-label', 'Team commands');
-    const saveT = h('button', 'btn quiet press', 'Set team'); saveT.type = 'submit';
-    tf.addEventListener('submit', async e => {
-      e.preventDefault();
-      if (!tName.value.trim()) return;
-      const list = cmds.value.split(',').map(x => x.trim()).filter(Boolean);
-      const res = await API.put('/api/server/teams/' + enc(tName.value.trim()), { commands: list });
-      tell('person', res, `Updated team ${tName.value.trim()}`, `Team ${tName.value.trim()} was not updated`);
-      await read();
-    });
-    tf.append(tName, cmds, saveT);
-    p.append(tf);
+    p.append(personForm, teamForm);
     if (feedback.person) p.append(note('person'));
 
     const people = [...new Set(state.keys.map(k => k.person))].sort();
     const list = h('div', 'srv-list');
     if (!people.length) list.append(blank('keys', 'Members', 'No members yet'));
     people.forEach(email => {
-      const active = state.keys.filter(k => k.person === email && !k.revoked_at).length;
+      const active = state.keys.filter(k => k.person === email && !k.revoked_at);
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main'), acts = h('div', 'srv-row-acts');
-      main.append(h('div', 'srv-row-title', email), h('div', 'srv-row-sub', Deck.count(active, 'active key')));
-      if (active > 0) {
-        const off = h('button', 'btn quiet press', 'Offboard'); off.type = 'button';
-        off.addEventListener('click', async () => {
+      const asking = active.length > 0 && offboarding === email;
+      main.append(h('div', 'srv-row-title', email), asking
+        ? h('div', 'srv-row-sub is-wrap', `Revokes ${Deck.count(active.length, 'active key')}: ${active.map(k => k.prefix).join(', ')}. Every device using ${active.length === 1 ? 'it' : 'them'} loses access at once.`)
+        : h('div', 'srv-row-sub', Deck.count(active.length, 'active key')));
+      if (asking) {
+        // Cancel stands where Offboard was pressed, so a double press never revokes
+        const yes = h('button', 'btn primary press', 'Offboard'), no = h('button', 'btn quiet press', 'Cancel'); yes.type = no.type = 'button';
+        yes.addEventListener('click', async () => {
+          offboarding = '';
           const res = await API.del('/api/server/people/' + enc(email) + '/keys');
           tell('person', res, `Offboarded ${email}`, `${email} was not offboarded`);
           await read();
         });
+        no.addEventListener('click', () => { offboarding = ''; drawIfChanged(); });
+        acts.append(yes, no);
+      } else if (active.length > 0) {
+        const off = h('button', 'btn quiet press', 'Offboard'); off.type = 'button';
+        off.addEventListener('click', () => { offboarding = email; drawIfChanged(); });
         acts.append(off);
       }
       r.append(main, acts);
@@ -819,27 +913,7 @@
   function budgetsPanel() {
     const p = h('section', 'srv-panel');
     const head = h('div', 'srv-panel-head'); head.append(h('h2', '', 'Budgets')); p.append(head);
-    const form = h('form', 'srv-form');
-    const scope = h('select', 'srv-in is-num'); scope.setAttribute('aria-label', 'Budget scope');
-    ['person', 'team'].forEach(v => { const o = h('option', '', v); o.value = v; scope.append(o); });
-    const name = h('input', 'srv-in'); name.placeholder = 'Email or team'; name.setAttribute('aria-label', 'Budget target');
-    const daily = h('input', 'srv-in is-num'); daily.placeholder = 'Daily USD'; daily.setAttribute('aria-label', 'Daily USD');
-    const monthly = h('input', 'srv-in is-num'); monthly.placeholder = 'Monthly USD'; monthly.setAttribute('aria-label', 'Monthly USD');
-    const action = h('select', 'srv-in is-num'); action.setAttribute('aria-label', 'Budget action');
-    ['block', 'warn'].forEach(v => { const o = h('option', '', v); o.value = v; action.append(o); });
-    const save = h('button', 'btn press', 'Set budget'); save.type = 'submit';
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
-      if (!name.value.trim() || (!daily.value.trim() && !monthly.value.trim())) return;
-      const payload = { scope: scope.value, name: name.value.trim(), action: action.value };
-      if (daily.value.trim()) payload.daily_usd = Number(daily.value.trim());
-      if (monthly.value.trim()) payload.monthly_usd = Number(monthly.value.trim());
-      const res = await API.put('/api/server/budgets', payload);
-      tell('budget', res, `Saved budget for ${name.value.trim()}`, `The budget for ${name.value.trim()} was not saved`);
-      await read();
-    });
-    form.append(scope, name, daily, monthly, action, save);
-    p.append(form);
+    p.append(budgetForm);
     if (feedback.budget) p.append(note('budget'));
 
     const list = h('div', 'srv-list');
@@ -907,13 +981,15 @@
     const sw = h('div', 'srv-row-acts');
     ['person', 'team', 'model', 'command'].forEach(by => {
       const b = h('button', 'btn ' + (usageBy === by ? 'primary' : 'quiet') + ' press', by); b.type = 'button';
-      b.addEventListener('click', () => { usageBy = by; read(); });
+      b.addEventListener('click', () => { usageBy = by; drawIfChanged(); read(); });
       sw.append(b);
     });
     head.append(sw); p.append(head);
     const list = h('div', 'srv-list');
-    if (!state.usage.length) list.append(blank('usage', 'Usage', 'No usage recorded in the last 7 days'));
-    state.usage.forEach(g => {
+    const rows = state.usageOf === usageBy ? state.usage : [];
+    if (state.usageOf !== usageBy) list.append(h('div', 'srv-note', `Loading usage by ${usageBy}…`));
+    else if (!rows.length) list.append(blank('usage', 'Usage', 'No usage recorded in the last 7 days'));
+    rows.forEach(g => {
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main');
       const toks = (g.prompt_tokens || 0) + (g.completion_tokens || 0);
       const cached = g.cached_tokens ? ` (${kfmt(g.cached_tokens)} cached)` : '';

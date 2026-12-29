@@ -85,10 +85,11 @@ class GeminiShimTest {
         assertFalse(shim.current())
         assertEquals(GeminiShimLaid.Written(shim.path()), shim.lay())
         assertFalse(Files.readString(shim.path()).contains("desktop acp"))
-        val words = listOf("--model", "claude-antigravity--test", "one word pair")
+        val model = "claude-antigravity--test"
+        val words = listOf("--model", model, "one word pair")
         val withBin = "$bin:/usr/bin:/bin"
-        fun run(entry: String, path: String): Process =
-            ProcessBuilder(listOf(shim.path().toString()) + words).directory(home.toFile())
+        fun run(entry: String, path: String, given: List<String> = words): Process =
+            ProcessBuilder(listOf(shim.path().toString()) + given).directory(home.toFile())
                 .redirectErrorStream(true).apply {
                     environment().clear()
                     environment().putAll(vars)
@@ -111,6 +112,13 @@ class GeminiShimTest {
             assertEquals(1, child.waitFor(), help)
             assertTrue("seatd-pipe --agy" in help && "splice doctor" in help, help)
             assertFalse(Files.exists(argv))
+        }
+        // With no translator, a Gemini model named only in another option's value or in the prompt still runs Claude.
+        for (text in listOf("--system-prompt", "--append-system-prompt", "--agents", "-n", "--add-dir", "--")) {
+            val given = listOf(text, "--model=$model")
+            assertEquals(0, run("claude-desktop-3p", withBin, given).waitFor(), text)
+            assertEquals(given, Files.readAllLines(argv))
+            Files.delete(argv)
         }
         assertTrue(shim.current())
         assertEquals(GeminiShimLaid.Current, shim.lay())

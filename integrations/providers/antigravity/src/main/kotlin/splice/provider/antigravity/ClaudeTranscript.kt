@@ -108,17 +108,23 @@ internal class ClaudeTranscript(config: Path, private val owner: TranscriptOwner
         foldersMade = true
     }
 
-    /** The uuid of the transcript's last line, which the next line follows; null for a new transcript. */
+    /** The uuid of the transcript's last line, which the next line follows; null for a new transcript. A line longer
+     *  than what is read of the end (a tool's result has no limit) is found by reading twice as much, up to 1 GiB. */
     private fun lastUuid(): String? {
         if (!Files.isRegularFile(file)) return null
-        return JsonlSink.readTail(file, TAIL_BYTES).asReversed().firstNotNullOfOrNull { line ->
+        val size = Files.size(file)
+        return generateSequence(TAIL_BYTES) { read -> (read * 2).takeIf { read < size && it > 0 } }
+            .firstNotNullOfOrNull(::lastUuidWithin)
+    }
+
+    private fun lastUuidWithin(tailBytes: Int): String? =
+        JsonlSink.readTail(file, tailBytes).asReversed().firstNotNullOfOrNull { line ->
             JsonScalars.str(JsonScalars.objectOrNull(Json, line), "uuid")
         }
-    }
 }
 
 /** Where Claude keeps transcripts, under its config folder. */
 private const val TRANSCRIPTS_FOLDER = "projects"
 
-/** How much of a transcript's end is read for its last line: far more than one line takes. */
+/** How much of a transcript's end is read first for its last line: more than most lines take. */
 private const val TAIL_BYTES = 4 * 1024 * 1024

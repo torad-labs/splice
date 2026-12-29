@@ -1,8 +1,5 @@
-// NEW: V4-240, the film's four models get the vendor's published API card from `splice add`, so a fresh
-// config prices them. Driven the way DeepSeekProfileTest drives its card: the profile's real emitted
-// TOML, parsed, then through catalogFor, where a head boots. The long-context tier rides flat on the
-// inline card as `long_context_` keys (ModelRatesToml), and must come back whole, or grok-4.7 bills a
-// 300k turn at the base card.
+// What a turn costs on a provider `splice add` writes: the profile names no rate, so the price is the shipped table's
+// (published-rates.tsv). A long-context tier written by hand with a part missing takes its provider off.
 package splice.onboarding
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -13,6 +10,14 @@ import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.topology.gateway.GatewayProviderRoute
 import splice.topology.TopologyLoader
+
+/** A turn of a million input tokens, none cached, and a million output tokens. */
+private val MILLION_EACH_WAY = mapOf(
+    PerfKeys.IN_TOKENS to 1_000_000L,
+    PerfKeys.CACHED_TOKENS to 0L,
+    PerfKeys.CACHE_WRITE_TOKENS to 0L,
+    PerfKeys.OUT_TOKENS to 1_000_000L,
+)
 
 class ApiRateCardsTest {
     /** The provider's catalog as the gateway serves it, from the profile's emitted TOML. */
@@ -26,28 +31,11 @@ class ApiRateCardsTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `discovered codex models price from published rates without hardcoded profile rows`() {
-        val counters = mapOf(
-            PerfKeys.IN_TOKENS to 1_000_000L,
-            PerfKeys.CACHED_TOKENS to 0L,
-            PerfKeys.CACHE_WRITE_TOKENS to 0L,
-            PerfKeys.OUT_TOKENS to 1_000_000L,
-        )
         val catalog = catalogOf("codex", "codex")
         assertTrue(catalog.models.isEmpty(), "codex profile hardcodes no model rows")
         val price = TurnPrice(catalog)
-        val usd = requireNotNull(price.usd("gpt-6-sol", counters)) { "gpt-6-sol must price from published-rates.tsv" }
+        val usd = requireNotNull(price.usd("gpt-6-sol", MILLION_EACH_WAY)) { "gpt-6-sol has no published price" }
         assertTrue(usd > 0.0, "expected positive USD from published rate card, got $usd")
-    }
-
-    // V4-270: a default claude-splice install takes its turns on whichever models Claude Code picks, and each
-    // one with no card counted as "1 turn unpriced". The profile writes no card of its own since Nov 11, 2026:
-    // the price is the shipped table's (published-rates.tsv), which a card written here would win over.
-    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
-    @Test
-    fun `every model the claude profile lists is priced`() {
-        val catalog = catalogOf("claude", "claude-splice")
-        val unpriced = catalog.models.filter { it.rates == null }.map { catalog.stripSuffixes(it.id) }.distinct()
-        assertEquals(emptyList<String>(), unpriced, "models the claude profile lists with no rate card")
     }
 
     // The team tally (TeamsEconomics.kt PerfTally.rates) and TurnPrice resolve a turn's card the same way:
@@ -57,15 +45,11 @@ class ApiRateCardsTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the turns Claude Code sends on the claude profile are priced`() {
-        val counters = mapOf(
-            PerfKeys.IN_TOKENS to 1_000_000L,
-            PerfKeys.CACHED_TOKENS to 0L,
-            PerfKeys.CACHE_WRITE_TOKENS to 0L,
-            PerfKeys.OUT_TOKENS to 1_000_000L,
-        )
-        val price = TurnPrice(catalogOf("claude", "claude-splice"))
-        assertEquals(48.0, price.usd("claude-fable-5-2", counters))
-        assertEquals(6.0, price.usd("claude-haiku-4-5-20251001", counters))
+        val catalog = catalogOf("claude", "claude-splice")
+        assertTrue(catalog.models.isEmpty(), "the claude profile names no model, so no card of its own prices one")
+        val price = TurnPrice(catalog)
+        assertEquals(48.0, price.usd("claude-fable-5-2", MILLION_EACH_WAY))
+        assertEquals(6.0, price.usd("claude-haiku-4-5-20251001", MILLION_EACH_WAY))
     }
 
     @Test

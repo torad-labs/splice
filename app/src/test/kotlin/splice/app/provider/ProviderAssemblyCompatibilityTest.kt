@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
@@ -67,12 +68,11 @@ class ProviderAssemblyCompatibilityTest {
             for (dialect in Dialect.entries) {
                 val ctx = fixture.context(kind.wire, dialect)
                 if (dialect in allowedDialects) {
-                    assertDoesNotThrow(
-                        { fixture.assembly.buildProvider(ctx) },
+                    val wired = assertDoesNotThrow(
+                        ThrowingSupplier { fixture.assembly.buildProvider(ctx) },
                         "${kind.wire} must remain supported on ${DialectWires.name(dialect)}",
                     )
                     if (kind == AuthKind.MuseOAuth && dialect == Dialect.ANTHROPIC_PASSTHROUGH) {
-                        val wired = fixture.assembly.buildProvider(ctx)
                         assertEquals("https://example.invalid/v1/responses", wired.provider.upstreamUrl)
                     }
                     accepted += 1
@@ -154,19 +154,7 @@ class ProviderAssemblyCompatibilityTest {
     @Test
     fun `ChatGPT assembly discovers legacy primary and labeled accounts`(@TempDir tmp: Path) = runTest {
         val fixture = Fixture(tmp, backgroundScope)
-        val primaryFile = tmp.resolve("auth.json")
-        Files.writeString(
-            primaryFile,
-            """{"tokens":{"access_token":"synthetic-primary","account_id":"primary-id"}}""",
-        )
-        OAuthAccountFiles().writeLabeled(
-            AuthKind.ChatgptOAuth,
-            primaryFile,
-            "backup",
-            Json.parseToJsonElement(
-                """{"tokens":{"access_token":"synthetic-backup","account_id":"backup-id"}}""",
-            ).jsonObject,
-        )
+        val primaryFile = writeCodexAccounts(tmp)
         val ctx = fixture.context(AuthKind.ChatgptOAuth.wire, Dialect.OPENAI_RESPONSES)
         val wired = fixture.assembly.buildProvider(
             ctx.copy(
@@ -199,6 +187,11 @@ class ProviderAssemblyCompatibilityTest {
         )
         val base = fixture.context(AuthKind.MuseOAuth.wire, Dialect.OPENAI_RESPONSES)
         val ctx = base.copy(providerCfg = base.providerCfg.copy(extraHeaders = mapOf("X-Muse-Test" to "yes")))
+        val expected = mapOf(
+            "Accept" to "text/event-stream",
+            "User-Agent" to "splice/$GATEWAY_VERSION",
+            "X-Muse-Test" to "yes",
+        )
         repeat(2) {
             val wired = fixture.assembly.buildProvider(ctx)
             assertEquals(listOf("primary", "backup"), wired.accounts.map(WiredAccount::label))
@@ -206,26 +199,11 @@ class ProviderAssemblyCompatibilityTest {
             for (account in wired.accounts) {
                 val credentials = requireNotNull(account.auth.credentials())
                 assertEquals(Credentials.Bearer("key-${account.label}"), credentials)
-                val headers = requireNotNull(account.extraHeaders).invoke(credentials)
-                assertEquals(
-                    mapOf(
-                        "Accept" to "text/event-stream",
-                        "User-Agent" to "splice/$GATEWAY_VERSION",
-                        "X-Muse-Test" to "yes",
-                    ),
-                    headers,
-                )
+                assertEquals(expected, requireNotNull(account.extraHeaders).invoke(credentials))
             }
             val headers = wired.provider.extraHeaders(requireNotNull(wired.auth.credentials()))
             assertNull(headers["x-api-version"])
-            assertEquals(
-                mapOf(
-                    "Accept" to "text/event-stream",
-                    "User-Agent" to "splice/$GATEWAY_VERSION",
-                    "X-Muse-Test" to "yes",
-                ),
-                headers,
-            )
+            assertEquals(expected, headers)
             assertEquals(2, wired.accounts.map { it.quota.file }.toSet().size)
         }
         assertEquals(0, fixture.museMintCalls)

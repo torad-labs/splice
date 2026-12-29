@@ -67,7 +67,7 @@ internal class MuseMintHolds(private val clock: WallClock) {
 
     /** An inactive subscription, until a mint grants a key: a turn's own, or the usage poll's. */
     fun description(snapshot: MuseCredentialSnapshot): Map<String, String> {
-        val verdict = inactive?.takeIf { blocksCredentials(snapshot) } ?: return emptyMap()
+        val verdict = inactive?.takeIf { snapshot.isRevision(it.identity, it.accessToken) } ?: return emptyMap()
         return buildMap {
             put("subscription", "inactive")
             verdict.actionUrl?.let { put("action_url", it) }

@@ -1,6 +1,4 @@
-// NEW: LAYOUT-01 — the model probe's credential port over oauth's StoredCredential. It lived beside
-// StoredCredential in app/auth until the reader moved to integrations/oauth; the adapter stays in app,
-// the one module that may see both the models feature's port and the integration it adapts.
+// The model probe's credential port over oauth's StoredCredential.
 package splice.auth
 
 import splice.auth.claude.AddedLoginHeaders

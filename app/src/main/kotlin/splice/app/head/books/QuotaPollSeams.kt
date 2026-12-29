@@ -50,15 +50,11 @@ internal class QuotaPollSeams(
         )
             .also { it.start() }
     },
-    private val onPrimaryQuota: OnPrimaryQuota = OnPrimaryQuota { _ -> },
+    val onPrimaryQuota: OnPrimaryQuota = OnPrimaryQuota { _ -> },
     private val clientUserAgent: ClientUserAgent = ClientUserAgent { null },
     /** The daemon's record of failed limits reads, which /api/accounts reads beside each login. */
     private val readFailures: QuotaReadFailures = QuotaReadFailures(),
 ) {
-    fun primaryWired(tracker: QuotaTracker) {
-        onPrimaryQuota(tracker)
-    }
-
     /** Account evidence shares the daemon-owned background lifetime, not an individual request. */
     private val evidenceReaders = java.util.concurrent.ConcurrentLinkedQueue<AccountEvidenceLoads>()
 

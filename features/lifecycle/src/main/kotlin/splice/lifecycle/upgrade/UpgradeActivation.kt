@@ -50,12 +50,9 @@ internal class UpgradeActivation(
         var previousShim: Path? = null
         val hubSwapped = mutableMapOf<String, Boolean>()
         val flipped = Cancellables.runCatchingBestEffort {
-            previousShim = wrapper.activate(
-                layout.liveShim,
-                fromDir.resolve(SHIM_ASSET),
-                dir.resolve(SHIM_ASSET),
-                fromDir.resolve(EDITED_SHIM),
-            )
+            val pristine = fromDir.resolve(SHIM_ASSET)
+            previousShim = wrapper.keep(layout.liveShim, pristine, fromDir.resolve(EDITED_SHIM))
+            wrapper.activate(layout.liveShim, pristine, dir.resolve(SHIM_ASSET), previousShim)
             hub.swap(dir, fromDir, hubSwapped)
             if (previous != null) point(layout.previous, Path.of(previous)) else Files.deleteIfExists(layout.previous)
             point(layout.current, Path.of(version))
@@ -67,6 +64,7 @@ internal class UpgradeActivation(
             val why = "activating $version failed (${SafeFailureText.render(error)})"
             return Upgraded.Refused(
                 if (failed.isEmpty()) "$why; $from restored" else "$why; recovery FAILED for $failed",
+                changed = failed.isNotEmpty(),
             )
         }
         val kept = previous?.let { " ($it kept for --rollback)" }.orEmpty()
@@ -96,7 +94,9 @@ internal class UpgradeActivation(
         }
         if (shim != null && Files.exists(shim)) {
             attempt(failed, layout.liveShim.fileName.toString()) {
-                Files.copy(shim, layout.liveShim, StandardCopyOption.REPLACE_EXISTING)
+                // An activation that stopped before it replaced the shim left nothing to put back.
+                val untouched = Files.exists(layout.liveShim) && Files.mismatch(shim, layout.liveShim) == -1L
+                if (!untouched) Files.copy(shim, layout.liveShim, StandardCopyOption.REPLACE_EXISTING)
             }
         } else if (!hadShim) {
             // No shim before this activation: the one the wrapper wrote is the new release's, and a

@@ -117,7 +117,7 @@ public class PerfAccumulator(identity: PerfIdentity) :
     /** Detaches one fair, bounded dirty-minute page for durable checkpointing. */
     public fun checkpointPage(): PerfAggregateSnapshot? = synchronized(lock) {
         if (closed) return null
-        if (accepted > 0L) gaugePreview.advance(cells, gauges, accepted, timeline.last)
+        gaugePreview.advance(cells, gauges, accepted, timeline.last)
         checkpointPages.capture(accepted > 0L)
     }
 

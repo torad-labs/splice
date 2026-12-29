@@ -33,7 +33,8 @@ private const val CODEC_HANDLER = "codec"
 private val connectionKey = io.netty.util.AttributeKey.valueOf<IngressOwnership>("splice.heap.ingress")
 
 /** Admission runs after the HTTP codec but before automatic continue and Ktor's body actor.
- *  Unknown-length bodies reserve the listener's cap. Refused bodies are never forwarded to Ktor.
+ *  A chunked body reserves a small floor and grows with its chunks ([ChunkedBody]).
+ *  Refused bodies are never forwarded to Ktor.
  *  A refusal closes its connection after Ktor writes the ordered response, without draining an unlimited body.
  */
 public class HeapIngress(

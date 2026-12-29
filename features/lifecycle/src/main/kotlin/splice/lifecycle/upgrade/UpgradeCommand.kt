@@ -131,7 +131,15 @@ internal class UpgradeCommand(
         is Upgraded.Ok -> if (answer.value) 0 else 1
         is Upgraded.Refused -> {
             output.line("splice upgrade: ${answer.reason}")
-            output.line("${YELLOW}nothing activated$RESET: ${layout.installedVersion()} stays installed")
+            val installed = layout.installedVersion()
+            output.line(
+                if (answer.changed) {
+                    "${RED}not put back$RESET: $installed is what is installed now; splice doctor shows what is off, " +
+                        "and splice upgrade --to v<version> installs the release you name"
+                } else {
+                    "${YELLOW}nothing activated$RESET: $installed stays installed"
+                },
+            )
             if (answer.choice == null) 1 else ANSWER_NEEDED_EXIT
         }
     }
@@ -151,11 +159,15 @@ internal class UpgradeCommand(
         val base = ReleaseUrls.base(a.to, env("SPLICE_RELEASE_BASE_URL"), env)
         output.line("${BOLD}splice upgrade$RESET$DIM from $base$RESET")
         val staging = layout.stagingDir()
-        return staged(base, staging, a).then { candidate ->
-            val questions = UpgradeQuestions(a, release.ask, output)
-            val checks = release.check(staging.resolve(JAR_ASSET), candidate.version, env, daemon, questions)
-            if (checks is Upgraded.Refused) layout.discard(staging)
-            checks.then { promote(a, staging, candidate.version, it) }
+        // An activated release has been moved out of the stage; whatever else ends this upgrade leaves none behind.
+        try {
+            return staged(base, staging, a).then { candidate ->
+                val questions = UpgradeQuestions(a, release.ask, output)
+                release.check(staging.resolve(JAR_ASSET), candidate.version, env, daemon, questions)
+                    .then { promote(a, staging, candidate.version, it) }
+            }
+        } finally {
+            layout.discard(staging)
         }
     }
 
@@ -163,7 +175,6 @@ internal class UpgradeCommand(
     private fun promote(a: UpgradeArgs, staging: Path, version: String, checks: TargetChecks): Upgraded<Boolean> {
         val installed = layout.installedVersion()
         if (version == installed) {
-            layout.discard(staging)
             output.line("  ${"version".padEnd(UPGRADE_PAD)} $version is already installed")
             return Upgraded.Ok(true)
         }
@@ -199,12 +210,22 @@ internal class UpgradeCommand(
             throw failure
         }
         output.line("  $GREEN✓$RESET ${"staged".padEnd(UPGRADE_PAD)} $version -> $dir")
-        release.recordArchive(dir.resolve(JAR_ASSET))
-        val ready = afterWait(a, checks, dir.resolve(JAR_ASSET))
-        if (ready is Upgraded.Refused) layout.settleAside(dir, aside, activated = false)
-        return ready.then {
+        return unlessReady(dir, aside) {
+            release.recordArchive(dir.resolve(JAR_ASSET))
+            afterWait(a, checks, dir.resolve(JAR_ASSET))
+        }.then {
             val displaced = DisplacedSlot(dir, aside, priorPrevious = layout.pointedVersion(layout.previous))
             activateAndVerify(a, it, installed, displaced)
+        }
+    }
+
+    /** Runs [step], which comes before the activation: unless it succeeds, refused or thrown out of, [aside] goes back. */
+    private inline fun <T> unlessReady(dir: Path, aside: Path?, step: () -> Upgraded<T>): Upgraded<T> {
+        var ready = false
+        try {
+            return step().also { ready = it is Upgraded.Ok }
+        } finally {
+            if (!ready) layout.settleAside(dir, aside, activated = false)
         }
     }
 
@@ -222,12 +243,13 @@ internal class UpgradeCommand(
         } else {
             installed
         }
-        val ready = RollbackBuild.target(displaced.dir.resolve(JAR_ASSET), version, from)
-            .then { restart ->
+        val ready = unlessReady(displaced.dir, displaced.aside) {
+            RollbackBuild.target(displaced.dir.resolve(JAR_ASSET), version, from).then { restart ->
                 activateWithConfig(version, installed, checks.change).then { Upgraded.Ok(restart) }
             }
+        }
         return when (ready) {
-            is Upgraded.Refused -> ready.also { layout.settleAside(displaced.dir, displaced.aside, activated = false) }
+            is Upgraded.Refused -> ready
             is Upgraded.Ok -> {
                 when (val verdict = finish(ready.value, installed, a, checks)) {
                     is Finished.Passed -> Upgraded.Ok(true).also {
@@ -273,7 +295,7 @@ internal class UpgradeCommand(
         verdict: Finished.Failed,
     ): Upgraded<Boolean> {
         output.line("  $RED✗$RESET ${"putting back".padEnd(UPGRADE_PAD)} $installed, since $version failed its checks")
-        return activation.activate(installed, version, previous = displaced.priorPrevious).then {
+        return activateAgain(installed, version, displaced.priorPrevious, verdict).then {
             layout.settleAside(displaced.dir, displaced.aside, activated = false)
             if (verdict.releaseAtFault) layout.rejected.recordRefusal(version, output)
             daemonUnit.refresh(layout.liveJar)
@@ -281,6 +303,18 @@ internal class UpgradeCommand(
             output.line("splice upgrade: ${verdict.why}\n$installed is installed.")
             Upgraded.Ok(false)
         }
+    }
+
+    /** Puts [installed] back over [failed]; when that fails too, the refusal gives both reasons. */
+    private fun activateAgain(
+        installed: String,
+        failed: String,
+        previous: String?,
+        verdict: Finished.Failed,
+    ): Upgraded<Unit> = when (val back = activation.activate(installed, failed, previous = previous)) {
+        is Upgraded.Ok -> back
+        is Upgraded.Refused ->
+            Upgraded.Refused("${verdict.why}\nputting $installed back failed: ${back.reason}", changed = true)
     }
 
     private fun rollback(a: UpgradeArgs): Upgraded<Boolean> {
@@ -324,7 +358,7 @@ internal class UpgradeCommand(
                             "since rollback to $previous failed its checks",
                     )
                     checks.change?.undo()
-                    activation.activate(installed, previous, previous = previous).then {
+                    activateAgain(installed, previous, previous, verdict).then {
                         daemonUnit.refresh(layout.liveJar)
                         if (verdict.releaseAtFault) restartRestored(installed, target.version, verdict)
                         output.line("splice upgrade: ${verdict.why}\n$installed is installed.")
@@ -335,13 +369,12 @@ internal class UpgradeCommand(
         }
     }
 
-    /** Fetch, verify and validate into [staging]; ANY failure after the first byte removes the staging
-     *  directory, and a `--to` that the candidate jar does not confirm is a refusal, not a rename. */
+    /** Fetch, verify and validate into [staging], which [upgradeTo] removes if this fails; a `--to` that the candidate jar does not confirm is a refusal, not a rename. */
     private fun staged(base: String, staging: Path, a: UpgradeArgs): Upgraded<Staged> {
         val requested = a.to
         // runCatchingCancellable folds I/O and parse failures into a refusal; a refusal the verifier itself
-        // answers is already a value, so the cleanup below sees either one.
-        val answer = Cancellables.runCatchingCancellable { release.stage(base, staging) }.fold(
+        // answers is already a value.
+        return Cancellables.runCatchingCancellable { release.stage(base, staging) }.fold(
             onSuccess = { staged ->
                 staged.then { candidate ->
                     layout.confirmVersion(candidate.version, requested)
@@ -350,8 +383,6 @@ internal class UpgradeCommand(
             },
             onFailure = { Upgraded.Refused("staging failed: ${SafeFailureText.render(it)}") },
         )
-        if (answer is Upgraded.Refused) layout.discard(staging)
-        return answer
     }
 
     private fun activateWithConfig(version: String, from: String, change: ConfigChange?): Upgraded<Unit> {

@@ -49,15 +49,23 @@ class ControlStopBeforeBindTest {
         var outcome: Result<Boolean>? = null
         val starting = thread { outcome = runCatching { runBlocking { ownership.bind(server, port) } } }
 
-        assertTrue(held.await(WAIT_S, TimeUnit.SECONDS)) { "startup never reached the key mint" }
-        ownership.close()
-        resume.countDown()
-        starting.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        try {
+            assertTrue(held.await(WAIT_S, TimeUnit.SECONDS)) { "startup never reached the key mint" }
+            ownership.close()
+            resume.countDown()
+            starting.join(TimeUnit.SECONDS.toMillis(WAIT_S))
 
-        assertTrue(outcome?.exceptionOrNull() is CancellationException) {
-            "the bind must end cancelled after a stop, was: $outcome"
+            assertTrue(outcome?.exceptionOrNull() is CancellationException) {
+                "the bind must end cancelled after a stop, was: $outcome"
+            }
+            assertFalse(listens(port)) { "a listener is live on :$port after the stop refused the bind" }
+        } finally {
+            // A stop that threw leaves the start held at its mint, so it is let go here, and any listener it opens is
+            // closed.
+            resume.countDown()
+            starting.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+            server.stop()
         }
-        assertFalse(listens(port)) { "a listener is live on :$port after the stop refused the bind" }
     }
 
     @Test

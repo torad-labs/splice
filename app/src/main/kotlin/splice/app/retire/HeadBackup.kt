@@ -113,6 +113,19 @@ internal class HeadBackup(private val root: Path) {
     /** The paths that hold something now other than what retiring left there, which restore will not write over. */
     fun conflicts(manifest: BackupManifest): List<String> = manifest.entries.filter { !restorable(it) }.map { it.path }
 
+    /** Moves each of [paths], one of [conflicts], into a dated folder of the backup at [dir], and answers that folder:
+     *  what the person changed since is kept before restore writes there. */
+    fun setAside(dir: Path, manifest: BackupManifest, paths: List<String>): Path {
+        val aside = fresh(dir.resolve(REPLACED), LocalDateTime.now().format(STAMP))
+        val moved = manifest.entries.filter { it.path in paths }.sortedBy { Path.of(it.path).nameCount }
+        for ((at, entry) in moved.withIndex()) {
+            val path = Path.of(entry.path)
+            // A dir set aside took what it held with it.
+            if (Files.exists(path, NOFOLLOW_LINKS)) Files.move(path, aside.resolve("${at + 1}-${path.fileName}"))
+        }
+        return aside
+    }
+
     /** The copies in the backup at [dir] that are gone or no longer what [manifest] recorded, which restore will put
      *  nothing back from. */
     fun damaged(dir: Path, manifest: BackupManifest): List<String> = manifest.entries
@@ -266,6 +279,7 @@ private enum class Removal { DONE, STUCK, CHANGED }
 private const val BACKUP_MANIFEST = "manifest.json"
 private const val FOLDER_KIND = "folder"
 private const val BIN = "bin"
+private const val REPLACED = "replaced"
 private const val FILE_KIND = "file"
 private const val LINK = "link"
 private const val DIR = "dir"

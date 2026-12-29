@@ -23,15 +23,21 @@ import splice.app.head.RegisteredSessions
 import splice.core.util.LogSink
 import splice.launch.install.WrapperBinSource
 import splice.launch.install.WrapperLinks
+import splice.sessions.registry.RouteOfPid
+import splice.sessions.registry.SessionRegistry
+import splice.sessions.registry.SessionRoute
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.writeText
 
 /** What a retire or restore route answered: its status, `ok`, and every line it said. */
 internal data class RetirementAnswer(val status: HttpStatusCode, val ok: Boolean, val said: List<String>)
 
-internal class RetirementRig(root: Path) {
+/** A head whose provider goes by another name, as splice.toml may have it. Each of [liveSessions] is a session running
+ *  on the head now. */
+internal class RetirementRig(root: Path, liveSessions: List<String> = emptyList()) {
     /** The person's home, whose `.claude` holds what a head's folder links to. */
     val home: Path = Files.createDirectories(root.resolve("home"))
 
@@ -50,12 +56,23 @@ internal class RetirementRig(root: Path) {
 
         override suspend fun toGateway(): String = ""
 
-        override suspend fun selectors(key: String): List<String> = emptyList()
+        override suspend fun selectors(provider: String): List<String> =
+            listOf(MODEL).filter { provider == PROVIDER }
     }
+    private val sessions = Files.createDirectories(root.resolve("sessions"))
+    private val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Head(HEAD) })
+
+    init {
+        val pid = ProcessHandle.current().pid()
+        liveSessions.forEach { id ->
+            sessions.resolve("$pid.json").writeText("""{"pid":$pid,"sessionId":"$id","kind":"interactive"}""")
+        }
+    }
+
     private val retirement = HeadRetirement(
-        RetiringHeads { listOf(RetiringHead(HEAD, COMMAND, folder, selector = null, gateway = false)) },
+        RetiringHeads { listOf(RetiringHead(HEAD, PROVIDER, COMMAND, folder, null, gateway = false)) },
         paths,
-        HeadRemovalFacts(paths, emptyMap(), RegisteredSessions { null }),
+        HeadRemovalFacts(paths, emptyMap(), RegisteredSessions { registry }),
         WrapperLinks(WrapperBinSource { root.resolve("bin") }, log),
         lane,
         home,
@@ -78,5 +95,9 @@ internal class RetirementRig(root: Path) {
     companion object {
         const val HEAD = "astra"
         const val COMMAND = "claude-astra"
+        const val PROVIDER = "openrouter"
+
+        /** The one model `claude` lists for [PROVIDER]. */
+        const val MODEL = "openrouter/astra-2"
     }
 }

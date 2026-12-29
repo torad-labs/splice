@@ -69,7 +69,7 @@ command = "${o.command}"
 `;
 }
 
-const FOREIGN = /^(SPLICE_|CLAUDEX_|ANTHROPIC_|CLAUDE_|OTEL_|LISTEN_|TMUX|XDG_|BROWSER$)/;
+const FOREIGN = /^(SPLICE_|CLAUDEX_|ANTHROPIC_|CLAUDE_|OTEL_|LISTEN_|SYSTEMD_|INVOCATION_ID$|TMUX|XDG_|BROWSER$)/;
 
 // Daemons outlive a test process that is killed or times out before its afterAll runs, and keep writing into a
 // home nobody will remove. Whatever is still live when this process exits is killed and removed here.

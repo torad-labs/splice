@@ -120,35 +120,35 @@
     },
     {
       "task": "pagesServer",
-      "inputs": ["app/**","core/**","features/**","integrations/**","build-logic/**","gradle/**","build.gradle.kts","settings.gradle.kts","tools/e2e/**","tools/lib/**","package.json","bun.lock",".campaign/checks/**"],
+      "inputs": [".campaign/checks/server/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock"],
       "dependsOn": [":app:shadowJar"],
       "why": "The page checks of a splice server others connect to: access keys, pools, telemetry, restarts and container workers (.campaign/checks/{server}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
       "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/server"]
     },
     {
       "task": "pagesHarness",
-      "inputs": ["app/**","core/**","features/**","integrations/**","build-logic/**","gradle/**","build.gradle.kts","settings.gradle.kts","tools/e2e/**","tools/lib/**","package.json","bun.lock",".campaign/checks/**"],
+      "inputs": [".campaign/checks/harness/**",".campaign/checks/modes/**",".campaign/checks/muse/**",".campaign/checks/speed/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/console-own/**","tools/gate/src/lib/repo.ts"],
       "dependsOn": [":app:shadowJar"],
       "why": "The page checks of what a session on a provider can do: its tools, modes, Muse tool changes and speed commands (.campaign/checks/{harness,modes,muse,speed}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
       "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/harness", "./.campaign/checks/modes", "./.campaign/checks/muse", "./.campaign/checks/speed"]
     },
     {
       "task": "pagesGateway",
-      "inputs": ["app/**","core/**","features/**","integrations/**","build-logic/**","gradle/**","build.gradle.kts","settings.gradle.kts","tools/e2e/**","tools/lib/**","package.json","bun.lock",".campaign/checks/**"],
+      "inputs": [".campaign/checks/catalog/**",".campaign/checks/custom/**",".campaign/checks/door/**",".campaign/checks/gateway-no-heads/**",".campaign/checks/desktop-full/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock"],
       "dependsOn": [":app:shadowJar"],
       "why": "The page checks of one `claude` on many providers: the model list, a team's own provider, moving `claude` onto the gateway and Claude Desktop on it (.campaign/checks/{catalog,custom,door,gateway-no-heads,desktop-full}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
       "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/catalog", "./.campaign/checks/custom", "./.campaign/checks/door", "./.campaign/checks/gateway-no-heads", "./.campaign/checks/desktop-full"]
     },
     {
       "task": "pagesConsole",
-      "inputs": ["app/**","core/**","features/**","integrations/**","build-logic/**","gradle/**","build.gradle.kts","settings.gradle.kts","tools/e2e/**","tools/lib/**","package.json","bun.lock",".campaign/checks/**"],
+      "inputs": [".campaign/checks/console-night-deck/**",".campaign/checks/reply-view/**",".campaign/checks/reply-stream/**",".campaign/checks/door-sessions/**",".campaign/checks/desktop/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","app/src/main/resources/console/**","tools/console/deck-stub.ts"],
       "dependsOn": [":app:shadowJar"],
       "why": "The page checks of the console's pages as a person uses them, live replies and Desktop setup (.campaign/checks/{console-night-deck,reply-view,reply-stream,door-sessions,desktop}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
       "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/console-night-deck", "./.campaign/checks/reply-view", "./.campaign/checks/reply-stream", "./.campaign/checks/door-sessions", "./.campaign/checks/desktop"]
     },
     {
       "task": "pagesSignin",
-      "inputs": ["app/**","core/**","features/**","integrations/**","build-logic/**","gradle/**","build.gradle.kts","settings.gradle.kts","tools/e2e/**","tools/lib/**","package.json","bun.lock",".campaign/checks/**"],
+      "inputs": [".campaign/checks/signin-e2e/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/release/test/seatd-fixture.ts"],
       "dependsOn": [":app:shadowJar"],
       "why": "The page checks of every sign-in, end to end (.campaign/checks/signin-e2e): the press, the provider's page, the credential and a turn on it. One file at a time: the sign-ins answer on fixed loopback ports.",
       "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--timeout=60000", "./.campaign/checks/signin-e2e"]

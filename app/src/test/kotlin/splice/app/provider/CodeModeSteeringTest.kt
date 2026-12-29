@@ -45,7 +45,8 @@ class CodeModeSteeringTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "[Image: original 2400x1350, displayed at 1200x675. Multiply coordinates by 2.00 to map to original image.]\n",
+            "[Image: original 2400x1350, displayed at 1200x675. " +
+                "Multiply coordinates by 2.00 to map to original image.]\n",
             "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\nThe app was quit while you were working.",
         ],
     )

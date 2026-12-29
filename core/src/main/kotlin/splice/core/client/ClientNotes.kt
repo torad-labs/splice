@@ -45,7 +45,8 @@ private const val TOOL_LOADED = "Tool loaded."
 private const val NON_USER = "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]\n"
 
 private val IMAGE_NOTE = Regex(
-    """\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d+ to map to original image\.]""",
+    """\[Image: original \d+x\d+, displayed at \d+x\d+\. """ +
+        """Multiply coordinates by \d+\.\d+ to map to original image\.]""",
 )
 
 private const val TYPED_MEANWHILE = "The user sent a new message while you were working:"

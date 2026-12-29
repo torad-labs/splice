@@ -14,9 +14,12 @@ import splice.core.util.JsonScalars
 public object ErrorMessage {
     /** The provider's own message field in an HTTP body [raw], or [raw] itself when it is not a JSON object. */
     public fun of(raw: String): String? {
-        val body = JsonScalars.objectOrNull(bodies, raw) ?: return raw
+        val body = parsed(raw) ?: return raw
         return inObject(body)
     }
+
+    /** [raw] as the JSON object it is, read leniently, or null when it is none. */
+    internal fun parsed(raw: String): JsonObject? = JsonScalars.objectOrNull(bodies, raw)
 
     /** The provider's own message field in a parsed body or event [body]: the error object's message, an error that
      *  is itself a string, a top-level message, then detail. */

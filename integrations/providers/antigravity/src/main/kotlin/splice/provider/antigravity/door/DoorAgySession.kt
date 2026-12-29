@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -58,7 +57,7 @@ internal class DoorAgySession(
     fun interruptFor(ask: DoorAgyAsk) {
         val prefix = ask.transcript.said.dropLast(1)
         if (running.isEmpty()) return
-        if (ask.trailingToolResults.isNotEmpty() || ask.latestUserContent == null) return
+        if (ask.trailingToolResults.isNotEmpty() || ask.transcript.continuation) return
         if (ask.tools.associateBy { it.name } != toolsAtStart) return
         if (prefix.size in running.size..running.size + 1 && prefix.take(running.size) == running) {
             steer.complete(prefix)
@@ -66,7 +65,7 @@ internal class DoorAgySession(
     }
 
     private fun intervening(ask: DoorAgyAsk): Boolean =
-        ask.trailingToolResults.isEmpty() && ask.latestUserContent != null &&
+        ask.trailingToolResults.isEmpty() && !ask.transcript.continuation &&
             ask.transcript.said.take(pausedAt.size) == pausedAt &&
             ask.tools.associateBy { it.name } == toolsAtStart
     private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
@@ -135,8 +134,9 @@ internal class DoorAgySession(
         if (!fresh) journal.acknowledged()
         journal.open(ask)
         journal.finish(ask.trailingToolResults)
-        val wire = opener.forWire(journal.replay(ask))
-        pages.bind(wire.transcript)
+        val replayed = journal.replay(ask)
+        pages.bind(replayed.transcript)
+        val wire = opener.prepareWire(replayed, fresh)
         if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire)
         val prepared = pages.prepare(wire, fresh, opener.canPage())
         if (pages.indexed) resume.usedRecords()
@@ -144,7 +144,10 @@ internal class DoorAgySession(
     }
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
-        if (ask.transcript.said != pausedAt) journal.queue(ask)
+        if (ask.transcript.said != pausedAt) {
+            journal.queue(ask)
+            opener.updateContext(ask.transcript.turnContext)
+        }
         if (awaitingTool) {
             sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
         } else {
@@ -274,6 +277,7 @@ internal class DoorAgySession(
         val snap = state.snapshot()
         val existing = if (snap.closed) null else snap.activePrompt
         return if (existing != null && canResumePrompt(existing, ask)) {
+            opener.updateContext(ask.transcript.turnContext)
             bridge.deliverResults(existing.mailbox, ask, journal)
             DoorStep.Ready(existing)
         } else {
@@ -336,6 +340,8 @@ private class DoorSessionOpener(
     val throttle = child.throttle
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
+    private var resumed = false
+    private var lastContext: String? = null
 
     fun offer(tools: List<AnthropicToolDef>) {
         bridge.setTools(tools + pages.tool)
@@ -343,8 +349,45 @@ private class DoorSessionOpener(
 
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
-    fun forWire(ask: DoorAgyAsk): DoorAgyAsk =
-        if (append) ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null)) else ask
+    fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
+        if (!fresh) {
+            updateContext(ask.transcript.turnContext)
+            return ask
+        }
+        val transcript = ask.transcript
+        if (!append) {
+            val prefix = combined(transcript.systemOnlyPrefix, transcript.turnContext)
+            return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix))
+        }
+        val system = transcript.systemOnlyPrefix?.substringAfter('\n')?.takeUnless { resumed }
+        bridge.armOpeningContext(combined(system, transcript.turnContext), historyForHook(ask))
+        lastContext = transcript.turnContext
+        return ask.copy(transcript = transcript.copy(systemOnlyPrefix = null, history = null))
+    }
+
+    /** A changed Desktop note goes to agy's next invocation without rebuilding the chat or
+     *  posting another prompt. A missing note does not erase the one already in the conversation. */
+    fun updateContext(context: String?) {
+        if (context == null || context == lastContext) return
+        bridge.armOpeningContext(context)
+        lastContext = context
+    }
+
+    private fun combined(system: String?, context: String?): String? =
+        listOfNotNull(system, context).joinToString("\n\n").ifEmpty { null }
+
+    private fun historyForHook(ask: DoorAgyAsk): String? {
+        val raw = ask.transcript.history ?: return null
+        val withoutSystem = ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null))
+        val chosen = if (canPage() && DoorPromptSize().overflow(withoutSystem, fresh = true) != null) {
+            pages.indexHistory(withoutSystem.transcript).also {
+                if (pages.indexed) resume.usedRecords()
+            }.history
+        } else {
+            raw
+        }
+        return chosen?.removePrefix(DOOR_HISTORY_PREFIX)?.takeIf { it.isNotBlank() }
+    }
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }
@@ -382,7 +425,7 @@ private class DoorSessionOpener(
     fun startFreshPrompt(agy: AgySession, ask: DoorAgyAsk): Long? {
         val snap = state.snapshot()
         val prefix = if (snap.heard.isEmpty()) ask.transcript.openingPrefix else null
-        val content = ask.latestUserContent ?: JsonPrimitive("")
+        val content = ask.latestUserContent
         if (snap.closed) return null
         throttle.recovered()
         resume.started()
@@ -423,7 +466,6 @@ private class DoorSessionOpener(
         if (hello == null) return unusable(refusal ?: AGY_SIGN_IN)
         append = hello.append
         offer(initialTools)
-        val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeIf { append }
         val opener = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS)
         val bridged = initialTools.isNotEmpty() || append || hello.httpTools
         val previous = resume.claim(ask)
@@ -434,7 +476,7 @@ private class DoorSessionOpener(
             serverNames = if (bridged) listOf(CHAT_MCP_SERVER) else emptyList(),
             log = log,
         )
-        bridge.armSystemInstructions(system?.takeUnless { opened.resumed })
+        resumed = opened.resumed
         return published(opened, ask, previous)
     }
 

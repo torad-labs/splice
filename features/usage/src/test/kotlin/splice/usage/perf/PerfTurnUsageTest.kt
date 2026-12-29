@@ -20,8 +20,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.accounts.pool.HeadAccountPoolSource
-import splice.accounts.pool.HeadAccountPoolView
-import splice.accounts.pool.HeadAccountView
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelRates
@@ -39,12 +37,7 @@ import splice.usage.quota.UsageView
 import java.time.Instant
 
 class PerfTurnUsageTest {
-    private val fields = mapOf(
-        PerfKeys.IN_TOKENS to 1_000L,
-        PerfKeys.CACHED_TOKENS to 900L,
-        PerfKeys.OUT_TOKENS to 100L,
-        PerfKeys.CACHE_WRITE_TOKENS to 0L,
-    )
+    private val fields = PerfFixtures.billedTokens
     private val priced = (0..2_500).map { i ->
         PerfRow(
             ts = 1_000L + i,
@@ -145,16 +138,6 @@ class PerfTurnUsageTest {
      *  price has no reason at all: the two fields are never both null and never both set. */
     @Test
     fun `each row reports why it has no price, and nothing where it has one`() = testApplication {
-        val pool = HeadAccountPoolSource {
-            HeadAccountPoolView(
-                "plan",
-                listOf(
-                    HeadAccountView("plan", true, true, true, "pro"),
-                    HeadAccountView("key", false, false, true, null),
-                ),
-                null,
-            )
-        }
         val row = priced.last()
         mount(
             listOf(
@@ -163,7 +146,7 @@ class PerfTurnUsageTest {
                 row.copy(ts = 1_002, facts = row.facts.copy(model = "free", account = "key")),
                 failure.copy(ts = 1_003, outcome = "error:upstream-failed", cause = "VENDOR_RATE_LIMITED"),
             ),
-            accountPool = pool,
+            accountPool = PerfFixtures.planAndKeyPool,
         )
         val block = head(client.get("/api/perf/turns?head=synthetic&since=1000&local=0").bodyAsText())
         val rows = block.getValue("rows").jsonArray.map { it.jsonObject }
@@ -221,16 +204,6 @@ class PerfTurnUsageTest {
      *  no price on an account a plan covers, and a model whose price was never declared. */
     @Test
     fun `an unpriced request is counted under its own cause`() = testApplication {
-        val pool = HeadAccountPoolSource {
-            HeadAccountPoolView(
-                "plan",
-                listOf(
-                    HeadAccountView("plan", true, true, true, "pro"),
-                    HeadAccountView("key", false, false, true, null),
-                ),
-                null,
-            )
-        }
         val row = priced.last()
         mount(
             listOf(
@@ -240,7 +213,7 @@ class PerfTurnUsageTest {
                 row.copy(ts = 1_003, facts = row.facts.copy(model = "free", account = "plan")),
                 row.copy(ts = 1_004, facts = row.facts.copy(model = "free", account = "key")),
             ),
-            accountPool = pool,
+            accountPool = PerfFixtures.planAndKeyPool,
         )
         val usage = head(client.get("/api/perf/turns?head=synthetic&since=1000&local=0").bodyAsText())
             .getValue("usage").jsonObject
@@ -284,6 +257,11 @@ class PerfTurnUsageTest {
                     listOf("models", "accounts", "days", "sessions").flatMap { name ->
                         usage.getValue(name).jsonArray.map { it.jsonObject }
                     }
+                val totals = usage.getValue("totals").jsonObject
+                assertEquals(2L, totals.getValue(UNPRICED).jsonPrimitive.long, "$kind: the free and the uncounted")
+                val unpricedByModel = usage.getValue("models").jsonArray
+                    .associate { it.jsonObject.key() to it.jsonObject.getValue(UNPRICED).jsonPrimitive.long }
+                assertEquals(mapOf("free" to 1L, "m" to 1L), unpricedByModel, "$kind: one unpriced request a model")
                 groups.forEach { group ->
                     assertEquals(group.getValue(UNPRICED), group.getValue(cause), "$kind: $group")
                     assertEquals(0L, group.getValue(UNCOUNTED).jsonPrimitive.long, "$kind: $group")

@@ -154,11 +154,13 @@ private class FanoutCoverageFixture(root: Path, exporter: PerfObserver) : AutoCl
         sources.evidence().read(PerfEvidenceQuery(1_000, 2_000, "test")).use { read ->
             assertTrue(read.complete, read.coverage.issues.toString())
             assertEquals(1_000L, read.coverage.observedMs)
+            assertEquals(2, read.observations.size, "one arrival and one finish: ${read.observations}")
             assertEquals(
                 setOf(PerfEventKind.REQUEST_ARRIVED, PerfEventKind.REQUEST_FINISHED),
                 read.observations.map { it.kind }.toSet(),
             )
-            assertEquals(1, read.observations.map { it.links.requestId }.toSet().size)
+            val request = read.observations.map { it.links.requestId }.distinct().single()
+            assertFalse(request.isNullOrBlank(), "both belong to one named request")
         }
     }
 

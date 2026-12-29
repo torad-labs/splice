@@ -1,4 +1,3 @@
-// NEW: a knob's default, typed by the kind of value the knob holds: a count, a text, a flag, or none.
 package splice.core.config
 
 /** The default a [Knob] starts from. Each kind is one arm, so a reader names the kind it expects. */

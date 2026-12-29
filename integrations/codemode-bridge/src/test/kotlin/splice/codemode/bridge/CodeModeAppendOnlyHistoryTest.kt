@@ -21,19 +21,13 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.codemode.bridge.branch.CodeModeClearedCandidates
-import splice.core.parse.AnthropicParse
-import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.ResponseShape
 import splice.core.turn.RoundHandoffs
 import splice.core.turn.RoundText
@@ -73,14 +67,8 @@ private val THROWN_AWAY = listOf("abandoned record", "history rewrite skipped")
 private const val FAULTS = 0x5EED
 private const val ANCHORS = "replayAnchors"
 private const val CLIENT_START = "client"
-private const val TRIMS = 0x7E1
 private const val ROLE = "role"
 private const val CONTENT = "content"
-private const val OUTPUT = "output"
-
-/** What Claude Code's microcompaction puts in place of an old tool result's content (claude-code
- *  src/services/compact/microCompact.ts, TIME_BASED_MC_CLEARED_MESSAGE). */
-private const val CLEARED = "[Old tool result content cleared]"
 
 class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
 
@@ -146,8 +134,6 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         private val store: Store = Store.UPGRADED,
         /** Whether Claude Code is shown GPT's reasoning: it is not while reasoning is hidden or not replayed. */
         private val reveals: Boolean = true,
-        /** Whether Claude Code clears old tool results in place before a request, as its microcompaction does. */
-        private val trims: Boolean = false,
     ) {
         private val random = Random(seed)
 
@@ -157,9 +143,6 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         /** What goes wrong around a request: a restart while a script waits, a reply the client never kept, a store
          *  an older build wrote, a reply the client kept in the order GPT streamed it. Drawn apart again. */
         private val faults = Random(seed xor FAULTS)
-
-        /** When Claude Code clears old tool results, and how many recent ones it keeps. Drawn apart once more. */
-        private val trimming = Random(seed xor TRIMS)
         private val scripts = ArrayDeque<ArrayDeque<CodeModeStep>>()
         private val stepCounts = mutableListOf<Int>()
         private val runtime = QueuedRuntime(scripts)
@@ -172,8 +155,10 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         private val outers = mutableListOf<String>()
         private val ranAfter = HashMap<String, Int>()
 
-        /** Each script's preface, and the scripts whose reply the client never kept: GPT is sent their prefaces. */
+        /** Each script's preface and reasoning, and the scripts whose reply the client never kept: GPT is sent
+         *  both all the same. */
         private val prefaces = HashMap<String, String>()
+        private val reasonings = HashMap<String, List<String>>()
         private val lostCopies = mutableSetOf<String>()
 
         /** Every script that ran, a rewind or not, and how many had when splice first restarted. */
@@ -193,7 +178,6 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         /** The post GPT answers in plain text and after which the client rewinds, or -1. */
         private val rewindAt = if (rewinds) 1 + random.nextInt(upstreamTurns - 2) else -1
         private var results = emptyList<CodeModeResult>()
-        private val submittedResults = mutableSetOf<String>()
         private var previous: List<JsonElement>? = null
         private var rewound = false
 
@@ -231,19 +215,13 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         private suspend fun request(): String? {
             val sink = RecordingSink()
             val exchanges = mutableListOf<Pair<List<JsonElement>, Reply>>()
-            if (shouldTrim()) trim()
-            // Claude Code sends every result in its history, and splice reads each one a script made.
-            val given = if (trims) clientResults() else results
-            val boundary = turn(seed, given)
-            val prepared = if (trims) boundary.copy(rendering = clearedRendering()) else boundary
-            manager.interceptor(prepared, disableParallel = false).intercept(Wire.body(client), sink) {
+            manager.interceptor(turn(seed, results), disableParallel = false).intercept(Wire.body(client), sink) {
                 val last = posts == upstreamTurns - 1 || posts == rewindAt
                 val reply = answer(last)
                 exchanges += Wire.input(it) to reply
                 posts++
                 RoundResult.Outcome(reply.outcome)
             }
-            if (trims) submittedResults += given.map(CodeModeResult::id)
             val first = posts - exchanges.size
             spoken = client.size
             val ran = outers.size
@@ -253,11 +231,6 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             afterwards(sink.tools, ran)
             val stalled = exchanges.isEmpty() && sink.tools.isEmpty()
             return "seed $seed: request $requests went nowhere".takeIf { stalled }
-        }
-
-        private fun shouldTrim(): Boolean {
-            if (!trims || requests <= 1) return false
-            return trimming.nextInt(3) == 0
         }
 
         /** What follows splice's answer before the client's next request: the client runs the [tools] it was given
@@ -310,7 +283,7 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             val broke = previous?.let { prefixBreak(seed, post, it, sent) }
                 ?: codexShape(seed, post, sent, outers)
                 ?: unstopped(seed, post, sent, steered)
-                ?: proseOnce(post, sent)
+                ?: owedOnce(post, sent)
             if (broke != null) return broke
             previous = sent
             keep(answered)
@@ -319,6 +292,7 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
                 started += it
                 ranAfter[it] = client.lastIndex
                 answered.preface?.let { preface -> prefaces[it] = preface }
+                reasonings[it] = answered.reasoning
             }
             answered.text?.let { client += Wire.user("$NEXT$post.") }
             return null
@@ -348,81 +322,39 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
         }
 
         /** Null when GPT is sent all the prose the client holds, and the preface of each script whose reply the
-         *  client never kept, each once; else how much more or less GPT was sent. */
+         *  client never kept, each once and in the order it was said; else what GPT was sent instead. How the prose
+         *  is cut into messages is not compared: the client may join two that GPT said apart. */
         private fun proseOnce(post: Int, sent: List<JsonElement>): String? {
-            val held = client.sumOf { prose(Json.parseToJsonElement(it).jsonObject).length }
-            val lost = outers.filter { it in lostCopies }.sumOf { prefaces[it]?.length ?: 0 }
-            val given = sent.sumOf { prose(it.jsonObject).length }
-            return "seed $seed, post $post: GPT was sent $given characters of prose, expected ${held + lost}"
-                .takeIf { given != held + lost }
+            val expected = owed({ prose(it) }, { prefaces[it].orEmpty() }).joinToString("")
+            val given = sent.joinToString("") { prose(it.jsonObject) }
+            return "seed $seed, post $post: GPT was sent the prose <$given>, expected <$expected>"
+                .takeIf { given != expected }
         }
 
-        /** Every tool result in the client's history that a script's call was given, as Claude Code sends them. */
-        private fun clientResults(): List<CodeModeResult> = client.map { Json.parseToJsonElement(it).jsonObject }
-            .filter { it.text(TYPE) == "function_call_output" }
-            .filter { it.text(CALL_ID).startsWith(CODE_MODE_CLIENT_ID_PREFIX) }
-            .map { CodeModeResult(it.text(CALL_ID), it.text(OUTPUT)) }
+        private fun owedOnce(post: Int, sent: List<JsonElement>): String? =
+            proseOnce(post, sent) ?: reasoningOnce(post, sent)
 
-        /** This fixture bypasses the builder, so replay its typed callback boundary to identify candidates only.
-         *  The production witness still has to prove their accepted bytes and branch; none is pre-verified. */
-        private fun clearedRendering(): CodeModeResultRendering {
-            val messages = client.map { Json.parseToJsonElement(it).jsonObject }
-                .filter { it.text(TYPE) in setOf("function_call", "function_call_output") }.map { item ->
-                    val call = item.text(TYPE) == "function_call"
-                    buildJsonObject {
-                        put(ROLE, if (call) "assistant" else "user")
-                        put(
-                            CONTENT,
-                            JsonArray(
-                                listOf(
-                                    buildJsonObject {
-                                        put(TYPE, if (call) "tool_use" else "tool_result")
-                                        put(if (call) "id" else "tool_use_id", item.getValue(CALL_ID))
-                                        if (call) {
-                                            put("name", item.getValue("name"))
-                                            put("input", Json.parseToJsonElement(item.text("arguments")))
-                                        } else {
-                                            put(
-                                                CONTENT,
-                                                JsonArray(
-                                                    listOf(
-                                                        buildJsonObject {
-                                                            put(TYPE, "text"); put("text", item.getValue(OUTPUT))
-                                                        },
-                                                    ),
-                                                ),
-                                            )
-                                        }
-                                    },
-                                ),
-                            ),
-                        )
-                    }
-                }
-            val body = AnthropicParse.parseAnthropicBody(
-                buildJsonObject {
-                    put("model", "gpt-6-astra"); put("max_tokens", 100); put("messages", JsonArray(messages))
-                }.toString(),
-            )
-            return CodeModeResultRendering(clearedCallbacks = CodeModeClearedCandidates.read(body))
-        }
-
-        /** Claude Code clears every tool result but its most recent few in place, keeping the call and its id. */
-        private fun trim() {
-            val outputs = client.indices.filter { "\"function_call_output\"" in client[it] }
-            val kept = 1 + trimming.nextInt(3)
-            val accepted = stateFiles.records().flatMap { it.getValue("results").jsonObject.keys }.toSet()
-            // A pending result has never reached the gateway: erasing it would ask the oracle to invent bytes.
-            val cleared = outputs.dropLast(kept).filter {
-                val id = Json.parseToJsonElement(client[it]).jsonObject.text(CALL_ID)
-                id in submittedResults && id in accepted && CLEARED !in client[it]
+        /** Null when GPT is sent each reasoning item it is owed, once and in the order it gave them; else what it was
+         *  sent instead. It is owed what the client holds and what each script whose reply the client never kept
+         *  gave; a client never shown reasoning holds none, so then it is owed what every script gave. */
+        private fun reasoningOnce(post: Int, sent: List<JsonElement>): String? {
+            val expected = if (reveals) {
+                owed({ reasoning(listOf(it)) }, { reasonings.getValue(it) }).flatten()
+            } else {
+                outers.flatMap { reasonings.getValue(it) }
             }
-            if (cleared.isEmpty()) return
-            trace += "trim $requests"
-            cleared.forEach { at ->
-                client[at] = Wire.output(Json.parseToJsonElement(client[at]).jsonObject.text(CALL_ID), CLEARED)
-            }
+            val given = reasoning(sent.map { it.jsonObject })
+            return "seed $seed, post $post: GPT was sent reasoning $given, expected $expected"
+                .takeIf { given != expected }
         }
+
+        /** What [held] reads from each of the client's items, and [lost] from each script whose reply the client never
+         *  kept, right after the item that script ran after. */
+        private fun <T> owed(held: (JsonObject) -> T, lost: (String) -> T): List<T> =
+            client.flatMapIndexed { at, item ->
+                val unkept = outers.filter { it in lostCopies && ranAfter[it] == at }
+                listOf(held(Json.parseToJsonElement(item).jsonObject)) + unkept.map(lost)
+            }
 
         /** GPT's prose as the client keeps it: a message of its own, or, when it [joins] prose said earlier in this
          *  request with nothing between them, the same message, as Claude Code keeps text streamed into one block. */
@@ -512,7 +444,7 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             // Half of GPT's answers give no reasoning: the client keeps a preface of them at most, or nothing.
             val count = if (faults.nextBoolean()) 0 else 1 + random.nextInt(3)
             val reasoning = (0 until count).map { "rs-$seed-$posts-$it" }
-            val envelopes = reasoning.map(Wire::envelope)
+            val envelopes = reasoning.map(CodeModeWireItems::reasoningEnvelope)
             if (last || random.nextInt(10) < 3) {
                 val text = "${preface().takeIf { random.nextInt(3) == 0 }.orEmpty()}Answer $posts."
                 return Reply(
@@ -563,12 +495,12 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             "${before[at].toString().take(120)} became ${after.getOrNull(at)?.toString()?.take(120)}"
     }
 
-    /** What Codex would show GPT: no call a script made through the client, each reasoning item once, and each exec
-     *  call followed by its output, once each, for every one of the [outers], in the order they ran, between the
-     *  client's messages it ran between. */
+    /** What Codex would show GPT: no call a script made through the client, and each exec call
+     *  followed by its output, once each, for every one of the [outers], in the order they ran, between the client's
+     *  messages it ran between. */
     private fun codexShape(seed: Int, post: Int, sent: List<JsonElement>, outers: List<String>): String? {
         val items = sent.map { it.jsonObject }
-        val problem = nestedCall(items) ?: execPairs(items, outers) ?: misplaced(items) ?: repeatedReasoning(items)
+        val problem = nestedCall(items) ?: execPairs(items, outers) ?: misplaced(items)
         return problem?.let { "seed $seed, post $post: $it" }
     }
 
@@ -627,10 +559,8 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
     private fun ids(items: List<JsonObject>, type: String) =
         items.filter { it.text(TYPE) == type }.map { it.text(CALL_ID) }
 
-    private fun repeatedReasoning(items: List<JsonObject>): String? {
-        val reasoning = items.filter { it.text(TYPE) == "reasoning" }.map { it.text("id") }
-        return "a reasoning item was sent twice: $reasoning".takeIf { reasoning.size != reasoning.toSet().size }
-    }
+    private fun reasoning(items: List<JsonObject>): List<String> =
+        items.filter { it.text(TYPE) == "reasoning" }.map { it.text("id") }
 
     private fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)?.content.orEmpty()
 
@@ -664,15 +594,5 @@ class CodeModeAppendOnlyHistoryTest : CodeModeBridgeTestSupport() {
             """{"type":"function_call","call_id":"$id","name":"$name","arguments":"{}"}"""
 
         fun output(id: String, text: String) = """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
-
-        fun envelope(id: String): String = checkNotNull(
-            ReasoningReplay.encodeReasoningEnvelope(
-                buildJsonObject {
-                    put("type", "reasoning")
-                    put("id", id)
-                    put("encrypted_content", "e-$id")
-                },
-            ),
-        )
     }
 }

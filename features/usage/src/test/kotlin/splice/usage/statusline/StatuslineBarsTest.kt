@@ -21,12 +21,6 @@ class StatuslineBarsTest {
 
     private val ansi = Regex("\\[[0-9;]*m")
 
-    private fun render(stdin: String, quota: QuotaView? = null): String {
-        val usage = HeadUsageSource { UsageView(0L, 0, null, quota) }
-        val line = StatuslineRenderer(label = "grok").render(stdin, usage, StatuslineWarn(0, 0))
-        return line.replace(ansi, "")
-    }
-
     private fun renderAt(nowMs: Long, stdin: String, quota: QuotaView?): String {
         val usage = HeadUsageSource { UsageView(0L, 0, null, quota) }
         val line = StatuslineRenderer(label = "claude-splice", now = WallClock { nowMs })
@@ -200,10 +194,9 @@ class StatuslineBarsTest {
         )
     }
 
-    /** THE HOP ITSELF. The two arms above prove the renderer draws the marker when handed a count;
-     *  this proves the count ARRIVES — PerfStats to PerfStatsSource to the route's checked cast to
-     *  this constructor to the segment. Without it both arms above stay green against a renderer
-     *  wired to nothing, which is exactly the state this row found the counter in. */
+    /** The two arms above prove the segment draws the marker when handed a count; this proves the renderer
+     *  hands it the count its perf source reads. From a torn file through the route to the line is
+     *  StatuslineDroppedRowsRouteTest's. */
     @Test
     fun `the dropped-row count reaches the rendered line through the renderer's perf source`() {
         val usage = HeadUsageSource { UsageView(0L, 0, null, null) }

@@ -12,7 +12,7 @@ import type { HostFrame, TraceEvent } from "./native-reference";
 // Codex rust-v0.179.0, code-mode/src/grpc_session/mod.rs SHUTDOWN_ERROR: what its client answers for a session it closed.
 const sessionShutdownError = "code mode session is shutting down";
 export const referenceSchemaSha256 = "7914aae4e5e9cf291b91963da081b236319a90bebc5e52d42e1377b8968e0369";
-type Binding = { sessionId: string; metadata: grpc.Metadata; lease: any; subscription: any };
+type Binding = { sessionId: string; metadata: grpc.Metadata; lease: any; subscription: any; closed: boolean };
 type PendingDelegate = { binding: Binding; invocationId?: string; notificationId?: string };
 /** Independent official gRPC reference; never sends the lossy legacy stdio input_json representation. */
 export class CurrentGrpcReference {
@@ -98,10 +98,12 @@ export class CurrentGrpcReference {
   async open(name: string): Promise<void> {
     await this.ready; const metadata = new grpc.Metadata();
     const request = {}; this.raw("sent", "OpenSession", request); const lease = this.client.openSession(request);
-    const binding: Binding = { sessionId: "", metadata, lease, subscription: undefined };
+    const binding: Binding = { sessionId: "", metadata, lease, subscription: undefined, closed: false };
     lease.on("metadata", (headers: grpc.Metadata) => { const route = headers.get("x-code-mode-route")[0]; if (route) metadata.set("x-code-mode-route", route); this.raw("received", "OpenSession.metadata", headers.getMap()); });
     const opened = new Promise<void>((accept, reject) => {
-      lease.on("error", (error: any) => { if (error.code !== grpc.status.CANCELLED) reject(error); });
+      // Only this driver ends a lease on purpose, and it marks the binding first.
+      const lost = (error: Error) => { if (binding.closed) return; if (binding.sessionId) this.fail(error); else reject(error); };
+      lease.on("error", lost); lease.on("end", () => lost(new Error("the host ended the session lease")));
       lease.on("data", (event: any) => {
         this.raw("received", "OpenSession", event);
         if (event.opened) { binding.sessionId = event.opened.sessionId; this.bindings.set(name, binding); accept(); }
@@ -153,23 +155,27 @@ export class CurrentGrpcReference {
     const binding = this.bindings.get(request.sessionId); if (!binding) throw new Error(this.shutDown.has(request.sessionId) ? sessionShutdownError : `unknown code-mode session: ${request.sessionId}`);
     const ok = (value: any) => this.emit({ type: "operation/response", id, result: { status: "ok", value } });
     if (request.method === "session/shutdown") {
-      await this.unary("closeSession", { sessionId: binding.sessionId }, binding); binding.subscription.cancel(); binding.lease.cancel(); this.bindings.delete(request.sessionId); this.shutDown.add(request.sessionId); ok({ type: "session/closed", sessionId: request.sessionId }); return;
+      binding.closed = true; await this.unary("closeSession", { sessionId: binding.sessionId }, binding); binding.subscription.cancel(); binding.lease.cancel(); this.bindings.delete(request.sessionId); this.shutDown.add(request.sessionId); ok({ type: "session/closed", sessionId: request.sessionId }); return;
     }
     if (request.method === "session/execute") {
       const input = request.request, executionId = randomUUID();
       const args = { sessionId: binding.sessionId, executionId, toolCallId: input.tool_call_id, source: input.source,
         enabledTools: input.enabled_tools.map((tool: any) => ({ name: tool.name, toolName: { name: tool.tool_name.name, ...(tool.tool_name.namespace ? { namespace: tool.tool_name.namespace } : {}) },
-          description: tool.description, kind: tool.kind === "freeform" ? 2 : 1, ...(tool.input_schema != null ? { inputSchemaJson: Buffer.from(JSON.stringify(tool.input_schema)) } : {}), ...(tool.output_schema != null ? { outputSchemaJson: Buffer.from(JSON.stringify(tool.output_schema)) } : {}) })),
+          description: tool.description, kind: tool.kind === "freeform" ? 2 : 1, ...(tool.input_schema !== undefined ? { inputSchemaJson: Buffer.from(JSON.stringify(tool.input_schema)) } : {}), ...(tool.output_schema !== undefined ? { outputSchemaJson: Buffer.from(JSON.stringify(tool.output_schema)) } : {}) })),
         ...(input.yield_time_ms != null ? { yieldTimeMs: String(input.yield_time_ms) } : {}), ...(input.max_output_tokens != null ? { maxOutputTokens: String(input.max_output_tokens) } : {}) };
       this.raw("sent", "Execute", args); const stream = this.client.execute(args, binding.metadata);
+      let started = false, settled = false;
+      const failed = (message: string) => { if (settled) return; settled = true; this.emit({ type: started ? "execute/initialResponse" : "operation/response", id, result: { status: "error", message } }); };
       stream.on("data", (event: any) => {
         this.raw("received", "Execute", event);
-        if (event.started) ok({ type: "execution/started", cellId: event.started.cellId });
-        if (event.outcome) this.emit({ type: "execute/initialResponse", id, result: { status: "ok", value: this.outcome(event.outcome) } });
+        if (event.started) { started = true; ok({ type: "execution/started", cellId: event.started.cellId }); }
+        if (event.outcome) { settled = started; this.emit({ type: "execute/initialResponse", id, result: { status: "ok", value: this.outcome(event.outcome) } }); }
       });
-      stream.on("error", (error: any) => { this.raw("received", "Execute.error", { code: error.code, details: error.details }); this.emit({ type: "operation/response", id, result: { status: "error", message: error.details } }); }); return;
+      stream.on("error", (error: any) => { this.raw("received", "Execute.error", { code: error.code, details: error.details }); failed(error.details); });
+      stream.on("end", () => failed("the host ended the execution without an outcome")); return;
     }
-    const method = request.method === "session/wait" ? "wait" : "terminate";
+    const method = request.method === "session/wait" ? "wait" : request.method === "session/terminate" ? "terminate" : undefined;
+    if (!method) throw new Error(`unknown code-mode method: ${request.method}`);
     const output = await this.unary(method, { sessionId: binding.sessionId, cellId: request.request?.cell_id ?? request.cellId,
       ...(method === "wait" ? { waitId: randomUUID(), yieldTimeMs: String(request.request.yield_time_ms) } : {}) }, binding);
     ok({ type: "wait/completed", outcome: output.liveCell ? { LiveCell: this.outcome(output.liveCell, output.bufferedForNs) } : { MissingCell: this.outcome(output.missingCell, output.bufferedForNs) } });
@@ -184,7 +190,7 @@ export class CurrentGrpcReference {
     void this.unary(held.notificationId ? "acknowledgeNotification" : "completeToolCall", request, held.binding).catch(error => this.fail(error));
   }
   async stop(): Promise<void> {
-    for (const binding of this.bindings.values()) { binding.subscription?.cancel(); binding.lease.cancel(); }
+    for (const binding of this.bindings.values()) { binding.closed = true; binding.subscription?.cancel(); binding.lease.cancel(); }
     this.client?.close(); for (const socket of this.sockets) socket.destroy(); this.bridge.close(); this.child.stdin.end(); this.child.kill("SIGKILL");
   }
 }

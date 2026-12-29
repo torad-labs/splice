@@ -45,7 +45,7 @@ function outsideReaders(scripts: readonly BuildScript[], changed: readonly strin
   return { modules, law };
 }
 
-/** The planner and the independent platform workflow must agree on what changed. Compare
+/** What a pull request changed, for the module selection and the macOS lanes. Compare
  *  only known module sources, using regular files in the tested merge and its actual base. */
 export function ciChanges(root: string, base: string) {
   const changes = changesSince(root, base);

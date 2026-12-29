@@ -21,10 +21,19 @@ internal class PerfWorkloadComparison(private val query: PerfQuery) {
     private var membershipUnknown = false
     private var truncated = false
 
-    fun add(events: List<PerfObservation>, selected: Boolean) {
+    /** A [selected] request has to name every dimension. One left out counts only when it is [undecided]: what it did
+     *  not record could have made it match. */
+    fun add(events: List<PerfObservation>, selected: Boolean, undecided: Boolean) {
         if (!arrived(events, query)) return
+        if (selected) {
+            measure(events)
+        } else if (undecided) {
+            membershipUnknown = true
+        }
+    }
+
+    private fun measure(events: List<PerfObservation>) {
         if (unresolved(events, query)) membershipUnknown = true
-        if (!selected) return
         arrivals++
         val facts = PerfWorkloadFacts.measure(events)
         reasons.addAll(facts.reasons)

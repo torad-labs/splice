@@ -1,14 +1,16 @@
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Act, over, rowsOf, runningTurn, took } from "./log.js";
 import { bridgeAct, bridgeReply, desktopPeerId, pieces, receipt, resolveChat, stands } from "./main.ts";
 
 const roots: string[] = [];
+const started: ChildProcess[] = [];
 afterEach(() => {
+  for (const child of started.splice(0)) child.kill("SIGKILL");
   for (const root of roots.splice(0)) rmSync(root, { recursive: true });
 });
 
@@ -46,6 +48,9 @@ test("Desktop, CLI and Project addresses select only the original conversation",
   expect(resolveChat(root, id, root)).toEqual({ id, audit, peer, cards });
   // Ended project chat resolves by deterministic dp- ID without nativeOwner or CLI session file.
   const deterministicPeer = desktopPeerId(file, "space")!;
+  // Not worked out here: md5sum of the path, a colon and "space" in its quotes, with the version and variant bits of a UUIDv3.
+  expect(desktopPeerId("/home/u/.config/Claude-3p/local-agent-mode-sessions/account/org/local_12345678-0000-0000-0000-000000000000.json", "space"))
+    .toBe("dp-ad61a3fbe05338038a7c4d1e9c12");
   const emptyReg = mkdtempSync(join(tmpdir(), "cowork-empty-reg-"));
   roots.push(emptyReg);
   expect(resolveChat(root, deterministicPeer, emptyReg)).toEqual({ id, audit, peer: deterministicPeer, cards });
@@ -106,7 +111,12 @@ test("words are the same however Desktop keeps their spaces and invisible charac
   };
   expect(kept("a b\nc", "a\u00a0b\u200b\nc")).toBe("u1");
   expect(kept("see [www.a.com](https://www.a.com)", "see www.a.com")).toBe("u1");
-  expect(kept("<seen>x</seen>\n\nship it", "ship it")).toBe("u1");
+  const viewing = '<artifact-view-context artifact="1">\n{"seen":"x"}\n</artifact-view-context>\n\n';
+  expect(kept(viewing + "<system-reminder>\nx\n</system-reminder>\nship it", "ship it")).toBe("u1");
+  // Tags of someone else's, and words before his, are part of another message.
+  for (const other of ["<seen>x</seen> do not ship it", "<seen>x</seen>\n\nship it", viewing + "do not ship it"]) {
+    expect(kept(other, "ship it")).toBeUndefined();
+  }
   expect(kept("ship it now", "ship it")).toBeUndefined();
   rmSync(dir, { recursive: true });
 });
@@ -251,7 +261,8 @@ test("the command itself: --now is for the person's own signed message, and an I
   // Send was pressed under this ID before: the log settles it, and other words can't take the ID.
   const digest = (text: string) => createHash("sha256").update(text).digest("hex");
   writeFileSync(join(state, digest(id + ":42")), JSON.stringify({ hash: digest("bridge\0Ship it"), start: 0 }));
-  writeFileSync(audit, line({ type: "user", uuid: "u1", message: { content: "Ship it" } }, cycle("started", "u1")));
+  writeFileSync(audit, line({ type: "user", uuid: "u0", message: { content: "<seen>x</seen> don't Ship it" } }, cycle("started", "u0"),
+    { type: "user", uuid: "u1", message: { content: "Ship it" } }, cycle("started", "u1")));
   expect(run(send, "Ship it").said).toEqual([{ session: id, id: "42", ownerVerified: true, uuid: "u1", status: "delivered" }]);
   expect(run(send, "Something else")).toMatchObject({ said: [], status: 1 });
 }, 20_000);
@@ -262,46 +273,57 @@ function linkRig(start: string) {
   roots.push(dir);
   writeFileSync(join(dir, "start"), `#!/bin/sh\nlock='${dir}/SingletonLock'; echo "$$ $1" >> '${dir}/starts'\n${start}\n`, { mode: 0o755 });
   // Takes no connection, as a frozen Desktop.
-  const frozen = () => {
+  const frozen = async () => {
     // Stopped once it listens, so what connects stays in the queue.
     const child = spawn(process.execPath, ["-e", `require("node:net").createServer().listen(${JSON.stringify(join(dir, "SingletonSocket"))}, () => {
       require("node:fs").symlinkSync("this-host-" + process.pid, ${JSON.stringify(join(dir, "SingletonLock"))}); process.kill(process.pid, "SIGSTOP"); })`]);
-    while (!existsSync(join(dir, "SingletonSocket")) || spawnSync("readlink", [join(dir, "SingletonLock")]).status !== 0) Bun.sleepSync(20);
+    started.push(child);
+    // The lock comes last, and names a process, not a file.
+    while (!lstatSync(join(dir, "SingletonLock"), { throwIfNoEntry: false })) {
+      if (child.exitCode !== null || child.signalCode !== null) throw Error("The stand-in Desktop ended before it listened.");
+      await Bun.sleep(20);
+    }
     return child;
   };
   const link = (url: string) => {
     const child = spawn(join(import.meta.dir, "link.sh"), [join(dir, "SingletonLock"), join(dir, "gate"), join(dir, "start"), url]);
-    return { child, ended: new Promise<void>(done => child.on("exit", () => done())) };
+    started.push(child);
+    return { child, ended: new Promise<number | null>(done => child.on("exit", done)) };
   };
   return { dir, frozen, link, starts: () => readFileSync(join(dir, "starts"), "utf8").trim().split("\n") };
 }
 const connects = (dir: string) => `exec '${process.execPath}' -e 'require("node:net").connect("${dir}/SingletonSocket"); setTimeout(() => {}, 60000)'`;
+/** Still there, and not a process that a signal has just ended. */
+const lives = (child: ChildProcess) => {
+  expect([child.exitCode, child.signalCode]).toEqual([null, null]);
+  expect(spawnSync("kill", ["-0", String(child.pid)]).status).toBe(0);
+};
 const linux = test.skipIf(process.platform !== "linux");
 
 linux("links to a Desktop that doesn't answer end before the 20 s at which they would end it, and only one waits there", async () => {
   const rig = linkRig('. "$(dirname "$0")/connect"');
   writeFileSync(join(rig.dir, "connect"), connects(rig.dir));
-  const desktop = rig.frozen();
+  const desktop = await rig.frozen();
   const from = Date.now();
-  await Promise.all(["a", "b", "c", "d", "e", "f", "g", "h"].map(url => rig.link("claude://" + url).ended));
-  await rig.link("claude://later").ended;
+  const links = await Promise.all(["a", "b", "c", "d", "e", "f", "g", "h"].map(url => rig.link("claude://" + url).ended));
+  const later = await rig.link("claude://later").ended;
   expect(rig.starts()).toHaveLength(1);
+  // Eight never went, and say so.
+  expect([...links, later].filter(status => status === 75)).toHaveLength(8);
   expect(Date.now() - from).toBeGreaterThan(18_000);
   expect(spawnSync("kill", ["-0", rig.starts()[0]!.split(" ")[0]!]).status).not.toBe(0);
-  expect(desktop.exitCode).toBeNull();
-  desktop.kill("SIGKILL");
+  lives(desktop);
 }, 60_000);
 
 linux("a link that starts Desktop is that Desktop and is never cut off, also when the old one closed just then", async () => {
   const closed = linkRig('ln -s this-host-$$ "$lock"; exec sleep 40');
   const closing = linkRig('sleep 1; kill -KILL "$(readlink "$lock" | sed "s/.*-//")"; ln -sfn this-host-$$ "$lock"; exec sleep 40');
-  closing.frozen();
+  await closing.frozen();
   const links = [closed.link("claude://a"), closing.link("claude://a")];
   await Bun.sleep(13_000);
   for (const [at, rig] of [closed, closing].entries()) {
-    expect(links[at]!.child.exitCode).toBeNull();
+    lives(links[at]!.child);
     // The unit's own process, with nothing between.
     expect(Number(rig.starts()[0]!.split(" ")[0])).toBe(links[at]!.child.pid!);
-    links[at]!.child.kill();
   }
 }, 30_000);

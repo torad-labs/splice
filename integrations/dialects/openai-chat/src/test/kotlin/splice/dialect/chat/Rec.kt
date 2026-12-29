@@ -2,7 +2,6 @@
 // CX-18's usage cases pushed that class past detekt's LargeClass budget: the split needed the
 // recording sink in two files, and a second pasted copy is the drift this repo keeps paying for,
 // so there is ONE definition here instead. Internal, not private, precisely so both suites share it.
-// (ChatToolFoldTest still carries its own older copy — pre-existing, untouched by this change.)
 package splice.dialect.chat
 
 import kotlinx.coroutines.flow.asFlow
@@ -16,6 +15,7 @@ import splice.upstream.sse.WireSink
 internal class Rec : WireSink {
     val calls = mutableListOf<String>()
     val toolOpens = mutableListOf<Pair<String, String>>() // (id, name) — inspect ids without disturbing `calls`
+    val toolInputs = mutableMapOf<Int, String>() // what each block's input adds up to, by its wire index
     private var n = 0
     override suspend fun openText() = WireBlockIndex(n++).also { calls.add("openText") }
     override suspend fun openThinking() = WireBlockIndex(n++).also { calls.add("openThinking") }
@@ -25,7 +25,10 @@ internal class Rec : WireSink {
     }
     override suspend fun textDelta(index: WireBlockIndex, text: String) { calls.add("text:$text") }
     override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) { calls.add("think:$thinking") }
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) { calls.add("json:$partialJson") }
+    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
+        calls.add("json:$partialJson")
+        toolInputs[index.value] = toolInputs[index.value].orEmpty() + partialJson
+    }
 
     // DR-143: the INDEX is the assertion. Recording a bare "close" made block pairing and ordering
     // unrepresentable, so "block 0 closed before block 1 opened" could not be written as a test at

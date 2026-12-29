@@ -1,5 +1,4 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordHandledError } from "../../../../gate/src/lib/handled-error.ts";
@@ -7,6 +6,7 @@ import { layout } from "../../../../gate/src/lib/repo.ts";
 import { DaemonStartError, startDaemon as launchDaemon, type StartedDaemon } from "../../../../lib/daemon.ts";
 import { readMgmtKey } from "../../../../lib/state.ts";
 import { daemonEnv } from "../../daemon-env.ts";
+import { portInUse } from "../../lib/port-in-use.ts";
 import { bootFailure, DAEMON_READY_SECONDS, readBootLog } from "../../daemon-startup.ts";
 import { HARNESS_EXIT, FatalError, note, sleep } from "./context.ts";
 
@@ -165,11 +165,10 @@ export function assertWire(rows: UpstreamRow[]): { failures: string[]; summary: 
       `A r2 (seq ${r.seq}): reasoning ids ${JSON.stringify(reasoningIds(r))}, wanted exactly ["rs_a1"]`,
     );
     inPosition(r, "rs_a1", "env_a1", "call_a1a", `A r2 (seq ${r.seq})`);
-    const a = idxOf(r, "function_call", ["call_id", "call_a1a"]);
-    const b = idxOf(r, "function_call", ["call_id", "call_a1b"]);
-    if (a !== null && b !== null) {
-      ok(b === a + 1, `A r2 (seq ${r.seq}): second parallel call not adjacent — item between? (inject-once violated)`);
-    }
+    const calls = r.input.flatMap((it, at) => (it["type"] === "function_call" ? [{ id: it["call_id"], at }] : []));
+    const ids = JSON.stringify(calls.map((c) => c.id));
+    ok(ids === '["call_a1a","call_a1b"]', `A r2 (seq ${r.seq}): function calls ${ids}, wanted both parallel calls once each, in order`);
+    ok(calls.length === 2 && calls[1]!.at === calls[0]!.at + 1, `A r2 (seq ${r.seq}): second parallel call not adjacent — item between? (inject-once violated)`);
   }
 
   // ON / A round 3: both turns' envelopes, each in-position, none duplicated.
@@ -268,23 +267,6 @@ command = "claudex"
 `;
 }
 
-function portInUse(port: number): Promise<boolean> {
-  return new Promise((res) => {
-    const sock = new net.Socket();
-    sock.setTimeout(400);
-    sock.once("connect", () => {
-      sock.destroy();
-      res(true);
-    });
-    sock.once("timeout", () => {
-      sock.destroy();
-      res(false);
-    });
-    sock.once("error", () => res(false));
-    sock.connect(port, "127.0.0.1");
-  });
-}
-
 /** Anthropic-dialect client for one scripted agentic turn chain: POST /v1/messages, execute every
  *  tool_use with a scripted result, loop until end_turn. Asserts the CLIENT-side contract (no error
  *  events, expected final text, expected tool count); the wire truth is asserted from the recorder. */
@@ -319,6 +301,7 @@ async function probeClient(port: number, scenario: string, expectFinal: string, 
     }
     const blocks = new Map<number, Block>();
     let stopReason: string | null = null;
+    let stopped = false;
     for (const frame of payload.split("\n\n")) {
       for (const line of frame.split("\n")) {
         if (!line.startsWith("data:")) continue;
@@ -335,6 +318,8 @@ async function probeClient(port: number, scenario: string, expectFinal: string, 
           else if (d["type"] === "input_json_delta") b._json += String(d["partial_json"]);
         } else if (t === "message_delta") {
           stopReason = String((ev["delta"] as Record<string, unknown>)["stop_reason"] ?? "") || stopReason;
+        } else if (t === "message_stop") {
+          stopped = true;
         }
       }
     }
@@ -352,6 +337,11 @@ async function probeClient(port: number, scenario: string, expectFinal: string, 
       messages.push({ role: "assistant", content });
       messages.push({ role: "user", content: results });
       continue;
+    }
+    if (stopReason !== "end_turn" || !stopped) {
+      throw new FatalError(
+        `CLIENT-FAIL[${scenario}]: the final round ended with stop_reason ${JSON.stringify(stopReason)} and ${stopped ? "a" : "no"} message_stop, wanted end_turn and a message_stop`,
+      );
     }
     finalText = content.filter((c) => c["type"] === "text").map((c) => String(c["text"])).join("");
     break;
@@ -499,7 +489,7 @@ export async function reasoningCacheProbe(): Promise<number> {
     return 0;
   } finally {
     const active = daemon as StartedDaemon | null;
-    if (active) active.proc.kill("SIGKILL");
+    if (active) await active.stop(10_000);
     mock.stop(true);
     if (process.env.RCP_KEEP) note(`(kept scratch dir: ${scratch})`);
     else rmSync(scratch, { recursive: true, force: true });

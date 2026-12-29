@@ -5,8 +5,8 @@
 //
 // ONE NOTICE PER COMMAND AND MODEL, read from the roster /api/accounts serves, so it never says what Accounts and
 // `splice status` do not show. A login can serve when the pool would send it a turn of that model: it is open, the
-// pool holds no refusal of that model on it, and that model's week does not read used up. A command with one login
-// has no pool that knows its models: OneLoginNotice reads it by its plan's own windows.
+// pool holds no refusal of that model on it, and that model's week does not read used up. A command with one account
+// has no pool that chooses between its logins: OneLoginNotice reads it by its plan's own windows.
 //
 // EVERY MODEL THE COMMAND'S TURNS ASKED FOR IN THE LAST HOUR IS READ, not only the one most turns asked for. The
 // first form read that one alone, and on the afternoon it shipped the Claude command's was Haiku: sessions hand
@@ -23,6 +23,7 @@
 // noise in the place the two arrive.
 package splice.diagnostics.doctor.accounts
 
+import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
 import splice.core.usage.ModelQuota
 import splice.core.util.WallClock
@@ -66,23 +67,37 @@ internal class LoginNotices(private val now: WallClock = WallClock { System.curr
     private fun read(accountsJson: String): AccountPoolsRead.Read? =
         roster.read(accountsJson) as? AccountPoolsRead.Read
 
-    /** The commands with one login, each read by its plan's windows. */
+    /** The commands with one account, each read by its plan's windows: of several logins of it, by the fullest. */
     private fun alone(read: AccountPoolsRead.Read): List<OneLoginNotice> {
         val atSeconds = now().milliseconds.inWholeSeconds
         return read.pools.mapNotNull { (head, view) ->
-            view.accounts.singleOrNull { it.credential.present }?.let { login ->
-                OneLoginNotice(head, login, read.accountNames[head].orEmpty()[login.label] ?: login.label, atSeconds)
-            }
+            val logins = byAccount(read, head, view).singleOrNull().orEmpty()
+            val names = read.accountNames[head].orEmpty()
+            logins.map { OneLoginNotice(head, it, names[it.label] ?: it.label, atSeconds, among = logins.size) }
+                .maxByOrNull { it.percent }
         }
+    }
+
+    /** [head]'s logins by the account each is a login of. A LIMIT IS AN ACCOUNT'S, so the notices count accounts: on
+     *  Nov 12, 2026 Claude Code's own login was signed in to the account of a saved login, and the command read as
+     *  having two logins that could serve when it had one account. A login that proved no account stands alone. */
+    private fun byAccount(
+        read: AccountPoolsRead.Read,
+        head: String,
+        view: HeadAccountPoolView,
+    ): List<List<HeadAccountView>> {
+        val refs = read.accountRefs[head].orEmpty()
+        return view.accounts.filter { it.credential.present }.groupBy { refs[it.label] ?: "login:${it.label}" }
+            .values.toList()
     }
 
     /** What is said of each command with a pool, for every model its turns asked for. */
     private fun pooled(read: AccountPoolsRead.Read): List<LoginNotice> {
         val atSeconds = now().milliseconds.inWholeSeconds
         return read.pools.flatMap { (head, view) ->
-            val logins = view.accounts.filter { it.credential.present }
+            val accounts = byAccount(read, head, view)
             (view.next.asked + listOfNotNull(view.usualModel)).distinct().mapNotNull { model ->
-                AskedOfLogins(head, model, atSeconds, logins, read.accountRefs[head].orEmpty())
+                AskedOfLogins(head, model, atSeconds, accounts)
                     .notice(view.blockedUntilEpochSecondsByLabel, read.accountNames[head].orEmpty())
             }
         }.distinctBy { it.key }
@@ -92,19 +107,14 @@ internal class LoginNotices(private val now: WallClock = WallClock { System.curr
 /** A window of the last login, by the words a person knows it by. */
 internal data class LimitWindow(val words: String, val percent: Double, val resetsAt: Long?)
 
-/** What a command's turns ask of its [logins] at one moment: turns of [model]. */
+/** What a command's turns ask of its [accounts], each with its logins, at one moment: turns of [model]. */
 private class AskedOfLogins(
     private val head: String,
     private val model: String,
     private val atSeconds: Long,
-    private val logins: List<HeadAccountView>,
-    accountOf: Map<String, String>,
+    private val accounts: List<List<HeadAccountView>>,
 ) {
-    /** The logins by the account each is a login of. A LIMIT IS AN ACCOUNT'S, so the notices count accounts: on Nov
-     *  12, 2026 Claude Code's own login was signed in to the account of a saved login, and the command read as
-     *  having two logins that could serve when it had one account. A login that proved no account stands alone. */
-    private val accounts: List<List<HeadAccountView>> =
-        logins.groupBy { accountOf[it.label] ?: "login:${it.label}" }.values.toList()
+    private val logins: List<HeadAccountView> = accounts.flatten()
 
     /** The model as a person names it: its week's name on a login that reports one ("Fable"), else its id. */
     private val modelWords: String = logins.firstNotNullOfOrNull { login -> week(login)?.model } ?: model
@@ -130,7 +140,7 @@ private class AskedOfLogins(
 
     /** The login an account is read by: the one whose reading of the model's week is fullest, else its first. */
     private fun read(account: List<HeadAccountView>): HeadAccountView =
-        account.maxByOrNull { week(it)?.usedPercent ?: NO_READING } ?: account.first()
+        account.maxBy { week(it)?.usedPercent ?: NO_READING }
 
     /** Whether [login] shows the model open: no hold of it on the login, and its week not used up. A login that is
      *  closed for another reason (a credential to renew) says nothing of its account's limits. */

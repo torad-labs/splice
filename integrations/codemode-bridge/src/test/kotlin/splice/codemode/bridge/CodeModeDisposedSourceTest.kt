@@ -80,6 +80,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             assertEquals(1_400L, counters[PerfKeys.IN_TOKENS])
             assertNull(counters[PerfKeys.ABSORBED_ROUNDS], "the completed source is still the final owned request")
             assertNull(counters[PerfKeys.CUT_SOURCE_ROUNDS], "the runtime failure posted no request")
+            assertNull(state.registry.source.consume(state.record), "the source receipt is billed once")
         } finally {
             streams.stop()
         }
@@ -91,13 +92,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
         disposition: String,
     ): Unit = runBlocking {
         val state = SourceState()
-        val round = CodeModeLiveRound(
-            state.config,
-            state.registry,
-            state.wire,
-            CodeModeStreamAdmission { state.record },
-            RecordingSink(),
-        )
+        val round = state.round()
         val terminal = CompletableDeferred<TurnOutcome>()
         val reader = AtomicReference<Thread?>()
         val post = object : RedirectableRoundPost {
@@ -132,13 +127,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
     @ValueSource(strings = ["lost", "expired", "completed"])
     fun `a terminal parsed after disposal settles only its original posting row`(disposition: String) = runTest {
         val state = SourceState()
-        val round = CodeModeLiveRound(
-            state.config,
-            state.registry,
-            state.wire,
-            CodeModeStreamAdmission { state.record },
-            RecordingSink(),
-        )
+        val round = state.round()
         val terminal = CompletableDeferred<TurnOutcome>()
         val released = CompletableDeferred<Usage?>()
         val releases = AtomicInteger()
@@ -194,13 +183,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
     fun `a cell reclaimed from an ended session lets its owed round bill the posting row`() = runTest {
         val state = SourceState(lease = CodeModeCellLease(sessionAlive = CodeModeSessionAlive { false }))
         state.record.update { copy(sessionId = "synthetic-ended-session") }
-        val round = CodeModeLiveRound(
-            state.config,
-            state.registry,
-            state.wire,
-            CodeModeStreamAdmission { state.record },
-            RecordingSink(),
-        )
+        val round = state.round()
         val terminal = CompletableDeferred<TurnOutcome>()
         val released = CompletableDeferred<Usage?>()
         val post = object : RedirectableRoundPost {
@@ -299,10 +282,20 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             handoffs = RoundHandoffs(customCalls = listOf(outer(record.origin.outerCallId, source = "return 1;"))),
         )
 
+        fun round() = CodeModeLiveRound(
+            config,
+            registry,
+            wire,
+            CodeModeStreamAdmission { record },
+            RecordingSink(),
+        )
+
         fun dispose(disposition: String) {
             when (disposition) {
                 "lost" -> registry.lose(record, "synthetic disposal")
                 "expired" -> {
+                    // Its start has ended; one still starting is never expired.
+                    registry.startup.release(record)
                     registry.changes.edit(record) {
                         it.update {
                             val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
@@ -333,16 +326,11 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
     private fun awaitReader(reader: AtomicReference<Thread?>) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DISPOSAL_WAIT_MILLIS)
         while (reader.get() == null && System.nanoTime() < deadline) Thread.onSpinWait()
-        awaitKey(checkNotNull(reader.get()) { "the terminal reader did not resume" })
-    }
-
-    private fun awaitKey(thread: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DISPOSAL_WAIT_MILLIS)
-        while (thread.isAlive && thread.state != Thread.State.WAITING) {
-            if (System.nanoTime() >= deadline) break
-            Thread.onSpinWait()
-        }
-        assertEquals(Thread.State.WAITING, thread.state, "terminal capture must wait on the held key")
+        CodeModeHeldThread.await(
+            checkNotNull(reader.get()) { "the terminal reader did not resume" },
+            "terminal capture must wait on the held key",
+            DISPOSAL_WAIT_MILLIS,
+        )
     }
 }
 

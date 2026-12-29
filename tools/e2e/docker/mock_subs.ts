@@ -29,6 +29,7 @@
  */
 import { appendFileSync } from "node:fs";
 import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
+import { messageJson, messageSse } from "./mock_messages.ts";
 
 const LOG = process.env["MOCK_SUBS_LOG"];
 if (!LOG) throw new Error("mock_subs.ts: MOCK_SUBS_LOG is required");
@@ -103,12 +104,21 @@ function oauthError(status: number, code: string): Response {
   return Response.json({ error: code }, { status });
 }
 
-function form(bodyText: string): URLSearchParams {
-  return new URLSearchParams(bodyText);
+/** The refresh grant both vendors answer alike; [identity] is what the vendor records beside it. */
+function refreshed(vendor: Vendor, path: string, body: URLSearchParams, identity: Record<string, string> = {}): Response {
+  const grant = "refresh_token";
+  const presented = label(issued[vendor].refresh, body.get("refresh_token"));
+  if (presented !== "current") {
+    record({ path, grant, status: 400, refresh_token: presented });
+    return oauthError(400, "invalid_grant");
+  }
+  const tokens = mint(vendor);
+  record({ path, grant, status: 200, refresh_token: presented, ...identity, issued: issued[vendor].access.length });
+  return Response.json(tokens);
 }
 
 function grokToken(path: string, bodyText: string): Response {
-  const body = form(bodyText);
+  const body = new URLSearchParams(bodyText);
   const grant = body.get("grant_type") ?? "";
   if (grant === "authorization_code") {
     if (body.get("code") !== GROK_CODE) {
@@ -119,16 +129,7 @@ function grokToken(path: string, bodyText: string): Response {
     record({ path, grant, status: 200, issued: issued.grok.access.length });
     return Response.json(tokens);
   }
-  if (grant === "refresh_token") {
-    const presented = label(issued.grok.refresh, body.get("refresh_token"));
-    if (presented !== "current") {
-      record({ path, grant, status: 400, refresh_token: presented });
-      return oauthError(400, "invalid_grant");
-    }
-    const tokens = mint("grok");
-    record({ path, grant, status: 200, refresh_token: presented, issued: issued.grok.access.length });
-    return Response.json(tokens);
-  }
+  if (grant === "refresh_token") return refreshed("grok", path, body);
   record({ path, grant, status: 400, reason: "unsupported grant" });
   return oauthError(400, "unsupported_grant_type");
 }
@@ -149,7 +150,7 @@ function kimiDeviceAuthorization(path: string, origin: string): Response {
 /** The device poll answers `authorization_pending` once — the state machine's normal path, so the old
  *  release's poller is exercised rather than skipped — and then issues the tokens. */
 function kimiToken(path: string, bodyText: string, identity: string): Response {
-  const body = form(bodyText);
+  const body = new URLSearchParams(bodyText);
   const grant = body.get("grant_type") ?? "";
   if (grant.includes("device_code")) {
     if (body.get("device_code") !== KIMI_DEVICE_CODE) {
@@ -165,16 +166,7 @@ function kimiToken(path: string, bodyText: string, identity: string): Response {
     record({ path, grant, status: 200, poll: kimiPolls, identity, issued: issued.kimi.access.length });
     return Response.json(tokens);
   }
-  if (grant === "refresh_token") {
-    const presented = label(issued.kimi.refresh, body.get("refresh_token"));
-    if (presented !== "current") {
-      record({ path, grant, status: 400, refresh_token: presented });
-      return oauthError(400, "invalid_grant");
-    }
-    const tokens = mint("kimi");
-    record({ path, grant, status: 200, refresh_token: presented, identity, issued: issued.kimi.access.length });
-    return Response.json(tokens);
-  }
+  if (grant === "refresh_token") return refreshed("kimi", path, body, { identity });
   record({ path, grant, status: 400, reason: "unsupported grant" });
   return oauthError(400, "unsupported_grant_type");
 }
@@ -200,34 +192,6 @@ function quotaHeaders(contentType: string): Record<string, string> {
   };
 }
 
-function kimiSse(model: string): string {
-  const events: [string, unknown][] = [
-    ["message_start", {
-      type: "message_start",
-      message: {
-        id: "msg_mock_kimi", type: "message", role: "assistant", model, content: [],
-        stop_reason: null, stop_sequence: null, usage: { input_tokens: 14, output_tokens: 1 },
-      },
-    }],
-    ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
-    ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: KIMI_TEXT } }],
-    ["content_block_stop", { type: "content_block_stop", index: 0 }],
-    ["message_delta", {
-      type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 7 },
-    }],
-    ["message_stop", { type: "message_stop" }],
-  ];
-  return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
-}
-
-function kimiMessage(model: string): unknown {
-  return {
-    id: "msg_mock_kimi", type: "message", role: "assistant", model,
-    content: [{ type: "text", text: KIMI_TEXT }],
-    stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 14, output_tokens: 7 },
-  };
-}
-
 async function kimiMessages(req: Request, path: string): Promise<Response> {
   const presented = label(issued.kimi.access, req.headers.get("x-api-key"));
   const identity = kimiIdentity(req);
@@ -238,7 +202,7 @@ async function kimiMessages(req: Request, path: string): Promise<Response> {
     } catch (err) {
       if (!(err instanceof SyntaxError)) throw err;
       recordHandledError("e2e.mock-subs.kimi-request-json", err);
-      return {};
+      return null;
     }
   })();
   if (presented !== "current") {
@@ -248,12 +212,20 @@ async function kimiMessages(req: Request, path: string): Promise<Response> {
       { status: 401 },
     );
   }
+  if (body === null) {
+    record({ path, status: 400, malformed: true, x_api_key: presented, identity });
+    return Response.json(
+      { type: "error", error: { type: "invalid_request_error", message: "request body is not JSON" } },
+      { status: 400 },
+    );
+  }
   const model = body.model ?? "kimi-for-coding";
   const streamed = body.stream === true;
   record({ path, status: 200, x_api_key: presented, identity, stream: streamed, model });
+  const reply = { id: "msg_mock_kimi", model, text: KIMI_TEXT, inputTokens: 14, outputTokens: 7 };
   return streamed
-    ? new Response(kimiSse(model), { status: 200, headers: quotaHeaders("text/event-stream") })
-    : new Response(JSON.stringify(kimiMessage(model)), { status: 200, headers: quotaHeaders("application/json") });
+    ? new Response(messageSse(reply), { status: 200, headers: quotaHeaders("text/event-stream") })
+    : new Response(messageJson(reply), { status: 200, headers: quotaHeaders("application/json") });
 }
 
 /** The Grok head's upstream. The bearer is this mock's business; the WIRE is the vendored responses

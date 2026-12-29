@@ -7,9 +7,10 @@
 //
 // Each ratchet records existing legacy occurrences in a committed baseline under quality/rules/.
 // Adding a new occurrence is blocked immediately at PreToolUse write time AND fails `gate rules` / CI.
-// Removing a legacy occurrence requires shrinking the baseline so debt only moves monotonically toward 0.
+// A file may never have more than its baseline or than the commit the change starts from, so a removed one cannot come back.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { loweredToBase } from "./base-commit.ts";
 import { isErrno, recordHandledError } from "./handled-error.ts";
 
 export const JSON_BUILDER_RULE = "kt-no-new-json-builder";
@@ -23,12 +24,14 @@ export const DUPLICATE_TYPE_RULE = "kt-no-duplicate-type-name";
 export const DUPLICATE_TYPE_BASELINE = "quality/rules/duplicate-type-baseline.txt";
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "build", ".gradle", "dist", ".claude"]);
-const PROD_KOTLIN = /(^|\/)src\/main\/.*\.kt$/;
+export const PROD_KOTLIN = /(^|\/)src\/main\/.*\.kt$/;
 
 const JSON_BUILDER_RE = /\bJson\s*(?:\([^)]*\)\s*)?\{/g;
 const HTTP_CLIENT_RE = /\bHttpClient\s*(?:\(|\.\s*(?:newBuilder|newHttpClient)\s*\()/g;
 const TOP_LEVEL_TYPE_RE =
   /^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|sealed|data|value|enum|abstract|open|final|annotation|fun|expect|actual|inner)\s+)*(?:class|interface|object)\s+([A-Z][A-Za-z0-9_]*)\b/;
+
+const STAT_OPERATION = "hygieneRatchets.stat";
 
 export interface HygieneHit {
   readonly ruleId: string;
@@ -97,27 +100,12 @@ export function stripKotlinCommentsAndStrings(source: string): string {
     i += 2;
     let depth = 1;
     while (i < source.length && depth > 0) {
+      if (skipCommentOrLiteral()) continue;
       const ch = source[i]!;
-      const next = source[i + 1];
-      if (ch === "/" && next === "/") {
-        while (i < source.length && source[i] !== "\n") {
-          out.push(" ");
-          i += 1;
-        }
-      } else if (ch === "/" && next === "*") {
-        skipBlockComment();
-      } else if (ch === '"' && next === '"' && source[i + 2] === '"') {
-        skipRawString();
-      } else if (ch === '"') {
-        skipRegularString();
-      } else if (ch === "'") {
-        skipCharLiteral();
-      } else {
-        if (ch === "{") depth += 1;
-        else if (ch === "}") depth -= 1;
-        pushBlank(ch);
-        i += 1;
-      }
+      if (ch === "{") depth += 1;
+      else if (ch === "}") depth -= 1;
+      pushBlank(ch);
+      i += 1;
     }
   }
 
@@ -169,7 +157,8 @@ export function stripKotlinCommentsAndStrings(source: string): string {
     }
   }
 
-  while (i < source.length) {
+  /** Blanks the comment or literal that starts here; false when ordinary code does. */
+  function skipCommentOrLiteral(): boolean {
     const ch = source[i]!;
     const next = source[i + 1];
     if (ch === "/" && next === "/") {
@@ -186,14 +175,20 @@ export function stripKotlinCommentsAndStrings(source: string): string {
     } else if (ch === "'") {
       skipCharLiteral();
     } else {
-      out.push(ch);
-      i += 1;
+      return false;
     }
+    return true;
+  }
+
+  while (i < source.length) {
+    if (skipCommentOrLiteral()) continue;
+    out.push(source[i]!);
+    i += 1;
   }
   return out.join("");
 }
 
-function lineNumberAt(text: string, index: number): number {
+export function lineNumberAt(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i += 1) {
     if (text[i] === "\n") line += 1;
@@ -201,7 +196,7 @@ function lineNumberAt(text: string, index: number): number {
   return line;
 }
 
-function walkProdKotlin(root: string, dir: string, out: string[]): void {
+function walkProdKotlin(root: string, dir: string, operation: string, out: string[]): void {
   for (const entry of readdirSync(dir)) {
     if (SKIP_DIRS.has(entry)) continue;
     const full = join(dir, entry);
@@ -210,16 +205,24 @@ function walkProdKotlin(root: string, dir: string, out: string[]): void {
       st = statSync(full);
     } catch (err) {
       if (!isErrno(err, "ENOENT", "ENOTDIR", "ELOOP", "EACCES")) throw err;
-      recordHandledError("hygieneRatchets.stat", err);
+      recordHandledError(operation, err);
       continue;
     }
     if (st.isDirectory()) {
-      walkProdKotlin(root, full, out);
+      walkProdKotlin(root, full, operation, out);
     } else if (st.isFile() && full.endsWith(".kt")) {
       const rel = relative(root, full).replace(/\\/g, "/");
       if (PROD_KOTLIN.test(rel)) out.push(rel);
     }
   }
+}
+
+/** Every production Kotlin source, sorted, or those of [changed] that are there. A path that cannot be read is recorded under [operation]. */
+export function prodKotlinFiles(repoRoot: string, operation: string, changed?: ReadonlySet<string>): string[] {
+  if (changed !== undefined) return [...changed].filter((file) => PROD_KOTLIN.test(file) && existsSync(join(repoRoot, file)));
+  const files: string[] = [];
+  walkProdKotlin(repoRoot, repoRoot, operation, files);
+  return files.sort();
 }
 
 function collectPatternLines(source: string, pattern: RegExp): number[] {
@@ -243,9 +246,7 @@ export function findTopLevelTypes(source: string): { name: string; line: number 
     const raw = lines[i]!;
     if (depth === 0) {
       const m = TOP_LEVEL_TYPE_RE.exec(raw);
-      if (m && !/\bcompanion\s+object\b/.test(raw)) {
-        found.push({ name: m[1]!, line: i + 1 });
-      }
+      if (m) found.push({ name: m[1]!, line: i + 1 });
     }
     for (let j = 0; j < raw.length; j += 1) {
       if (raw[j] === "{") depth += 1;
@@ -282,37 +283,27 @@ function loadPairBaseline(repoRoot: string, baselineRel: string): Set<string> | 
   return set;
 }
 
-export function scanJsonBuilderCounts(repoRoot: string): Map<string, number> {
-  const files: string[] = [];
-  walkProdKotlin(repoRoot, repoRoot, files);
-  files.sort();
+function countPerFile(repoRoot: string, pattern: RegExp, changed?: ReadonlySet<string>, exempt?: string): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const rel of files) {
-    if (rel === CANONICAL_JSON_FILE) continue;
-    const n = collectPatternLines(readFileSync(join(repoRoot, rel), "utf8"), JSON_BUILDER_RE).length;
+  for (const rel of prodKotlinFiles(repoRoot, STAT_OPERATION, changed)) {
+    if (rel === exempt) continue;
+    const n = collectPatternLines(readFileSync(join(repoRoot, rel), "utf8"), pattern).length;
     if (n > 0) counts.set(rel, n);
   }
   return counts;
 }
 
-export function scanHttpClientCounts(repoRoot: string): Map<string, number> {
-  const files: string[] = [];
-  walkProdKotlin(repoRoot, repoRoot, files);
-  files.sort();
-  const counts = new Map<string, number>();
-  for (const rel of files) {
-    const n = collectPatternLines(readFileSync(join(repoRoot, rel), "utf8"), HTTP_CLIENT_RE).length;
-    if (n > 0) counts.set(rel, n);
-  }
-  return counts;
+export function scanJsonBuilderCounts(repoRoot: string, changed?: ReadonlySet<string>): Map<string, number> {
+  return countPerFile(repoRoot, JSON_BUILDER_RE, changed, CANONICAL_JSON_FILE);
+}
+
+export function scanHttpClientCounts(repoRoot: string, changed?: ReadonlySet<string>): Map<string, number> {
+  return countPerFile(repoRoot, HTTP_CLIENT_RE, changed);
 }
 
 export function scanDuplicateTypePairs(repoRoot: string): Map<string, { name: string; file: string; line: number }> {
-  const files: string[] = [];
-  walkProdKotlin(repoRoot, repoRoot, files);
-  files.sort();
   const byName = new Map<string, { file: string; line: number }[]>();
-  for (const rel of files) {
+  for (const rel of prodKotlinFiles(repoRoot, STAT_OPERATION)) {
     const types = findTopLevelTypes(readFileSync(join(repoRoot, rel), "utf8"));
     for (const t of types) {
       const list = byName.get(t.name) ?? [];
@@ -337,12 +328,14 @@ function countRatchetProblems(
   baselineRel: string,
   ruleId: string,
   actual: Map<string, number>,
+  pattern: RegExp,
   guidance: string,
 ): string[] {
-  const baseline = loadCountBaseline(repoRoot, baselineRel);
-  if (baseline === null) {
+  const stored = loadCountBaseline(repoRoot, baselineRel);
+  if (stored === null) {
     return [`${ruleId}: missing baseline ${baselineRel}`];
   }
+  const baseline = loweredToBase(repoRoot, stored, (_, text) => collectPatternLines(text, pattern).length);
   const problems: string[] = [];
   for (const [file, count] of actual) {
     const allowed = baseline.get(file) ?? 0;
@@ -352,25 +345,19 @@ function countRatchetProblems(
       );
     }
   }
-  for (const [file, allowed] of baseline) {
-    const current = actual.get(file) ?? 0;
-    if (current < allowed) {
-      problems.push(
-        `${ruleId}: stale baseline entry ${file} (baseline ${allowed}, actual ${current}) — shrink ${baselineRel}`,
-      );
-    }
-  }
   return problems;
 }
 
-export function hygieneRatchetProblems(repoRoot: string): string[] {
+/** [changed] narrows the counts to those files. Two types with one name can sit in any two files, so that check always reads them all. */
+export function hygieneRatchetProblems(repoRoot: string, changed?: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   problems.push(
     ...countRatchetProblems(
       repoRoot,
       JSON_BUILDER_BASELINE,
       JSON_BUILDER_RULE,
-      scanJsonBuilderCounts(repoRoot),
+      scanJsonBuilderCounts(repoRoot, changed),
+      JSON_BUILDER_RE,
       `reuse shared codecs in ${CANONICAL_JSON_FILE}`,
     ),
   );
@@ -379,7 +366,8 @@ export function hygieneRatchetProblems(repoRoot: string): string[] {
       repoRoot,
       HTTP_CLIENT_BASELINE,
       HTTP_CLIENT_RULE,
-      scanHttpClientCounts(repoRoot),
+      scanHttpClientCounts(repoRoot, changed),
+      HTTP_CLIENT_RE,
       "inject or share an existing HttpClient factory instead of constructing a new pool",
     ),
   );
@@ -463,9 +451,7 @@ export function newHygieneViolationsInWrite(repoRoot: string, rel: string, conte
     if (newlyIntroduced.length > 0) {
       const wantedNames = new Set(newlyIntroduced.map((t) => t.name));
       const existingElsewhere = new Map<string, string>();
-      const files: string[] = [];
-      walkProdKotlin(repoRoot, repoRoot, files);
-      for (const other of files) {
+      for (const other of prodKotlinFiles(repoRoot, STAT_OPERATION)) {
         if (other === normalized) continue;
         for (const t of findTopLevelTypes(readFileSync(join(repoRoot, other), "utf8"))) {
           if (wantedNames.has(t.name) && !existingElsewhere.has(t.name)) {

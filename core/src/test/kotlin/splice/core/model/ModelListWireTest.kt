@@ -8,8 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
 
@@ -56,8 +54,9 @@ internal class ModelListWireTest {
     @Test
     fun `a date or owner in a type its shape does not allow is filled as if it were absent`() {
         val row = wire.row(fields("""{"id":"m","created":"1700000000","created_at":17,"owned_by":null}"""), "box")
-        assertFalse((row.getValue("created") as JsonPrimitive).isString)
-        assertTrue((row.getValue("created_at") as JsonPrimitive).isString)
+        val undated = wire.row(fields("""{"id":"m"}"""), "box")
+        assertEquals(undated["created"], row["created"])
+        assertEquals(undated["created_at"], row["created_at"])
         assertEquals(JsonPrimitive("box"), row["owned_by"])
     }
 

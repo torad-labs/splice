@@ -1,7 +1,8 @@
 // `gate dead-ends` — finds messages that hand the work back to the person (src/lib/no-dead-ends.ts), and rejects new ones.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEAD_ENDS_BASELINE, deadEndsAllowed, deadEndsBaselineOf, goneHandBacks, handBacks, newHandBacks } from "../lib/no-dead-ends.ts";
+import { loweredToBase } from "../lib/base-commit.ts";
+import { DEAD_ENDS_BASELINE, deadEndsAllowed, deadEndsBaselineOf, handBacks, handBacksInFile, newHandBacks } from "../lib/no-dead-ends.ts";
 import { layout } from "../lib/repo.ts";
 
 export const usage =
@@ -15,18 +16,20 @@ export function deadEnds(argv: readonly string[]): number {
     console.error(`gate dead-ends: unknown argument ${option}`);
     return 2;
   }
+  if (argv.length > 1) {
+    console.error(`gate dead-ends: takes one option at a time, not ${argv.join(" ")}`);
+    return 2;
+  }
   const { repoRoot } = layout();
   const hits = handBacks(repoRoot);
   if (option === "--list") {
     for (const { file, line, message } of hits) console.log(`${file}:${line}\t${message}`);
     return 0;
   }
-  const allowed = deadEndsAllowed(repoRoot);
+  const allowed = loweredToBase(repoRoot, deadEndsAllowed(repoRoot), (file, text) => handBacksInFile(file, text).length);
   const added = newHandBacks(hits, allowed);
-  const gone = option === "--shrink" ? [] : goneHandBacks(hits, allowed);
   for (const { file, line, message } of added) console.error(`  ✗ ${file}:${line}: ${message}`);
-  for (const file of gone) console.error(`  ✗ ${file} has fewer than recorded: run \`bun tools/gate dead-ends --shrink\` to keep it there`);
-  if (added.length + gone.length > 0) {
+  if (added.length > 0) {
     console.error("dead-ends: FAIL");
     return 1;
   }

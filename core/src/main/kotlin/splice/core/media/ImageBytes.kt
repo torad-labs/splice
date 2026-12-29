@@ -1,7 +1,5 @@
 // NEW: (DR-155) unsigned reads over a byte window, and the one sanity gate every format answer
-// passes through. Split out of ImageHeaderProbe.kt when the concentration wall caught that file at
-// ratio 3.37 — four concerns and 191 logic lines in one place, which is the god-object shape the
-// wall exists to stop, and the split is the wall's own remedy rather than an exemption.
+// passes through.
 //
 // The 32-bit reads return Long ON PURPOSE. A width is unsigned and does not fit an Int: read into
 // one, 0x80000000 becomes Int.MIN_VALUE, and a floor check then sees a hugely negative "width" and

@@ -20,14 +20,10 @@
 #                90, which keeps CI short; a real five-hour window is 18000).
 #   --probe-message TEXT  the plan-limit probe upstream's 429 says TEXT (V4-234: plant a phrase the client
 #                reads as stop-waiting, and the probe step shows whether it reaches the client).
-#   --scenario runtime-head  run tools/e2e/docker/runtime-head.sh: a local runtime head as `splice setup`
-#                adds one, the real Claude Code through it in print mode (V4-232).
-#   --client-model ID  the runtime row's client_model (default claude-sonnet-4-6, what setup writes);
-#                `none` writes the row as setup wrote it before V4-232.
-#   --runtime-model ID  the runtime row's own id (default boreal-2-27b). With `--client-model none` and an id
-#                spelled claude-… the client does not know, the window step prints what the client assumes for it.
+#   --scenario runtime-head  run tools/e2e/docker/runtime-head.sh: a local runtime's head and the real Claude Code
+#                through it, which must compact at the window the runtime serves, in print mode and interactive.
 #   --scenario no-node  run tools/e2e/docker/no-node.sh on a machine with Java and a natively installed Claude Code and no
-#                Node anywhere: install.sh, `splice add codex`, claudex, four sessions, doctor, and curl missing.
+#                Node anywhere: install.sh, `splice add codex`, claude-splice, four sessions, doctor, and curl missing.
 #   --keep       keep the artifacts scratch dir and print its path
 #   --no-build   reuse the image if it exists (skips docker build); the in-image version check still
 #                fails if that image does not match Versions.kt's tested Claude Code pin.
@@ -40,7 +36,7 @@ TESTED_CLAUDE_CODE="$(sed -nE 's/^((public|internal) )?const val TESTED_CLAUDE_C
 IMAGE="splice-e2e-fresh:local"
 IMAGE_TARGET="fresh"
 RELEASE=""; JAR=""; SHIM=""; KEEP=0; BUILD=1; UPGRADE_FROM=""; SCENARIO_NAME=""; PLAN_RESET_S=""; PROBE_MESSAGE=""
-CLIENT_MODEL=""; RUNTIME_MODEL_ID=""; UPGRADE_RECEIPT=""
+UPGRADE_RECEIPT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) RELEASE="$2"; shift 2 ;;
@@ -51,28 +47,23 @@ while [ $# -gt 0 ]; do
     --scenario) SCENARIO_NAME="$2"; shift 2 ;;
     --plan-reset-s) PLAN_RESET_S="$2"; shift 2 ;;
     --probe-message) PROBE_MESSAGE="$2"; shift 2 ;;
-    --client-model) CLIENT_MODEL="$2"; shift 2 ;;
-    --runtime-model) RUNTIME_MODEL_ID="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
     --no-build) BUILD=0; shift ;;
     -h|--help) sed -n '2,/^set -euo pipefail/{ /^set -euo pipefail/!p; }' "$0"; exit 0 ;;
     *) echo "run.sh: unknown arg $1" >&2; exit 2 ;;
   esac
 done
+if [ -n "$RELEASE" ] && [ -n "$JAR$SHIM" ]; then
+  echo "run.sh: --release installs the published pair and --jar/--shim another one; pass one or the other" >&2; exit 2
+fi
+if [ -z "$JAR" ] && [ -n "$SHIM" ]; then echo "run.sh: --shim needs --jar" >&2; exit 2; fi
+if [ -n "$JAR" ] && [ -z "$SHIM" ]; then echo "run.sh: --jar needs --shim" >&2; exit 2; fi
 if [ -n "$PROBE_MESSAGE" ] && [ "$SCENARIO_NAME" != "plan-limit" ]; then
   echo "run.sh: --probe-message belongs to --scenario plan-limit" >&2; exit 2
 fi
 if [ -n "$PLAN_RESET_S" ]; then
   [ "$SCENARIO_NAME" = "plan-limit" ] || { echo "run.sh: --plan-reset-s belongs to --scenario plan-limit" >&2; exit 2; }
   [[ "$PLAN_RESET_S" =~ ^[1-9][0-9]*$ ]] || { echo "run.sh: --plan-reset-s takes whole seconds, got '$PLAN_RESET_S'" >&2; exit 2; }
-fi
-if [ -n "$CLIENT_MODEL" ]; then
-  [ "$SCENARIO_NAME" = "runtime-head" ] || { echo "run.sh: --client-model belongs to --scenario runtime-head" >&2; exit 2; }
-  [[ "$CLIENT_MODEL" =~ ^(none|claude-[a-z0-9.-]+)$ ]] || { echo "run.sh: --client-model takes claude-… or none, got '$CLIENT_MODEL'" >&2; exit 2; }
-fi
-if [ -n "$RUNTIME_MODEL_ID" ]; then
-  [ "$SCENARIO_NAME" = "runtime-head" ] || { echo "run.sh: --runtime-model belongs to --scenario runtime-head" >&2; exit 2; }
-  [[ "$RUNTIME_MODEL_ID" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { echo "run.sh: --runtime-model takes a model id, got '$RUNTIME_MODEL_ID'" >&2; exit 2; }
 fi
 
 release_tag() {
@@ -118,7 +109,6 @@ if [ -n "$RELEASE" ]; then
   fetch_release "$RELEASE" "$ART"
   JAR_ASSET="$(release_jar_asset "$ART")"
 elif [ -n "$JAR" ]; then
-  [ -n "$SHIM" ] || { echo "run.sh: --jar needs --shim" >&2; exit 2; }
   DIST=$(dirname "$JAR")
   if [ -n "$UPGRADE_FROM" ] && ! legacy_tag "$UPGRADE_FROM" && [ "${JAR##*/}" = splice-linux-amd64.jar ]; then
     # The staged manifest names the platform jar, not the universal one. Exercise its installer too.
@@ -152,7 +142,7 @@ SCENARIO="inside.sh"; MODE_ARGS=(); RECEIPT_NAME="docker"
 if [ -n "$SCENARIO_NAME" ] && [ "$SCENARIO_NAME" != upgrade-064 ]; then
   case "$SCENARIO_NAME" in
     plan-limit) SCENARIO="plan-limit.sh"; RECEIPT_NAME="plan-limit" ;;
-    runtime-head) SCENARIO="runtime-head.sh"; RECEIPT_NAME="runtime-head" ;;
+    runtime-head) SCENARIO="runtime-head.sh"; RECEIPT_NAME="runtime-head"; IMAGE="splice-e2e-nonode:local"; IMAGE_TARGET="nonode" ;;
     drift-matrix) SCENARIO="drift-matrix.sh"; RECEIPT_NAME="drift-matrix" ;;
     auto-mode) SCENARIO="auto-mode.sh"; RECEIPT_NAME="auto-mode"; IMAGE="splice-e2e-nonode:local"; IMAGE_TARGET="nonode" ;;
     no-node) SCENARIO="no-node.sh"; RECEIPT_NAME="no-node"; IMAGE="splice-e2e-nonode:local"; IMAGE_TARGET="nonode" ;;
@@ -160,8 +150,6 @@ if [ -n "$SCENARIO_NAME" ] && [ "$SCENARIO_NAME" != upgrade-064 ]; then
   esac
   [ -z "$PLAN_RESET_S" ] || MODE_ARGS+=(-e "PLAN_RESET_S=$PLAN_RESET_S")
   [ -z "$PROBE_MESSAGE" ] || MODE_ARGS+=(-e "PLAN_PROBE_MESSAGE=$PROBE_MESSAGE")
-  [ -z "$CLIENT_MODEL" ] || MODE_ARGS+=(-e "RUNTIME_CLIENT_MODEL=$CLIENT_MODEL")
-  [ -z "$RUNTIME_MODEL_ID" ] || MODE_ARGS+=(-e "RUNTIME_MODEL=$RUNTIME_MODEL_ID")
 fi
 if [ -n "$UPGRADE_FROM" ]; then
   FROM_ART="$(mktemp -d "${TMPDIR:-/tmp}/splice-e2e-from.XXXXXX")"
@@ -205,8 +193,9 @@ if [ "$BUILD" = 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     -t "$IMAGE" >/dev/null
 fi
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_OUT="$(mktemp -d "${TMPDIR:-/tmp}/splice-e2e-out.XXXXXX")"
+# Two runs may start in one second: the run's own directory suffix keeps their receipts apart.
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)-${RUN_OUT##*.}"
 chmod 0777 "$RUN_OUT"
 # For the fresh-machine scenario, mount a clean writable /etc/claude-code directory so
 # `splice desktop wrapper --install` can verify real 0644 creation and merge without rebuilding Dockerfile.

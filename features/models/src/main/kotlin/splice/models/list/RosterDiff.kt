@@ -32,7 +32,7 @@ internal enum class RosterVerdict {
 
     /** The endpoint serves a model no row declares, and it stays out of the picker: the endpoint
      *  says it cannot run a turn, the provider's `discovery` filter excludes it, or the provider is a
-     *  local runtime, whose list names a file rather than a model. */
+     *  local runtime not opted in to discovery, whose list may name a file rather than a model. */
     EXCLUDED,
 }
 
@@ -60,13 +60,15 @@ internal class RosterDiff {
      *  whatever id the request names — measured 2026-09-22, a turn on a declared model id
      *  was answered by the listed gguf. So an unlisted id is a naming difference there, not the
      *  refused turn it would be on a remote provider, and reporting it as a fault would train the
-     *  operator to ignore the one verdict that means "this row cannot work". */
+     *  operator to ignore the one verdict that means "this row cannot work". [discovers] says the daemon asks this
+     *  provider for models to pick, which a local runtime has to be opted in to. */
     public fun of(
         declared: List<ModelEntry>,
         published: List<UpstreamModel>,
         local: Boolean = false,
         discovery: ModelDiscoveryConfig = ModelDiscoveryConfig(),
         authoritative: Boolean = false,
+        discovers: Boolean = !local,
     ): List<RosterRow> {
         val bySpelling = published.flatMap { model -> model.spellings.map { it to model } }.toMap()
         // An untagged id names its `:latest` tag on a local runtime (Ollama lists `qwen3:latest` and serves `qwen3`).
@@ -74,18 +76,21 @@ internal class RosterDiff {
         val declaredRows = declared.map { entry ->
             row(entry, listed(ModelTierSuffix.strip(entry.id)), local && !authoritative)
         }
-        val claimed = declared.mapTo(HashSet()) { ModelTierSuffix.strip(it.id) }
+        val claimed = declared.flatMapTo(HashSet()) { entry ->
+            val id = ModelTierSuffix.strip(entry.id)
+            listOfNotNull(id, listed(id)?.id)
+        }
         val newRows = published
             .filterNot { model -> model.spellings.any { it in claimed } }
-            .map { model -> undeclared(model, local, discovery) }
+            .map { model -> undeclared(model, discovers, discovery) }
         return declaredRows + newRows
     }
 
     /** A served model no row declares: discovered into the picker, or kept out and why — the same
      *  three reasons, in the same order, the daemon's discovery applies (ModelDiscovery). */
-    private fun undeclared(model: UpstreamModel, local: Boolean, discovery: ModelDiscoveryConfig): RosterRow {
+    private fun undeclared(model: UpstreamModel, discovers: Boolean, discovery: ModelDiscoveryConfig): RosterRow {
         val keptOut = when {
-            local -> "a local runtime lists the file it loaded; declare a row to name it"
+            !discovers -> "a local runtime lists the file it loaded; declare a row to name it"
             model.unusable != null -> "kept out of the picker: ${model.unusable}"
             !discovery.admits(model.id) -> "kept out of the picker by this provider's discovery filter"
             else -> null

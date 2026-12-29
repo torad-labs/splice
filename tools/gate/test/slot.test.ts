@@ -41,6 +41,10 @@ const SYSTEM_PATH = ((): string => {
 const GIB = 2 ** 30;
 const FLOCK = Bun.which("flock");
 
+/** A fake build's look at its own slot. flock(1) answers 1 for a lock another holds; a missing binary or an option it does not know
+ *  answers something else, and one that always answers 1 fails on the lock nobody holds. */
+const PROBE_THE_LOCK = 'flock -n "$DIR/unlocked" true; echo "unlocked:$?"\nflock -n "$LOCK" true; echo "slot:$?"\n';
+
 /** A build root whose `gradlew` records how it was called — and what the holder file said. `$DIR` is this
  *  root, spelled out: a fake build that computes it with `$(dirname "$0")` INSIDE a trap body makes bash
  *  parse that substitution at the moment the signal lands, and bash loses that parse (see the signalled
@@ -119,6 +123,23 @@ describe("the gradle slot", () => {
     expect(existsSync(join(fake.dir, ".gradle-slot.lock.holder"))).toBe(false);
   });
 
+  test.skipIf(FLOCK === null)("a run that cannot write its holder record gives the slot back", async () => {
+    const fake = fakeBuildRoot();
+    const lock = join(fake.dir, ".gradle-slot.lock");
+    mkdirSync(`${lock}.holder`);
+    await expect(runUnderSlot({ layout: fake.layout, label: "no-record", args: ["help"], env: { CI: "1", PATH: fake.path } })).rejects.toThrow("EISDIR");
+    // Asked from another process while this one, which took the lock, still runs.
+    expect(Bun.spawnSync([FLOCK!, "-n", lock, "true"]).exitCode).toBe(0);
+    expect(existsSync(fake.receipt)).toBe(false);
+  });
+
+  test("a wait that is not a number of seconds is refused before the lock, and gradle does not run", async () => {
+    const fake = fakeBuildRoot();
+    expect(await wrapperProcess(fake, "bad-wait", { GRADLE_SLOT_WAIT_S: "oops" }).exited).toBe(NO_TASKS_EXIT);
+    expect(existsSync(fake.receipt)).toBe(false);
+    expect(existsSync(join(fake.dir, ".gradle-slot.lock"))).toBe(false);
+  });
+
   test("gradle's exit status propagates", async () => {
     const fake = fakeBuildRoot("exit 7\n");
     expect(await runUnderSlot({ layout: fake.layout, label: "red", args: ["check"], env: { CI: "1", PATH: fake.path } })).toBe(7);
@@ -190,12 +211,10 @@ describe("the gradle slot", () => {
   test.skipIf(FLOCK === null)("the shell script's flock and this CLI's cannot both hold the slot", async () => {
     const fake = fakeBuildRoot();
     const lock = join(fake.dir, ".gradle-slot.lock");
-    // held the way checks/gradle-slot.sh holds it: flock(1) on the lock path
-    const holder = Bun.spawn([FLOCK!, lock, "/bin/sleep", "30"]);
+    const holder = await flockHolder(fake);
     // a record is believed while the process it names lives, so it names the one that holds the lock
     writeFileSync(`${lock}.holder`, `another-holder pid=${holder.pid} since=2026-09-20T00:00:00-05:00\n`);
     try {
-      Bun.sleepSync(300);
       const stderr: string[] = [];
       const original = console.error;
       console.error = (...parts: unknown[]) => void stderr.push(parts.join(" "));
@@ -342,8 +361,7 @@ try {
   for (const mode of ["unsupported", "absent", "non-token", "failed-probe", "stdout-only"] as const) {
     test(`${mode} buildgate preserves today's argv, holder and pre-flock (V4-426)`, async () => {
       const fake = fakeBuildRoot('printf "ARGS:%s\\n" "$*"\n' +
-        'flock -n "$LOCK" true && printf "FREE\\n" || printf "BUSY\\n"\n' +
-        'cat "$LOCK.holder"\nexit 0\n');
+        PROBE_THE_LOCK + 'cat "$LOCK.holder"\nexit 0\n');
       const probe = mode === "non-token" ? { usage: "usage: buildgate [--exclusive] [--jointly] CMD ARGS...\n" }
         : mode === "failed-probe" ? { exit: 0 }
         : mode === "stdout-only" ? { stream: "stdout" as const } : {};
@@ -352,7 +370,7 @@ try {
         env: { CI: "1", PATH: path, SLOT_FAKE_RUN: "legacy", BUILDGATE_LOCK: undefined } });
       expect(code).toBe(0);
       const receipt = readFileSync(fake.receipt, "utf8");
-      expect(receipt).toContain("ARGS:--parallel --no-daemon help\nBUSY\nlegacy pid=");
+      expect(receipt).toContain("ARGS:--parallel --no-daemon help\nunlocked:0\nslot:1\nlegacy pid=");
       expect(existsSync(join(fake.dir, ".gradle-slot.lock.holder"))).toBe(false);
       if (mode !== "absent") {
         expect(JSON.parse(readFileSync(join(fake.dir, "argv-legacy"), "utf8")))
@@ -362,33 +380,18 @@ try {
     });
   }
 
-  /** A scratch repository with a second worktree, which takes the lock beside its own root. */
-  function secondWorktree() {
-    const main = mkdtempSync(join(tmpdir(), "gate-slot-repo-"));
-    workspaces.push(main);
-    git(main, "init", "-q");
-    git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "root");
-    const second = join(main, "..", `${main.split("/").pop()}-second`);
-    git(main, "worktree", "add", "-q", "--detach", second);
-    workspaces.push(second);
-    writeFileSync(join(second, "gradlew"), "#!/usr/bin/env bash\nexit 0\n");
-    chmodSync(join(second, "gradlew"), 0o755);
-    return { second, holder: join(second, ".gradle-slot.lock.holder"), layout: { repoRoot: second, buildRoot: second } };
-  }
-
   for (const mode of ["plain", "joint"] as const) {
     test(`a ${mode} run from a second worktree leaves no holder record behind`, async () => {
-      const scratch = secondWorktree();
-      const fake = { layout: scratch.layout, dir: scratch.second, receipt: join(scratch.second, "receipt.txt"), path: SYSTEM_PATH };
+      const { worktree: fake } = worktreePair();
       const path = mode === "joint" ? admissionGate(fake, true).path : fake.path;
       const code = await runUnderSlot({
-        layout: scratch.layout,
+        layout: fake.layout,
         label: `from-second-${mode}`,
         args: ["help"],
         env: { CI: "1", PATH: path, SLOT_FAKE_RUN: "second" },
       });
       expect(code).toBe(0);
-      expect(existsSync(scratch.holder), "the record this run caused is gone with it").toBe(false);
+      expect(existsSync(join(fake.dir, ".gradle-slot.lock.holder")), "the record this run caused is gone with it").toBe(false);
     });
   }
 
@@ -405,9 +408,8 @@ try {
     // and a contender that has to wait does not blame the dead one
     const lock = join(fake.dir, ".gradle-slot.lock");
     writeFileSync(`${lock}.holder`, `dead-holder pid=${gone} since=2026-10-10T10:35:03-05:00\n`);
-    const held = Bun.spawn([FLOCK!, lock, "/bin/sleep", "30"]);
+    const held = await flockHolder(fake);
     try {
-      Bun.sleepSync(300);
       const stderr: string[] = [];
       const original = console.error;
       console.error = (...parts: unknown[]) => void stderr.push(parts.join(" "));
@@ -428,7 +430,7 @@ try {
     const gate = admissionGate(fake, true);
     const lock = join(fake.dir, ".gradle-slot.lock");
     const held = takeExclusive(lock, 1000, 5);
-    expect(held).not.toBeNull();
+    expect(held).toBeDefined();
     const holder = `${lock}.holder`;
     // this process stands for the running build: a record naming a dead pid is not a build, and is swept
     const owner = `synthetic-running pid=${process.pid} since=2026-10-05T12:00:00-05:00\n`;
@@ -543,8 +545,7 @@ try {
 
   test("the host keeps its lock while the gradlew-named wrapper preserves every argument (V4-426)", async () => {
     const fake = fakeBuildRoot(
-      'if flock -n "$LOCK" true; then exit 9; fi\n' +
-      'printf "%s\\0" "$@" >"$(dirname "$0")/real-argv"\ncat "$LOCK.holder"\n',
+      PROBE_THE_LOCK + 'printf "%s\\0" "$@" >"$(dirname "$0")/real-argv"\ncat "$LOCK.holder"\n',
     );
     const gate = admissionGate(fake, true);
     const args = ["help", "-Psynthetic=line one\nline two", ""];
@@ -556,7 +557,7 @@ try {
     const wrapped = readFileSync(join(fake.dir, "real-argv"), "utf8").split("\0").slice(0, -1);
     expect(wrapped).not.toContain("--offline");
     expect(wrapped.slice(-args.length)).toEqual(args);
-    expect(readFileSync(fake.receipt, "utf8")).toMatch(/^admitted pid=\d+ since=/);
+    expect(readFileSync(fake.receipt, "utf8")).toMatch(/^unlocked:0\nslot:1\nadmitted pid=\d+ since=/);
   });
 
   test("a surviving Gradle daemon inherits no host slot descriptor (V4-426)", async () => {
@@ -570,8 +571,9 @@ try {
       expect(await runUnderSlot({ layout: fake.layout, label: "daemon-build", args: ["help"], env })).toBe(0);
       const pid = Number(readFileSync(pidFile, "utf8"));
       expect(() => process.kill(pid, 0)).not.toThrow();
-      const free = takeExclusive(join(fake.dir, ".gradle-slot.lock"), 50, 5);
-      expect(free, "a daemon outliving the build cannot retain its host's slot").not.toBeNull();
+      // At once: a daemon that held the slot for a moment longer held it.
+      const free = takeExclusive(join(fake.dir, ".gradle-slot.lock"), 0);
+      expect(free, "a daemon outliving the build cannot retain its host's slot").toBeDefined();
       free?.release();
       expect(await runUnderSlot({ layout: fake.layout, label: "next-build", args: ["help"],
         env: { ...env, SLOT_FAKE_RUN: "next" } })).toBe(0);
@@ -608,6 +610,20 @@ try {
     return Bun.spawn([process.execPath, runner], { stdio: ["ignore", "ignore", "ignore"], env: { ...process.env } });
   }
 
+  /** flock(1) on the lock path, the way checks/gradle-slot.sh held the slot. Resolves once it holds it: the command it runs under
+   *  the lock says so. */
+  async function flockHolder(fake: ReturnType<typeof fakeBuildRoot>): Promise<Bun.Subprocess> {
+    const locked = join(fake.dir, "locked");
+    const holder = Bun.spawn([FLOCK!, join(fake.dir, ".gradle-slot.lock"), "/bin/sh", "-c", 'touch "$0"; exec /bin/sleep 30', locked]);
+    try {
+      await waitForFile(locked, "took the lock through flock(1)");
+    } catch (error) {
+      holder.kill();
+      throw error;
+    }
+    return holder;
+  }
+
   /** The timeout carries what the fake build itself said: fakeBuildRoot sends its stdout and stderr to a
    *  receipt beside the file waited for, and without it a signal the slot lost, a build that never heard
    *  one and a build whose shell could not run its handler all read the same — the push that found the
@@ -618,7 +634,7 @@ try {
       if (Date.now() > deadline) {
         const receipt = join(dirname(path), "receipt.txt");
         const said = existsSync(receipt) ? readFileSync(receipt, "utf8").trim() : "";
-        throw new Error(`the fake gradle never ${what} — no ${path} after ${ms}ms${said ? `; it said: ${said}` : ""}`);
+        throw new Error(`the fixture never ${what} — no ${path} after ${ms}ms${said ? `; it said: ${said}` : ""}`);
       }
       await Bun.sleep(5);
     }
@@ -651,8 +667,8 @@ try {
   // its own lock and neither waits for the other. From V4-341 (2026-09-26) to 2026-11-16 the two shared one lock in
   // the git common dir, and a worktree's build queued behind the checkout's and behind every other worktree's.
 
-  /** A scratch repository and a detached worktree of it: two build roots. Each root's fake gradle writes its pid
-   *  and then becomes a 5 s sleep, so a run holds its slot while it sleeps. */
+  /** A scratch repository and a detached worktree of it: two build roots, each with a gradle that does
+   *  nothing and passes. */
   function worktreePair() {
     const base = mkdtempSync(join(tmpdir(), "gate-slot-pair-"));
     workspaces.push(base);
@@ -664,9 +680,9 @@ try {
       "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "base");
     git(checkout, "worktree", "add", "-q", "--detach", worktree);
     const root = (dir: string) => {
-      writeFileSync(join(dir, "gradlew"), '#!/usr/bin/env bash\necho $$ >"$(dirname "$0")/started"\nexec sleep 5\n');
+      writeFileSync(join(dir, "gradlew"), "#!/usr/bin/env bash\nexit 0\n");
       chmodSync(join(dir, "gradlew"), 0o755);
-      return { layout: { repoRoot: dir, buildRoot: dir }, dir, receipt: join(dir, "receipt.txt"), path: "/usr/bin:/bin" };
+      return { layout: { repoRoot: dir, buildRoot: dir }, dir, receipt: join(dir, "receipt.txt"), path: SYSTEM_PATH };
     };
     return { checkout: root(checkout), worktree: root(worktree) };
   }

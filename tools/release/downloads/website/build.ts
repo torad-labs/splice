@@ -8,8 +8,8 @@
 // page.html is the page. A line `<!-- band NAME -->` in it is replaced by bands/NAME.html; site.css is page.css followed
 // by each band's bands/NAME.css that exists, in the page's order, and site.js is page.js and each bands/NAME.js the same
 // way. README.md says how a band is written. Every path the page names on this host comes from one place:
-//   /console/...                          the console's own files (app/src/main/resources/console), copied as they are,
-//                                         so the page always wears the console's current look
+//   /console/...                          the page's own copies of the console's stylesheets and fonts, kept beside this one in console/,
+//                                         and the console's brand images (app/src/main/resources/console/brand)
 //   /torad/...                            Torad's own design files, kept beside this one in torad/: tokens.css, the Torad and
 //                                         JetBrains Mono fonts with their notices, and the Vermilion Fold (copies of design/torad in
 //                                         the torad repository, which is their source)
@@ -73,9 +73,8 @@ function facts(): Record<string, string> {
 /** [html] with each {{name}} replaced by its value in [values]; a name with no value fails the build. */
 function fill(html: string, values: Record<string, string>): string {
   return html.replace(/\{\{([a-z0-9-]+)\}\}/g, (_, name: string) => {
-    const value = values[name];
-    if (value === undefined) throw new Error(`the page names {{${name}}}, and the build has no value for it (facts in build.ts)`);
-    return value;
+    if (!Object.hasOwn(values, name)) throw new Error(`the page names {{${name}}}, and the build has no value for it (facts in build.ts)`);
+    return values[name]!;
   });
 }
 
@@ -201,7 +200,7 @@ export function build(out: string, media: string, only?: readonly string[]): { f
 
   // Walk everything the page loads, and everything those stylesheets load in turn.
   const copied = new Map<string, string>(root.copied);
-  const missing: string[] = [];
+  const missing = root.copied.filter(([, from]) => !existsSync(from)).map(([p]) => `${p} (asked for at the host's root)`);
   const wanted = hostPaths(html, "/").map((p) => ({ p, from: "index.html" }));
   for (const [p, text] of made) if (p.endsWith(".css") && typeof text === "string") wanted.push(...hostPaths(text, "/").map((q) => ({ p: q, from: p.slice(1) })));
   while (wanted.length > 0) {

@@ -24,24 +24,21 @@ public object CodeModeCoreProbe {
         val operation = JsonScalars.str(input, "operation")
         return when (operation) {
             "describe", "prepare", "augment", "collect" -> CodeModeProbeDefinitions.evaluate(input, operation)
-            "search", "rank", "tokenize" -> discovery(input, operation)
+            "search" -> search(input)
+            "rank" -> rank(input)
+            "tokenize" -> tokenize(input)
             else -> output(input, operation)
         }
     }
 
-    private fun discovery(input: JsonObject, operation: String): JsonObject = when (operation) {
-        "search" -> search(input)
-        "rank" -> rank(input)
-        "tokenize" -> buildJsonObject {
-            put(
-                "tokens",
-                JsonArray(
-                    CodeModeSearchTokenizer.tokens(JsonScalars.str(input, "text").orEmpty())
-                        .map { kotlinx.serialization.json.JsonPrimitive(it) },
-                ),
-            )
-        }
-        else -> error("unknown code-mode discovery operation")
+    private fun tokenize(input: JsonObject): JsonObject = buildJsonObject {
+        put(
+            "tokens",
+            JsonArray(
+                CodeModeSearchTokenizer.tokens(JsonScalars.str(input, "text").orEmpty())
+                    .map { kotlinx.serialization.json.JsonPrimitive(it) },
+            ),
+        )
     }
 
     private fun output(input: JsonObject, operation: String?): JsonObject = when (operation) {

@@ -11,46 +11,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.head.Head
-import splice.core.head.HeadHealth
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
-
-private class FakeHead(override val key: String, private val up: Boolean) : Head {
-    override val label = key
-    override val port = 0
-    override suspend fun start() = Unit
-    override suspend fun stop() = Unit
-    override fun healthSnapshot() = HeadHealth(ok = up, running = up, port = 0, version = "kt-1")
-}
 
 class ControlHealthTest {
 
-    private fun managed(key: String, running: Boolean): ManagedHead = ManagedHead(
-        head = FakeHead(key, running),
-        auth = object : splice.core.auth.AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = splice.core.auth.AuthDescription(false, "x", emptyMap())
-        },
-        sources = HeadSources(
-            usage = object : HeadUsageSource {
-                override fun snapshot() = UsageView(0L, 0, RateLimitView(0, 0, "0s"))
-            },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int) = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int) = ""
-                override fun path() = "/tmp/x.log"
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-        authSurface = HeadAuthSurface(authKind = "x"),
-    )
+    private fun managed(key: String, running: Boolean): ManagedHead = managedStandIn(StandInHead(key, up = running))
 
     private fun health(
         heads: Map<String, ManagedHead>,

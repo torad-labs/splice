@@ -28,8 +28,6 @@ public fun interface StreamTranslator {
     public suspend fun driveTurn(upstream: Flow<JsonObject>, sink: WireSink): TurnOutcome
 }
 
-// BuiltTurn + TurnSignals live in ProviderTurns.kt (concentration, 2026-08-19).
-
 /** The dialect-invariant identity a provider exposes: which head it is, its catalog, auth, budget.
  *  Every concrete provider shares this exact cluster, so it's grouped (see [ProviderTuning]) and
  *  delegated instead of re-threaded through each constructor. */

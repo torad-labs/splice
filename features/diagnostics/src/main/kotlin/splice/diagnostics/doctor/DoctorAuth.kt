@@ -19,9 +19,7 @@ import splice.topology.TopologyLoader
 /** What a person runs to use a provider no head runs. */
 private const val GATEWAY_LAUNCH = "splice launch claude"
 
-/** The doctor auth section as a constructed collaborator (Kotlin style law, 2026-08-15: main
- *  sources carry no top-level functions). Every member keeps the old function's name so the diff at
- *  each call site is a receiver insertion. */
+/** The doctor auth section. */
 internal class DoctorAuth(output: TerminalOutput) {
 
     // Credential presence is the accounts feature's fact, the same answer status, setup and add read
@@ -69,10 +67,16 @@ internal class DoctorAuth(output: TerminalOutput) {
      *  AuthKind header). Splice's own file is the default now; a config written against the old
      *  example still names the app's, works until the next rotation, and is told so here. WARN, never
      *  FAIL: the head serves. */
-    private fun sharedFileChecks(topology: Topology): List<DoctorCheck> =
-        topology.heads.mapNotNull { (key, head) ->
+    private fun sharedFileChecks(topology: Topology): List<DoctorCheck> {
+        val ofHeads = topology.heads.mapNotNull { (key, head) ->
             topology.providers[head.provider]?.let { provider -> sharedFileCheck(key, head.provider, provider) }
         }
+        return ofHeads + headless(topology).mapNotNull { (key, provider) -> sharedFileCheck(key, key, provider) }
+    }
+
+    /** The providers no head runs, which the gateway serves all the same. */
+    private fun headless(topology: Topology): Map<String, ProviderConfig> =
+        topology.providers.filterKeys { key -> topology.heads.values.none { it.provider == key } }
 
     private fun sharedFileCheck(key: String, providerKey: String, provider: ProviderConfig): DoctorCheck? {
         val kind = AuthKindRegistry.from(provider.auth.kind) as? AuthKind.OAuth
@@ -97,8 +101,8 @@ internal class DoctorAuth(output: TerminalOutput) {
             val provider = topology.providers[head.provider] ?: return@mapNotNull null
             headAuthOf(key, head.claude.command ?: key, provider, envReader)
         }
-        val headless = topology.providers.filterKeys { key -> topology.heads.values.none { it.provider == key } }
-        return ofHeads + headless.map { (key, provider) -> headAuthOf(key, GATEWAY_LAUNCH, provider, envReader) }
+        return ofHeads +
+            headless(topology).map { (key, provider) -> headAuthOf(key, GATEWAY_LAUNCH, provider, envReader) }
     }
 
     // api-key heads read the EFFECTIVE env var (explicit auth.env OR the derived <KEY>_API_KEY default

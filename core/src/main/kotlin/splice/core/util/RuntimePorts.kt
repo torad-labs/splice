@@ -1,50 +1,10 @@
-// NEW: the recurring runtime ROLES, named (HD-21, wave 4a). The measured seam census found
-// 246 raw function types in main sources spread over 49 distinct SHAPES but only a handful of
-// ROLES — and three SHAPES alone account for 121 of them: `log: (String) -> Unit` (47),
-// `envReader`/`env: (String) -> String?` (29 + 27, one role under two spellings) and
-// `clock: () -> Long` (18). Every one of those was threaded by hand, module to module, as an
-// anonymous transposable type.
+// NEW: the recurring runtime ROLES, named (HD-21): one interface per role, never per shape. [LogSink] and [EnvReader]
+// are shape-identical and not interchangeable, and a raw lambda lets one be passed for the other. The clocks are two
+// roles for the same reason. A monotonic reading persisted as a `ts` is not a real epoch, and a wall reading where
+// elapsed time is meant lets an NTP step or a suspend/resume abort a healthy turn or pin a gate slot forever.
 //
-// WHY NAMED PORTS AND NOT LAMBDAS. `(String) -> Unit` and `(String) -> String?` say nothing about
-// what they are for, and the compiler will happily let a config reader be passed where a log sink
-// was meant as long as the arities line up. Naming the role makes that mistake inexpressible, gives
-// the seam a place to carry its KDoc, and gives a test something to say rather than `{ _ -> }`.
-// That is no-lambda-seam's tenet, and it is the same move HD-19 made for Waiter/Ticker.
-//
-// WHY BY ROLE AND NEVER BY SHAPE. [LogSink] and [EnvReader] are shape-identical — both are
-// `(String) -> ?`. They are NOT interchangeable, and collapsing them (or the repo's other
-// `() -> Boolean` seams) into one shared supplier type would be strictly worse than the lambdas it
-// replaced. One interface per role; a role with two spellings (`env` and `envReader`) is ONE
-// interface. Shapes and roles do not correspond either way, so the count runs BOTH directions:
-// two spellings collapse to one [EnvReader], and the one `() -> Long` shape splits into two —
-// [WallClock] and [ElapsedClock]. Four types for three shapes.
-//
-// WHY THE CLOCK SHAPE IS TWO ROLES (review finding, 2026-08-17). Wave 4a's first cut named a single
-// `Clock`, which made wall-epoch and monotonic-elapsed time transposable EXACTLY as the raw
-// `() -> Long` it replaced — the failure mode the paragraph above says a named port must prevent.
-// Measured, not assumed: of the 18 declarations, 9 read the system wall clock and 9 read the
-// monotonic timebase, and the two are not substitutable in either direction. Put a monotonic
-// reading where an epoch is required and [PerfStats]/[CompactStats] persist a `ts` that is not a
-// real epoch and `MgmtKey.mintedAtMs` stops being comparable with anything else in the tree; put a
-// wall reading where elapsed is required and an NTP step or a suspend/resume aborts a healthy turn
-// or pins a gate slot forever, which is the incident [MonoClock] exists to have fixed. Two types
-// make each mistake a compile error; one type made both of them silent.
-//
-// WHY `operator fun invoke`. The role is the TYPE, not the call syntax: `LogSink` is already
-// non-transposable with `EnvReader` whatever its method is called. Spelling the single abstract
-// method `invoke` keeps every one of the several hundred `log(...)` / `env(...)` / `clock()` call
-// sites in the tree byte-identical, so this wave's diff is exactly the declarations and the wiring
-// — the win is the named port and the testability, not a rename storm through the call graph.
-//
-// WHY :core. All four are pure kotlin-stdlib signatures, and :core is the one module every other
-// module may reach (module law). HD-19's Waiter/Ticker went to :upstream instead because they
-// are kotlinx.coroutines-typed and `production :core stays framework-free`; these carry no such
-// dependency, so the concept lives at the bottom where its consumers already look.
-//
-// Production defaults are unchanged and are supplied at the same composition roots as before
-// (`DaemonLog::write`, `System::getenv`, and the two clock defaults — `System::currentTimeMillis`
-// for [WallClock], `MonoClock::nowMs` for [ElapsedClock] — which were never the same value and are
-// now no longer the same TYPE), so a production run is byte-identical.
+// Each method is `operator fun invoke`, so a call reads `log(...)`, `env(...)`, `clock()`. The production defaults are
+// supplied at the composition roots.
 package splice.core.util
 
 /**

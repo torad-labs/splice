@@ -75,6 +75,7 @@ class CodeModeRecordCacheReplayTest : CodeModeBridgeTestSupport() {
                 error("unreadable execution state must not reach upstream")
             }.turn()
         assertTrue(failed is TurnOutcome.Failure)
+        assertEquals("{broken\n", Files.readString(file), "a failed restore leaves the journal as it found it")
         Files.writeString(file, saved)
         var sent = ""
         val retried = manager.interceptor(turn(), null, disableParallel = false)

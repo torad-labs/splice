@@ -24,8 +24,16 @@ class ToolSurfacePolicyTest {
                "max_tool_result_bytes":16777216,"compact_tool_results":true,
                "disallowed_call_mode":"return_tool_error"}""",
         )
+        val expected = ToolSurfacePolicy(
+            allowTools = listOf("Read"),
+            denyTools = listOf("Write"),
+            stripDisallowedFromRequest = false,
+            maxToolResultBytes = 16_777_216,
+            compactToolResults = true,
+            disallowedCallMode = DisallowedToolCallMode.RETURN_TOOL_ERROR,
+        )
+        assertEquals(expected, full)
         assertEquals(full, valid(JsonWire.string(codec.toJsonObject(full))))
-        assertEquals(DisallowedToolCallMode.RETURN_TOOL_ERROR, full.disallowedCallMode)
     }
 
     @Test
@@ -51,8 +59,14 @@ class ToolSurfacePolicyTest {
         val b = ToolSurfacePolicy(listOf("Write", "Read"), listOf("y", "x", "x"))
         assertTrue(Regex("[0-9a-f]{64}").matches(codec.digest(a)))
         assertEquals(codec.digest(a), codec.digest(b))
-        assertNotEquals(codec.digest(a), codec.digest(b.copy(compactToolResults = true)))
-        assertNotEquals(codec.digest(a), codec.digest(b.copy(denyTools = emptyList())))
+        for (changed in listOf(
+            b.copy(allowTools = listOf("Read")),
+            b.copy(denyTools = emptyList()),
+            b.copy(stripDisallowedFromRequest = false),
+            b.copy(maxToolResultBytes = 1),
+            b.copy(compactToolResults = true),
+            b.copy(disallowedCallMode = DisallowedToolCallMode.RETURN_TOOL_ERROR),
+        )) assertNotEquals(codec.digest(a), codec.digest(changed), changed.toString())
     }
 
     @Test

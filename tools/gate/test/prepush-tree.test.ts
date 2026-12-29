@@ -8,6 +8,7 @@ import { GATE_TREE, PRE_PUSH_TREE, prePushHome, prePushTreesHome, preparePrePush
 
 const sh = (root: string, ...args: string[]): string => {
   const proc = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+  if (proc.status !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
   return proc.stdout.toString().trim();
 };
 
@@ -78,6 +79,32 @@ describe("the pre-push build tree", () => {
     expect(existsSync(join(tree.path, "stray.kt"))).toBe(false);
     tree.release();
     expect(existsSync(left)).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  // Git starts a linked worktree's pre-push with GIT_DIR naming that worktree. A checkout that heard it moved the HEAD of the
+  // branch being pushed, and the session's next commit swept in files it had not touched (Dec 29, 2026).
+  test("a push from a hook moves the tree a killed gate left behind, never the HEAD of the worktree it is pushed from", () => {
+    const root = repo();
+    const first = sh(root, "rev-parse", "HEAD");
+    leftBehind(root, first);
+    const pushed = second(root);
+    sh(root, "branch", "-q", "elsewhere", first);
+    sh(root, "checkout", "-q", "elsewhere");
+    const outside = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(root, ".git");
+    let text: string;
+    try {
+      const tree = preparePrePushTree(root, pushed);
+      text = readFileSync(join(tree.path, "a.txt"), "utf8");
+      tree.release();
+    } finally {
+      if (outside === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = outside;
+    }
+    expect(text).toBe("second\n");
+    expect(sh(root, "symbolic-ref", "HEAD")).toBe("refs/heads/elsewhere");
+    expect(sh(root, "status", "--porcelain")).toBe("");
     rmSync(root, { recursive: true, force: true });
   });
 

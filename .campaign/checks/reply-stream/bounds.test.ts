@@ -242,16 +242,13 @@ describe("live-bounds", () => {
 
   test("only the control plane serves it: a head's port and the door answer with no stream", async () => {
     const path = `/api/sessions/${crypto.randomUUID()}/live`;
+    // every one of these ports is listening, so each must answer
     const bases = [d.url, ...Object.values(ports).map((p) => `http://127.0.0.1:${p}`)];
     for (const base of bases) {
       for (const key of [s.mgmtKey(), d.key]) {
-        const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), 5_000);
-        const r = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${key}`, accept: "text/event-stream" }, signal: ac.signal }).catch(() => null);
-        clearTimeout(timer);
-        if (!r) continue;
+        const r = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${key}`, accept: "text/event-stream" }, signal: AbortSignal.timeout(5_000) });
         const type = r.headers.get("content-type") ?? "";
-        await r.body?.cancel().catch(() => {});
+        await r.body?.cancel();
         expect(r.status === 200 && type.includes("event-stream")).toBe(false);
       }
     }

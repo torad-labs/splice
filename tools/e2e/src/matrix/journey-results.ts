@@ -87,7 +87,8 @@ function record(id: string, isolation: string, status: JourneyResult["status"], 
 }
 
 export function readJourneyResults(file: string): JourneyResult[] {
-  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line) as JourneyResult) : [];
+  const text = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  return text ? text.split("\n").map(line => JSON.parse(line) as JourneyResult) : [];
 }
 
 export async function journey<T>(id: string, isolation: string, run: () => Promise<T>, seed: string = id): Promise<T> {

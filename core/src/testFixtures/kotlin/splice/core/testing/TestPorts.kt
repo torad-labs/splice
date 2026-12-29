@@ -30,6 +30,7 @@ package splice.core.testing
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.core.wire.NETWORK_PORT_MAX
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -70,8 +71,6 @@ object TestPorts {
 
     private val EPHEMERAL_RANGE_FILE = File("/proc/sys/net/ipv4/ip_local_port_range")
 
-    private val lockDir: Path = Path.of(System.getProperty("java.io.tmpdir"), "splice-test-ports")
-
     /** The lock directory's mode, as /tmp's: every user reads, adds and searches; the sticky bit keeps
      *  each user's files theirs to delete. Octal 1777. */
     private const val SHARED_DIR_MODE = 0b1_111_111_111
@@ -81,8 +80,13 @@ object TestPorts {
 
     private val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
 
-    /** Open channels whose locks are this JVM's reservations. Never closed: a lock lives exactly as
-     *  long as its channel, and the reservation must outlive the test that took it. */
+    /** One directory for the whole machine, since its ports are one set. `java.io.tmpdir` is not that where /tmp exists:
+     *  a Mac gives each account its own, and a build may give each JVM its own. */
+    private val lockDir: Path =
+        (if (posix) Path.of("/tmp") else Path.of(System.getProperty("java.io.tmpdir"))).resolve("splice-test-ports")
+
+    /** Open channels whose locks are this JVM's reservations. A lock lives exactly as long as its channel, and a
+     *  reservation must outlive the test that took it, so only a run that was never handed out closes any. */
     private val held = HashMap<Int, FileChannel>()
 
     /** A port no test on this machine holds, that nothing was bound to when it was reserved, and that
@@ -100,19 +104,29 @@ object TestPorts {
      *  default port) cannot shift the test's arithmetic. A draw that meets a taken port moves on. */
     @Synchronized
     fun reserveRun(count: Int): Int {
-        require(count > 0) { "a run holds at least one port; count=$count" }
         val ceiling = ceiling()
-        val floor = floor(ceiling)
-        val firsts = generateSequence { Random.nextInt(floor, ceiling - count) }.take(ATTEMPTS)
+        return reserveRunIn(floor(ceiling), ceiling, count)
+    }
+
+    /** A run of [count] ports from [floor] up to but not including [ceiling]. Split from [reserveRun] so a test can
+     *  name the band. */
+    @Synchronized
+    fun reserveRunIn(floor: Int, ceiling: Int, count: Int): Int {
+        require(count in 1..ceiling - floor) { "a run of $count ports does not fit from $floor up to $ceiling" }
+        val firsts = generateSequence { Random.nextInt(floor, ceiling - count + 1) }.take(ATTEMPTS)
         return reserveRunFrom(firsts.iterator(), count)
     }
 
     /** The first of [firsts] whose [count] consecutive ports are all reservable as [reserveFrom] judges
-     *  one. Split from [reserveRun] so a test can name where a run starts. */
+     *  one. Split from [reserveRun] so a test can name where a run starts. A run that meets a taken port gives
+     *  back the ports it had reserved, so the next one may start among them. */
     @Synchronized
     fun reserveRunFrom(firsts: Iterator<Int>, count: Int): Int {
         for (first in firsts) {
-            if ((first until first + count).all { port -> reservable(port) }) return first
+            require(count > 0 && first in 1..NETWORK_PORT_MAX - count + 1) { "no run of $count ports starts at $first" }
+            val reserved = (first until first + count).takeWhile(::reservable)
+            if (reserved.size == count) return first
+            reserved.forEach { port -> held.remove(port)!!.close() }
         }
         error("no run of $count free test ports among the candidates")
     }

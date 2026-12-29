@@ -7,10 +7,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.topology.AuthKind
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.storage.io.SecureFile
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -40,7 +38,7 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
         label: String,
         providerJson: JsonObject,
     ): OAuthAccountWrite {
-        validation.requireLabel(label)
+        val document = decorated(kind, label, providerJson)
         Files.createDirectories(dir)
         val target = dir.resolve("$label.json")
         val orphan = retainedQuota(dir, label)
@@ -58,10 +56,7 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
             Files.move(quota, destination, LinkOption.NOFOLLOW_LINKS)
         }
         // CREDENTIAL-WRITE-EXEMPT[2026-09-26]: splice's own labeled account file in the pool dir OAuthAccountFiles.poolDir names (<parent>/<kind>/<primary name>/<label>.json), which no vendor CLI reads or writes; a sign-in under a label is that identity's whole record, so there is nothing foreign on disk to keep (V4-298).
-        SecureFile.writeAtomic0600(
-            target,
-            json.encodeToString(JsonObject.serializer(), decorated(kind, label, providerJson)),
-        )
+        SecureFile.writeAtomic0600(target, json.encodeToString(JsonObject.serializer(), document))
         return OAuthAccountWrite(target, setAsideQuota = archive)
     }
 
@@ -93,7 +88,7 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
         identity: OAuthAccountIdentity?,
     ): String? {
         val signedIn = identity?.invoke(providerJson) ?: return null
-        val match = ExistingIdentity(kind, identity, signedIn, json)
+        val match = ExistingIdentity(kind, identity, signedIn, validation)
         return if (match.holds(primaryFile)) PRIMARY else addedHolder(dir, match)
     }
 
@@ -111,6 +106,8 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
             paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
                 .filter { it.fileName.toString().endsWith(JSON_SUFFIX) }
                 .map { it.fileName.toString().removeSuffix(JSON_SUFFIX) }
+                // A file discovery skips for its name is no login, whatever is inside it.
+                .filter(validation::isLabel)
                 .sorted()
                 .filter { candidate -> match.matches(dir.resolve("$candidate$JSON_SUFFIX"), candidate) }
                 .findFirst().orElse(null)
@@ -136,7 +133,7 @@ private class ExistingIdentity(
     private val kind: AuthKind.OAuth,
     private val identity: OAuthAccountIdentity,
     private val expected: String,
-    private val json: Json,
+    private val validation: OAuthAccountValidation,
 ) {
     fun matches(file: Path, label: String): Boolean {
         // A candidate file that does not parse cannot carry a matching identity, so false is the complete answer.
@@ -149,17 +146,9 @@ private class ExistingIdentity(
      *  provider's own shape and may be the provider's own CLI's file. */
     fun holds(file: Path): Boolean = jsonObjectOrNull(file)?.let(identity::invoke) == expected
 
-    /** [path] parsed as a JSON object; null when it cannot be read or is not one. */
-    private fun jsonObjectOrNull(path: Path): JsonObject? {
-        if (!Files.exists(path)) return null
-        return try {
-            json.parseToJsonElement(Files.readString(path)) as? JsonObject
-        } catch (failure: IOException) {
-            HandledFailures.record("oauth.account_writes.read_existing", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.account_writes.parse_existing", failure)
-            null
-        }
-    }
+    private fun jsonObjectOrNull(path: Path): JsonObject? = validation.jsonObjectOrNull(
+        path,
+        readOp = "oauth.account_writes.read_existing",
+        parseOp = "oauth.account_writes.parse_existing",
+    )
 }

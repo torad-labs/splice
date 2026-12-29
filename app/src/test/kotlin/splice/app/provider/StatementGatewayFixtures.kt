@@ -50,19 +50,17 @@ internal class StatementGatewayUpstream(private val batch: String? = null) {
     }
 
     private fun source(output: java.io.OutputStream) {
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"custom_tool_call","id":"source-item","call_id":"source-call","name":"exec","input":""}}""",
         )
         // Certification needs a closed following token, not merely the statement's semicolon.
-        delta(output, first + second.take(6))
+        output.execDelta(first + second.take(6))
         next.await()
-        delta(output, second.drop(6) + suffix.take(5))
+        output.execDelta(second.drop(6) + suffix.take(5))
         terminal.await()
-        if (suffix.isNotEmpty()) delta(output, suffix.drop(5))
-        event(
-            output,
+        output.execDelta(suffix.drop(5))
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"terminal-response","status":"completed",
                 "usage":{"input_tokens":100,"output_tokens":7},"output":[{
                 "type":"custom_tool_call","id":"source-item","call_id":"source-call","name":"exec",
@@ -71,18 +69,15 @@ internal class StatementGatewayUpstream(private val batch: String? = null) {
     }
 
     private fun completion(output: java.io.OutputStream) {
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"message","id":"answer-item","role":"assistant","content":[]}}""",
         )
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_text.delta","output_index":0,"content_index":0,
                 "item_id":"answer-item","delta":"native batch complete"}""",
         )
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"answer-response","status":"completed",
                 "usage":{"input_tokens":11,"output_tokens":3},"output":[{
                 "type":"message","id":"answer-item","role":"assistant",
@@ -94,18 +89,6 @@ internal class StatementGatewayUpstream(private val batch: String? = null) {
         "await tools.$tool({});\n"
     } else {
         "await Promise.$batch([tools.$tool({fixture:'first'}), tools.$tool({fixture:'second'})]);\n"
-    }
-
-    private fun delta(output: java.io.OutputStream, text: String) {
-        event(
-            output,
-            """{"type":"response.custom_tool_call_input.delta","output_index":0,"delta":${JsonPrimitive(text)}}""",
-        )
-    }
-
-    private fun event(output: java.io.OutputStream, json: String) {
-        output.write(("data: " + json.lineSequence().joinToString("") + "\n\n").toByteArray())
-        output.flush()
     }
 
     fun close() {

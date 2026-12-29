@@ -21,7 +21,6 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.StateMemory
 import splice.core.util.WallClock
-import splice.storage.auth.CredentialFileDigest
 import splice.storage.auth.CredentialFileIdentity
 import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.retry.SingleFlight
@@ -64,6 +63,7 @@ public class TokenRenewal(
     private val flight = SingleFlight<RefreshOutcome>()
     private val background = prefetchScope?.let { BackgroundCredentialRefresh(it, tag, log) }
     private val statFailures = StateMemory()
+    private val fileState = DiskCredentialFileState()
 
     /** G15: a confirmed invalid_grant against this exact file state is not posted again; a new file state lifts it. */
     public val latch: InvalidGrantLatch = InvalidGrantLatch()
@@ -76,6 +76,11 @@ public class TokenRenewal(
      *  probe's, an operator's). A refused request names its own, never this one, which another turn moves. */
     @Volatile
     private var lastHeld: String? = null
+
+    /** The file as the renewal in flight found it, under the lock and before its stage read it: what the grant it
+     *  brings back replaces, should the file's state be unreadable by the time that grant is written. */
+    @Volatile
+    private var renewingOver: CredentialFileIdentity? = null
 
     init {
         // Lifecycle ownership: when the scope ends (Daemon.stop cancels probeScope), the renewal in flight is cancelled
@@ -134,17 +139,13 @@ public class TokenRenewal(
      *  fails keeps the grant: [text] serves it and the next renewal or lookup writes it again, and the provider's
      *  read-back returns the renewed token either way. */
     public fun persist(document: String) {
-        retained.write(document)?.let { log(retained.failedLine(it)) }
+        retained.write(document, renewingOver)?.let { log(retained.failedLine(it)) }
     }
 
     /** The credential file's identity (DR-176, V4-70: its mtime, size and content digest), or null when it cannot be
      *  read, which the latch treats as unknown and never suppresses on. One line per change of failure. */
     public fun identity(): CredentialFileIdentity? = Cancellables.runCatchingCancellable {
-        CredentialFileIdentity(
-            Files.getLastModifiedTime(authPath).toMillis(),
-            Files.size(authPath),
-            CredentialFileDigest.of(authPath),
-        )
+        fileState.identity(authPath)
     }.onSuccess {
         statFailures.clear()
     }.onFailure {
@@ -192,6 +193,7 @@ public class TokenRenewal(
             CredentialLock.withLock(authPath, log = log) {
                 retained.flush()
                 val read = identity()
+                renewingOver = read
                 stage.renew(seen).also { latchRefusal(it, read) }
             }
         }.getOrElse { failure ->

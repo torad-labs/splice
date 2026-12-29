@@ -31,45 +31,21 @@ package splice.quality
 import com.lemonappdev.konsist.api.Konsist
 import com.lemonappdev.konsist.api.declaration.KoClassDeclaration
 import com.lemonappdev.konsist.api.declaration.KoPropertyDeclaration
-import org.jetbrains.kotlin.CoreEnvironmentDeprecation
-import org.jetbrains.kotlin.cli.extensionsStorage
-import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
-import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.com.intellij.psi.PsiErrorElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
-import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
-import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
-import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.quality.KotlinPsi.psi
+import splice.quality.KotlinPsi.unwrapParens
 import java.io.File
 
 internal object UnpackedParameters {
-    /** The compiler's parser, started once: initializers are parsed, never matched as text. From Kotlin 2.4 an
-     *  environment asks its configuration for the compiler extensions, so an empty store of them is registered. */
-    @OptIn(ExperimentalCompilerApi::class, CoreEnvironmentDeprecation::class, CompilerConfiguration.Internals::class)
-    private val psi: KtPsiFactory by lazy {
-        val configuration = CompilerConfiguration().apply {
-            extensionsStorage = CompilerPluginRegistrar.ExtensionStorage()
-        }
-        val environment = KotlinCoreEnvironment.createForProduction(
-            Disposer.newDisposable("unpack-law"),
-            configuration,
-            EnvironmentConfigFiles.JVM_CONFIG_FILES,
-        )
-        KtPsiFactory(environment.project, markGenerated = false)
-    }
-
     data class Unpacking(val rel: String, val line: Int, val klass: String, val fields: List<String>) {
         override fun toString(): String =
             "$rel:$line: $klass copies ${fields.joinToString()} out of its own constructor parameters — " +
@@ -104,17 +80,10 @@ internal object UnpackedParameters {
             )
         }
         val initializer = declaration.initializer ?: return null
-        val copy = unwrapped(initializer) as? KtDotQualifiedExpression
-        val receiver = copy?.let { unwrapped(it.receiverExpression) } as? KtNameReferenceExpression
+        val copy = unwrapParens(initializer) as? KtDotQualifiedExpression
+        val receiver = copy?.let { unwrapParens(it.receiverExpression) } as? KtNameReferenceExpression
         val member = copy?.selectorExpression as? KtNameReferenceExpression
         return member?.getReferencedName()?.takeIf { receiver?.getReferencedName() in params }
-    }
-
-    /** [expression] with every wrapping pair of parentheses taken off, as syntax. */
-    private fun unwrapped(expression: KtExpression): KtExpression {
-        var inner = expression
-        while (inner is KtParenthesizedExpression) inner = inner.expression ?: return inner
-        return inner
     }
 
     /** The line a class starts on, from the `path:line:column` location Konsist reports. */
@@ -134,6 +103,7 @@ internal class UnpackedParameterLawTest {
         val classes = map.modules.sorted().filter { map.mainSources(it).isDirectory }.flatMap {
             LawScopes.main(map, it).classes(includeNested = true)
         }
+        assertTrue(classes.isNotEmpty()) { "the project map yielded no production class, so this law measured nothing" }
         val found = UnpackedParameters.scan(::relativeOf, classes)
         assertTrue(found.isEmpty()) {
             "${found.size} class(es) unpack their constructor parameters:\n" + found.joinToString("\n")

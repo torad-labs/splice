@@ -1,8 +1,13 @@
 // Reading the ast-grep rule set the same way ast-grep reads it: sgconfig.yml names the ruleDirs,
-// each *.yml in them is one rule, and `files:`/`ignores:` are the path scoping that decides which
-// source a rule is allowed to see. Those two lists are what P1's coverage proof grades.
-import { readdirSync, readFileSync } from "node:fs";
+// every YAML document under them, at any depth, is one rule, and `files:`/`ignores:` are the path scoping that decides
+// which source a rule is allowed to see.
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { isErrno } from "./handled-error.ts";
+
+const RULE_SUFFIXES = [".yml", ".yaml"];
+
+export type Doc = Record<string, unknown>;
 
 export interface Rule {
   readonly id: string;
@@ -13,6 +18,8 @@ export interface Rule {
   readonly ignores: readonly string[];
   /** the file this rule was read from, so every finding can name it */
   readonly path: string;
+  /** the document itself: a file can hold several, so the path alone does not say which one this is */
+  readonly doc: Doc;
 }
 
 export interface SgConfig {
@@ -39,18 +46,58 @@ export function readSgConfig(configPath: string): SgConfig {
   };
 }
 
+/** [index, mapping] for every YAML document in path. Throws on unparseable input — a rule file
+ *  ast-grep cannot read is a hard failure, never a silent skip.
+ *
+ *  Bun.YAML.parse returns a DIFFERENT SHAPE per document count — a single mapping is an object, a
+ *  stream of two is an array — and a single SEQUENCE-root document also parses to an array. Reading
+ *  every array as a stream is correct for THIS corpus only: ast-grep rejects a sequence-root rule
+ *  file. Do not copy it to a corpus where that is untrue. */
+export function documents(path: string): [number, Doc][] {
+  const parsed = Bun.YAML.parse(readFileSync(path, "utf8")) as unknown;
+  const list: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  const out: [number, Doc][] = [];
+  list.forEach((doc, i) => {
+    if (typeof doc === "object" && doc !== null && !Array.isArray(doc)) out.push([i, doc as Doc]);
+  });
+  return out;
+}
+
+/** Every .yml and .yaml file under root, depth-bounded like `find -maxdepth`, sorted. A directory that cannot be listed
+ *  throws: its rules would read as rules that are not there. */
+export function yamlFiles(root: string, maxdepth = Number.MAX_SAFE_INTEGER): string[] {
+  const found: string[] = [];
+  const visit = (dir: string, depth: number): void => {
+    for (const name of readdirSync(dir)) {
+      const p = resolve(dir, name);
+      let st;
+      try {
+        st = statSync(p);
+      } catch (err) {
+        if (!isErrno(err, "ENOENT", "ELOOP")) throw err; // a link that leads nowhere is no file
+        continue;
+      }
+      if (st.isDirectory()) {
+        if (depth < maxdepth) visit(p, depth + 1);
+      } else if (st.isFile() && RULE_SUFFIXES.some((suffix) => name.endsWith(suffix))) {
+        found.push(p);
+      }
+    }
+  };
+  visit(root, 1);
+  return found.sort();
+}
+
+/** Every rule ast-grep loads from [ruleDirs]: each document of each file, in subdirectories too. */
 export function readRules(ruleDirs: readonly string[]): Rule[] {
   const rules: Rule[] = [];
-  for (const dir of ruleDirs) {
-    for (const name of readdirSync(dir).sort()) {
-      if (!name.endsWith(".yml") && !name.endsWith(".yaml")) continue;
-      const path = join(dir, name);
-      const doc = Bun.YAML.parse(readFileSync(path, "utf8")) as Record<string, unknown> | undefined;
-      if (!doc || typeof doc !== "object") throw new Error(`gate: ${path} is not a rule document`);
-      const id = doc.id;
-      const language = doc.language;
+  for (const path of ruleDirs.flatMap((dir) => yamlFiles(dir))) {
+    const docs = documents(path);
+    if (docs.length === 0) throw new Error(`gate: ${path} is not a rule document`);
+    for (const [, doc] of docs) {
+      const { id, language } = doc;
       if (typeof id !== "string" || typeof language !== "string") {
-        throw new Error(`gate: ${path} has no id/language — ast-grep would refuse it too`);
+        throw new Error(`gate: ${path} has a document with no id/language — ast-grep would refuse it too`);
       }
       rules.push({
         id,
@@ -59,6 +106,7 @@ export function readRules(ruleDirs: readonly string[]): Rule[] {
         files: asStrings(doc.files, path, "files"),
         ignores: asStrings(doc.ignores, path, "ignores"),
         path,
+        doc,
       });
     }
   }
@@ -79,13 +127,7 @@ function asStrings(value: unknown, path: string, field: string): string[] {
   return value as string[];
 }
 
-/**
- * ast-grep's path scoping, applied to one repo-relative path.
- *
- * Verified against ast-grep itself for every routed rule by `rules --prove-coverage`, which runs
- * the real `files:`/`ignores:` through ast-grep with an always-matching probe rule and compares the
- * file sets. A matcher that merely looks right is the failure this proof exists to prevent.
- */
+/** ast-grep's path scoping, applied to one repo-relative path: no `files:` means every file, and `ignores:` wins. */
 export function selects(rule: Pick<Rule, "files" | "ignores">, relPath: string): boolean {
   const included = rule.files.length === 0 || rule.files.some((g) => globMatch(g, relPath));
   if (!included) return false;

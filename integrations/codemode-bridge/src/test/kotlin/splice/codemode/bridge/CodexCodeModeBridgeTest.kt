@@ -2,6 +2,7 @@ package splice.codemode.bridge
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,6 +17,7 @@ import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.turn.UsageHistory
 import splice.core.turn.UsageOrigin
+import splice.core.util.JsonScalars
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeRuntime
@@ -93,9 +95,7 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
             }.turn() as TurnOutcome.Success
 
         assertEquals(2, upstreamCalls)
-        assertTrue("custom_tool_call" in rewritten)
-        assertTrue("outer-call" in rewritten)
-        assertTrue("answer" in rewritten)
+        assertExecPair(rewritten, "answer")
         assertEquals("final", outcome.text.bodyText)
         // The script round was a request of its own: its input is absorbed beside the final round's.
         val script = AbsorbedRounds(rounds = 1, inputTokens = 10, cachedTokens = 3, outputTokens = 2)
@@ -183,11 +183,9 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
         val third = bridge.interceptor(turn(resultId = editId, result = "B"), null, disableParallel = false)
         val thirdOutcome = third.intercept(requestWithTwoResults(readId, editId), sink3) { rewritten ->
             upstreamCalls++
-            val input = Json.parseToJsonElement(rewritten).jsonObject.getValue("input").toString()
-            assertTrue("custom_tool_call" in input)
-            assertTrue("custom_tool_call_output" in input)
-            assertFalse(readId in input)
-            assertFalse(editId in input)
+            assertExecPair(rewritten, "done")
+            assertFalse(readId in rewritten)
+            assertFalse(editId in rewritten)
             RoundResult.Outcome(completedOutcome())
         }.turn()
         assertFalse((thirdOutcome as TurnOutcome.Success).hasToolUse)
@@ -196,10 +194,24 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf("runtime-1", "runtime-2"), runtime.cell.results.flatten().map { it.id })
     }
 
+    /** [body] carries the script's exec call followed by its one output, both under the outer call's id. */
+    private fun assertExecPair(body: String, output: String) {
+        val script = Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
+            .filter { JsonScalars.str(it, "type").orEmpty().startsWith("custom_tool_call") }
+        assertEquals(
+            listOf("custom_tool_call" to "outer-call", "custom_tool_call_output" to "outer-call"),
+            script.map { JsonScalars.str(it, "type") to JsonScalars.str(it, "call_id") },
+        )
+        assertTrue(output in JsonScalars.str(script.last(), "output").orEmpty(), body)
+    }
+
     @Test
     fun `turn builder arms canonical lite requests, compactions included`() {
         val manager = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("ok")))))
         val builder = CodexCodeModeTurnBuilder(manager, media(), codeModeOnly = backendCodeModeOnly)
+        // 2026-09-21: a compaction is built exactly like a turn — same splice_exec declaration, same guidance, same
+        // interceptor — so its upstream bytes share the turn's cached prefix. 2026-10-09: the preparation no longer
+        // takes the provider's compaction flag, so that equivalence is structural and no call can diverge on it.
         listOf("gpt-6-astra", "gpt-6-sol", "gpt-6-astra[1m]", "GPT-6-SOL[500K]").forEach { model ->
             val prepared = builder.prepare(toolBody(), "s", built(model, lite = true))
             assertTrue(prepared.roundInterceptor != null, model)
@@ -211,11 +223,6 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
         val toolless = builder.prepare(toollessBody(), "s", built("gpt-6-astra", lite = true))
         val nonLite = builder.prepare(toolBody(), "s", built("gpt-6-astra", lite = false))
         val named = builder.prepare(namedChoiceBody(), "s", built("gpt-6-astra", lite = true))
-        // 2026-09-21: a compaction is built exactly like a turn — same splice_exec declaration, same guidance, same
-        // interceptor — so its upstream bytes share the turn's cached prefix. 2026-10-09: the preparation no longer
-        // takes the provider's compaction flag, so that equivalence is structural and no call can diverge on it.
-        val turn = builder.prepare(toolBody(), "s", built("gpt-6-astra", lite = true))
-        assertTrue(turn.roundInterceptor != null, "an eligible turn rides the bridge")
         assertTrue(toolless.roundInterceptor == null)
         assertTrue(nonLite.roundInterceptor == null)
         assertTrue(named.roundInterceptor == null)

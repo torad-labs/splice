@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Main's analysis runs to its end. It is the one that reads what a pull request below was excused from.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
@@ -32,21 +33,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's checkout is the merge GitHub made and its two parents.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      # The Kotlin analysis reads what `classes` compiles: 8 minutes, and the same answer as main's when a pull request
+      # compiles nothing new. The job still runs, because its name is a required check and one that never starts blocks the
+      # merge. A path not listed here gets the analysis, and so does a diff git cannot read. Main and the schedule always do.
+      - name: Look for a change the Kotlin analysis reads
+        id: kotlin
+        if: matrix.language == 'java-kotlin' && github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- . ':(exclude,glob)*.md' ':(exclude)docs' ':(exclude)tools' ':(exclude)mods' \
+            ':(exclude)fixtures' ':(exclude)quality/rules' ':(exclude)app/src/main/resources/console' \
+            ':(exclude,glob)**/src/test/**' ':(exclude,glob)**/src/testFixtures/**'; then
+            echo "This pull request changes nothing the Kotlin analysis reads, so main's stands." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: matrix.language == 'java-kotlin'
+        if: matrix.language == 'java-kotlin' && !steps.kotlin.outputs.unchanged
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
       - uses: ./.github/actions/zig-compiler
-        if: matrix.language == 'java-kotlin'
+        if: matrix.language == 'java-kotlin' && !steps.kotlin.outputs.unchanged
       - name: initialize CodeQL
+        if: ${{ !steps.kotlin.outputs.unchanged }}
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
       - name: build Kotlin
-        if: matrix.language == 'java-kotlin'
+        if: matrix.language == 'java-kotlin' && !steps.kotlin.outputs.unchanged
         # CodeQL's extractor sees only the sources the compiler compiles in this job. gradle.properties turns the build cache on, and
         # setup-java's gradle cache carries ~/.gradle/caches, the build cache included, between runs under a key hashed from the gradle
         # files: a head that changes none of them after one that did restored every compileKotlin FROM-CACHE (34 of 34 on dev head
@@ -54,4 +71,5 @@ jobs:
         # compiles with the build cache off; the dependency cache it restores is still what makes it fast.
         run: ./gradlew classes --no-daemon --stacktrace --no-build-cache
       - name: analyze
+        if: ${{ !steps.kotlin.outputs.unchanged }}
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

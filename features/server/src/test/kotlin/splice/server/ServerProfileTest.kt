@@ -48,8 +48,8 @@ internal class ServerProfileTest {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun read(key: String): JsonObject {
-        val answer = profile(key)
+    /** The profile [answer] carries, which must be a 200. */
+    private fun read(answer: HttpResponse<String>): JsonObject {
         assertEquals(200, answer.statusCode(), answer.body())
         return Json.parseToJsonElement(answer.body()).jsonObject
     }
@@ -73,7 +73,7 @@ internal class ServerProfileTest {
 
         val answer = profile(key)
         assertEquals("application/json", answer.headers().firstValue("content-type").orElse("").substringBefore(';'))
-        val read = read(key)
+        val read = read(answer)
         val served = mapOf(
             "claude-team" to listOf("big" to 200_000L, "small" to 64_000L),
             "claude-own" to listOf("own" to 32_000L),
@@ -96,7 +96,7 @@ internal class ServerProfileTest {
     @Test
     fun `a head the server does not serve is not in it, and a server nobody signs in to says null`() {
         rig.open(state, heads)
-        val read = read(rig.keyFor("bo@team.example"))
+        val read = read(profile(rig.keyFor("bo@team.example")))
         assertEquals(listOf("claude-team"), commands(read).keys.toList())
         assertEquals(JsonNull, read.getValue("signin"))
     }

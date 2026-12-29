@@ -17,9 +17,9 @@ const LIB = resolve(ROOT, "tools/e2e/docker/lib.sh");
 const LIB_TS = resolve(ROOT, "tools/e2e/docker/lib.ts");
 // The container scenarios: each sources lib.sh (where the receipt contract lives) and runs its
 // version step, so neither can write a receipt that skips the pin.
-const SCENARIOS = ["inside.sh", "upgrade.sh", "upgrade-064.sh", "plan-limit.sh", "runtime-head.sh", "drift-matrix.sh"].map((name) =>
-  resolve(ROOT, "tools/e2e/docker", name)
-);
+const SCENARIOS = [
+  "inside.sh", "upgrade.sh", "upgrade-064.sh", "plan-limit.sh", "runtime-head.sh", "drift-matrix.sh", "auto-mode.sh", "no-node.sh",
+].map((name) => resolve(ROOT, "tools/e2e/docker", name));
 const RUN = resolve(ROOT, "tools/e2e/docker/run.sh");
 
 function rel(p: string): string {
@@ -40,9 +40,11 @@ function sourcePin(): string {
     /(?:public|internal )?const val TESTED_CLAUDE_CODE: String = "([0-9]+(?:\.[0-9]+)+)"/,
     "TESTED_CLAUDE_CODE",
   );
-  const image = match(DOCKERFILE, /ARG CLAUDE_CODE_VERSION=([0-9]+(?:\.[0-9]+)+)/, "Dockerfile pin");
-  if (image !== tested) {
-    throw new Error(`Dockerfile pins Claude Code ${image}, but Versions.kt records ${tested}`);
+  // Each image that installs Claude Code has a default of its own.
+  const images = [...readFileSync(DOCKERFILE, "utf8").matchAll(/^ARG CLAUDE_CODE_VERSION=(.*)$/gm)].map((m) => m[1]);
+  if (images.length === 0) throw new Error(`Dockerfile pin is missing in ${rel(DOCKERFILE)}`);
+  for (const image of images) {
+    if (image !== tested) throw new Error(`Dockerfile pins Claude Code ${image}, but Versions.kt records ${tested}`);
   }
 
   const lib = readFileSync(LIB, "utf8");
@@ -129,7 +131,7 @@ function main(): void {
   const tested = sourcePin();
   const argv = process.argv.slice(2);
   if (argv.length > 1) {
-    process.stderr.write("usage: receipt-selftest.py [receipt.json]\n");
+    process.stderr.write("usage: bun tools/e2e/docker/receipt-selftest.ts [receipt.json]\n");
     process.exit(1);
   }
   const receiptPath = argv[0];

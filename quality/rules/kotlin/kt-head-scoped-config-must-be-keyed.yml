@@ -9,10 +9,9 @@
 # boot-time global read. That exception list rots, and it says nothing about new files. This rule
 # instead states the actual invariant: INSIDE A HEAD-SCOPED FUNCTION, the unkeyed view is banned.
 #   - Daemon.start() reads the global view legitimately and is untouched — no key in scope.
-#   - providerContext(key: String, …) and assembleHead { val key = ctx.key } are both covered,
-#     and they bind `key` differently, which is why both shapes are matched.
+#   - A function is head-scoped when it takes the head's key (`key`, `headKey` or `configKey: String`) or the
+#     per-head build context (ProviderBuild, RouteScope), or binds that key locally (`val key = ctx.key`).
 #   - any NEW head-scoped function is covered the day it is written, with no rule edit.
-# Verified when authored: 0 hits on the clean tree; 1 hit when the key is dropped at either site.
 id: kt-head-scoped-config-must-be-keyed
 language: kotlin
 severity: error
@@ -31,6 +30,17 @@ rule:
           any:
             # the head key arrives as a parameter …
             - kind: parameter
-              regex: '^key: String$'
-            # … or is bound locally from the per-head build context
-            - pattern: val key = $ANY
+              all:
+                - has: {kind: simple_identifier, regex: '^(key|headKey|configKey)$'}
+                - has: {kind: user_type, regex: '^String$'}
+            # … or inside the per-head build context …
+            - kind: parameter
+              has: {kind: user_type, regex: '^(ProviderBuild|RouteScope)$'}
+            # … or is bound locally from that context; a literal (`val key = 42`) comes from no head
+            - kind: property_declaration
+              all:
+                - has:
+                    kind: variable_declaration
+                    has: {kind: simple_identifier, regex: '^(key|headKey|configKey)$'}
+                - not:
+                    has: {any: [{kind: integer_literal}, {kind: long_literal}, {kind: real_literal}, {kind: boolean_literal}, {kind: string_literal}]}

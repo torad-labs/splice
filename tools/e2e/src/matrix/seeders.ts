@@ -259,19 +259,15 @@ export function installSpliceFilesIntoHome(
   const hostShare = join(ctx.hostHome, dataRel, "splice");
   const guestShare = join(ctx.guestHome, dataRel, "splice");
   const hostBin = join(ctx.hostHome, ".local", "bin");
-  mkdirSync(hostShare, { recursive: true });
   mkdirSync(hostBin, { recursive: true });
 
   const ver = options.version ?? ctx.bundle.gatewayVersion;
-  linkSync(ctx.bundle.jarPath, join(hostShare, "splice.jar"));
-  copyFileSync(ctx.bundle.shimFile, join(hostShare, "splice-launch"));
-  chmodSync(join(hostShare, "splice-launch"), 0o755);
-
-  const relDir = join(hostShare, "releases", ver);
-  mkdirSync(relDir, { recursive: true });
-  linkSync(ctx.bundle.jarPath, join(relDir, "splice.jar"));
-  copyFileSync(ctx.bundle.shimFile, join(relDir, "splice-launch"));
-  chmodSync(join(relDir, "splice-launch"), 0o755);
+  for (const dir of [hostShare, join(hostShare, "releases", ver)]) {
+    mkdirSync(dir, { recursive: true });
+    linkSync(ctx.bundle.jarPath, join(dir, "splice.jar"));
+    copyFileSync(ctx.bundle.shimFile, join(dir, "splice-launch"));
+    chmodSync(join(dir, "splice-launch"), 0o755);
+  }
 
   symlinkSync(ver, join(hostShare, "releases", "current"));
   writeFileSync(join(hostShare, "managed-install"), `${ver}\n`);

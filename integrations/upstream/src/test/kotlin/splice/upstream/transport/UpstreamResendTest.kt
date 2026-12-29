@@ -17,7 +17,6 @@ import splice.upstream.StreamRead
 import splice.upstream.failure.Replies
 import splice.upstream.sse.SseReader
 import java.io.IOException
-import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -70,13 +69,12 @@ class UpstreamResendTest {
             AnsweringUpstream(listOf(Answer(refusal), Answer(OK_REPLY))).use { upstream ->
                 val perf = TurnPerf()
 
-                val answered = runCatching {
-                    runBlocking { client().posted(upstream.context(perf = perf), "{}") { it.whole() } }
-                }
+                val answer = runBlocking { client().posted(upstream.context(perf = perf), "{}") { it.whole() } }
 
-                HandledFailures.recordResult(answered, "test.upstream_resend.follow_up")
-                val sent = upstream.connectionOf.size.toLong()
-                assertEquals(sent, perf.count(PerfKeys.ATTEMPTS), "no send is out of sight after ${refusal.lines()[0]}")
+                val status = refusal.lines()[0]
+                assertEquals("{}", answer, "the second send answers after $status")
+                assertEquals(2, upstream.connectionOf.size, "one send and one more after $status")
+                assertEquals(2L, perf.count(PerfKeys.ATTEMPTS), "no send is out of sight after $status")
             }
         }
     }
@@ -138,7 +136,7 @@ class UpstreamResendTest {
 
     /** Answers its nth request, counted across connections, with the nth of [answers], the last one repeating. */
     private class AnsweringUpstream(private val answers: List<Answer>) : AutoCloseable {
-        private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+        private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val connections = CopyOnWriteArrayList<Socket>()
         private val requests = AtomicInteger()
 
@@ -177,7 +175,7 @@ class UpstreamResendTest {
             val input = socket.getInputStream().buffered()
             val output = socket.getOutputStream()
             while (true) {
-                val length = contentLength(input) ?: return
+                val length = requestBodyLength(input) ?: return
                 val _ = input.readNBytes(length)
                 connectionOf += connection
                 val answer = answers[minOf(requests.getAndIncrement(), answers.lastIndex)]
@@ -189,18 +187,6 @@ class UpstreamResendTest {
                     After.RESET -> return socket.setSoLinger(true, 0) // the close now sends RST, not FIN
                 }
             }
-        }
-
-        /** The body length the next request's head states, or null when the peer closed the connection. */
-        private fun contentLength(input: InputStream): Int? {
-            val head = StringBuilder()
-            while (!head.endsWith("\r\n\r\n")) {
-                val next = input.read()
-                if (next == -1) return null
-                head.append(next.toChar())
-            }
-            val header = head.lineSequence().firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-            return header?.substringAfter(':')?.trim()?.toInt() ?: 0
         }
 
         override fun close() {

@@ -1,7 +1,4 @@
 // NEW: the per-round outcome surface (errors, tool-search calls, Success/Failure/abandon).
-// Split from Turn.kt so the meta/watchdog file is not billed for the outcome catalogue
-// (concentration, 2026-08-19). The token bill (Usage and its parts) lives in Usage.kt (2026-10-13).
-// Same-package — callers keep splice.core.turn.{Usage,ErrorType,...}.
 package splice.core.turn
 
 import kotlinx.serialization.json.JsonObject

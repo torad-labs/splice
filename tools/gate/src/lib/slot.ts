@@ -272,6 +272,10 @@ export async function runUnderSlot(options: SlotOptions): Promise<number> {
   const joint = buildgate !== null && supportsJoint(buildgate, options.layout.buildRoot, env);
   let slot: ReturnType<typeof takeExclusive>;
   if (!joint) {
+    if (!Number.isFinite(waitSeconds)) {
+      console.error(`gradle-slot: GRADLE_SLOT_WAIT_S is how many seconds to wait for the slot, and "${env.GRADLE_SLOT_WAIT_S}" is not a number`);
+      return NO_TASKS_EXIT;
+    }
     slot = takeExclusive(lock, FAST_PATH_MS, poll);
     if (!slot) {
       console.error(`gradle-slot: waiting (held by: ${holderOf(holderPath)})`);
@@ -281,7 +285,12 @@ export async function runUnderSlot(options: SlotOptions): Promise<number> {
         return SLOT_TIMEOUT_EXIT;
       }
     }
-    writeFileSync(holderPath, `${label} pid=${process.pid} since=${isoSeconds(new Date())}\n`);
+    try {
+      writeFileSync(holderPath, `${label} pid=${process.pid} since=${isoSeconds(new Date())}\n`);
+    } catch (error) {
+      slot.release();
+      throw error;
+    }
   }
   const drop = () => {
     try {

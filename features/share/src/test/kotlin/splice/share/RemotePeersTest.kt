@@ -64,7 +64,8 @@ internal class RemotePeersTest {
     fun `no machine is asked when Tailscale is not running, logged out, or cannot be asked`() {
         val stopped = """{"BackendState":"Stopped","Self":{"UserID":7},"Peer":{"a":{"UserID":7,"Online":true,""" +
             """"DNSName":"build-box.ts.net.","TailscaleIPs":["100.101.2.3"]}}}"""
-        val loggedOut = """{"BackendState":"Running","Self":{"UserID":0},"Peer":{}}"""
+        val loggedOut = """{"BackendState":"Running","Self":{"UserID":0},"Peer":{"a":{"UserID":0,"Online":true,""" +
+            """"DNSName":"build-box.ts.net.","TailscaleIPs":["100.101.2.3"]}}}"""
         assertTrue(TailscaleMachines(status(stopped)).owned().isEmpty())
         assertTrue(TailscaleMachines(status(loggedOut)).owned().isEmpty())
         assertTrue(TailscaleMachines { TailscaleReply.Failed("not installed") }.owned().isEmpty())
@@ -116,16 +117,17 @@ internal class RemotePeersTest {
             RemotePeer(STORAGE, "laptop", sessionId = STORAGE_ID),
             RemotePeer("fix the build", "laptop", sessionId = "11112222-aaaa"),
             RemotePeer("fix the build", "laptop", sessionId = "33334444-bbbb"),
+            RemotePeer("fix the build", "laptop", sessionId = "33334444-bccc"),
             RemotePeer("walk-a", "laptop", sessionId = "55556666-cccc"),
             RemotePeer(STORAGE, "laptop", sessionId = STORAGE_ID),
         )
         val listed = RemotePeerLabels(setOf("walk-a")).of(peers)
         assertEquals(
-            listOf(STORAGE, "11112222@laptop", "33334444@laptop", "walk-a@laptop"),
+            listOf(STORAGE, "11112222@laptop", "33334444-bb@laptop", "33334444-bc@laptop", "walk-a@laptop"),
             listed.map(ListedPeer::label),
         )
         assertEquals(
-            listOf(STORAGE_ID, "11112222-aaaa", "33334444-bbbb", "55556666-cccc"),
+            listOf(STORAGE_ID, "11112222-aaaa", "33334444-bbbb", "33334444-bccc", "55556666-cccc"),
             listed.map { it.peer.target },
             "a message names each one's session id",
         )

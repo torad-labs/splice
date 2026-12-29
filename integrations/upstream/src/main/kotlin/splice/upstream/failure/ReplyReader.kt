@@ -40,12 +40,17 @@ public data class FailedReply(
     val answeredAt: Instant,
     val bodyRefusedAsTooLarge: Boolean = false,
 ) {
+    /** The provider's own message in [body], parsed once for the cause and the evidence. Unmasked: whoever shows it
+     *  masks it with [sent] first. */
+    internal val providerMessage: String? = ErrorMessage.of(body)
+
     /** The header named [name], whatever case the reply spelled it in. */
     public fun header(name: String): String? =
         headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
-    /** Never the secret: [sent] holds none, and the body is the provider's. */
-    override fun toString(): String = "FailedReply(status=$status, owner=$owner, body=${body.take(TO_STRING_BODY)})"
+    /** Never the secret: a provider can echo the key it was sent, so the body is masked before it is cut. */
+    override fun toString(): String =
+        "FailedReply(status=$status, owner=$owner, body=${sent.mask(body).take(TO_STRING_BODY)})"
 }
 
 /** One failure that arrived in band: the [type] its reader names it by and the event's own [payload]. The vocabulary of

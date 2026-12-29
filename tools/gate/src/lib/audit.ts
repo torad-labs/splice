@@ -8,8 +8,9 @@
 // for an advisory at or above --audit-level.
 //
 // `timeout 60` is the kill timer below, not a program: a hung request must lose the attempt, not
-// the gate's next hour. A signalled child reports as a shell would (status.ts), so a timed-out
-// attempt is a failed attempt and never a silent pass.
+// the gate's next hour. It is SIGKILL, which no child can ignore or answer with exit 0, and a
+// signalled child reports as a shell would (status.ts), so a timed-out attempt always ends and is
+// always a failed attempt.
 import { exitStatusOf } from "./status.ts";
 
 export const ATTEMPTS = 3;
@@ -32,7 +33,8 @@ export function auditCommand(env: Record<string, string | undefined> = Bun.env):
 }
 
 export function backoffStep(env: Record<string, string | undefined> = Bun.env): number {
-  const override = Number(env.GATE_AUDIT_BACKOFF_MS ?? "");
+  if (!env.GATE_AUDIT_BACKOFF_MS) return BACKOFF_STEP_MS;
+  const override = Number(env.GATE_AUDIT_BACKOFF_MS);
   return Number.isFinite(override) && override >= 0 ? override : BACKOFF_STEP_MS;
 }
 
@@ -46,7 +48,7 @@ export async function runAudit(options: AuditOptions): Promise<number> {
   // a count the caller chose.
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const child = Bun.spawn([...command], { cwd: options.cwd, stdio: ["ignore", "inherit", "inherit"] });
-    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     await child.exited;
     clearTimeout(timer);
     if (exitStatusOf(child) === 0) return 0;

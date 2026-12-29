@@ -45,23 +45,23 @@ public class ApiKeyAuthProvider(
 ) : RefreshableAuthProvider {
     private val chain = ApiKeyChain(envVar, keyFile, envReader, keyStore, log)
 
-    override suspend fun credentials(): Credentials? = resolveKey()?.let { Credentials.ApiKey(it.value) }
+    override suspend fun credentials(): Credentials? = chain.resolve()?.let { Credentials.ApiKey(it.value) }
 
     override suspend fun refresh(): Credentials? = credentials()
 
-    override fun observedCredentialKey(): String? = resolveKey()?.value?.let {
+    override fun observedCredentialKey(): String? = chain.resolve()?.value?.let {
         CredentialKey.fromCredentials(Credentials.ApiKey(it))
     }
 
     /** Non-suspend presence peek for launch-time decisions (the SessionStart advertiser is
      *  installed only while this is false). Same read chain as credentials(). */
-    public fun hasKeyNow(): Boolean = resolveKey() != null
+    public fun hasKeyNow(): Boolean = chain.resolve() != null
 
     /** The key as configured right now, for a boot-time probe that runs before any turn (v0.4.0 §10). */
-    public fun keyNow(): String? = resolveKey()?.value
+    public fun keyNow(): String? = chain.resolve()?.value
 
     override suspend fun describe(): AuthDescription {
-        val resolved = resolveKey()
+        val resolved = chain.resolve()
         val key = resolved?.value
         return AuthDescription(
             present = key != null,
@@ -86,8 +86,6 @@ public class ApiKeyAuthProvider(
     private fun fingerprint(key: String): String =
         MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(FINGERPRINT_BYTES)
             .joinToString("") { "%02x".format(it) }
-
-    private fun resolveKey(): ResolvedApiKey? = chain.resolve()
 }
 
 /** `key_source` when no link of the chain supplies a key. */

@@ -7,11 +7,13 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.SafeFailureText
 import splice.http.JsonBody
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 // why: a webhook bearer is one token; a file longer than this is not a bearer file.
@@ -102,16 +104,27 @@ public class PeerWebhookRoutes(private val parts: PeerParts) {
         },
     )
 
-    /** The bearer file's contents when `bearerFile` is given: an absolute path to a readable, non-empty file. */
+    /** The bearer file's contents when `bearerFile` is given: an absolute path to a readable, non-empty file. The read
+     *  stops past the cap, since a growing or kernel file holds more than its size says. */
     private fun bearer(body: JsonObject?): BearerRead {
         if (body?.containsKey("bearerFile") != true) return BearerRead(null, null)
-        val path = PeerReplies.string(body, "bearerFile")?.let { Path.of(it) }?.takeIf { it.isAbsolute }
+        val path = PeerReplies.string(body, "bearerFile")?.let(::absolute)
             ?: return BearerRead(null, "bearerFile must be an absolute path")
+        if (!Files.isRegularFile(path)) return BearerRead(null, "the bearer file is missing or not a regular file")
         return try {
-            val text = if (Files.size(path) > MAX_BEARER_BYTES) "" else Files.readString(path).trim()
+            val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_BEARER_BYTES + 1) }
+            val tooLarge = bytes.size > MAX_BEARER_BYTES
+            val text = if (tooLarge) "" else bytes.decodeToString(throwOnInvalidSequence = true).trim()
             if (text.isEmpty()) BearerRead(null, "the bearer file is empty or too large") else BearerRead(text, null)
         } catch (unreadable: IOException) {
             BearerRead(null, "cannot read the bearer file: ${SafeFailureText.render(unreadable)}")
         }
+    }
+
+    private fun absolute(text: String): Path? = try {
+        Path.of(text).takeIf { it.isAbsolute }
+    } catch (malformed: InvalidPathException) {
+        HandledFailures.record("peer_webhook.bearer_path", malformed)
+        null
     }
 }

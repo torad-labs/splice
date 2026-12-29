@@ -11,16 +11,14 @@ package splice.codemode.bridge
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.reasoning.ReasoningReplay
+import splice.codemode.bridge.CodeModeWireItems.reasoningEnvelope
 import splice.core.turn.RoundText
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
@@ -56,7 +54,7 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
             manager.interceptor(turn(), disableParallel = false).intercept(body(opening), first) {
                 RoundResult.Outcome(
                     outerOutcome("outer-1").run {
-                        copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(envelope("rs_b"))))
+                        copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(reasoningEnvelope("rs_b"))))
                     },
                 )
             }
@@ -189,11 +187,7 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
     fun `a script whose cut reply was retried keeps its place when a later script repeats its preface`() = runTest {
         // GPT ran the first script, with only a preface, on a reply a restart cut; Claude Code sent the same request
         // again, and GPT ran a second script, reasoning first, then the same preface.
-        val first = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("first")))))
-        val cut = ArrayDeque(listOf(prefaced("outer-1", PREFACE, reasoning = null), completedOutcome()))
-        first.interceptor(turn(), disableParallel = false)
-            .intercept(body(conversation()), RecordingSink()) { RoundResult.Outcome(cut.removeFirst()) }
-        first.onProviderStop()
+        cutFirst()
 
         val retried = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("second")))))
         val replies = ArrayDeque(listOf(prefaced("outer-2", PREFACE, reasoning = "rs_second"), completedOutcome()))
@@ -256,11 +250,7 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a script an older build saved takes no preface of the client-calling script after it`() = runTest {
         // GPT ran the first script, with only a preface, on a reply a restart cut, and an older build saved it.
-        val first = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("first")))))
-        val cut = ArrayDeque(listOf(prefaced("outer-1", PREFACE, reasoning = null), completedOutcome()))
-        first.interceptor(turn(), disableParallel = false)
-            .intercept(body(conversation()), RecordingSink()) { RoundResult.Outcome(cut.removeFirst()) }
-        first.onProviderStop()
+        cutFirst()
         olderBuild("outer-1")
 
         // Claude Code sent the same request again. GPT ran a second script, reasoning first and then the same
@@ -292,6 +282,15 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf("assistant:Done.", "user:Next."), shown.takeLast(2), "then the client's reply: $posted")
     }
 
+    /** GPT runs the first script, with only a preface, and splice stops before the client keeps the reply. */
+    private suspend fun cutFirst() {
+        val first = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("first")))))
+        val cut = ArrayDeque(listOf(prefaced("outer-1", PREFACE, reasoning = null), completedOutcome()))
+        first.interceptor(turn(), disableParallel = false)
+            .intercept(body(conversation()), RecordingSink()) { RoundResult.Outcome(cut.removeFirst()) }
+        first.onProviderStop()
+    }
+
     /** The record of the script [callId] started, as a build that keeps no client start saved it. */
     private fun olderBuild(callId: String) = stateFiles.rewriteRecords { record ->
         val anchors = record["replayAnchors"] as? JsonObject
@@ -321,14 +320,14 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
     /** GPT's answer that starts a script after [preface], with the [reasoning] it gave first, if any. */
     private fun prefaced(callId: String, preface: String, reasoning: String?) = outerOutcome(callId).run {
         copy(
-            handoffs = handoffs.copy(reasoningEnvelopes = listOfNotNull(reasoning?.let(::envelope))),
+            handoffs = handoffs.copy(reasoningEnvelopes = listOfNotNull(reasoning?.let(::reasoningEnvelope))),
             text = RoundText(bodyText = preface, emittedText = true),
         )
     }
 
     /** GPT's answer that starts a script, with the reasoning it gave first. */
     private fun quietOutcome(callId: String, reasoning: String) = outerOutcome(callId).run {
-        copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(envelope(reasoning))))
+        copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(reasoningEnvelope(reasoning))))
     }
 
     /** A script started on a plain exchange; the one client call id it exposed. */
@@ -376,14 +375,4 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
 
     private fun output(id: String, text: String) =
         """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
-
-    private fun envelope(id: String): String = checkNotNull(
-        ReasoningReplay.encodeReasoningEnvelope(
-            buildJsonObject {
-                put("type", "reasoning")
-                put("id", id)
-                put("encrypted_content", "e-$id")
-            },
-        ),
-    )
 }

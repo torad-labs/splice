@@ -13,13 +13,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.ResponsesToolChanges
-import splice.dialect.responses.ResponsesToolQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 private const val CALLER = "CallToolByName"
 private const val LONG = "mcp__claude_ai_Team_Workspace_Calendar__list_the_events_of_one_person_for_a_week"
@@ -55,12 +48,6 @@ private fun called(id: String, name: String, input: String): String =
 private const val SAY = """{"role":"user","content":"Go on."}"""
 
 class ResponsesCallerChangeTest {
-    private val quirks = ResponsesQuirks(
-        providerTag = "muse",
-        lite = ResponsesLiteQuirks(),
-        tools = ResponsesToolQuirks(toolChanges = ResponsesToolChanges.THROUGH_CALLER),
-    )
-
     @Test
     fun `an added tool is written where it was added, and the tool list stays as it was`() {
         val first = build(OPENING, SAY)
@@ -142,26 +129,17 @@ class ResponsesCallerChangeTest {
         )
 
         assertEquals(listOf("Bash", "mcp__desk__run_process", CALLER), listed(request))
-        val written = text(input(request))
-        assertTrue("cwd" in written, "the new schema is written")
+        val call = input(request).single { it["type"]?.jsonPrimitive?.content == "function_call" }
+        val written = text(input(request).takeWhile { it != call })
+        assertTrue("cwd" in written, "the new schema is written before the call that uses it")
         assertTrue("not in your tool list" !in written, "the list does hold it, so the words never say otherwise")
         assertTrue("still has the schema it had before" in written, "the words say the listed entry is the old one")
-        val call = input(request).single { it["type"]?.jsonPrimitive?.content == "function_call" }
         assertEquals(CALLER, call["name"]?.jsonPrimitive?.content)
     }
 
-    private fun build(vararg messages: String): JsonObject {
-        val parsed = AnthropicParse.parseAnthropicBody(
-            """{"model":"m","tools":[$TOOLS],"messages":[${messages.joinToString(",")}]}""",
-        )
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(original = "claude-muse--muse-wonder-full-1.0", upstream = "muse-wonder-full-1.0"),
-            reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-            handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-        )
-        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options).req
-    }
+    private fun build(vararg messages: String): JsonObject = callerRequest(
+        """{"model":"m","tools":[$TOOLS],"messages":[${messages.joinToString(",")}]}""",
+    )
 }
 
 private fun input(request: JsonObject): List<JsonObject> = request.getValue("input").jsonArray.map { it.jsonObject }

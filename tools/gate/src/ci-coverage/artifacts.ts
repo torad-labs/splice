@@ -44,7 +44,7 @@ export function collectCoverage(root: string, input: string, candidate: string):
   const seen = new Set<number>(), result: string[] = [];
   for (const path of receipts) {
     const receipt = json(path) as Receipt;
-    if (receipt.candidate !== candidate || receipt.plan !== digest || seen.has(receipt.shard) || !reports[receipt.shard]) throw new Error("Stale or duplicate coverage shard");
+    if (receipt.candidate !== candidate || receipt.plan !== digest || !Number.isInteger(receipt.shard) || seen.has(receipt.shard) || !reports[receipt.shard]) throw new Error("Stale or duplicate coverage shard");
     seen.add(receipt.shard);
     const owned = reports[receipt.shard]!;
     if (JSON.stringify(receipt.reports.map(({task, path}) => ({task, path}))) !== JSON.stringify(owned)) throw new Error("Incomplete coverage ownership");

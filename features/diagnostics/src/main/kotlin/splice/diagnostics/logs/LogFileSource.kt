@@ -34,16 +34,14 @@ public class LogFileSource(
             .getOrElse { failure -> unreadable(failure).split("\n").filter { it.isNotEmpty() } }
     }
 
-    /** DR-135: the --follow discontinuity re-baseline — [tail]'s text AND the byte offset the
-     *  caller must adopt, from ONE read. followPoll used to print [tail] and then adopt a size
-     *  STAT taken BEFORE it, so a torn final line (which [tail] withholds) was skipped unprinted
-     *  and a line appended between the stat and the read was printed twice. Offset 0 on failure
-     *  re-baselines again next poll rather than advancing over unread bytes. */
+    /** DR-135: [tail]'s text AND the byte offset it ends at, from ONE read, for a follow to go on from. A size taken
+     *  apart from the read skipped a torn final line, which [tail] withholds, and printed a line appended between the
+     *  two twice. */
     internal fun tailAt(lines: Int): LogRebase =
         Cancellables.runCatchingCancellable {
             val at = window(lines)
             LogRebase(at.lines.joinToString("\n"), at.completeEnd)
-        }.getOrElse { failure -> LogRebase(unreadable(failure), 0L) }
+        }.getOrElse { failure -> LogRebase(unreadable(failure), 0L, SafeFailureText.render(failure)) }
 
     /** DR-68 (class law, display flavor): one explicit in-band line instead of a silently blank
      *  dashboard/`splice logs`. Absence says so too: an empty tail read the
@@ -70,12 +68,12 @@ public class LogFileSource(
     /** DR-100: the --follow delta read — complete lines from [fromOffset] to EOF (bounded at
      *  LOG_TAIL_BYTES per call), head-filtered like [tail]. [LogDelta.consumed] is the bytes up
      *  to and including the last newline — a torn final line stays unconsumed so the caller's
-     *  baseline never advances past unprinted bytes. Read failures return the quiet zero delta:
-     *  the follow loop's own polledSize warning owns the unreadable-episode surface (DR-68). */
+     *  baseline never advances past unprinted bytes. A failed read consumes nothing and says why in
+     *  [LogDelta.failed]. */
     internal fun readFrom(fromOffset: Long): LogDelta =
         Cancellables.runCatchingCancellable { readDelta(fromOffset) }.getOrElse { failure ->
             HandledFailures.record("log_file_source.read_delta", failure)
-            LogDelta("", 0L)
+            LogDelta("", 0L, SafeFailureText.render(failure))
         }
 
     private fun readDelta(fromOffset: Long): LogDelta =
@@ -158,12 +156,13 @@ public class LogFileSource(
 }
 
 /** One --follow delta: the filtered complete lines to print (may be empty when every new line was
- *  another head's) and the raw bytes consumed — the caller advances its baseline by [consumed]. */
-internal data class LogDelta(val text: String, val consumed: Long)
+ *  another head's), the raw bytes consumed — the caller advances its baseline by [consumed] — and why the read
+ *  [failed], when it did. */
+internal data class LogDelta(val text: String, val consumed: Long, val failed: String? = null)
 
-/** A --follow re-baseline: the bounded tail to print and the ABSOLUTE offset to adopt (not a
- *  delta — the discontinuity means the old baseline is meaningless). Both from one read. */
-internal data class LogRebase(val text: String, val offset: Long)
+/** A --follow re-baseline: the bounded tail to print, the ABSOLUTE offset to adopt (not a delta — the discontinuity
+ *  means the old baseline is meaningless), both from one read, and why the read [failed], when it did. */
+internal data class LogRebase(val text: String, val offset: Long, val failed: String? = null)
 
 // LogFileSource's tail bounds. File-scope consts (Kotlin style law, 2026-08-15): a top-level
 // `private const val` is the sanctioned home for constants, never a static namespace on the type.

@@ -38,7 +38,6 @@ import splice.upstream.failure.Replies
 import splice.upstream.retry.UNREACHABLE_FIRST_WAIT_MS
 import java.io.BufferedInputStream
 import java.io.InputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -76,6 +75,9 @@ private const val WARM_MS = 300L
 private const val HOLD_MS = 3 * WRITE_TIMEOUT_MS / 2
 
 private const val SMALL_WINDOW = 4096
+
+/** Past every answer this upstream gives, so a reply is read to its end. */
+private const val WARM_LIMIT = 100
 
 /** V4-307: the upstream's serve threads, all started with it; the pooled-retry arm opens the most, three. */
 private const val SERVE_THREADS = 4
@@ -219,13 +221,16 @@ class UpstreamClientWriteStallTest(@TempDir tmp: Path) {
         val upstream = upstream(warm, warm, then = Serving.Answers(0))
         val client = client()
         runBlocking(Dispatchers.IO) {
-            List(2) { async { client.posted(context(upstream), "{}") { "warm" } } }.awaitAll()
+            // Read whole, because a reply left unread closes its connection instead of leaving it in the pool.
+            val warmed = List(2) { async { client.posted(context(upstream), "{}") { it.bodyTextLimited(WARM_LIMIT) } } }
+            assertEquals(listOf("ok", "ok"), warmed.awaitAll())
         }
         assertEquals(2, upstream.accepted.get(), "two warm connections sit idle in the pool")
         val retries = CopyOnWriteArrayList<String>()
 
         val answer = runCatching { runBlocking { client.posted(context(upstream, retries), BIG_BODY) { "ok" } } }
 
+        assertTrue("the write stalled" in retries.single(), "the first send stalled on a pooled connection: $retries")
         assertEquals(3, upstream.accepted.get(), "the retry went out on a new connection: $answer, $retries")
         assertEquals("ok", answer.getOrNull(), "$answer")
     }
@@ -365,7 +370,7 @@ private sealed class Serving {
 private class Upstream(private val first: List<Serving>, private val then: Serving, tls: SSLContext?) : AutoCloseable {
     private val server: ServerSocket = (tls?.serverSocketFactory?.createServerSocket() ?: ServerSocket()).apply {
         receiveBufferSize = SMALL_WINDOW
-        bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
+        bind(InetSocketAddress("127.0.0.1", 0))
     }
     private val sockets = CopyOnWriteArrayList<Socket>()
     val accepted = AtomicInteger()
@@ -431,14 +436,7 @@ private class Upstream(private val first: List<Serving>, private val then: Servi
 
     /** One request, head and body; false when the connection closed first. */
     private fun readRequest(input: InputStream, pauseMs: Long): Boolean {
-        val head = StringBuilder()
-        while (!head.endsWith("\r\n\r\n")) {
-            val b = input.read()
-            if (b < 0) return false
-            head.append(b.toChar())
-        }
-        var left = head.lines().firstOrNull { it.startsWith("content-length:", ignoreCase = true) }
-            ?.substringAfter(':')?.trim()?.toInt() ?: 0
+        var left = requestBodyLength(input) ?: return false
         while (left > 0) {
             val read = input.readNBytes(if (pauseMs > 0) minOf(SLOW_CHUNK, left) else left).size
             if (read == 0) return false

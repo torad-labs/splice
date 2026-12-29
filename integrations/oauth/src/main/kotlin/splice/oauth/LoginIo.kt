@@ -1,8 +1,7 @@
-// NEW: the two OS-touching primitives shared by every login flow (browser OAuth + device flow):
-// openBrowser (best-effort, loopback-safe) and writeCredentialFile (atomic 0600 write, no
-// world-readable window). Extracted verbatim from OAuthLoginFlow so DeviceLoginFlow reuses the
-// exact same secure-write pattern instead of re-deriving it. Every operator-facing line goes out
-// through [TerminalOutput] (LAYOUT-01); the terminal-and-install half is app's cli/auth/CliSignIn.kt.
+// NEW: the two OS-touching steps shared by every login flow (browser OAuth + device flow): opening the
+// browser (best-effort, loopback-safe) and writing the signed-in credential (atomic, owner-only). Every
+// operator-facing line goes out through [TerminalOutput] (LAYOUT-01); the terminal-and-install half is
+// app's cli/auth/CliSignIn.kt.
 package splice.oauth
 
 import io.ktor.client.request.HttpRequestBuilder
@@ -58,8 +57,9 @@ public fun interface LoginObserver {
     public fun announced(detail: LoginAnnouncement)
 }
 
-/** One flow's externally-visible progress. [userCode]/[verificationUri] are the device flow's;
- *  [browserUrl] is the OAuth flow's — a flow fills only the pair it has. */
+/** One flow's externally-visible progress. [browserUrl] alone is a link that needs nothing typed: the browser flow's
+ *  sign-in page, or a device flow's link that carries its code. [userCode] with [verificationUri] is a device flow
+ *  whose code the person types on that page. */
 public data class LoginAnnouncement(
     public val userCode: String? = null,
     public val verificationUri: String? = null,
@@ -184,12 +184,6 @@ internal class LoginIo(
     /** Best-effort open of a URL in the operator's default browser; false when unsupported/failed. */
     internal fun openBrowser(url: String): Boolean = browser.open(url)
 
-    // Write credentials atomically at 0600 — routes to the shared primitive. This file held the
-    // canonical copy SecureFile was lifted from; delegating keeps a single source of truth.
-    internal fun writeCredentialFile(path: Path, content: String) {
-        SecureFile.writeAtomic0600(path, content)
-    }
-
     /** DR-172: an HTTP 200 is not a sign-in, and this is the boundary that decides the message.
      *
      *  Both flows treated `isSuccess` as the whole test and wrote whatever the body produced. A
@@ -236,7 +230,7 @@ internal class LoginIo(
     ): Path? =
         Cancellables.runCatchingCancellable {
             if (account == null || account.primary) {
-                underRefreshLock(path) { writeCredentialFile(path, mergedOntoDisk(path, signedIn)) }
+                underRefreshLock(path) { SecureFile.writeAtomic0600(path, mergedOntoDisk(path, signedIn)) }
                 path
             } else {
                 persistLabeled(path, account, signedIn.json)
@@ -274,26 +268,26 @@ internal class LoginIo(
      *  refresh does (SH-10). The fields the CLI stores beside ours survive, and each key the sign-in writes
      *  replaces the old identity's whole, codex's and grok's nested `tokens` object included. What the old
      *  identity's sign-in derived from its account and this one names no value for goes with it
-     *  ([AuthJsonResult.Credential.drops]). A file that does not parse is said and replaced; an absent one is
+     *  ([AuthJsonResult.Credential.drops]). A file that is no JSON object is said and replaced; an absent one is
      *  the first sign-in. */
     private fun mergedOntoDisk(path: Path, signedIn: AuthJsonResult.Credential): String {
         val onDisk = Cancellables.runCatchingCancellable {
-            loginJson.parseToJsonElement(Files.readString(path)) as? JsonObject
+            loginJson.parseToJsonElement(Files.readString(path))
         }.fold(
-            onSuccess = { it },
+            onSuccess = { it as? JsonObject ?: replacedWhole(path, "it is not a JSON object") },
             onFailure = { failure ->
-                if (failure !is NoSuchFileException) {
-                    output.line(
-                        "splice: $path could not be read (${SafeFailureText.render(failure)}); " +
-                            "the sign-in replaces it whole",
-                    )
-                }
-                null
+                if (failure is NoSuchFileException) null else replacedWhole(path, SafeFailureText.render(failure))
             },
         )
         val kept = onDisk?.let { JsonObject(it - signedIn.drops) }
         val merged = CredentialJson.mergedCredentialJson(kept, signedIn.json)
         return loginJson.encodeToString(JsonObject.serializer(), merged)
+    }
+
+    /** Says that nothing in the credential at [path] can be kept, and why; there is nothing to merge onto. */
+    private fun replacedWhole(path: Path, why: String): JsonObject? {
+        output.line("splice: $path could not be read ($why); the sign-in replaces it whole")
+        return null
     }
 
     private suspend fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {

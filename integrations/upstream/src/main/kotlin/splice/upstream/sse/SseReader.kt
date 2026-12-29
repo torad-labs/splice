@@ -52,7 +52,7 @@ public class SseReader(
     public fun sseJsonEvents(channel: ByteReadChannel): Flow<JsonObject> = flow {
         val scratch = DecodeScratch()
         val lineBuffer = StringBuilder(SSE_READ_BUFFER_BYTES)
-        val assembler = SseEventAssembler(onMalformed, maxEventChars)
+        val assembler = SseEventAssembler(onMalformed, maxLineChars, maxEventChars)
         var bomChecked = false
         var rawObserver = onRawText
         var n = scratch.readChunk(channel)
@@ -64,10 +64,6 @@ public class SseReader(
             // that decodes to zero chars — all bytes still UTF-8 carry — must not falsely mark the
             // check done); never re-checked mid-stream (a later U+FEFF is an ordinary character).
             if (!bomChecked) bomChecked = stripLeadingBomWhenReady(lineBuffer)
-            if (lineBuffer.length > maxLineChars) {
-                exceeded = SseFrameTooLarge("SSE line", maxLineChars, lineBuffer.length)
-                return@flow
-            }
             rawObserver = notifyRawObserver(rawObserver, lineBuffer, before)
             emitCompleteLines(this, lineBuffer, assembler, before.coerceAtMost(lineBuffer.length))
             exceeded = assembler.tooLarge
@@ -97,7 +93,8 @@ public class SseReader(
      * same builder is reused for the whole stream. Line/event state ([SseEventAssembler.pendingCR],
      * [SseEventAssembler.dataBuffer]) persists across calls so terminators split across chunk boundaries
      * resolve correctly. An unterminated trailing partial is LEFT untouched — that IS the discard-at-EOF
-     * behavior (no flush anywhere on channel close).
+     * behavior (no flush anywhere on channel close). The line limit is each line's own: every complete line
+     * and the trailing partial are measured alone, so what one read happened to carry never decides it.
      */
     private suspend fun emitCompleteLines(
         collector: FlowCollector<JsonObject>,
@@ -120,7 +117,8 @@ public class SseReader(
                 }
             }
             if (c == '\n' || c == '\r') {
-                processLine(collector, lineBuffer, start, i, assembler)
+                assembler.measureLine(i - start)
+                if (assembler.tooLarge == null) processLine(collector, lineBuffer, start, i, assembler)
                 if (assembler.tooLarge != null) return
                 assembler.pendingCR = c == '\r' // a lone CR may still be the CR of a CRLF split next
                 i++
@@ -129,6 +127,7 @@ public class SseReader(
                 i++
             }
         }
+        assembler.measureLine(end - start)
         dropConsumed(lineBuffer, start)
     }
 
@@ -173,8 +172,8 @@ public class SseReader(
         return true
     }
 
-    private fun isAsciiWs(c: Char): Boolean =
-        c == ' ' || c == '\t' || c == '\r' || c == '\n'
+    /** The whitespace a line can hold: a CR or LF ends it. */
+    private fun isAsciiWs(c: Char): Boolean = c == ' ' || c == '\t'
 }
 
 private const val MAX_SSE_LINE_CHARS = 1024 * 1024

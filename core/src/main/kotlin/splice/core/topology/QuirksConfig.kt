@@ -1,19 +1,6 @@
-// PORT-OF: splice/core/topology/Topology.kt (QuirksConfig, ToolSurfaceConfig) @ a941c17 —
-// invariants unchanged: every declaration, every default and every @SerialName byte-for-byte, so
-// this is still one `[providers.X.quirks]` table decoded by the same Toml call and reached through
-// ProviderConfig.quirks. Split out 2026-08-18 (HD-25).
-//
-// WHY IT IS NOT PART OF THE TOPOLOGY GRAPH: Topology.kt never READS a quirk. The only occurrences
-// there were the `quirks` field declaration and these two type declarations; the schema invariants
-// that keep the rest of that file together (HeadConfig.provider being a key into Topology.providers,
-// catalogFor joining provider models with the head's discoveryPrefix) touch nothing here. The real
-// consumer is app/provider/QuirksOverlay.kt, one module up.
-//
-// WHY IT STILL LIVES IN :core.topology rather than a dialect module: the semantic owner of a quirk
-// is arguably the dialect that honours it, but the module direction law makes that impossible —
-// :core depends on nothing (splice.module-law.gradle.kts), so a type :core's own ProviderConfig
-// holds as a field cannot be moved into :dialect-*. Package placement here is a floor, not a
-// preference.
+// The `[providers.X.quirks]` table. app/provider/QuirksOverlay.kt reads it, one module up. The schema stays here
+// because ProviderConfig holds it as a field and :core depends on no other module (splice.module-law.gradle.kts), so a
+// quirk cannot move to the dialect that honours it.
 package splice.core.topology
 
 import kotlinx.serialization.SerialName

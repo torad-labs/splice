@@ -22,9 +22,7 @@
 // Transport lessons from Grok Build / Codex CLI that this file is the home of:
 //   - shorter keepAlive than upstream idle so we don't reuse LB-killed sockets
 //   - HTTP/1.1 only, one stream per connection, so a cancelled SSE cannot poison siblings
-// The failure CLASSIFICATION half of the old Transport lives in TransportFailures.kt; the G5
-// re-issue interlock that used to sit beside it went to RetryPolicy.kt, where its three loop-budget
-// facts are.
+// The failure CLASSIFICATION half of the old Transport lives in TransportFailures.kt.
 package splice.upstream.transport
 
 import io.ktor.client.HttpClient
@@ -201,27 +199,6 @@ public class UpstreamTransport(private val trust: X509TrustManager? = null) {
 // from the total cap, which bounds the whole call and each read (socketTimeoutMillis), not TCP
 // connect.
 private const val CONNECT_TIMEOUT_MS = 10_000L
-
-// V4-125: how long the out-of-band probe waits before giving up. Short on purpose — it runs while a
-// round is parked past its idle tier, so a long probe would delay the very decision it exists to
-// inform; and a timeout is treated as inconclusive rather than as death, so being impatient here
-// costs nothing but a poll.
-//
-// NAMED FOR ITS CALLER, not for "a probe" (2026-09-18). This was PROBE_TIMEOUT_MS, which made it the
-// FIFTH file to spell that name and tripped const-single-source's collision ratchet against a
-// recorded baseline of four. The four are not one number copied around — they are 400 in
-// DaemonLock, 400 in DaemonHealth, 400 in ControlPlaneClient and 5_000 in TurnPathProbeLoop — so the
-// hazard the ratchet is naming is real and is about READING, not linking: five private consts cannot
-// collide at the language level, but a reader who has seen PROBE_TIMEOUT_MS twice assumes the third
-// is the same number, and here it would be wrong by 7.5x. Unifying them would be worse than the
-// disease, since these are four unrelated probes with genuinely different budgets. So the growth is
-// removed by giving this one the name of the single function that reads it.
-
-// The port a provider URL without an explicit one means. Tencent/Anthropic-style upstreams are all
-// https, and the probe is a TCP connect, so the scheme only decides this number.
-
-// The same, for an http:// upstream with no port (a gateway on the LAN): dialing 443 there is refused, which the
-// probe reads as a dead path and ends a model that is thinking in silence on a live one.
 
 // V4-141: the in-flight ceiling for OkHttp's Dispatcher, total and per host — the same number the
 // load test drives (1000 streams against one mock host), with headroom. It replaces a default of 5

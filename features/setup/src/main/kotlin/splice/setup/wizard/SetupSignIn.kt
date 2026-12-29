@@ -129,14 +129,14 @@ internal class SetupSignIn(
         out.line("")
     }
 
-    /** What to type in `claude` for [provider]'s models: `/model <its selector>`, or its key where Claude Code picks
-     *  among Claude's own models or none is declared. */
     private fun nextAction(state: GatewayState, launch: String, login: String?): String = when (state) {
         GatewayState.MODELS -> launch
         GatewayState.UNKNOWN, GatewayState.BLOCKED -> login ?: state.next
         GatewayState.EMPTY, GatewayState.REMOTE, GatewayState.DESKTOP_ONLY -> state.next
     }
 
+    /** What to type in `claude` for [provider]'s models: `/model <its selector>`, or its key where Claude Code picks
+     *  among Claude's own models or none is declared. */
     private fun selector(key: String, provider: ProviderConfig): String =
         ConfiguredHeadSelector.forProvider(key, provider)
             ?.takeUnless { provider.auth.kind == AuthKind.Client.wire }

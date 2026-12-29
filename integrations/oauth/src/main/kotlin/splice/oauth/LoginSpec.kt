@@ -1,7 +1,3 @@
-// NEW: everything the OAuth flow needs for one provider's login.
-// Split from OAuthLoginFlow.kt so the orchestrator is not billed for
-// the spec DTO (concentration, 2026-08-19). Same-package — callers
-// keep splice.app.auth.LoginSpec.
 package splice.oauth
 
 import java.nio.file.Path

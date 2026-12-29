@@ -13,381 +13,62 @@ private val DIALECTS = setOf(
     ":integrations-dialects-openai-chat",
 )
 
-/** The domain plus the provider contract: what every adapter (dialect, provider, transport) starts from. */
-private val ADAPTER_BASE = setOf(":core", ":integrations-upstream")
-
-/** Ports-and-adapters dependency direction (HD-11): module -> the internal modules it may depend on
- *  in a TEST configuration.
+/** What a module's TEST configurations may depend on beyond what gradle/module-law.txt allows its main ones (HD-11).
  *
- *  V4-91 (2026-09-17) NARROWED THIS MAP TO THE TEST PLANE. It used to govern "ANY Gradle
- *  configuration — main OR test", which meant its main-plane half was a hand COPY of `moduleLaw` in
- *  build-logic/src/main/kotlin/splice.module-law.gradle.kts with nothing comparing the two. Main
- *  edges are now graded against that file, PARSED ([ModuleLawFile]) — the same map that actually
- *  fails the build at configuration time — and [lawDriftViolations] fails when this map and the
- *  build's stop describing one architecture. Two hand-authored maps agreeing with each other and
- *  disagreeing with the build is the tautology DR-165 removed from the slot-header law.
+ *  The Gradle plugin deliberately exempts test configurations — "integration tests legitimately wire
+ *  sibling modules" — but the exemption is blanket, and every inverted edge this repo actually has lives
+ *  inside it. :features-turns tests reaching a DIALECT is legitimate and stays legal here, while a provider
+ *  reaching back into :features-turns is an inversion whether the wire is in main or in test.
  *
- *  The test plane still needs its OWN map, and that is why this one survives: the Gradle plugin
- *  deliberately exempts test configurations — "integration tests legitimately wire sibling modules"
- *  — but the exemption is blanket, and every inverted edge this repo actually has lives inside it.
- *  :daemon-head tests reaching a DIALECT is legitimate and stays legal here, while a provider reaching
- *  back into :daemon-head is an inversion whether the wire is in main or in test. The entries therefore
- *  remain SUPERSETS of the main allowances (a main dependency is on the test compile classpath by
- *  construction), which is the third property lawDriftViolations checks.
+ *  Only the additions stand here: a main dependency is on the test compile classpath by construction, so
+ *  [testPlane] takes that part from the build's own table and the two cannot disagree. [lawDriftViolations]
+ *  refuses an addition for a module the table does not name, and one the table already allows.
  *
  *  Edges come from the build files, not konsist's package model: these are GRADLE-module edges, and
- *  a module can depend on another before any file imports it.
- *
- *  Modules absent from this map are unrestricted — see UNRESTRICTED_MODULES; a module that is in
- *  neither is a failure, because silent absence is how a rule set stops applying. */
-private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
-    // the domain. Depends on nothing internal, forever.
-    ":core" to emptySet(),
-    // the filesystem runtime: config and state files, locks, JSONL sinks and secure writes. Core only.
-    ":integrations-storage" to setOf(":core"),
-    // the Claude Code side: isolated client state plus the concrete reader implementing the
-    // sessions-owned transcript port. The sessions feature never points back into this adapter.
-    ":integrations-claude-code" to setOf(":core", ":integrations-storage"),
-    ":integrations-mcp" to setOf(
-        ":core",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-upstream",
-    ),
-    ":integrations-http" to setOf(":core"),
-    // metrics and traces export adapters; implementation dependencies match gradle/module-law.txt.
-    ":integrations-observability" to setOf(":core", ":integrations-storage"),
-    // the MCP hub's native binaries (holder, front; Kotlin/Native): no project dependency on either plane.
-    ":integrations-mcp-hub" to emptySet(),
-    // the splice.toml file on disk: load, first-run starter, structural preflight and digest.
-    ":integrations-topology" to setOf(":core", ":integrations-storage", ":integrations-observability"),
-    // the operator-terminal toolkit (menus, spinner, raw mode, the wizard frame): the CLI's terminal
-    // adapter, reading keys and drawing on the stream it is handed. Core only, so no daemon module can
-    // reach a terminal through it.
-    ":integrations-terminal" to setOf(":core"),
-    // the console's session terminal on tmux: core declares what a session's terminal IS and this is the one
-    // place that knows tmux exists. Core only, so no module above it can reach tmux except through the contract.
-    ":integrations-tmux" to setOf(":core"),
-    // a CLI process's client of the local daemon: where it listens (control port, supervisor unit),
-    // how to prove the caller (the management key), whether it is up (/health, the bound port), and
-    // the loopback calls. The daemon side of those routes is app's; this is only ever the asker.
-    ":integrations-daemon-client" to setOf(":core", ":integrations-topology", ":integrations-storage"),
-    // code mode's worker runtimes: the bundled native host behind the upstream-owned CodeModeRuntime port, plus the
-    // legacy GraalJS reference worker kept for tests and parity qualification.
-    ":integrations-codemode" to setOf(
-        ":core",
-        ":integrations-upstream",
-        ":integrations-storage",
-        ":integrations-observability",
-    ),
-    // code mode's execution/interaction boundary: the domain, upstream and the Responses dialect adapters.
-    ":integrations-codemode-bridge" to ADAPTER_BASE + setOf(
-        ":integrations-dialects-openai-responses",
-        ":integrations-providers-openai-structured-output",
-        ":integrations-storage",
-        // its tests build against the Codex provider's quirk profile, which consumes this bridge.
-        ":integrations-providers-codex",
-    ),
-    // the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
-    // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
-    ":integrations-oauth" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-upstream",
-        ":integrations-storage",
-    ),
-    // Provider transport owns reusable runtime probes, using the shared JDK client.
-    ":integrations-upstream" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-storage",
-        ":integrations-observability",
-        ":integrations-topology",
-    ),
-    // a dialect adapts the contract to one wire format.
-    ":integrations-dialects-anthropic" to ADAPTER_BASE,
-    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage", ":integrations-http"),
-    ":integrations-dialects-openai-chat" to ADAPTER_BASE,
-    ":integrations-providers-openai-structured-output" to setOf(":integrations-dialects-openai-responses"),
-    // a provider speaks its own dialect(s) — never another provider, never the transport.
-    // Anthropic's own answers to a Claude login are a reading only, so the adapter base alone.
-    ":integrations-providers-anthropic" to ADAPTER_BASE,
-    ":integrations-providers-codex" to ADAPTER_BASE + setOf(
-        ":integrations-oauth",
-        ":integrations-dialects-openai-responses",
-        ":integrations-providers-openai-structured-output",
-        ":integrations-storage",
-        ":integrations-codemode-bridge",
-    ),
-    ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses" + setOf(
-        ":integrations-oauth",
-        ":integrations-storage",
-    ),
-    // Antigravity is read from its own agent, `agy acp`, over stdio: the domain alone.
-    ":integrations-providers-antigravity" to setOf(":core", ":integrations-storage"),
-    ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic" + setOf(
-        ":integrations-oauth",
-        ":integrations-storage",
-    ),
-    ":integrations-providers-muse" to ADAPTER_BASE + setOf(":integrations-oauth", ":integrations-storage"),
-    ":integrations-providers-openai" to ADAPTER_BASE + setOf(
-        ":integrations-providers-openai-structured-output",
-        ":integrations-dialects-openai-responses",
-        ":integrations-dialects-openai-chat",
-        ":integrations-storage",
-    ),
+ *  a module can depend on another before any file imports it. */
+private val TEST_ADDITIONS: Map<String, Set<String>> = mapOf(
+    ":integrations-topology" to setOf(":integrations-observability"),
+    // its tests build against the Codex provider's quirk profile, which consumes this bridge.
+    ":integrations-codemode-bridge" to setOf(":integrations-providers-codex"),
+    ":integrations-providers-openai" to setOf(":integrations-dialects-openai-chat"),
     // the transport serves any dialect; it must not know a CONCRETE provider (that is :app's job).
-    ":features-turns" to ADAPTER_BASE + DIALECTS + setOf(
-        ":integrations-http",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-observability",
-        ":integrations-codemode-bridge",
-    ),
-    // the capabilities, their rule and their workers (docs/specs/harness.md, decision 11): the implementation of the
-    // port :features-turns owns, so it depends on the turn and never the other way. Its tests also stand on a dialect's
-    // own head, and on the Chat provider that is the one dialect no fixture of the turn serves.
-    ":features-harness" to ADAPTER_BASE + DIALECTS + setOf(
-        ":features-turns",
-        ":features-launch",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":integrations-providers-openai",
-        ":integrations-storage",
-    ),
-    // the session registry and its routes, and `splice sessions`, which names each session's head from
-    // splice.toml.
-    ":features-sessions" to setOf(
-        ":core",
-        ":integrations-daemon-client",
-        ":integrations-http",
-        ":integrations-mcp",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":features-launch",
-        ":features-share",
-        ":features-accounts",
-    ),
-    ":features-models" to setOf(":core", ":integrations-http", ":integrations-storage", ":integrations-upstream"),
-    // sign-in, refresh, the account pool and their console routes; the pool is a read model every
-    // operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
-    ":features-accounts" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-storage",
-        ":integrations-daemon-client",
-    ),
-    // usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
-    // loop ticks on the upstream runtime's Ticker.
-    ":features-usage" to setOf(
-        ":core",
-        ":integrations-http",
-        ":features-accounts",
-        ":features-turns",
-        ":integrations-daemon-client",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":integrations-storage",
-        ":integrations-observability",
-    ),
-    // the daemon's own lifecycle: the draining restart, the upgrade surface, and `splice upgrade`, which
-    // asks the local daemon through its client and repoints the files launch's install layout names.
-    ":features-lifecycle" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-daemon-client",
-        ":integrations-topology",
-        ":features-launch",
-        ":integrations-storage",
-    ),
-    // the doctor report, the one-prompt playground, and the operator's reads of a running head
-    // (`splice wire`, `splice logs`) through the daemon client. `splice doctor` reads every surface it
-    // diagnoses: the account pools, the local runtimes, the Claude head's wrap, the installed shim.
-    ":features-diagnostics" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-daemon-client",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":integrations-claude-code",
-        ":integrations-dialects-openai-chat",
-        ":features-accounts",
-        ":features-auth",
-        ":features-launch",
-        ":features-turns",
-        ":features-usage",
-        ":integrations-storage",
-    ),
-    // launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
-    // and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
-    ":features-launch" to setOf(
-        ":core",
-        ":integrations-terminal",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":integrations-topology",
-        ":integrations-storage",
-        ":integrations-daemon-client",
-    ),
-    // the daemon's knobs and splice.toml, read and written as data.
-    ":features-configuration" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-storage",
-        ":integrations-topology",
-    ),
-    // `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass,
-    // and its console routes. Split from :features-configuration so the daemon-config module never carries
-    // the CLI's oauth, daemon-client and accounts edges.
+    ":features-turns" to DIALECTS + setOf(":integrations-observability", ":integrations-codemode-bridge"),
+    // its tests stand on a dialect's own head, and on the Chat provider that is the one dialect no fixture of the
+    // turn serves.
+    ":features-harness" to DIALECTS + setOf(":integrations-claude-code", ":integrations-providers-openai"),
+    // Tests exercise the provider-owned credential shapes StoredCredential loads through ServiceLoader.
     ":features-onboarding" to setOf(
-        ":core",
-        ":integrations-http",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-oauth",
-        ":integrations-daemon-client",
-        ":features-accounts",
-        // Tests exercise the provider-owned credential shapes StoredCredential loads through ServiceLoader.
         ":integrations-providers-codex",
         ":integrations-providers-grok",
         ":integrations-providers-kimi",
         ":integrations-providers-muse",
     ),
-    // LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its
-    // other machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its
-    // relay waits a silent head out on the upstream runtime's Waiter.
-    ":features-share" to setOf(
-        ":core",
-        ":integrations-topology",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":features-launch",
-        ":integrations-upstream",
-        ":integrations-storage",
-        ":integrations-daemon-client",
-        ":integrations-oauth",
-    ),
-    // Server pools read model lists. Tests exercise the real chat readiness probe and shared-head relay.
-    ":features-server" to setOf(
-        ":core",
-        ":features-models",
-        ":integrations-dialects-openai-chat",
-        ":integrations-http",
-        ":features-share",
-        ":features-launch",
-        ":integrations-upstream",
-        ":integrations-storage",
-        ":integrations-daemon-client",
-    ),
-    ":features-mods" to setOf(
-        ":core",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":integrations-oauth",
-        ":integrations-storage",
-        ":integrations-upstream",
-        ":features-launch",
-        ":features-sessions",
-        ":features-turns",
-        ":integrations-daemon-client",
-        ":integrations-topology",
-    ),
-    ":features-desktop" to setOf(
-        ":core",
-        ":modes-api",
-        ":integrations-claude-code",
-        ":integrations-daemon-client",
-        ":integrations-http",
-        ":integrations-mcp",
-        ":integrations-providers-antigravity",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":features-accounts",
-        ":features-diagnostics",
-        ":features-launch",
-        ":features-lifecycle",
-        ":features-models",
-        ":features-mods",
-        ":features-server",
-        ":features-sessions",
-        ":features-share",
-        ":features-turns",
-        ":features-usage",
-    ),
-    ":features-modes" to setOf(
-        ":core",
-        ":modes-api",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":integrations-mcp",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":features-harness",
-        ":features-launch",
-        ":features-mods",
-        ":features-server",
-    ),
-    ":features-auth" to setOf(
-        ":core",
-        ":integrations-claude-code",
-        ":integrations-http",
-        ":integrations-oauth",
-        ":integrations-storage",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":features-accounts",
-        ":features-launch",
-        ":features-models",
-        ":features-onboarding",
-        ":features-turns",
-        ":features-usage",
-    ),
-    // the commands that set splice up on a machine and say how it stands. Tests sign a provider in with its own shapes
-    // and list the modes a build carries.
+    // Tests exercise the real chat readiness probe and shared-head relay.
+    ":features-server" to setOf(":integrations-dialects-openai-chat", ":features-share", ":features-launch"),
+    // Tests sign a provider in with its own shapes and list the modes a build carries.
     ":features-setup" to setOf(
         ":modes-ccdsession",
         ":modes-tableapp",
         ":modes-visual",
-        ":core",
-        ":modes-api",
-        ":integrations-claude-code",
-        ":integrations-daemon-client",
-        ":integrations-http",
-        ":integrations-mcp",
-        ":integrations-oauth",
-        ":integrations-providers-antigravity",
-        ":integrations-storage",
-        ":integrations-terminal",
-        ":integrations-topology",
-        ":integrations-upstream",
-        ":features-accounts",
-        ":features-auth",
-        ":features-desktop",
-        ":features-diagnostics",
-        ":features-launch",
-        ":features-lifecycle",
-        ":features-onboarding",
-        ":features-sessions",
-        ":features-share",
-        ":features-usage",
         ":integrations-providers-codex",
     ),
-    // the modes (modes/README.md): the contract and catalog speak core only, and every mode, by one pattern line, reaches
-    // core and the contract and nothing else. An exact line wins over the pattern, as in gradle/module-law.txt.
-    ":modes-api" to setOf(":core"),
-    ":modes-*" to setOf(":core", ":modes-api"),
-    // the management plane reads the domain, the client side it assembles a launch spec for, and
-    // the head-start slice it delegates starting a head to.
 )
 
-/** What [module] may depend on under [law]: its own entry, else the first pattern entry (`:modes-*`) it matches. */
+/** What each module's test configurations may depend on: what [mainLaw] allows it, and its [additions]. */
+private fun testPlane(
+    mainLaw: Map<String, Set<String>>,
+    additions: Map<String, Set<String>>,
+    unrestricted: Set<String>,
+): Map<String, Set<String>> =
+    (mainLaw - unrestricted).mapValues { (module, allowed) -> allowed + additions[module].orEmpty() }
+
+/** The key of [law] that governs [module]: its own, else the first pattern (`:modes-*`) it matches. */
+private fun governing(law: Map<String, Set<String>>, module: String): String? =
+    if (module in law) module else law.keys.firstOrNull { matches(it, module) }
+
+/** What [module] may depend on under [law]. */
 private fun lawFor(law: Map<String, Set<String>>, module: String): Set<String>? =
-    law[module] ?: law.entries.firstOrNull { (key, _) -> matches(key, module) }?.value
+    governing(law, module)?.let { law[it] }
 
 /** Whether the pattern entry [key] (`:modes-*`) governs [module]. */
 private fun matches(key: String, module: String): Boolean = key.endsWith("*") && module.startsWith(key.dropLast(1))
@@ -432,16 +113,12 @@ private val UNRESTRICTED_MODULES =
  *     legal. A java.net type not on this list is allowed; adding one is a dated edit here.
  *   · REFERENCES — matched against the SOURCE, because `java.lang` is imported IMPLICITLY in every
  *     Kotlin file. `ProcessBuilder(...)` and `Runtime.getRuntime()` NEVER appear in an import list,
- *     so a law that only read imports could never see
- *     core/src/main/kotlin/splice/core/launch/HookScriptFiles.kt:57 — the single locus the row that
- *     ordered this law names, and after the narrowing the only locus in the tree. The row said "no
- *     java.lang.ProcessBuilder ... imports"; there is no such import to ban, so the matcher had to
- *     be the reference instead.
+ *     so a law that only read imports could never see one.
  *
  *  A forbidden type is also caught when it is written FULLY QUALIFIED with no import
  *  (`java.net.Socket(...)` inline), which is why [coreEscapeViolations] makes a second pass over
- *  the non-import, non-comment lines. The remedy for every finding is the same: declare a port in
- *  :core and implement it in :app (mirror FileIoTask / DirectoryProbe). */
+ *  the non-import lines. Comments are blanked before any of the three: prose that names a type is no
+ *  escape. The remedy for every finding is the same: declare a port in :core and implement it in :app (mirror FileIoTask / DirectoryProbe). */
 private val CORE_FORBIDDEN_IMPORT_PREFIXES = listOf("java.net.http.")
 
 /** The java.net types the review's narrowing (2026-09-17) keeps banned, named one by one rather
@@ -456,12 +133,13 @@ private val CORE_FORBIDDEN_IMPORTS = setOf(
     "java.net.HttpURLConnection",
 )
 
-/** Bare type references banned in :core main — see CORE_FORBIDDEN_IMPORT_PREFIXES. The trailing
- *  `(` is required so a KDoc sentence ABOUT ProcessBuilder is not a violation: HookScriptFiles'
- *  own comment on line 43 says "ProcessBuilder's IOException", which is prose and not an escape.
- *  `Runtime.exec` is an instance method reachable only through the `Runtime.getRuntime()` factory,
- *  so the matcher spells the factory; the two are the one child-process escape. */
-private val CORE_FORBIDDEN_REFERENCES = listOf("ProcessBuilder(", "Runtime.getRuntime(")
+/** Bare calls banned in :core main — see CORE_FORBIDDEN_IMPORT_PREFIXES. `Runtime.exec` is an instance
+ *  method reachable only through the `Runtime.getRuntime()` factory, so the matcher spells the factory;
+ *  the two are the one child-process escape. */
+private val CORE_FORBIDDEN_REFERENCES = mapOf(
+    "ProcessBuilder" to Regex("""ProcessBuilder\s*\("""),
+    "Runtime.getRuntime" to Regex("""Runtime\s*\.\s*getRuntime\s*\("""),
+)
 
 /** The fully-qualified form of each banned type, as a BOUNDED matcher, longest name first.
  *
@@ -477,27 +155,25 @@ private val CORE_FORBIDDEN_FQN_USES: List<Pair<String, Regex>> =
     CORE_FORBIDDEN_IMPORTS.sortedByDescending { it.length }
         .map { it to Regex(Regex.escape(it) + "(?![A-Za-z0-9_])") }
 
-/** The skip set of the FQN pass: import lines and every comment form. The original four-way
- *  startsWith chain (import, a line-comment open, an asterisk, and a block-comment open) tripped
- *  ComplexCondition, so the same four prefixes are one anchored regex. */
-private val FQN_SKIP_LINE = Regex("""^import |^//|^\*|^/\*""")
+/** An import line and the name it imports, without its alias. */
+private val IMPORT_LINE = Regex("""^\s*import\s+([\w.]+)""")
 
 /** V4-91: one file's :core escapes, as violation lines. PURE so it can be proven against synthetic
  *  input — the live tree can red it today, but the day the fix row lands, a silently-deleted
  *  matcher would look exactly like a clean tree. Same discipline as the DR-165 guards above. */
-private fun coreEscapeViolations(path: String, text: String): List<String> =
-    bannedImportViolations(path, text) +
-        fullyQualifiedEscapeViolations(path, text) +
-        forbiddenReferenceViolations(path, text)
+private fun coreEscapeViolations(path: String, text: String): List<String> {
+    val code = KotlinText.blankComments(text)
+    return bannedImportViolations(path, code) +
+        fullyQualifiedEscapeViolations(path, code) +
+        forbiddenReferenceViolations(path, code)
+}
 
 /** First of the three escape matchers: a banned import, named or by java.net.http prefix. */
-private fun bannedImportViolations(path: String, text: String): List<String> {
+private fun bannedImportViolations(path: String, code: String): List<String> {
     val violations = mutableListOf<String>()
     val remedy = "declare a port in :core and implement it in :app (mirror FileIoTask/DirectoryProbe)."
-    text.lineSequence().forEachIndexed { index, line ->
-        val trimmed = line.trim()
-        if (!trimmed.startsWith("import ")) return@forEachIndexed
-        val imported = trimmed.removePrefix("import ").trim().removeSuffix(";")
+    code.lineSequence().forEachIndexed { index, line ->
+        val imported = IMPORT_LINE.find(line)?.groupValues?.get(1) ?: return@forEachIndexed
         val banned = CORE_FORBIDDEN_IMPORTS.contains(imported) ||
             CORE_FORBIDDEN_IMPORT_PREFIXES.any { imported.startsWith(it) }
         if (banned) {
@@ -507,14 +183,12 @@ private fun bannedImportViolations(path: String, text: String): List<String> {
     return violations
 }
 
-/** Second of the three: the same types written fully qualified with no import. Comment lines are
- *  skipped so a sentence NAMING a banned type is prose, exactly as the reference matcher's `(` intends. */
-private fun fullyQualifiedEscapeViolations(path: String, text: String): List<String> {
+/** Second of the three: the same types written fully qualified with no import. */
+private fun fullyQualifiedEscapeViolations(path: String, code: String): List<String> {
     val violations = mutableListOf<String>()
     val remedy = "declare a port in :core and implement it in :app (mirror FileIoTask/DirectoryProbe)."
-    text.lineSequence().forEachIndexed { index, line ->
-        val trimmed = line.trim()
-        if (FQN_SKIP_LINE.containsMatchIn(trimmed)) return@forEachIndexed
+    code.lineSequence().forEachIndexed { index, line ->
+        if (IMPORT_LINE.containsMatchIn(line)) return@forEachIndexed
         val hit = CORE_FORBIDDEN_FQN_USES.firstOrNull { it.second.containsMatchIn(line) }?.first
             ?: CORE_FORBIDDEN_IMPORT_PREFIXES.firstOrNull { line.contains(it) }
         if (hit != null) {
@@ -525,14 +199,14 @@ private fun fullyQualifiedEscapeViolations(path: String, text: String): List<Str
     return violations
 }
 
-/** Third of the three: reference matching runs over the whole file rather than per line so a call
- *  split across lines still counts; the `(` in the needle is what keeps prose out. */
-private fun forbiddenReferenceViolations(path: String, text: String): List<String> =
-    CORE_FORBIDDEN_REFERENCES.filter { text.contains(it) }.map { reference ->
-        val line = text.lineSequence().indexOfFirst { it.contains(reference) } + 1
-        "$path:$line uses ${reference.removeSuffix("(")} — :core spawns no process; " +
-            "java.lang is imported implicitly, so no import denylist can see this. Declare a port " +
-            "in :core and implement it in :app."
+/** Third of the three: a banned call, in code and however it is spaced. */
+private fun forbiddenReferenceViolations(path: String, code: String): List<String> =
+    CORE_FORBIDDEN_REFERENCES.mapNotNull { (reference, call) ->
+        call.find(code)?.let { match ->
+            "$path:${KotlinText.lineOf(code, match.range.first)} uses $reference — :core spawns no process; " +
+                "java.lang is imported implicitly, so no import denylist can see this. Declare a port " +
+                "in :core and implement it in :app."
+        }
     }
 
 /** Synthetic fixture sources for `the core escape guard can actually fail` — the exact bytes the
@@ -544,6 +218,7 @@ private const val CORE_ESCAPE_NARROWING_SOURCE = "package splice.core\n" +
     "import java.nio.channels.FileLock\n" +
     "import java.nio.file.Path\n" +
     "/** A noexec mount surfaces here as ProcessBuilder's IOException. */\n" +
+    "// ProcessBuilder(\"x\") and java.net.Socket(host, 1) belong to :app.\n" +
     "internal class Ok(val base: URI, val path: Path) {\n" +
     "    fun classify(e: Throwable) = when (e) {\n" +
     "        is java.net.SocketException, is java.net.UnknownHostException -> \"net\"\n" +
@@ -553,28 +228,24 @@ private const val CORE_ESCAPE_NARROWING_SOURCE = "package splice.core\n" +
 
 private const val CORE_ESCAPE_SOCKET_IMPORT_SOURCE = "package splice.core\nimport java.net.Socket\n"
 
+private const val CORE_ESCAPE_ALIASED_IMPORT_SOURCE =
+    "package splice.core\nimport java.net.Socket as S // the wire\nval s = S()\n"
+
 private const val CORE_ESCAPE_HTTP_CLIENT_IMPORT_SOURCE = "package splice.core\nimport java.net.http.HttpClient\n"
 
 private const val CORE_ESCAPE_FQN_URL_SOURCE = "package splice.core\nval u = java.net.URL(\"http://x\")\n"
 
 private const val CORE_ESCAPE_PROCESS_BUILDER_SOURCE = "package splice.core\nval p = ProcessBuilder(\"x\").start()\n"
 
+private const val CORE_ESCAPE_SPACED_CALL_SOURCE = "package splice.core\nval p = ProcessBuilder (\"x\").start()\n"
+
 private const val CORE_ESCAPE_RUNTIME_EXEC_SOURCE = "package splice.core\nval r = Runtime.getRuntime().exec(\"x\")\n"
 
-/** V4-91 (audit C row 4): the Gradle module law, PARSED — the single source of truth for
- *  MAIN-configuration edges.
- *
- *  Until this row, MODULE_DEPENDENCY_LAW below carried a hand COPY of
- *  build-logic/src/main/kotlin/splice.module-law.gradle.kts's `moduleLaw`, and nothing compared the
- *  two. Two maps that agree with each other and disagree with the build is the same tautology
- *  DR-165 removed from the slot-header law: a denominator taken from the list being checked cannot
- *  fail for anything absent from that list. So the main plane is now graded against the GRADLE map
- *  (which is also what actually fails the build, at configuration time), the Konsist map is the
- *  TEST plane only, and [lawDriftViolations] fails when the two stop lining up. */
-private class ModuleLawFile(script: String, table: String) {
-    private val stripped = script
-        .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
-        .replace(Regex("//[^\n]*"), "")
+/** V4-91 (audit C row 4): the Gradle module law, PARSED — the one statement of what a module's
+ *  MAIN configurations may depend on. It is what fails the build at configuration time, the main plane is
+ *  graded against it here, and the test plane is it plus [TEST_ADDITIONS]. */
+internal class ModuleLawFile(script: String, table: String) {
+    private val stripped = withoutComments(script)
 
     /** project path -> allowed MAIN-configuration project dependencies, one `module -> deps` line each. */
     val mainLaw: Map<String, Set<String>> = table.lines()
@@ -593,12 +264,16 @@ private class ModuleLawFile(script: String, table: String) {
      *  means here exactly what it means in the build. */
     val lawChecked: Set<String> = namedStrings(stripped, "lawChecked")
 
-    private companion object {
+    companion object {
         /** Every `:module` path inside a `setOf(...)` body. */
         val MODULE_PATH_IN_SET = Regex(":[A-Za-z0-9._\\-]+")
 
         /** Every bare quoted token inside a `setOf(...)` body (configuration names). */
         val QUOTED_TOKEN = Regex("\"([A-Za-z0-9._\\-]+)\"")
+
+        fun withoutComments(script: String): String = script
+            .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("//[^\n]*"), "")
 
         fun namedSet(text: String, name: String): Set<String> =
             MODULE_PATH_IN_SET.findAll(namedSetBody(text, name)).map { it.groupValues[0] }.toSet()
@@ -633,44 +308,33 @@ private fun idDerivationViolations(map: ProjectMap): List<String> {
     return violations
 }
 
-/** V4-91: drift between the Gradle main law and the Konsist test plane, as violation lines. PURE.
+/** V4-91: where this file and the build's module law stop describing one architecture, as violation lines. PURE.
  *
- *  THREE PROPERTIES, each of which is a way the two maps could stop describing one architecture:
- *   · ACCOUNTED FOR — every module the Gradle law governs must appear in the test plane or be
- *     explicitly unrestricted. A module in neither is silently exempt on the test plane while the
- *     build still governs its main edges.
- *   · THE SAME HARNESS SET — Gradle's `nonLibrary` must equal UNRESTRICTED_MODULES. Konsist's own
- *     comment claims they are "the same set splice.module-law.gradle.kts calls nonLibrary", and an
- *     unchecked claim in a comment is how the copy drifted in the first place.
- *   · TEST ⊇ MAIN — a module's test-plane allowance must include everything its MAIN plane allows.
- *     A main dependency is on the test compile classpath by construction, so a test plane that
- *     forbids it describes a build that cannot exist, and the law would be unfalsifiable there. */
+ *   · A MODULE THE BUILD GOVERNS — an addition for a module the Gradle law does not name governs nothing.
+ *   · AN ADDITION — one the Gradle law already allows is a second copy of it, and hides the day the law drops it.
+ *   · THE SAME HARNESS SET — Gradle's `nonLibrary` must equal UNRESTRICTED_MODULES, whose comment claims
+ *     they are the same set. */
 private fun lawDriftViolations(
     gradleMain: Map<String, Set<String>>,
-    testPlane: Map<String, Set<String>>,
+    additions: Map<String, Set<String>>,
     gradleNonLibrary: Set<String>,
     unrestricted: Set<String>,
 ): List<String> {
     val violations = mutableListOf<String>()
-    (gradleMain.keys - testPlane.keys - unrestricted).sorted().forEach { module ->
-        violations += "$module is governed by the Gradle module law's main plane but appears in " +
-            "neither MODULE_DEPENDENCY_LAW nor UNRESTRICTED_MODULES — its TEST edges are ungoverned."
-    }
-    (testPlane.keys - gradleMain.keys).sorted().forEach { module ->
-        violations += "MODULE_DEPENDENCY_LAW governs $module, which the Gradle module law does not " +
-            "mention — one of the two maps is stale; the build's map is the main plane's truth."
+    (additions.keys - gradleMain.keys).sorted().forEach { module ->
+        violations += "TEST_ADDITIONS governs $module, which gradle/module-law.txt does not name — " +
+            "fix the key or drop it; it currently governs nothing."
     }
     if (gradleNonLibrary != unrestricted) {
         violations += "the harness sets have drifted: splice.module-law.gradle.kts says nonLibrary=" +
             "${gradleNonLibrary.sorted()}, this file says UNRESTRICTED_MODULES=${unrestricted.sorted()}. " +
             "UNRESTRICTED_MODULES' own comment claims they are the same set."
     }
-    (gradleMain.keys intersect testPlane.keys).sorted().forEach { module ->
-        val missing = gradleMain.getValue(module) - testPlane.getValue(module)
-        if (missing.isNotEmpty()) {
-            violations += "$module: the Gradle main plane allows ${missing.sorted()} which " +
-                "MODULE_DEPENDENCY_LAW does not — a main dependency is on the test compile " +
-                "classpath by construction, so the test plane cannot be stricter than the main one."
+    additions.toSortedMap().forEach { (module, added) ->
+        val repeated = added intersect gradleMain[module].orEmpty()
+        if (repeated.isNotEmpty()) {
+            violations += "$module: gradle/module-law.txt already allows ${repeated.sorted()} — drop it from " +
+                "TEST_ADDITIONS, which holds only what the test plane adds."
         }
     }
     return violations
@@ -678,7 +342,7 @@ private fun lawDriftViolations(
 
 /** V4-91 (audit C row 4): a MAIN-plane allowance no build file declares, as violation lines. PURE.
  *
- *  Mirrors the stale-map arm the direction law already has for MODULE_DEPENDENCY_LAW keys ("names
+ *  Mirrors the stale-map arm the direction law already has for the law's keys ("names
  *  $module, which the project map does not include — it currently governs nothing"), one level
  *  down: an allowance nothing uses governs nothing either, and it reads as architecture that exists.
  *  The one live instance, `:providers-muse -> :dialects-anthropic` (:providers-muse's build
@@ -694,6 +358,14 @@ private fun staleAllowanceViolations(
             "allowance, or make the edge real. An allowance nothing uses governs nothing, and it " +
             "reads as architecture that exists."
     }
+}
+
+/** The pattern lines of [law] that govern none of [modules]: an exact line wins, so a module that has one is
+ *  not theirs. */
+private fun idlePatternViolations(law: Map<String, Set<String>>, modules: Set<String>): List<String> {
+    val used = modules.mapNotNull { governing(law, it) }.toSet()
+    return law.keys.filter { it.endsWith("*") && it !in used }
+        .map { "$it governs no module in the project map — drop the pattern, or add the modules it is for." }
 }
 
 /** RATCHET ALLOWLIST — the inverted edges that already existed when this law landed, every one of them
@@ -719,35 +391,28 @@ private val DEPENDENCY_RATCHET: Map<Pair<String, String>, String> = mapOf(
 
 private fun driftMatchingMaps(): List<String> = lawDriftViolations(
     gradleMain = mapOf(":core" to emptySet(), ":spi" to setOf(":core"), ":app" to emptySet()),
-    testPlane = mapOf(":core" to emptySet(), ":spi" to setOf(":core", ":fixtures")),
+    additions = mapOf(":spi" to setOf(":fixtures")),
     gradleNonLibrary = setOf(":app"),
     unrestricted = setOf(":app"),
 )
 
-private fun driftForgottenModule(): List<String> = lawDriftViolations(
-    gradleMain = mapOf(":core" to emptySet(), ":spi" to setOf(":core")),
-    testPlane = mapOf(":core" to emptySet()),
-    gradleNonLibrary = emptySet(),
-    unrestricted = emptySet(),
-)
-
 private fun driftGhostKey(): List<String> = lawDriftViolations(
     gradleMain = mapOf(":core" to emptySet()),
-    testPlane = mapOf(":core" to emptySet(), ":ghost" to emptySet()),
+    additions = mapOf(":ghost" to emptySet()),
     gradleNonLibrary = emptySet(),
     unrestricted = emptySet(),
 )
 
 private fun driftHarnessSets(): List<String> = lawDriftViolations(
     gradleMain = mapOf(":core" to emptySet()),
-    testPlane = mapOf(":core" to emptySet()),
+    additions = emptyMap(),
     gradleNonLibrary = setOf(":app", ":spikes"),
     unrestricted = setOf(":app"),
 )
 
-private fun driftStricterTestPlane(): List<String> = lawDriftViolations(
+private fun driftRepeatedAllowance(): List<String> = lawDriftViolations(
     gradleMain = mapOf(":spi" to setOf(":core")),
-    testPlane = mapOf(":spi" to emptySet()),
+    additions = mapOf(":spi" to setOf(":core", ":fixtures")),
     gradleNonLibrary = emptySet(),
     unrestricted = emptySet(),
 )
@@ -778,8 +443,6 @@ class ModuleLawsTest {
     // V4-91 (audit A rows 3, 10, 11): the OS half of the same law — no child processes, no network.
     // See CORE_FORBIDDEN_IMPORT_PREFIXES for the three matchers, and for the dated reason
     // java.net.URI, the java.net exception types and java.nio.channels file locking are ALLOWED.
-    // RED on this tree today by design, at exactly one locus: V4-103 routes HookScriptFiles'
-    // ProcessBuilder through a port. The red inventory is recorded in the V4-91 ledger note.
     @Test
     fun `core reaches no OS escape - no child processes and no network in core main`() {
         val dir = map.mainSources(":core")
@@ -816,9 +479,11 @@ class ModuleLawsTest {
         // regression test for the substring hazard (java.net.SocketException CONTAINS java.net.Socket).
         mapOf(
             "core/X.kt" to (CORE_ESCAPE_SOCKET_IMPORT_SOURCE to "java.net.Socket"),
+            "core/A.kt" to (CORE_ESCAPE_ALIASED_IMPORT_SOURCE to "java.net.Socket"),
             "core/H.kt" to (CORE_ESCAPE_HTTP_CLIENT_IMPORT_SOURCE to "java.net.http.HttpClient"),
             "core/F.kt" to (CORE_ESCAPE_FQN_URL_SOURCE to "java.net.URL"),
             "core/Z.kt" to (CORE_ESCAPE_PROCESS_BUILDER_SOURCE to "ProcessBuilder"),
+            "core/S.kt" to (CORE_ESCAPE_SPACED_CALL_SOURCE to "ProcessBuilder"),
             "core/W.kt" to (CORE_ESCAPE_RUNTIME_EXEC_SOURCE to "Runtime.getRuntime"),
         ).forEach { (path, fixture) ->
             assertHit(coreEscapeViolations(path, fixture.first), "$path:2", fixture.second) {
@@ -831,10 +496,10 @@ class ModuleLawsTest {
     // findings forever (.rules/kotlin did, for a month) — and so does an architecture diagram that
     // lives only in a doc. This makes the direction executable, and its exceptions countable.
     //
-    // V4-91: the MAIN plane is now graded against the BUILD's own map,     // gradle/module-law.txt (the file splice.module-law.gradle.kts enforces), rather than against the hand copy
-    // MODULE_DEPENDENCY_LAW used to carry. The configurations that count as "main" are read from the
-    // same file (`lawChecked`), so the split this test draws is the split the build enforces, and
-    // MODULE_DEPENDENCY_LAW governs exactly what the build's plugin exempts: the test plane.
+    // V4-91: the MAIN plane is graded against the BUILD's own map, gradle/module-law.txt (the file
+    // splice.module-law.gradle.kts enforces). The configurations that count as "main" are read from that
+    // script (`lawChecked`), so the split this test draws is the split the build enforces, and
+    // TEST_ADDITIONS says what the rest, the test plane, may reach beyond it.
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `module dependency direction - main plane from the build, test plane from this file`() {
@@ -842,7 +507,7 @@ class ModuleLawsTest {
         val violations = moduleDirectionViolations(
             map = map,
             law = law,
-            testPlane = MODULE_DEPENDENCY_LAW,
+            additions = TEST_ADDITIONS,
             unrestricted = UNRESTRICTED_MODULES,
             ratchet = DEPENDENCY_RATCHET.keys,
         )
@@ -867,7 +532,7 @@ class ModuleLawsTest {
         val violations = moduleDirectionViolations(
             map = ProjectMap.parse(temp, ":provider-x=providers/x", fixtureNotSwept),
             law = ModuleLawFile(NESTED_MODULE_LAW_SOURCE, NESTED_MODULE_LAW_TABLE),
-            testPlane = mapOf(":provider-x" to setOf(":core")),
+            additions = emptyMap(),
             unrestricted = emptySet(),
             ratchet = emptySet(),
         )
@@ -876,14 +541,14 @@ class ModuleLawsTest {
         }
     }
 
-    // V4-91 (audit C row 4): the two maps must keep describing ONE architecture. See
-    // lawDriftViolations for the three properties and why each is a way they could drift apart.
+    // V4-91 (audit C row 4): the build's law and this file must keep describing ONE architecture. See
+    // lawDriftViolations for the ways they could drift apart.
     @Test
     fun `the module law maps do not drift - V4-91`() {
         val law = moduleLaw()
         val violations = lawDriftViolations(
             gradleMain = law.mainLaw,
-            testPlane = MODULE_DEPENDENCY_LAW,
+            additions = TEST_ADDITIONS,
             gradleNonLibrary = law.nonLibrary,
             unrestricted = UNRESTRICTED_MODULES,
         )
@@ -903,12 +568,21 @@ class ModuleLawsTest {
         assertEquals(
             emptyList<String>(),
             driftMatchingMaps(),
-            "matching maps, a harness set that agrees, and a test plane that is a SUPERSET of main",
+            "a harness set that agrees, and an addition the build's law does not already allow",
         )
-        assertHit(driftForgottenModule(), ":spi", "UNRESTRICTED_MODULES") { "a forgotten module must fail BY NAME" }
         assertHit(driftGhostKey(), ":ghost") { "a key only this file has governs nothing" }
         assertHit(driftHarnessSets(), "nonLibrary=[:app, :spikes]") { "the two harness sets must be one set" }
-        assertHit(driftStricterTestPlane(), ":spi", "[:core]") { "a test plane stricter than main cannot exist" }
+        assertHit(driftRepeatedAllowance(), ":spi", "[:core]") { "a copy of a main allowance is no addition" }
+
+        // The test plane is the main law plus the additions, and a module neither names fails BY NAME.
+        val main = mapOf(":core" to emptySet<String>(), ":spi" to setOf(":core"), ":app" to emptySet())
+        val plane = testPlane(main, mapOf(":spi" to setOf(":fixtures")), setOf(":app"))
+        assertEquals(mapOf(":core" to emptySet<String>(), ":spi" to setOf(":core", ":fixtures")), plane)
+        assertHit(
+            unaccountedModuleViolations(setOf(":core", ":spi", ":app", ":new"), plane, setOf(":app")),
+            ":new",
+            "UNRESTRICTED_MODULES",
+        ) { "a forgotten module must fail BY NAME" }
     }
 
     // V4-91 (audit C row 4): a main-plane allowance no build file declares. RED on this tree today
@@ -937,10 +611,8 @@ class ModuleLawsTest {
         // A pattern line (`:modes-*`) is a rule for every module it matches, today's and the next one's, and the edge each
         // mode has is laid by its convention plugin (splice.mode), never by its one-line build file. So a pattern is stale
         // when it governs no module at all, and its allowances are not read edge by edge.
-        val (patterns, exact) = law.mainLaw.entries.partition { it.key.endsWith("*") }
-        val idlePatterns = patterns.filter { (key, _) -> map.modules.none { it.startsWith(key.dropLast(1)) } }
-            .map { "${it.key} governs no module in the project map — drop the pattern, or add the modules it is for." }
-        val violations = staleAllowanceViolations(exact.associate { it.key to it.value }, mainEdges) + idlePatterns
+        val violations = staleAllowanceViolations(law.mainLaw.filterKeys { !it.endsWith("*") }, mainEdges) +
+            idlePatternViolations(law.mainLaw, map.modules)
         org.junit.jupiter.api.Assertions.assertTrue(violations.isEmpty()) {
             violations.joinToString(
                 separator = "\n  - ",
@@ -951,7 +623,7 @@ class ModuleLawsTest {
 
     // V4-91: the stale-allowance guard proven against SYNTHETIC input, so it keeps meaning something
     // after the fix row makes the live tree green. Mirrors the :324-style stale-map arm the direction
-    // law already has for MODULE_DEPENDENCY_LAW keys, one level down.
+    // law already has for the law's keys, one level down.
     @Test
     fun `the stale-allowance guard can actually fail - V4-91`() {
         assertEquals(
@@ -967,11 +639,17 @@ class ModuleLawsTest {
             ":spi",
             ":ghost",
         ) { "an allowance nothing declares must fail BY NAME" }
-        assertEquals(
-            emptyList<String>(),
-            staleAllowanceViolations(mapOf(":spi" to setOf(":core")), setOf(":spi" to ":core", ":other" to ":core")),
-            "another module's edge to the same dep does not justify this module's allowance being kept",
-        )
+        assertHit(
+            staleAllowanceViolations(mapOf(":spi" to setOf(":core")), setOf(":other" to ":core")),
+            ":spi",
+            ":core",
+        ) { "another module's edge to the same dep does not justify this module's allowance being kept" }
+
+        val patterned = mapOf(":modes-api" to setOf(":core"), ":modes-*" to setOf(":core", ":modes-api"))
+        assertEquals(emptyList<String>(), idlePatternViolations(patterned, setOf(":modes-api", ":modes-echo")))
+        assertHit(idlePatternViolations(patterned, setOf(":modes-api")), ":modes-*") {
+            "a pattern whose only match has an exact line governs nothing"
+        }
     }
 
     // V4-91: the configuration-aware edge matcher, pinned by fixture for the same reason DR-112
@@ -984,7 +662,7 @@ class ModuleLawsTest {
                 implementation(project(":core"))
                 api(project(path = ":spi"))
                 testImplementation(project( ":daemon-head" ))
-                testImplementation(testFixtures(project(":daemon-head")))
+                testImplementation(testFixtures(project(":features-turns")))
                 testFixturesImplementation(project(":core"))
                 implementation(project(":app", configuration = "shadow"))
                 implementation(project(  path  =  ":daemon-control"  ))
@@ -995,9 +673,8 @@ class ModuleLawsTest {
             setOf(
                 "implementation" to ":core",
                 "api" to ":spi",
-                // The plain and the testFixtures() spelling of the same edge collapse to one pair on
-                // purpose: the plane is decided by the CONFIGURATION, and both are the test plane.
                 "testImplementation" to ":daemon-head",
+                "testImplementation" to ":features-turns",
                 "testFixturesImplementation" to ":core",
                 "implementation" to ":app",
                 "implementation" to ":daemon-control",
@@ -1040,17 +717,17 @@ class ModuleLawsTest {
     /** V4-91: every module-direction violation, in the order the original test accumulated them —
      *  unaccounted modules and stale law keys first, then main-plane, test-plane and ratchet edges.
      *
-     *  P0: the modules and their build files come from [map], and the test-plane maps are
+     *  P0: the modules and their build files come from [map], and the additions and exemptions are
      *  PARAMETERS rather than reads of this file's constants, so the whole law can be run against a
      *  synthetic tree — which is what proves a NESTED module is graded at all. */
     private fun moduleDirectionViolations(
         map: ProjectMap,
         law: ModuleLawFile,
-        testPlane: Map<String, Set<String>>,
+        additions: Map<String, Set<String>>,
         unrestricted: Set<String>,
         ratchet: Set<Pair<String, String>>,
     ): List<String> {
-        val plane = expandedLaw(testPlane, map.modules)
+        val plane = expandedLaw(testPlane(law.mainLaw, additions, unrestricted), map.modules)
         val violations = unaccountedModuleViolations(map.modules, plane, unrestricted)
         val edges = map.modules.flatMap { module ->
             configuredEdges(map, module).map { (configuration, dep) -> Triple(module, configuration, dep) }
@@ -1070,11 +747,11 @@ class ModuleLawsTest {
     ): List<String> {
         val violations = mutableListOf<String>()
         (modules - testPlane.keys - unrestricted).forEach { module ->
-            violations += "$module is in the project map but in neither MODULE_DEPENDENCY_LAW " +
+            violations += "$module is in the project map but in neither gradle/module-law.txt " +
                 "nor UNRESTRICTED_MODULES — add it to the law (preferred) or justify it as a harness."
         }
         (testPlane.keys - modules).forEach { module ->
-            violations += "MODULE_DEPENDENCY_LAW names $module, which the project map does not " +
+            violations += "gradle/module-law.txt names $module, which the project map does not " +
                 "include — fix the key or drop it; it currently governs nothing."
         }
         return violations

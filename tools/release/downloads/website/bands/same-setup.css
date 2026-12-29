@@ -82,10 +82,7 @@
 .ss-po.on { color: var(--text); background: var(--track); padding: .15rem .7rem; border-radius: var(--r-in); }
 .ss-po.on::before { content: "\276F"; color: var(--text-mute); }
 
-/* the status line: five fields, each labelled once by a .8rem kicker.
-   Wide: API est. leads at 2.9rem over the model; the three meters stack in one set of columns (label | bar | figure and word | ring),
-   so every bar starts and ends at one x and the three read as one kind of meter.
-   Narrow: API est. beside the model, then each meter as its label over its row. */
+/* the status line: the API estimate and the model, then the Week meter (bar, figure, ring), each labelled once by a kicker */
 .ss-sl { display: grid; gap: calc(2.5 * var(--u)); padding-top: calc(2.5 * var(--u)); border-top: 1px solid var(--hair); }
 .ss-lf { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: calc(4 * var(--u)); row-gap: .4rem; }
 .ss-lf > .ss-f { grid-row: span 2; grid-template-rows: subgrid; row-gap: .4rem; align-content: normal; }   /* cost and model share a label row and a value row */
@@ -102,8 +99,6 @@
 .ss-pc { font: 500 var(--fr-tm)/1.2 var(--font-data); font-variant-numeric: tabular-nums; display: grid; justify-items: start; }
 .ss-mv .bar > b { width: calc(var(--v) * 1%); transition: width var(--t-snap) var(--e-out), background-color var(--t-snap) var(--e-out); }
 .ss-m1 { --v: var(--wk); --rv: var(--rg); }
-.ss-m2 { --v: var(--cx); --rv: calc(var(--cx) * .942); }
-.ss-m3 { --v: var(--ch); --rv: calc(var(--ch) * .942); }
 .ss-mv .ring { display: block; }
 .ss-mv .ring .arc { stroke-dasharray: var(--rv) 94.2; transition: stroke-dasharray var(--t-snap) var(--e-out), stroke var(--t-snap) var(--e-out); }
 @container ss-win (min-width: 52rem) {
@@ -165,28 +160,12 @@
 
 /* Same-setup stage spans the full 108rem width cleanly without an empty left sidebar. */
 
-/* ---------- the head's drawing from a 1,280 px container up. The drawing's box takes the height the component leaves. Where that box is as tall as it is
-   wide (the head beside a tall component) it holds a taller drawing of the same objects, which shrinks to the box and stays under the
-   header while a taller component scrolls past, as the teams and console bands do; where the box is low and wide it holds the page's wide drawing
-   and its cable down the column. ---------- */
-#same-setup .pg-art > .ss-tall { display: none; }
-@container pg (min-width: 1280px) {
-  #same-setup .ss-in > .pg-head > .pg-art { container: pga / size; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; justify-self: stretch; align-self: stretch; width: auto; margin-top: var(--pg-sp-6); }
-  #same-setup .ss-in > .pg-head > .pg-art .pg-stub { display: inline; }
-  #same-setup .ss-in > .pg-head > .pg-art::after { content: ""; flex: 1 1 auto; min-height: 0; width: 8px; margin-left: calc(var(--pg-ax, 9%) - 4px); background: linear-gradient(var(--pg-cable), var(--pg-cable)) 50% 0 / 1.5px 100% no-repeat, radial-gradient(circle, var(--pg-dot, var(--claude)) 0 2.6px, transparent 3.2px) 50% 0 / 8px 8px no-repeat; }
-}
-@container pga (max-aspect-ratio: 4/3) {
-  #same-setup .ss-in > .pg-head > .pg-art > svg:not(.ss-tall) { display: none; }
-  #same-setup .ss-in > .pg-head > .pg-art > .ss-tall { display: block; flex: 0 1 auto; min-height: 0; width: 100%; height: auto; position: static; }
-  #same-setup .ss-in > .pg-head > .pg-art::after { content: none; }
-}
-
 /* ---------- reveal ----------
    Each part rises once on entering, by 1.5rem, on the console's ease-out, in its own step:
      heading and line  0 ms   --t-snap 240 ms  (done 240)
      tabs             25 ms   --t-snap 240 ms  (done 265)
      window           50 ms   --t-pop  260 ms  (done 310)
-     meters          310, 330, 350 ms   --t-snap 240 ms each, 20 ms apart  (done 550, 570, 590)
+     week meter      310 ms  --t-snap 240 ms  (done 550)
      reset ring      310 ms  --t-snap 240 ms
      panel           330 ms  --t-pop  260 ms  (done 590)
    Everything is done by 600 ms. Only opacity, transform and the meters move, so nothing below the band shifts.
@@ -199,7 +178,7 @@
 .ss-rv-t { --ss-d: 25ms;  --ss-dur: var(--t-snap); }
 .ss-rv-w { --ss-d: 50ms;  --ss-dur: var(--t-pop); }
 .ss-rv-k { --ss-d: 330ms; --ss-dur: var(--t-pop); }
-.ss-m1 { --ss-d: 310ms; } .ss-m2 { --ss-d: 330ms; } .ss-m3 { --ss-d: 350ms; }
+.ss-m1 { --ss-d: 310ms; }
 .ss-mv .bar > b { transform-origin: left; }
 @media (prefers-reduced-motion: no-preference) {
   .pg-js .ss-rv[data-reveal]:not(.is-seen) { opacity: 0; }

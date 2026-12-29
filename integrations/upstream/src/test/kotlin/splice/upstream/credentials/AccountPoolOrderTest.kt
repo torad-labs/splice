@@ -63,7 +63,10 @@ class AccountPoolOrderTest {
         assertThrows<IllegalArgumentException> { fixture.pool.order = listOf("unknown") }
         assertThrows<IllegalArgumentException> { fixture.pool.order = listOf("higher", "higher") }
         assertEquals(listOf("higher", "lower"), fixture.pool.order)
+        fixture.pool.order = listOf("lower", "higher")
+        assertEquals("lower", fixture.pool.nextTargetLabel())
         fixture.pool.order = emptyList()
+        assertEquals(emptyList<String>(), fixture.pool.order)
         assertEquals("higher", fixture.pool.nextTargetLabel())
     }
 

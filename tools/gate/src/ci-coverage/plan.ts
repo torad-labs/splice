@@ -124,10 +124,10 @@ function binaryReportTask(module: string): string {
 export const COVERAGE_REPORT_TASKS = JVM_COVERAGE_MODULES.map(binaryReportTask);
 
 function modulesIncludedBy(settingsSource: string): readonly string[] {
-  const include = settingsSource.match(/^include\(\s*([\s\S]*?)\s*\)/m);
-  if (!include?.[1]) throw new Error("coverage ownership cannot read settings include()");
+  const includes = Array.from(settingsSource.matchAll(/^include\(\s*([\s\S]*?)\s*\)/gm), (match) => match[1]!);
+  if (includes.length === 0) throw new Error("coverage ownership cannot read settings include()");
 
-  return Array.from(include[1].matchAll(/"(:[^"]+)"/g), (match) => match[1]!.slice(1));
+  return includes.flatMap((include) => Array.from(include.matchAll(/"(:[^"]+)"/g), (match) => match[1]!.slice(1)));
 }
 
 function assertShardOwnership(): void {

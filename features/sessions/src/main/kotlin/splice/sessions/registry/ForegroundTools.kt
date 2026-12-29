@@ -82,11 +82,7 @@ public class ForegroundTools(
 
     private fun ended(call: ForegroundToolCall, at: Long) {
         val held = sessions[call.sessionId]
-        if (held == null) {
-            sessions[call.sessionId] = Session(call.owner, null, closed = true, touched = at)
-        } else if (held.owner == call.owner) {
-            close(call.sessionId, at)
-        }
+        if (held == null || held.owner == call.owner) close(call.sessionId, at)
     }
 
     /** [owner] is the launch a hook callback came from; null is the daemon's own wire, which any session answers to. */
@@ -128,9 +124,11 @@ public class ForegroundTools(
         bound()
     }
 
+    /** Closes the session, one never heard from too: a callback of it can still be on its way. */
     private fun close(sessionId: String, at: Long) {
         calls.keys.removeAll { it.sessionId == sessionId }
-        sessions[sessionId]?.let { sessions[sessionId] = it.copy(heard = null, closed = true, touched = at) }
+        val owner = sessions[sessionId]?.owner ?: DAEMON_OWNER
+        sessions[sessionId] = Session(owner, null, closed = true, touched = at)
     }
 
     private fun expire(at: Long) {

@@ -20,8 +20,9 @@ ModelDiscoveryConfig.kt, ChatEffortVocabularyConfig.kt; core/src/main/kotlin/spl
   window (a model row's `context_window`, `extra_windows`, `window_rules`, `default_context_window`, a head's
   `context_window`), the `[compaction]` tables, and `[daemon]` `mcp_share`, `update_channel`, `auto_update`.
 - **Strings, numbers, booleans.** Strings are quoted, integers bare, booleans `true`/`false` unquoted. Values
-  under `[defaults]` and `[heads.<key>.overrides]` are always quoted strings, even numbers.
-- **Code Mode controls** belong only in `[heads.<key>.overrides]` and require a restart:
+  under `[defaults]`, `[providers.<key>.overrides]` and `[heads.<key>.overrides]` are always quoted strings, even numbers.
+- **Code Mode controls** belong in `[providers.<key>.overrides]` for the gateway's route to that provider, or in
+  `[heads.<key>.overrides]` for one command, and require a restart. A command does not inherit the provider's:
   `codeModeDefaultExecYieldTimeMs = "30000"`, `codeModeToolDescriptionFirst = "true"`,
   `codeModeShowCellOverhead = "false"`, and `codeModeUnifiedImageBudget = "false"` are the defaults.
   Optional `codeModeToolInputSchemaMaxBytes = "16000"` raises the declaration budget above the bundled minimum.
@@ -139,27 +140,27 @@ knob name: `show_reasoning` here is `showReasoning` there.
 Source: Topology.kt (DaemonConfig, lines 111-142); TopologyKnobLayer.kt (lines 27-51);
 integrations/topology/src/main/kotlin/splice/topology/TopologyStatePaths.kt (lines 22-44);
 core/src/main/kotlin/splice/core/config/StatePaths.kt (lines 144-191); splice.example.toml (lines 13-41).
-The example's line 16 says the `state_dir` default is `~/.splice`. In code the value names the state folder
-itself, and the default is `~/.splice/state`. MCP behaviour: `reliability-mcp-install.md`. Updates and their
+MCP behaviour: `reliability-mcp-install.md`. Updates and their
 install path: `reliability-mcp-install.md`.
 
-## 4. Knobs: [defaults] and [heads.<key>.overrides]
+## 4. Knobs: [defaults], [providers.<key>.overrides] and [heads.<key>.overrides]
 
 A knob is a named runtime setting. Its value is always a quoted string. Precedence, lowest first: the knob's
-default, `[defaults]`, `[heads.<key>.overrides]`, the state dir's `config.json`, the environment, a runtime
-PATCH. A knob in splice.toml applies at the next restart whatever its marking. HOT means a console change or
+default, `[defaults]` and `[daemon]`, the state dir's `config.json`, the environment, a runtime PATCH,
+`[providers.<key>.overrides]`, `[heads.<key>.overrides]`. So a value set for one provider or command wins over the
+environment and a PATCH of the shared setting. `GET /api/config?head=<key>` names the layer that won. A knob in splice.toml applies at the next restart whatever its marking. HOT means a console change or
 PATCH reaches the running daemon at its next use. Env aliases: the example file, lines 934-978.
 
-`upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs` are daemon-wide. Set them under
-`[defaults]` or through the shared settings layer. Boot lists every such key under a head's overrides or saved
-head settings and leaves those entries out. Slow models use the same bounds: progress
+`upstreamTimeoutMs`, `firstByteTimeoutMs`, `streamIdleMs` and `stallReanchorMs` are each provider's own bounds. Set one
+for a provider under `[providers.<key>.overrides]`, or for all of them under `[defaults]`. A command cannot have its own:
+boot lists every such key under a head's overrides or saved head settings and leaves those entries out. Slow models use the same bounds: progress
 renews the cap, and a live connection is held to the session's client timeout.
 
 | knob | default | HOT | what |
 |---|---|---|---|
 | `maxInflight` | `12` | yes | concurrent turns per head; the rest queue. 0 = unlimited. Set it to what the upstream account tolerates |
 | `maxQueued` | `512` | yes | admission queue cap; 0 = unlimited |
-| `upstreamTimeoutMs` | `1800000` | no | daemon-wide no-progress cap; progress renews it and a live path is held |
+| `upstreamTimeoutMs` | `1800000` | no | no-progress cap; progress renews it and a live path is held |
 | `firstByteTimeoutMs` | `90000` | yes | silence before the first frame before the watchdog probes |
 | `streamIdleMs` | `90000` | yes | mid-stream silence before the watchdog probes; a live path is held |
 | `stallReanchorMs` | `20000` | yes | mid-output silence before a re-anchor; only for a `reanchor_prefill` head; 0 off |
@@ -210,7 +211,6 @@ provider's `auth.file`, and boot warns about either while it is set.
 
 Source: core/src/main/kotlin/splice/core/config/Knob.kt (defaults and restartRequired, for example lines 191-200,
 246-251); TopologyKnobLayer.kt (lines 53-96); splice.example.toml (lines 644-662, 799-932).
-The example's line 825 says `maxInflight` defaults to `"0"` (unlimited). The code's default is 12 (Knob.kt:199).
 `upstreamTimeoutMs` defaults to 1800000 and needs a restart; it is included in the example's knob reference.
 
 ## 5. [providers.<key>]
@@ -226,7 +226,7 @@ The example's line 825 says `maxInflight` defaults to `"0"` (unlimited). The cod
 | `extra_windows` | array of tables | empty | windows for ids without a row, section 5.3 |
 | `window_rules` | array of tables | empty | windows by id prefix |
 | `default_context_window` | int | 0 (unset) | the provider's fallback window |
-| `local` | bool | absent: true for `openai-chat` on a loopback host | a user-managed runtime: probed at boot, never asked for a model list |
+| `local` | bool | absent: true for `openai-chat` on a loopback host | a user-managed runtime: probed at boot, and asked for a model list only where section 5.4 says so |
 | `models_url` | string | the dialect's place | where the model list is read: `<base_url>/models` (openai), `<base_url>/v1/models` (passthrough) |
 | `discovery` | table | admits every usable published model | section 5.4 |
 
@@ -266,7 +266,7 @@ features/setup/src/main/kotlin/splice/setup/auth/CliSignIn.kt (lines 44-49, the 
 | `context_window` | int, required | none | the window Claude Code compacts at for this row (live). A `[1m]` row declares exactly 1000000 |
 | `label` | string | `""` (shows the id) | picker name |
 | `description` | string | `""` | picker text |
-| `client_model` | string | none | the Claude model Claude Code resolves this row as, through the head's `modelOverrides`. Must start with `claude-`; one row per name |
+| `client_model` | string | none | read so an older file still loads; Claude Code uses the row's own name. Must start with `claude-`; one row per name |
 | `compaction_reserve_tokens` | int, 0 or more | the bundled calibration | tokens held back before compaction |
 | `rates` | inline table | none: the provider's listed price, then splice's shipped card for a known vendor | USD per million tokens, section 5.6 |
 
@@ -295,7 +295,8 @@ Source: Topology.kt (declaredWindowFor, lines 256-265; windowFor, lines 405-413)
 
 At start and hourly the daemon asks the provider's list endpoint what it serves. Undeclared usable models run on a
 head with no `models` allowlist, and the Splice gateway lists them for a head called with a login or one that
-declares no models. A local provider is never asked. No head writes a model list of its own into a session (the
+declares no models. A local provider is asked only with `discovery = { local = true }`, or with `picker = true` on the
+head or the provider and no `local = false`; `exclude = ["*"]` stops it either way. No head writes a model list of its own into a session (the
 `/model` every session has is the gateway's, `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`); custom heads are
 deprecated and will be removed in a coming release, and `splice claude retire` retires them.
 

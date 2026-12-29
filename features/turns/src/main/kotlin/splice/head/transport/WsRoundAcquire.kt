@@ -3,6 +3,7 @@
 // its plan hold outlived the turns ChatGPT answered again until an HTTP request at 01:46 CT ended it.
 package splice.head.transport
 
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
@@ -14,6 +15,8 @@ import splice.upstream.RoundBody
 import splice.upstream.WsRequestRunner
 import splice.upstream.WsRound
 import splice.upstream.WsRoundRunner
+import splice.upstream.failure.FailureEventMask
+import splice.upstream.failure.ForeignCredential
 import splice.upstream.retry.RateLimitCooldown
 
 /** A real response.created or failure frame, without invented HTTP metadata. */
@@ -56,10 +59,9 @@ internal class WsRoundAcquire(
         val postedAtMs = drive.perf.elapsedMs()
         val round = send(runner, drive, body, credentials) ?: return null
         drive.observeAccount(key)
-        return WsAcquiredRound(
-            round.copy(events = UpstreamEventTiming(drive.perf, postedAtMs).observe(round.events)),
-            answer,
-        )
+        val mask = FailureEventMask(ForeignCredential.sentKey(credentials))
+        val events = UpstreamEventTiming(drive.perf, postedAtMs).observe(round.events)
+        return WsAcquiredRound(round.copy(events = events.map { event -> mask.masked(event) }), answer)
     }
 
     /** A tree goes to a runner that reads trees as that tree; text is rendered only for a runner that reads text. */

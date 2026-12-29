@@ -79,7 +79,7 @@ public class BudgetStore(
         current = read()
     }
 
-    /** The stamp of the version that can't be used whose line was logged, so each is said once. */
+    /** The stamp of the version that does not parse whose line was logged, so each is said once. */
     private var saidStamp: Long? = null
 
     /** Every budget, in the order the operator last saved them. */

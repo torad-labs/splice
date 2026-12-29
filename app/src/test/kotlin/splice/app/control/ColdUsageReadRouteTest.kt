@@ -64,6 +64,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private const val PENDING_HEADER = "x-splice-read-pending"
 
+// Shorter than the 10 s a held scan waits for its release, so an answer that never comes is named by the test itself.
+private const val FIRST_ANSWER_MS = 5_000L
+
 class ColdUsageReadRouteTest {
     @Test
     fun `a cold hourly read answers pending before its scan can finish`(@TempDir dir: Path) = runBlocking<Unit> {
@@ -71,7 +74,7 @@ class ColdUsageReadRouteTest {
         fixture.withServer {
             val request = async { fixture.get("/api/economics", pending = true) }
             fixture.entered.await()
-            val first = withTimeoutOrNull(30_000) { request.await() }
+            val first = withTimeoutOrNull(FIRST_ANSWER_MS) { request.await() }
             fixture.release.countDown()
             request.await()
             assertNotNull(first, "the real first response must arrive while the cold scan is still held")
@@ -94,7 +97,7 @@ class ColdUsageReadRouteTest {
                 val path = fixture.requestsPath()
                 val request = async { fixture.get(path, pending = true) }
                 fixture.entered.await()
-                val first = withTimeoutOrNull(30_000) { request.await() }
+                val first = withTimeoutOrNull(FIRST_ANSWER_MS) { request.await() }
                 fixture.release.countDown()
                 request.await()
                 assertNotNull(first, "request-window reads must not wait on the cold source monitor")
@@ -112,7 +115,7 @@ class ColdUsageReadRouteTest {
         runBlocking<Unit> {
             val fixture = Fixture(dir)
             fixture.withServer {
-                val began = withTimeoutOrNull(30_000) {
+                val began = withTimeoutOrNull(FIRST_ANSWER_MS) {
                     fixture.entered.await()
                     true
                 }
@@ -150,7 +153,7 @@ class ColdUsageReadRouteTest {
             val path = fixture.requestsPath()
             val request = async { fixture.get(path, pending = true) }
             fixture.entered.await()
-            val first = withTimeoutOrNull(30_000) { request.await() }
+            val first = withTimeoutOrNull(FIRST_ANSWER_MS) { request.await() }
             fixture.release.countDown()
             request.await()
             assertNotNull(first, "a read during the warm must not wait on the scan")

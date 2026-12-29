@@ -16,7 +16,7 @@ import splice.head.HeldLogins
 
 internal class ProviderLogins(private val added: HeldLogins = AddedClaudeLogins()) {
     /** [auth]'s login, for a turn through the gateway. A provider that forwards the caller's own Claude login
-     *  ([forwardsCaller]) runs the turn on the logins splice may use, named by [labels] in its pool: the read-only
+     *  ([forwardsCaller]) runs the turn on the logins splice may use, whose readable credentials [labels] names: the read-only
      *  native Claude Code login and the accounts added to splice. With none of them it is [ProviderLogin.Missing]. Any
      *  other provider runs on the credential it holds, and is missing it when [auth] says so; [signIn] is the command
      *  that signs it in. */

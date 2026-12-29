@@ -26,7 +26,7 @@ public class UpstreamStatePoll(
     private val ticker: Ticker = ProcessTicker(),
     dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
 ) : UpstreamAvailability {
-    private val source = UpstreamStateSource(config, configDir)
+    private val source = UpstreamTexts.state(config, configDir)
     private val scope = LifecycleScope(dispatcher)
 
     @Volatile

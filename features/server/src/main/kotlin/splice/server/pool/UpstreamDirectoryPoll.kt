@@ -29,7 +29,7 @@ public class UpstreamDirectoryPoll(
     private val ticker: Ticker = ProcessTicker(),
     dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {
-    private val source = UpstreamDirectorySource(config, configDir)
+    private val source = UpstreamTexts.directory(config, configDir)
     private val scope = LifecycleScope(dispatcher)
 
     @Volatile

@@ -54,7 +54,7 @@ private const val MAX_KEY_FILE_BYTES = 4_096L
 private const val MAX_TOKEN_CHARS = 256
 
 // why: the scheme Claude Code writes before a socket path in every `from` address.
-private const val ADDRESS_SCHEME = "uds:"
+internal const val ADDRESS_SCHEME: String = "uds:"
 
 private val OTHERS = setOf(
     PosixFilePermission.GROUP_READ,

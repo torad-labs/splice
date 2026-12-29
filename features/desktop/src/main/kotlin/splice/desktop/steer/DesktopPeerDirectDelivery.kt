@@ -19,6 +19,7 @@ import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peercontrol.DesktopProjectDelivery
 import splice.sessions.peercontrol.PeerMail
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -146,22 +147,22 @@ public class DesktopPeerDirectDelivery(
             ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, 0L).deliveredWakeAt()
     }
 
-    /** The receipts go on when the request that asked for them ends; one this daemon does not get to is owed by the
-     *  next. Between a receipt and the note that it went, a stop makes the next daemon send it again. */
+    /** The receipts go on when the request that asked for them ends; one this daemon does not get to, or that could not
+     *  be delivered, is owed by the next. Between a receipt and the note that it went, a stop makes the next daemon
+     *  send it again. Each is sent by what was kept of its message, since the journal can have a later one there. */
     override suspend fun acknowledge(peer: String, after: Long, through: Long) {
         val inbox = mail() ?: return
         scope.async {
             for (letter in inbox.acknowledged(peer).filter { !it.told && it.seq in (after + 1)..through }) {
-                val row = inbox.inbox(peer, letter.seq - 1L, 1, messageKinds).items.singleOrNull()
-                if (JsonScalars.str(row, "id") == letter.id && row != null) acknowledgeRow(peer, row)
-                inbox.told(peer, letter.seq)
+                if (acknowledgeRow(peer, letter.row) != ReceiptOutcome.FAILED) inbox.told(peer, letter.seq)
             }
         }.await()
     }
 
-    private suspend fun acknowledgeRow(peer: String, row: JsonObject) {
-        val message = journalMail.read(peer, row) ?: return
-        receiptForRow(message, row)?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
+    private suspend fun acknowledgeRow(peer: String, row: JsonObject): ReceiptOutcome {
+        val message = journalMail.read(peer, row) ?: return ReceiptOutcome.NO_RECIPIENT
+        val receipt = receiptForRow(message, row) ?: return ReceiptOutcome.NO_RECIPIENT
+        return receipt.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
     }
 
     private fun recoverPeer(peer: String, peerMail: PeerMail) {
@@ -202,7 +203,7 @@ public class DesktopPeerDirectDelivery(
                 waiter.wait(timing.receiptWaitMs)
                 sink = factory.create(message.peer, message.id, message.sender, address)
             }
-            sink?.send(status, detail)
+            sink?.send(status, detail) ?: ReceiptOutcome.FAILED
         }
     }
 

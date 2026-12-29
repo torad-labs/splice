@@ -5,11 +5,9 @@ package splice.sessions.peercontrol
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
 import splice.http.JsonBody
 import splice.sessions.peer.store.PeerPrincipal
@@ -28,6 +26,7 @@ private data class InboxQuery(val after: Long, val limit: Int, val kinds: Set<St
 /** The peer-key read routes (spec 3.3). The principal decides whose journal; no route takes a peer name. */
 public class PeerSelfRoutes(private val parts: PeerParts) {
     private val jsonBody = JsonBody()
+    private val desktop = DesktopSentStatus(parts)
     internal val progress = PeerProgressRoutes(parts)
 
     public suspend fun update(call: ApplicationCall, principal: PeerPrincipal) {
@@ -109,29 +108,7 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         return when {
             mail == null -> PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
             record == null -> PeerReplies.refuse(HttpStatusCode.NotFound, "this peer sent no message with that id")
-            else -> PeerReplies.ok(HttpStatusCode.OK, withDesktopReceipt(principal.name, msgId, record))
-        }
-    }
-
-    /** A Project chat got [id] when its command started, or when the chat itself acknowledged it: the receipt says
-     *  which. */
-    private fun withDesktopReceipt(sender: String, id: String, record: JsonObject): JsonObject {
-        val target = record["to"] as? JsonObject
-        val peer = JsonScalars.str(target, "name")?.takeIf { it.startsWith("dp-") } ?: return record
-        if (JsonScalars.str(record, "status") !in setOf("accepted", "queued")) return record
-        val started = parts.desktopDelivery?.confirmedAt(peer, id, sender)
-        val at = started
-            ?: parts.mail?.acknowledged(peer)?.lastOrNull { it.id == id && it.from == sender }?.at
-            ?: return record
-        return buildJsonObject {
-            record.forEach { (key, value) -> put(key, value) }
-            put("status", "delivered")
-            put("reason", JsonNull)
-            putJsonObject("receipt") {
-                put("status", "delivered")
-                put("source", if (started != null) "desktop" else "inbox")
-                put("at", at)
-            }
+            else -> PeerReplies.ok(HttpStatusCode.OK, desktop.of(principal.name, msgId, record))
         }
     }
 

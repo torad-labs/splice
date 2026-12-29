@@ -14,6 +14,7 @@ import splice.core.harness.HarnessCatalog
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.http.JsonReply
+import splice.sessions.note.ADDRESS_SCHEME
 import splice.sessions.note.PeerTarget
 import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.DeliveryStatus
@@ -46,9 +47,12 @@ internal const val UNAVAILABLE_STATUS: String = "unavailable"
 private const val SEND_TEXT_MAX_BYTES: Int = 32_768
 private const val HELPER_WAIT_MS = 1_000L
 
+/** What came of a receipt: it went, it did not and can be tried again, or its sender has no inbox to send one to. */
+public enum class ReceiptOutcome { SENT, FAILED, NO_RECIPIENT }
+
 /** Reports final delivery of a Desktop project chat message back to the sender's receipt socket. */
 public fun interface DesktopPeerReceipt {
-    public suspend fun send(status: DeliveryStatus, detail: String?)
+    public suspend fun send(status: DeliveryStatus, detail: String?): ReceiptOutcome
 }
 
 /** Delivers a peer message directly to a Desktop project chat (`dp-...`) once its inbox accepted it. */
@@ -126,11 +130,17 @@ public data class PeerParts(
             } else {
                 address
             }
-            val source = receiptHelper(supervisor, peer)
-            val sent = if (source != null && to != null) box.receipt(to, id, status, detail, source) else false
-            if (!sent) {
+            val outcome = if (to?.startsWith(ADDRESS_SCHEME) == true) {
+                val source = receiptHelper(supervisor, peer)
+                val sent = source != null && box.receipt(to, id, status, detail, source)
+                if (sent) ReceiptOutcome.SENT else ReceiptOutcome.FAILED
+            } else {
+                ReceiptOutcome.NO_RECIPIENT
+            }
+            if (outcome != ReceiptOutcome.SENT) {
                 log("[desktop-peer] could not return a receipt for ${LogSafe.str(id)}\n")
             }
+            outcome
         }
     }
 

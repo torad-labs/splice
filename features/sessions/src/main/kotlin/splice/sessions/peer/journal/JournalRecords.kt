@@ -5,6 +5,8 @@ package splice.sessions.peer.journal
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.SenderCheck
 // why: the layout number each journal record carries as "v", so a reader can tell a newer layout from this one.
@@ -16,7 +18,7 @@ internal const val PEER_KIND_WEBHOOK: String = "webhook"
 internal const val PEER_KIND_CODEX: String = "codex"
 internal const val PEER_OUTCOME_PUSHED: String = "pushed"
 internal const val PEER_OUTCOME_FAILED: String = "failed"
-internal const val PEER_CHECK_REGISTERED: String = "registered"
+private const val PEER_CHECK_REGISTERED = "registered"
 private const val PEER_CHECK_UNREGISTERED = "unregistered"
 
 internal object JournalRecords {
@@ -128,6 +130,17 @@ internal object JournalRecords {
         val attempts: Int,
         val detail: String?,
     )
+
+    /** Who a journaled message [row] is from, when that was checked: a record of the registry, by its token. */
+    fun checkedSender(row: JsonObject?): JsonObject? = (row?.get("from") as? JsonObject)?.takeIf {
+        JsonScalars.str(row, "auth") == "token" && JsonScalars.str(it, "check") == PEER_CHECK_REGISTERED
+    }
+
+    /** The peer that wrote [row], by the name its own sends go under; null when its sender was not checked. */
+    fun writer(row: JsonObject?): String? {
+        val from = checkedSender(row)
+        return JsonScalars.str(from, "claimedName") ?: JsonScalars.str(from, "name")
+    }
 
     fun sender(from: SenderCheck): Sender = Sender(
         name = from.name ?: from.claimedName,

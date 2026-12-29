@@ -106,13 +106,10 @@ public class PeerJournal(
     private fun acknowledging(after: Long, through: Long): List<AcknowledgedMessage> {
         val at = wallClock()
         return scan.messages(after, through).map { row ->
-            val from = (row["from"] as? JsonObject)?.takeIf {
-                JsonScalars.str(row, "auth") == "token" && JsonScalars.str(it, "check") == PEER_CHECK_REGISTERED
-            }
             AcknowledgedMessage(
                 seq = checkNotNull(JournalLines.seqOf(row)),
                 id = JsonScalars.str(row, PEER_KEY_ID).orEmpty(),
-                from = JsonScalars.str(from, "claimedName") ?: JsonScalars.str(from, "name"),
+                from = JournalRecords.checkedSender(row),
                 at = at,
             )
         }

@@ -122,8 +122,9 @@ The MCP equivalents are `post_peer_update` and `read_peer_updates`. Use the loca
 
 Project mail (`dp-`) enters an active turn or waits in the chat’s inbox for the next turn.
 A held receipt means wait, not resend. The chat can read and acknowledge mail even after its
-program restarts. Its writer then gets a `delivered` receipt, also when the daemon stops first: the next one
-sends it. Until it arrives, `splice peer status` already shows the acknowledgment. Neither sending mail nor recovering the inbox opens Desktop.
+program restarts. Its writer then gets a `delivered` receipt, also when the daemon stops first or the
+writer's inbox can't be reached: the next daemon to start sends it. Until it arrives, `splice peer status` already
+shows the acknowledgment. Neither sending mail nor recovering the inbox opens Desktop.
 
 A progress receipt says `woke: false`. It never starts a turn or invokes a webhook. For questions, failures requiring action, work assignments, decisions, final handoffs and any uncertainty, use `send_peer_message` or `splice peer send` immediately. Explicit wake subscriptions and human sends remain independent of progress. See the [optional local job readers](../tools/probes/agy-observer/README.md).
 

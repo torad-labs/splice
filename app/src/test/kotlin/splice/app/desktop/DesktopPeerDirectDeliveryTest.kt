@@ -57,6 +57,7 @@ import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSelfRoutes
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peercontrol.RunningHelper
 import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
@@ -93,7 +94,10 @@ class DesktopPeerDirectDeliveryTest {
         fx.writeJournal(1L, "first", "Worker #1", "Same words", address, sender)
         fx.writeJournal(2L, "second", "Worker #1", "Same words", address, sender)
         val receipts = CopyOnWriteArrayList<Triple<String, DeliveryStatus, String?>>()
-        fun receipt(id: String) = DesktopPeerReceipt { status, detail -> receipts += Triple(id, status, detail) }
+        fun receipt(id: String) = DesktopPeerReceipt { status, detail ->
+            receipts += Triple(id, status, detail)
+            ReceiptOutcome.SENT
+        }
         val first = DesktopPeerDirectDelivery(steer = { null }, mail = { fx.mailbox }, log = LogSink {})
         first.use {
             first.deliver(fx.dpPeer, "first", sender, "Same words", receipt("first"))
@@ -161,7 +165,10 @@ class DesktopPeerDirectDeliveryTest {
             coroutineScope {
                 val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
                 while (!steer.isListening(fx.cliId)) yield()
-                val receipt = DesktopPeerReceipt { status, _ -> held.complete(status) }
+                val receipt = DesktopPeerReceipt { status, _ ->
+                    held.complete(status)
+                    ReceiptOutcome.SENT
+                }
                 delivery.deliver(fx.dpPeer, "newer", "worker", "newer", receipt)
                 assertEquals(DeliveryStatus.HELD, withTimeout(5_000L) { held.await() })
                 steer.markIdle(fx.cliId)
@@ -192,7 +199,10 @@ class DesktopPeerDirectDeliveryTest {
                 "msg-arch",
                 "eli",
                 "Chat archived",
-                DesktopPeerReceipt { status, detail -> receipts += status to detail },
+                DesktopPeerReceipt { status, detail ->
+                    receipts += status to detail
+                    ReceiptOutcome.SENT
+                },
             )
             // The terminal receipt goes first; the cursor is the last durable step.
             withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) < 1L) yield() }
@@ -212,7 +222,10 @@ class DesktopPeerDirectDeliveryTest {
         val steer = desktopSteer(fx, nowMs)
         val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
         val onReceipt: (String) -> DesktopPeerReceipt = { id ->
-            DesktopPeerReceipt { status, _ -> receipts += id to status }
+            DesktopPeerReceipt { status, _ ->
+                receipts += id to status
+                ReceiptOutcome.SENT
+            }
         }
         val delivery = DesktopPeerDirectDelivery(
             steer = { steer },
@@ -288,7 +301,10 @@ class DesktopPeerDirectDeliveryTest {
             store = fx.store,
             receiptFor = RecoveredReceiptFactory { _, id, _, _ ->
                 if (helperReady.get()) {
-                    DesktopPeerReceipt { status, _ -> receipts += id to status }
+                    DesktopPeerReceipt { status, _ ->
+                        receipts += id to status
+                        ReceiptOutcome.SENT
+                    }
                 } else {
                     waitingForHelper.complete(Unit)
                     null
@@ -386,7 +402,10 @@ class DesktopPeerDirectDeliveryTest {
         val steer = desktopSteer(fx, AtomicLong(10_000L))
         val receipts = CopyOnWriteArrayList<Pair<String, DeliveryStatus>>()
         val onReceipt: (String) -> DesktopPeerReceipt = { id ->
-            DesktopPeerReceipt { status, _ -> receipts += id to status }
+            DesktopPeerReceipt { status, _ ->
+                receipts += id to status
+                ReceiptOutcome.SENT
+            }
         }
         val delivery = DesktopPeerDirectDelivery(
             steer = { steer },

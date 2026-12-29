@@ -39,9 +39,10 @@ describe("staticObjectsInSource", () => {
       public object GlobalState {
           private val cache = ConcurrentHashMap<String, Int>()
       }
+      object InferredState { val seen = mutableListOf<Int>() }
     `;
     const hits = staticObjectsInSource("core/src/main/kotlin/splice/demo/Demo.kt", code);
-    expect(hits.map((h) => h.name)).toEqual(["HelperBag", "GlobalState"]);
+    expect(hits.map((h) => h.name)).toEqual(["HelperBag", "GlobalState", "InferredState"]);
   });
 
   test("resists string/char brace smuggling, annotations, generic fun<T>, and ReentrantLock", () => {
@@ -65,6 +66,7 @@ describe("staticObjectsInSource", () => {
       }
       internal object WireKeys {
           const val FIELD = "field"
+          val ALL = listOf(FIELD)
       }
       internal class RealService {
           fun compute(x: Int): Int = x + 1

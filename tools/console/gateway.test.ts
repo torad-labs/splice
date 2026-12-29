@@ -379,3 +379,58 @@ test("an empty gateway explains local setup and remote commands without claiming
     }
   }
 }, 30_000);
+
+test("a provider the search opened closes on Collapse, and the next search opens it again", async () => {
+  fixture = makeFixture();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${s.url}/gateway.html`);
+    const card = page.locator('[data-provider="codex"]'), search = page.getByLabel("Filter models or providers");
+    await search.fill("GPT");
+    await expect(card.locator(".gw-model")).toHaveCount(2);
+    await card.getByRole("button", { name: "Collapse" }).click();
+    await expect(card.locator(".gw-model")).toHaveCount(0);
+    await search.fill("GPT-6.2");
+    await expect(card.locator(".gw-model")).toHaveCount(1);
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("a saved model list Claude Desktop did not get is named with why, and can be written again", async () => {
+  fixture = makeFixture();
+  const on = stub({
+    ...s.answers,
+    "PATCH /api/gateway/models": () => ({ ...fixture.state, applied: true, not_published: ["/made/up/library: read-only file system"] }),
+    "POST /api/desktop/publish": { ok: true },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/gateway.html`);
+    await page.getByRole("button", { name: "Serve all models" }).click();
+    const note = page.locator(".gw-note");
+    await expect(note).toContainText("Claude Desktop was not updated: /made/up/library: read-only file system");
+    await note.getByRole("button", { name: "Update Claude Desktop again" }).click();
+    await expect(note).toHaveText("Claude Desktop has the saved model list");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("an answer without providers keeps the page's figures and says it could not be read", async () => {
+  fixture = makeFixture();
+  let broken = false;
+  const on = stub({ ...s.answers, "GET /api/gateway": () => (broken ? Response.json(null) : fixture.state) });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${on.url}/gateway.html`);
+    await expect(page.locator("#gwStatus")).toContainText("Serving");
+    broken = true;
+    await expect(page.locator("#gwStatus")).toContainText("Not answering", { timeout: 15_000 });
+    await expect(page.locator(".gw-summary")).toContainText("3 / 5");
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);

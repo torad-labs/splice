@@ -254,7 +254,7 @@ class BudgetEnforcementTest {
         head.spent(rig.now, "acme/listed", turnOf(0.3))
         val block = head.admit()
         assertNotNull(block, "a turn on the listed model counts at the price its provider lists")
-        assertTrue(block!!.message.contains("1 turn today ran on a model with no rate card"), block.message)
+        assertTrue(block!!.message.contains("1 turn today could not be priced and is not counted."), block.message)
     }
 
     // Oct 10, 2026 review: a cache written for an HOUR bills above a five-minute one, and the shipped list

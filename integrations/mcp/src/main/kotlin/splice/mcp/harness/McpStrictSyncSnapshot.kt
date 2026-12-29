@@ -16,6 +16,7 @@ import splice.storage.io.KeptReading
 import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /** One strict, single-read snapshot of connected harnesses and merged global MCP inputs. */
@@ -37,7 +38,9 @@ public class McpStrictSyncSnapshot(
 
     public fun read(): McpSyncSnapshot {
         val regSnapshot = registry.readStrict()
-        val claudeServers = if (Files.notExists(claudeJson)) JsonObject(emptyMap()) else globalServers.current()
+        // A link whose target is gone is still a configured file: reading it fails, where "no servers" would prune.
+        val absent = Files.notExists(claudeJson, LinkOption.NOFOLLOW_LINKS)
+        val claudeServers = if (absent) JsonObject(emptyMap()) else globalServers.current()
         val serviceInputs = McpServiceRegistry(home, env, paths).strictInputs()
         val imported = regSnapshot.entryMap().map { (name, entry) -> McpServerInput(name, entry) }
         val declared = claudeServers.map { (name, entry) -> McpServerInput(name, entry) }

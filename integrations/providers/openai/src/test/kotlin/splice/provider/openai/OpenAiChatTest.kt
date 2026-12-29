@@ -14,34 +14,25 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.budget.NoHeadBudget
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
 import splice.core.util.HandledFailures
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
-import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.awaitListening
-import splice.head.compact.CompactStats
-import splice.head.compact.FileCompactionRecordings
-import splice.head.compact.ShadowClassifier
-import splice.head.perf.PerfStats
-import splice.head.turn.LiveTurns
-import splice.head.usage.UsageStore
-import splice.storage.model.ClientWindows
+import splice.head.headDeps
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.credentials.ApiKeyAuthProvider
-import splice.upstream.retry.InflightGate
-import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.Executors
@@ -58,6 +49,7 @@ private class MockChatUpstream {
     private val pool = Executors.newCachedThreadPool()
     val baseUrl get() = "http://127.0.0.1:${server.address.port}"
     var lastBody: String = ""
+    var lastAuthorization: String? = null
 
     init {
         server.executor = pool
@@ -76,6 +68,7 @@ private class MockChatUpstream {
     }
 
     private fun handle(ex: HttpExchange) {
+        lastAuthorization = ex.requestHeaders.getFirst("Authorization")
         lastBody = ex.requestBody.readBytes().decodeToString()
         ex.responseHeaders.add("Content-Type", "text/event-stream")
         ex.sendResponseHeaders(200, 0)
@@ -117,7 +110,7 @@ class OpenAiChatTest {
         head = HeadServer(
             provider = provider,
             listenPort = 0,
-            deps = testDeps(tmp),
+            deps = headDeps(tmp),
         )
         head.start()
         awaitListening(port)
@@ -152,36 +145,9 @@ class OpenAiChatTest {
         assertTrue(sse.contains("claude-openrouter--meta/llama-4")) // original model echoed
         // api key rode as the bearer; max_tokens honored (unlike the ChatGPT backend);
         // discovery prefix unwrapped for the upstream
+        assertEquals("Bearer or-key-123456", mock.lastAuthorization)
         assertTrue(mock.lastBody.contains("\"max_tokens\":5000"))
         assertTrue(mock.lastBody.contains("\"model\":\"meta/llama-4\""))
         assertTrue(mock.lastBody.contains("\"messages\""))
     }
 }
-
-/** A LOCAL mirror of the :daemon-head fixture (campaign/v4105/HeadDepsFixture.kt), because that is in
- *  another module test source set and this module cannot see it. Small on purpose: this module has
- *  exactly one head shape, so there is nothing here to share with a second rig. */
-private fun testDeps(tmp: java.nio.file.Path): HeadDeps = HeadDeps(
-    traffic = HeadDeps.HeadTraffic(
-        upstream = UpstreamClient(30_000),
-        gate = InflightGate({ 0 }),
-        liveTurns = LiveTurns(),
-    ),
-    tokens = HeadDeps.HeadTokens(turnKey = { "test-inference-token" }, managementKey = { "test-operator-token" }),
-    log = {},
-    stores = HeadDeps.HeadStores(
-        usageStore = UsageStore(tmp.resolve("u.json"), tmp.resolve("r.json")),
-        perfStats = PerfStats(tmp.resolve("p.jsonl")),
-        economicsStore = null,
-        compaction = HeadDeps.HeadCompaction(
-            compactStats = CompactStats(tmp.resolve("c.jsonl")),
-            compactionRecordings = FileCompactionRecordings(tmp.resolve("compactions"), log = {}),
-        ),
-        shadow = ShadowClassifier(log = {}),
-        clientWindows = ClientWindows(),
-        captures = HeadDeps.HeadCaptures(wireTap = null, trace = null),
-    ),
-    quotaBundle = HeadDeps.HeadQuota(null, null, emptyMap(), NoHeadBudget, HeadDeps.CredentialAccountNames { null }),
-    seams = HeadDeps.HeadSeams(),
-    policy = HeadDeps.HeadPolicy(),
-)

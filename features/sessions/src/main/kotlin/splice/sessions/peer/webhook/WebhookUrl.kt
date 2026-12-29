@@ -22,6 +22,10 @@ public object WebhookUrl {
     /** Why [url] may not be a webhook, or null when it may. */
     public fun refusal(url: String): String? {
         val uri = parse(url) ?: return "the URL is not a valid absolute URL"
+        return refusal(uri)
+    }
+
+    private fun refusal(uri: URI): String? {
         val host = uri.host?.lowercase(Locale.ROOT) ?: return "the URL has no host"
         return carried(uri) ?: reached(uri.scheme.lowercase(Locale.ROOT), host)
     }
@@ -42,7 +46,7 @@ public object WebhookUrl {
     }
 
     /** [url] as a URI when it may be a webhook, otherwise null. */
-    internal fun allowed(url: String): URI? = parse(url)?.takeIf { refusal(url) == null }
+    internal fun allowed(url: String): URI? = parse(url)?.takeIf { refusal(it) == null }
 
     private fun parse(url: String): URI? = try {
         URI(url).takeIf { it.isAbsolute }

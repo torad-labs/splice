@@ -3,7 +3,6 @@ package splice.hub.replace
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.hub.handshake.CANDIDATE_SHARED
 import splice.hub.handshake.CAPABILITIES
 import splice.hub.handshake.HolderDrain
 import splice.hub.handshake.NO_REPLACEMENT_PRIMITIVE
@@ -45,12 +44,7 @@ internal class HolderDrainViews(
 
     private fun replacementView(drain: HolderDrain): JsonObject = buildJsonObject {
         put("state", drain.phase.wire)
-        drain.candidate?.let { candidate ->
-            put(CANDIDATE_SOCKET, candidate.socket)
-            put(CANDIDATE_TUPLE, candidate.tuple)
-            put(CANDIDATE_GENERATION, candidate.generation)
-            put(CANDIDATE_SHARED, candidate.shared)
-        }
+        drain.candidate?.write(this)
         (drain.blocker ?: NO_REPLACEMENT_PRIMITIVE.takeIf { drain.phase == ReplacementPhase.PAUSED })?.let {
             put("blocker", it)
         }

@@ -152,11 +152,13 @@ internal class TailnetOwnerCheckTest {
 
     @Test
     fun `the real CLI runner reads a JSON answer and passes the argv whole`(@TempDir dir: Path) {
+        val laptop = status().replace("\n", "")
+        val sender = whois("build-box", OWNER).replace("\n", "")
         val answers = script(
             dir,
             """
-            if [ "${'$'}1" = "status" ]; then echo '${status().replace("\n", "")}'; exit 0; fi
-            if [ "${'$'}3" = "$BUILD_BOX" ]; then echo '${whois("build-box", OWNER).replace("\n", "")}'; exit 0; fi
+            if [ "${'$'}*" = "status --json --peers=false" ]; then echo '$laptop'; exit 0; fi
+            if [ "${'$'}*" = "whois --json $BUILD_BOX" ]; then echo '$sender'; exit 0; fi
             exit 1
             """.trimIndent(),
         )

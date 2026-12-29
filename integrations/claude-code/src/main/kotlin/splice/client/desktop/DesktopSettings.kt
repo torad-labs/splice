@@ -141,10 +141,13 @@ private val desktopEnv: List<String> =
 private val otherProviders: List<String> =
     listOf("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
 
+/** Claude Code's provider switches alone: model discovery does not run while one is set. */
+internal val discoverySwitches: List<String> = otherProviders + DESKTOP_USE_MANTLE
+
 /** Claude Code's provider switches and what goes with them, which a launch clears from the environment it inherits:
  *  any of them reaching a session sends it past its head, and a shell inside a Code tab session carries the door's. */
 public val providerSwitches: List<String> =
-    otherProviders + listOf(DESKTOP_USE_MANTLE, "ANTHROPIC_BEDROCK_BASE_URL", DESKTOP_MANTLE_URL, DESKTOP_BEARER)
+    discoverySwitches + listOf("ANTHROPIC_BEDROCK_BASE_URL", DESKTOP_MANTLE_URL, DESKTOP_BEARER)
 
 /** What every desktop key begins with, so a file that holds one is known to hold the door. */
 public const val DESKTOP_KEY_PREFIX: String = "splice-desktop-"

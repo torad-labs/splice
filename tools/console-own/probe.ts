@@ -3,7 +3,7 @@
 // It talks only to the stand-in, so a write the console sends it (a message, a stop) is tried on it and never on a
 // session the person runs.
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, symlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
@@ -27,8 +27,12 @@ function launcher(file: string): boolean {
   if (basename(real) === "splice-launch") return true;
   const head = Buffer.alloc(200);
   const fd = openSync(real, "r");
-  const n = readSync(fd, head, 0, head.length, 0);
-  return /splice-launch/.test(head.subarray(0, n).toString("latin1"));
+  try {
+    const n = readSync(fd, head, 0, head.length, 0);
+    return /splice-launch/.test(head.subarray(0, n).toString("latin1"));
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Claude Code itself: $CONSOLE_OWN_CLAUDE, else the first `claude` on PATH that is no Splice's launcher, else the newest

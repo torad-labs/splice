@@ -28,7 +28,8 @@ internal object TranscriptMetadata {
     // allocation. The windows now go into one buffer per thread, and the lines are walked from the end, so only the
     // last line that can name a title and the last that can name a cwd are decoded and parsed: the answer the forward
     // walk kept.
-    private val scratch = ThreadLocal.withInitial { ByteArray(2 * META_BYTES) }
+    // The one byte more is the tail window's: the byte before it.
+    private val scratch = ThreadLocal.withInitial { ByteArray(2 * META_BYTES + 1) }
     private val cwdKey = "\"cwd\"".toByteArray(StandardCharsets.UTF_8)
     private val titleType = "custom-title".toByteArray(StandardCharsets.UTF_8)
 
@@ -50,7 +51,8 @@ internal object TranscriptMetadata {
         if (size == 0L) return null
         val first = readWindow(file, 0L, minOf(size, META_BYTES.toLong()).toInt(), bytes, 0)
         if (size <= META_BYTES) return lines(bytes, 0, first, keepLast = true)
-        val tail = readWindow(file, size - META_BYTES, META_BYTES, bytes, META_BYTES)
+        // Read from the byte before the window: a newline there says the window's first line is whole.
+        val tail = readWindow(file, size - META_BYTES - 1, META_BYTES + 1, bytes, META_BYTES)
         val tailStart = (META_BYTES until META_BYTES + tail).firstOrNull { bytes[it] == TRANSCRIPT_NEWLINE }?.plus(1)
         return lines(bytes, 0, first, keepLast = false) +
             (tailStart?.let { lines(bytes, it, META_BYTES + tail - it, keepLast = true) } ?: emptyList())
@@ -106,7 +108,7 @@ internal object TranscriptMetadata {
         if (JsonScalars.str(record, "type") == "custom-title") title(JsonScalars.str(record, "customTitle")) else null
 
     fun title(text: String?): String? = text?.let(redaction::shown)?.lineSequence()?.firstOrNull()
-        ?.trim()?.take(TITLE_CHARS)?.takeIf(String::isNotEmpty)
+        ?.trim()?.let { redaction.cut(it, TITLE_CHARS) }?.takeIf(String::isNotEmpty)
 
     /** The last title and the last cwd, filled from the last line backwards. */
     private class Found {
@@ -125,18 +127,7 @@ internal object TranscriptMetadata {
 
     /** One line of a window: bytes [start] up to [end], the newline left out. */
     private class LineRange(val start: Int, val end: Int) {
-        fun holds(bytes: ByteArray, pattern: ByteArray): Boolean {
-            for (at in start..end - pattern.size) {
-                if (matchesAt(bytes, pattern, at)) return true
-            }
-            return false
-        }
-
-        private fun matchesAt(bytes: ByteArray, pattern: ByteArray, at: Int): Boolean {
-            for (k in pattern.indices) {
-                if (bytes[at + k] != pattern[k]) return false
-            }
-            return true
-        }
+        fun holds(bytes: ByteArray, pattern: ByteArray): Boolean =
+            TranscriptLines.indexOf(bytes, pattern, start, end) >= 0
     }
 }

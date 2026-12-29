@@ -185,6 +185,19 @@ class StateRootTest {
             legacyRoot.setExecutable(true, false)
             legacyRoot.setReadable(true, false)
         }
+
+        // Both state dirs there, the current one without a key, and whether the old one holds a key can't be seen.
+        makeState(home, SPLICE_STATE_HOME)
+        val legacyState = legacyRoot.resolve("state")
+        legacyState.setExecutable(false, false)
+        try {
+            val paths = StatePaths(envReader = NO_ENV, homeDir = home)
+            val refused = assertThrows<java.nio.file.FileSystemException> { MgmtKey(paths, log = { }).get() }
+            assertTrue(legacyState.path in refused.message.orEmpty(), refused.message)
+            assertTrue(Files.notExists(paths.mgmtKeyFile), "no key may be minted while the old key is unresolved")
+        } finally {
+            legacyState.setExecutable(true, false)
+        }
     }
 
     // A REGULAR FILE where a state dir belongs. Files.exists called this true, so adoption took it

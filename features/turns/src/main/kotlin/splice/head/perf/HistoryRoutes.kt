@@ -31,6 +31,7 @@
 package splice.head.perf
 
 import io.ktor.http.HttpStatusCode
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -53,14 +54,13 @@ import splice.http.JsonReply
 import splice.storage.config.StatePaths
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.hours
 
 // why: a week of writing is enough to say what a month of it costs in disk, and short enough to
 // answer for how the person works now rather than how they worked a month ago.
-private val RATE_WINDOW_MS = 168.hours.inWholeMilliseconds
+private const val RATE_WINDOW_DAYS = 7L
 
 // why: the rate is quoted a month at a time, and a month is 30 days for this purpose.
-private val RATE_MONTH_MS = 30.days.inWholeMilliseconds
+private const val RATE_MONTH_DAYS = 30L
 
 private const val BYTES = "bytes"
 
@@ -73,6 +73,11 @@ private const val NOT_WHOLE = "the records did not read whole: "
 // days or `forever`, so this is read by someone editing splice.toml or the env var in a terminal,
 // and the person fixing the file needs to see what they wrote.
 private const val NOT_A_WINDOW = "historyRetentionDays takes a number of days or forever, not"
+
+private const val MOMENT = "delete_before_epoch_ms"
+
+// why: said to whoever wrote the save by hand, because the console sends back a moment it was handed.
+private const val NOT_A_MOMENT = "$MOMENT takes a time in epoch milliseconds, not"
 
 // why: the same refusal TurnKeptRoutes gives for the same cause, so one unwired install reads the
 // same way on both rows of Your data.
@@ -134,6 +139,7 @@ public class HistoryRoutes(
         val source = paths ?: return refuse(HttpStatusCode.ServiceUnavailable, NOT_WIRED)
         val asked = asked(request)
         if (asked.window == null) return notAWindow(asked.word)
+        if (asked.badMoment != null) return refuse(HttpStatusCode.BadRequest, "$NOT_A_MOMENT ${asked.badMoment}")
         val window = asked.window
         return Cancellables.runCatchingCancellable { apply(window, asked.deleteBefore, source) }.fold(
             onSuccess = { it },
@@ -154,13 +160,22 @@ public class HistoryRoutes(
         val refused = refusal(window, held, moment)
             ?: saved.save(window.text)?.let { refuse(HttpStatusCode.BadRequest, "not saved: $it") }
         if (refused != null) return refused
-        moment?.let { HistoryPrune(log).before(it, source.stateDir, source.perfArchiveDir) }
-        // The records and everything else history covers are cut at ONE moment, the one the person
-        // was shown. A store that could not be trimmed is named in the answer rather than passed
-        // over: the records are already gone, so silence here would read as "all of it went".
-        val missed = moment?.let { others.trimBefore(it) }
+        val missed = moment?.let { cut(it, source) }
         // The console redraws from a fresh read, so the save answers only what it could not do.
         return JsonReply(HttpStatusCode.OK, JsonWire.string(buildJsonObject { missed?.let { put("not_deleted", it) } }))
+    }
+
+    /**
+     * Cuts the records and everything else history covers at ONE moment, the one the person was shown, and answers what
+     * is still there, or null when all of it went. The window is saved by now, so records that could not be deleted are
+     * named beside that save. They are no failed save, and they keep no other store from its cut.
+     */
+    private fun cut(moment: Long, source: StatePaths): String? {
+        val records = Cancellables.runCatchingCancellable {
+            HistoryPrune(log).before(moment, source.stateDir, source.perfArchiveDir)
+        }.exceptionOrNull()?.let { "the turn records: ${SafeFailureText.render(it)}" }
+        if (records != null) log("[history] the window was saved and its cut is not whole: $records\n")
+        return listOfNotNull(records, others.trimBefore(moment)).joinToString("; ").ifEmpty { null }
     }
 
     /** Why this save cannot delete what it was asked to, or null when it can. */
@@ -181,20 +196,18 @@ public class HistoryRoutes(
         }
     }
 
-    /** The window and moment a save carries, or null when the body does not name a window. */
-
     /** What a save body asked for. [Asked.window] is null when the body named no window splice
-     *  understands, and [Asked.word] is then what it did name, for the refusal to quote. */
+     *  understands, and [Asked.word] is then what it did name, for the refusal to quote. [Asked.badMoment] is a moment
+     *  it named that is not one: the cut it asked for cannot be made, and a save without that cut is not what it asked. */
     private fun asked(request: String): Asked {
         val read = Cancellables.runCatchingCancellable { json.parseToJsonElement(request).jsonObject }
             .onFailure { log("[history] a save body that is not JSON was refused: ${SafeFailureText.render(it)}\n") }
         val document = read.getOrNull() ?: return Asked(null, null, "")
         val word = (document["days"] as? JsonPrimitive)?.content.orEmpty()
-        return Asked(
-            HistoryWindowWords.of(word, zone),
-            (document["delete_before_epoch_ms"] as? JsonPrimitive)?.longOrNull,
-            word,
-        )
+        val named = document[MOMENT]?.takeUnless { it is JsonNull }
+        val moment = (named as? JsonPrimitive)?.longOrNull
+        val badMoment = if (moment == null) named?.toString() else null
+        return Asked(HistoryWindowWords.of(word, zone), moment, word, badMoment)
     }
 
     /** [window] is the one being chosen when a read proposes one, else the one in force. */
@@ -234,7 +247,7 @@ public class HistoryRoutes(
 
     /** What a month of writing at the last week's pace occupies. */
     private fun rate(held: HistoryHeld): Long =
-        held.bytesSince(clock() - RATE_WINDOW_MS) * RATE_MONTH_MS / RATE_WINDOW_MS
+        held.bytesSince(clock() - RATE_WINDOW_DAYS.days.inWholeMilliseconds) * RATE_MONTH_DAYS / RATE_WINDOW_DAYS
 
     /** The refusal for a window that is neither days nor forever, quoting what arrived. */
     private fun notAWindow(value: String?): JsonReply =
@@ -243,5 +256,10 @@ public class HistoryRoutes(
     private fun refuse(status: HttpStatusCode, why: String): JsonReply =
         JsonReply(status, JsonWire.string(buildJsonObject { put("error", why) }))
 
-    private data class Asked(val window: HistoryWindow?, val deleteBefore: Long?, val word: String)
+    private data class Asked(
+        val window: HistoryWindow?,
+        val deleteBefore: Long?,
+        val word: String,
+        val badMoment: String? = null,
+    )
 }

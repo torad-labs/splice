@@ -6,18 +6,14 @@
 package splice.sessions.command.peer
 
 import com.sun.net.httpserver.HttpServer
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.terminal.TerminalOutput
-import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.daemonclient.command.VerbExit
-import splice.sessions.command.hook.StreamTerminal
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -72,20 +68,8 @@ class PeerStatusJsonTest {
     }
 }
 
-private fun runStatus(args: List<String>, env: Map<String, String>): StatusRun {
-    val out = StringBuilder()
-    val err = StringBuilder()
-    val code = runBlocking {
-        PeerCommand(
-            out = TerminalOutput { out.appendLine(it) },
-            err = TerminalOutput { err.appendLine(it) },
-            env = EnvReader { env[it] },
-            stdin = PeerStdin { "" },
-            terminal = StreamTerminal { false },
-        ).run(args)
-    }
-    return StatusRun(code, out.toString(), err.toString())
-}
+private fun runStatus(args: List<String>, env: Map<String, String>): PeerRun =
+    runPeer(args, env, stdin = "", terminal = false)
 
 /** A control port that answers every request with [status] and [body], noting each request in [seen]. */
 private fun withSent(
@@ -93,8 +77,8 @@ private fun withSent(
     status: Int,
     body: String,
     seen: MutableList<Seen>,
-    block: (Map<String, String>) -> StatusRun,
-): StatusRun {
+    block: (Map<String, String>) -> PeerRun,
+): PeerRun {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext("/") { exchange ->
         seen += Seen(
@@ -128,8 +112,6 @@ private fun peerEnv(dir: Path, port: Int): Map<String, String> {
         "SPLICE_PEER_KEY_FILE" to keyFile.toAbsolutePath().toString(),
     )
 }
-
-private data class StatusRun(val code: Int, val out: String, val err: String)
 
 private data class Seen(val method: String, val path: String, val authorization: String?, val body: String)
 

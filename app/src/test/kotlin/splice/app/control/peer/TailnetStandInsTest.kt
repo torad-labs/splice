@@ -34,15 +34,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.store.DeliveryStatus
@@ -67,7 +62,6 @@ import splice.share.client.TailnetPeerReply
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
-import splice.upstream.memory.JvmHeap
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
@@ -94,6 +88,9 @@ private class StandInMachines(
     private val answers = ConcurrentLinkedQueue(replies)
     private val posted = Channel<Pair<String, JsonObject>>(Channel.UNLIMITED)
 
+    /** When each message was posted, on the process clock, in the order they came. */
+    val postedAtNanos = ConcurrentLinkedQueue<Long>()
+
     /** The next message one of them was posted. */
     fun next(): Pair<String, JsonObject> = runBlocking { withTimeout(FORWARD_WAIT_MS) { posted.receive() } }
 
@@ -105,6 +102,7 @@ private class StandInMachines(
     override suspend fun send(machine: String, body: JsonObject): TailnetPeerReply {
         // next() lets the writer send again, so claim this message’s reply before waking it.
         val answer = answers.poll()
+        postedAtNanos += System.nanoTime()
         posted.send(machine to body)
         return answer ?: TailnetPeerReply.Answered(202, buildJsonObject { put("status", "accepted") })
     }
@@ -316,6 +314,8 @@ class TailnetStandInsTest {
         val socket = receivedFromThere(dir, world, machines, "tell-1", "is the build green?")
         write(socket, receipt("tell-1", "dropped", "the session ended"))
         assertEquals(machines.next(), machines.next(), "the same line again")
+        val (refused, again) = machines.postedAtNanos.toList()
+        assertTrue(again - refused >= ROOM_WAIT_NANOS, "sent again after ${again - refused} ns, before there was room")
         world.close()
     }
 
@@ -472,23 +472,17 @@ class TailnetStandInsTest {
     private fun write(socket: Path, line: String) {
         SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
             channel.connect(UnixDomainSocketAddress.of(socket))
-            channel.write(ByteBuffer.wrap(line.toByteArray(Charsets.UTF_8)))
+            val bytes = ByteBuffer.wrap(line.toByteArray(Charsets.UTF_8))
+            while (bytes.hasRemaining()) channel.write(bytes)
         }
     }
 
-    private fun guard(dir: Path, store: PeerStore) = ControlGuard(
-        MgmtKey(StatePaths(baseOverride = dir.resolve("control"))),
-        ControlAudit(log),
-        log,
-        HeapIngress(
-            JvmHeap.budget,
-            { Knob.MAX_REQUEST_BYTES.count().toInt() },
-            AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-            readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-        ),
-        peers = store,
-    )
+    private fun guard(dir: Path, store: PeerStore) =
+        peerGuardFor(MgmtKey(StatePaths(baseOverride = dir.resolve("control"))), log, store)
 }
 
 // The longest a forwarded or delivered message is waited for.
 private const val FORWARD_WAIT_MS = 10_000L
+
+// How long a line the other machine's rate refused waits before it is sent again: one second, the room of one message.
+private const val ROOM_WAIT_NANOS = 1_000_000_000L

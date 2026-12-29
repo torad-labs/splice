@@ -14,7 +14,6 @@ import java.nio.file.Path
 internal class ProfileLinks(
     private val claudeDir: Path,
     private val dropNames: List<String>,
-    private val maxEntries: Int = PROFILE_MAX_ENTRIES,
 ) {
     /** Links [folder]'s skills, agents, commands, projects and sessions; what the person should know of what was kept
      *  as the profile's own. */
@@ -72,9 +71,9 @@ internal class ProfileLinks(
         }
     }
 
-    /** [dir]'s entries, at most [maxEntries] of them, never through a link. */
-    private fun entries(dir: Path): List<Path> =
-        Files.list(dir).use { stream -> stream.limit(maxEntries.toLong()).sorted().toList() }
+    /** Every entry of [dir], never through a link: one left out would keep a link that should go, or lose one that
+     *  should stay. */
+    private fun entries(dir: Path): List<Path> = Files.list(dir).use { stream -> stream.sorted().toList() }
 }
 
 // The folders whose entries Claude Code lists one by one, and the ones a profile shares whole with ~/.claude.
@@ -82,7 +81,3 @@ private val LISTED = listOf("skills", "agents", "commands")
 private val SHARED = listOf("projects", "sessions")
 
 private const val HIDDEN_PREFIX = "."
-
-// why: a Claude folder holds tens of skills, agents or commands; 4096 bounds one listing far above that, so a folder
-// that is not what it seems can't hold a launch up.
-internal const val PROFILE_MAX_ENTRIES: Int = 4096

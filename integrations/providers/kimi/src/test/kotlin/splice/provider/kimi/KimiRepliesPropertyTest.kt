@@ -152,10 +152,8 @@ class KimiRepliesPropertyTest {
 
     @Test
     fun `the same 5-hour limit read in band names the same window`() {
-        val random = Random(333)
-        repeat(RUNS) {
-            val payload = body("rate_limit_error", FIVE_HOUR_SAID)
-            val event = FailedEvent("error", payload, LoginOwner.entries.random(random))
+        for (owner in LoginOwner.entries) {
+            val event = FailedEvent("error", body("rate_limit_error", FIVE_HOUR_SAID), owner)
 
             assertEquals(
                 FailureCause.Provider.Limited(

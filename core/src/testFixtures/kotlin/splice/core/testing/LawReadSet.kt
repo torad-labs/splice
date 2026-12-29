@@ -63,8 +63,8 @@ class LawReadSet(
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
-    /** Every declared path, absolute, in list order. A declared path that is not a regular file throws, naming it: a list and a
-     *  tree that disagree must fail loudly, never shrink the set. */
+    /** Every declared path, absolute, sorted by name whatever order the list has. A declared path that is not a regular file throws,
+     *  naming it: a list and a tree that disagree must fail loudly, never shrink the set. */
     fun files(): List<Path> = declared.sorted().map { relative ->
         val file = root.resolve(relative)
         check(Files.isRegularFile(file)) { "the read set lists $relative, which is not a regular file under $root" }

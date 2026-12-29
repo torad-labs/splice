@@ -41,8 +41,14 @@ class TableAppModeTest {
         val ok = call("render_table", "title" to JsonPrimitive("Benchmarks"), "markdown" to JsonPrimitive(md))
         assertTrue(ok is ModeAnswer.Text && "Benchmarks" in ok.text && "Alpha | 120 tok/s" in ok.text, "$ok")
 
-        val bad = call("render_table", "markdown" to JsonPrimitive("not a table"))
-        assertTrue(bad is ModeAnswer.Error, "$bad")
+        val aligned = call("render_table", "markdown" to JsonPrimitive("A | B\n:-- | :-:\n1 | 2"))
+        assertTrue(aligned is ModeAnswer.Text && "1 | 2" in aligned.text, "$aligned")
+
+        // Not a table, a column without its marker, and a separator narrower than the header.
+        for (text in listOf("not a table", "| A | B |\n|---||\n| 1 | 2 |", "| A | B |\n|---|\n| 1 | 2 |")) {
+            val bad = call("render_table", "markdown" to JsonPrimitive(text))
+            assertTrue(bad is ModeAnswer.Error, "$text: $bad")
+        }
         assertNull(mode.resource("ui://tableapp/table"))
     }
 }

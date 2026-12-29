@@ -952,11 +952,16 @@
       return s.combo ? S.comboValue(s.combo.keys) : S.valueOf(key);
     };
     const save = v => (s.combo ? S.saveCombo(s.combo.keys, v) : s.key === 'historyRetentionDays' ? S.shortenHistory(v, null) : S.save(s.key || s.toggle, v));
-    // a shorter keep asks first, saying what it deletes, and saves only on the yes
+    // a shorter keep asks first, saying what it deletes, and saves only on the yes; only the last value picked asks
+    let picks = 0;
     const ask = async v => {
+      const pick = ++picks;
       r.querySelector('.lr-ask')?.remove();
       const before = cur(), shorter = typeof v === 'number' && (before === 'forever' || before === 'off' || typeof before !== 'number' || v < before);
+      busy++; // a read never draws the row again under a value whose answer is still on its way
       const d = s.asks && shorter ? await S.wouldDelete(s.key || s.combo.keys[1], v) : null;
+      busy--;
+      if (pick !== picks) return;
       if (!d || !d.bytes) return commit(r, sv, () => save(v), () => c.set(cur()));
       const a = h('div', 'lr-ask');
       a.append(h('span', '', `Deletes ${F.bytes(d.bytes)} · ${Deck.count(d.items, d.word.replace(/s$/, ''), d.word)}${d.estimated ? ', about' : ''}`));

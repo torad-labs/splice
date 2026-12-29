@@ -82,7 +82,7 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
-internal class DesktopSteerHttpTest(@param:TempDir temp: Path) {
+internal class DesktopSteerHttpTest(@TempDir temp: Path) {
     // Project chat and CLI discovery require real paths. macOS can give JUnit a directory under a symlink.
     private val tempDir = temp.toRealPath()
 

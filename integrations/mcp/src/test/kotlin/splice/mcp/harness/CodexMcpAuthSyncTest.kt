@@ -71,33 +71,29 @@ class CodexMcpAuthSyncTest {
             env_http_headers = { "X-Api-Key" = "API_KEY_ENV" }
             tool_timeout_sec = 30
 
-            [mcp_servers.api.env_http_headers]
+            [mcp_servers.tabled]
+            url = "https://old.example/mcp"
+
+            [mcp_servers.tabled.env_http_headers]
             "X-Extra" = "EXTRA_ENV"
         """.trimIndent() + "\n"
+        val entryAt = { url: String ->
+            buildJsonObject {
+                put("url", url)
+                putJsonObject("http_headers") { put("X-Custom", "1") }
+            }
+        }
 
-        val unchanged = codec.upsert(
-            original,
-            mapOf(
-                "api" to buildJsonObject {
-                    put("url", "https://old.example/mcp")
-                    putJsonObject("http_headers") { put("X-Custom", "1") }
-                },
-            ),
-        )
+        val old = entryAt("https://old.example/mcp")
+        val unchanged = codec.upsert(original, mapOf("api" to old, "tabled" to old))
         assertTrue("""bearer_token_env_var = "API_TOKEN"""" in unchanged, unchanged)
         assertTrue("""env_http_headers = { "X-Api-Key" = "API_KEY_ENV" }""" in unchanged, unchanged)
-        assertTrue("[mcp_servers.api.env_http_headers]" in unchanged, unchanged)
+        assertTrue("[mcp_servers.tabled.env_http_headers]" in unchanged, unchanged)
+        assertTrue(""""X-Extra" = "EXTRA_ENV"""" in unchanged, unchanged)
         assertTrue("tool_timeout_sec = 30" in unchanged, unchanged)
 
-        val changed = codec.upsert(
-            original,
-            mapOf(
-                "api" to buildJsonObject {
-                    put("url", "https://replacement.example/mcp")
-                    putJsonObject("http_headers") { put("X-Custom", "1") }
-                },
-            ),
-        )
+        val replacement = entryAt("https://replacement.example/mcp")
+        val changed = codec.upsert(original, mapOf("api" to replacement, "tabled" to replacement))
         assertTrue("""url = "https://replacement.example/mcp"""" in changed, changed)
         assertTrue("tool_timeout_sec = 30" in changed, changed)
         assertFalse("bearer_token_env_var" in changed, changed)
@@ -215,37 +211,33 @@ class CodexMcpAuthSyncTest {
               ["a", "b"],
             ]
 
-            [mcp_servers.api.env_http_headers]
+            [mcp_servers.tabled]
+            url = "https://old.example/mcp"
+
+            [mcp_servers.tabled.env_http_headers]
             "X-Extra" = "EXTRA_ENV"
 
             [projects."/home/user/[work]"]
             trust_level = "trusted"
         """.trimIndent() + "\n"
 
-        val keptAuth = codec.upsert(
-            original,
-            mapOf(
-                "api" to buildJsonObject {
-                    put("url", "https://old.example/mcp")
-                    putJsonObject("http_headers") { put("X-Custom", "1") }
-                },
-            ),
-        )
+        val kept = buildJsonObject {
+            put("url", "https://old.example/mcp")
+            putJsonObject("http_headers") { put("X-Custom", "1") }
+        }
+        val keptAuth = codec.upsert(original, mapOf("api" to kept, "tabled" to kept))
         assertTrue("""[projects."/home/user/[work]"]""" in keptAuth, keptAuth)
         assertTrue("""trust_level = "trusted"""" in keptAuth, keptAuth)
         assertTrue("""bearer_token_env_var = "API_TOKEN"""" in keptAuth, keptAuth)
-        assertTrue("""[mcp_servers.api.env_http_headers]""" in keptAuth, keptAuth)
+        assertTrue("""env_http_headers = { "X-Api-Key" = "API_KEY_ENV" }""" in keptAuth, keptAuth)
+        assertTrue("[mcp_servers.tabled.env_http_headers]" in keptAuth, keptAuth)
         assertFalse("http_headers.Authorization" in keptAuth, keptAuth)
 
-        val replacedAuth = codec.upsert(
-            original,
-            mapOf(
-                "api" to buildJsonObject {
-                    put("url", "http://127.0.0.1:3096/mcp/api")
-                    putJsonObject("http_headers") { put("Authorization", "Bearer SPLICE") }
-                },
-            ),
-        )
+        val hosted = buildJsonObject {
+            put("url", "http://127.0.0.1:3096/mcp/api")
+            putJsonObject("http_headers") { put("Authorization", "Bearer SPLICE") }
+        }
+        val replacedAuth = codec.upsert(original, mapOf("api" to hosted, "tabled" to hosted))
         assertTrue("""[projects."/home/user/[work]"]""" in replacedAuth, replacedAuth)
         assertFalse("bearer_token_env_var" in replacedAuth, replacedAuth)
         assertFalse("env_http_headers" in replacedAuth, replacedAuth)

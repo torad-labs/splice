@@ -212,7 +212,7 @@ class SessionRegistryTest {
 
     @Test
     fun `a non-positive pid is gone for that row only and never aborts the listing`(@TempDir dir: Path) {
-        write(dir, 0, """{"pid":0,"name":"zero","updatedAt":$now}""")
+        write(dir, 40, """{"pid":0,"name":"zero","updatedAt":$now}""")
         write(dir, 41, """{"pid":-5,"name":"neg","updatedAt":$now}""")
         write(dir, 42, """{"pid":42,"name":"real","updatedAt":$now}""")
         val rows = SessionRegistry(sessionsDir = dir, routeOf = { SessionRoute.Unknown }, clock = { now }).read()

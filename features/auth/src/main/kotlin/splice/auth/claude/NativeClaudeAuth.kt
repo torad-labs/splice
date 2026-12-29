@@ -4,7 +4,9 @@ package splice.auth.claude
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
+import splice.auth.CommandPipes
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.util.Cancellables
@@ -154,7 +156,8 @@ public class NativeClaudeAuthRun(
 
     public suspend fun await(announcement: NativeAuthAnnouncement): Boolean = coroutineScope {
         val opened = launch(dispatcher) { watchOpened(announcement) }
-        val output = launch(dispatcher) { readOutput(announcement) }
+        // Its errors come through the same pipe. A helper it leaves running can hold that pipe open long after it.
+        val output = CommandPipes({ readOutput(announcement) }, {})
         val exit = suspendCancellableCoroutine { continuation ->
             process.onExit().whenComplete { ended, failure ->
                 if (failure != null) {
@@ -165,7 +168,7 @@ public class NativeClaudeAuthRun(
             }
             continuation.invokeOnCancellation { stopQuietly() }
         }
-        output.join()
+        runInterruptible(dispatcher) { output.drain() }
         opened.cancel()
         exit == 0
     }
@@ -275,13 +278,16 @@ public class NativeClaudeAuthRun(
         )
     }
 
+    /** Each step runs whatever the one before it met: the child, its pipes, then the folder it was given. */
     override fun close() {
-        try {
-            process.outputStream.close()
-        } finally {
-            browser.close()
-            processTree.closeAndAwait()
-            process.inputStream.close()
+        browser.use {
+            process.inputStream.use {
+                try {
+                    process.outputStream.close()
+                } finally {
+                    processTree.closeAndAwait()
+                }
+            }
         }
     }
 }

@@ -271,7 +271,8 @@ internal class UpgradeDownloadTest {
         val quiet = TerminalOutput { }
         val listed = dir.resolve("listed")
         val linux = PlatformJarName(HostSystem("Linux", "amd64"))
-        UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", linux).stage(base, listed)
+        val onLinux = UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", linux).stage(base, listed)
+        assertEquals(Staged("0.3.9"), (onLinux as Upgraded.Ok).value)
         assertEquals(own.decodeToString(), Files.readString(listed.resolve("splice.jar")), "it lands as the one jar")
         hub.forEach { assertTrue(Files.isExecutable(listed.resolve(it)), "Linux x86-64 gets $it") }
         assertFalse("/v9/splice.jar" in asked, "the jar of all four is not downloaded: $asked")
@@ -279,7 +280,8 @@ internal class UpgradeDownloadTest {
         asked.clear()
         val unlisted = dir.resolve("unlisted")
         val mac = PlatformJarName(HostSystem("Mac OS X", "x86_64"))
-        UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", mac).stage(base, unlisted)
+        val onMac = UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", mac).stage(base, unlisted)
+        assertEquals(Staged("0.3.9"), (onMac as Upgraded.Ok).value)
         assertArrayEquals(body, Files.readAllBytes(unlisted.resolve("splice.jar")), "a platform with no jar of its own")
         hub.forEach { assertFalse(Files.exists(unlisted.resolve(it)), "a Mac must not stage $it") }
         assertTrue("/v9/splice.jar" in asked, "$asked")

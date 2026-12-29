@@ -262,7 +262,7 @@ class UsageTest {
         val first = Usage(inputTokens = 1000, outputTokens = 50, cachedTokens = 800, cacheWrite = CacheWrite(100))
         val second = Usage(inputTokens = 1500, outputTokens = 30, cachedTokens = 1200)
         val third = Usage(outputTokens = 5, reported = setOf(UsageField.OUTPUT))
-        val usage = RoundUsage().plusRound(first).plusRound(second).plusTerminal(third).toUsage()
+        val usage = RoundUsage().plusRound(first).plusRound(second).plusRound(third).toUsage()
         val firstRound = AbsorbedRounds(rounds = 1, inputTokens = 1000, cachedTokens = 800, cacheWriteTokens = 100)
             .copy(outputTokens = 50)
         val secondRound = AbsorbedRounds(rounds = 1, inputTokens = 1500, cachedTokens = 1200, outputTokens = 30)

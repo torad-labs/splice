@@ -90,23 +90,18 @@ internal data class TurnDrive(
          *  Input/cache are cumulative snapshots; output/reasoning accrue. The CAS loop is what makes two
          *  rounds landing at once merge rather than clobber. */
         fun mergeRawRound(outcome: TurnOutcome) {
-            val usage = rawUsageOf(outcome) ?: return
+            val usage = rawUsageOf(outcome)
             while (true) {
                 val previous = rawRoundUsage.get()
-                if (rawRoundUsage.compareAndSet(previous, nextRawRoundUsage(previous, outcome, usage))) return
+                if (rawRoundUsage.compareAndSet(previous, (previous ?: RoundUsage()).plusRound(usage))) return
             }
         }
 
-        private fun rawUsageOf(outcome: TurnOutcome): Usage? = when (outcome) {
+        private fun rawUsageOf(outcome: TurnOutcome): Usage = when (outcome) {
             is TurnOutcome.Success -> outcome.usage
             is TurnOutcome.Failure ->
                 (outcome.partial?.usage ?: noRequestUsage) + outcome.salvagedUsage
             is TurnOutcome.ClientAbandoned -> outcome.salvagedUsage
-        }
-
-        private fun nextRawRoundUsage(previous: RoundUsage?, outcome: TurnOutcome, usage: Usage): RoundUsage {
-            val prefix = previous ?: RoundUsage()
-            return if (outcome is TurnOutcome.Failure) prefix.plusTerminal(usage) else prefix.plusRound(usage)
         }
 
         /** The completed-round prefix available when a later raw post never returned an outcome. */

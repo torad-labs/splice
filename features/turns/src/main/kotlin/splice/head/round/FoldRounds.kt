@@ -1,9 +1,7 @@
-// PORT-OF: splice/gateway/head/TurnDriver.kt (FoldRunner.nextRoundBody,
-// FoldRunner.continuationForFailedRound, FoldRunner.finalize) @ 86f1411 — invariants unchanged:
-// the fold-continuation, search-continuation and re-anchor-continuation checks FoldRunner.run
-// dispatches through, plus the single finalization. Split into its own class (HD-24) so
-// FoldRunner.kt stays the loop only; FoldRunner constructs and owns one FoldRounds sharing its
-// own RoundSplice instance.
+// PORT-OF: splice/gateway/head/TurnDriver.kt (FoldRunner.continuationForFailedRound,
+// FoldRunner.finalize) @ 86f1411 — invariants unchanged: the re-anchor-continuation check
+// FoldRunner.run dispatches through, the [continuations] it asks first, and the single finalization.
+// Split into its own class (HD-24) so FoldRunner.kt stays the loop only.
 package splice.head.round
 
 import kotlinx.serialization.json.JsonObject
@@ -11,10 +9,8 @@ import splice.core.failure.ClientWire
 import splice.core.failure.Recovery
 import splice.core.failure.WaitLine
 import splice.core.turn.TurnOutcome
-import splice.core.turn.Usage
 import splice.head.transport.PlannedClose
 import splice.head.wire.BufferingWireSink
-import splice.upstream.FoldPolicy
 import splice.upstream.ReanchorPolicy
 import splice.upstream.ReanchorRound
 import splice.upstream.RetryNotice
@@ -32,12 +28,9 @@ internal class FoldRounds(
     toolSearch: ToolSearchPolicy? = null,
 ) {
     private val rounds = RoundSplice()
-    private val continuations = FoldContinuations(key, log, signals, toolSearch, rounds, steps)
 
-    /** [outcome] with the tokens a failed round billed carried onto it (DR-124), [summed] being the
-     *  usage of the rounds absorbed so far. */
-    fun withFailureSalvage(outcome: TurnOutcome, summed: RoundUsage): TurnOutcome =
-        rounds.withFailureSalvage(outcome, summed)
+    /** The fold-continuation and search-continuation checks. */
+    val continuations = FoldContinuations(key, log, signals, toolSearch, rounds, steps)
 
     /** The fold re-anchor: round [attempt] (zero-based) died mid-stream and continues from its salvage. The journal
      *  names the attempt; the turn is told the failure, which a person reads as the episode's line (slice 2). */
@@ -55,14 +48,6 @@ internal class FoldRounds(
 
     /** Health for the rounds this fold absorbed, once the turn ends on something other than a failure. */
     fun reportAbsorbed(failures: List<TurnOutcome.Failure>) = failures.forEach(signals.onRoundFailure::invoke)
-
-    suspend fun nextRoundBody(
-        fold: FoldPolicy,
-        outcome: TurnOutcome,
-        buffer: BufferingWireSink,
-        salvaged: MutableList<TurnOutcome.PartialRound>,
-        cursor: RoundCursor,
-    ): RoundCursor? = continuations.nextRoundBody(fold, outcome, buffer, salvaged, cursor)
 
     /** The request that carries a failed round on, with the engine's step for it; null when the head's re-anchor rule
      *  cannot carry it on from what arrived or the engine ends the turn there. */
@@ -83,20 +68,22 @@ internal class FoldRounds(
     /** The engine's step for [retry] taken: its budget spent in the turn's ledger, then its wait. */
     suspend fun take(retry: FailureContinuation) = steps.take(retry.step, retry.failure.cause, retry.failure.at)
 
+    /** The turn's one finish, [summed] being the usage of every round: a success carries it whole, and any other
+     *  outcome the tokens its rounds billed (DR-124). */
     suspend fun finalize(
         outcome: TurnOutcome,
         buffer: BufferingWireSink,
         salvaged: List<TurnOutcome.PartialRound>,
-        summed: Usage,
+        summed: RoundUsage,
     ) {
         if (outcome is TurnOutcome.Success) {
             buffer.flush()
-            finish(rounds.mergedAcrossRounds(outcome.copy(usage = summed), salvaged))
+            finish(rounds.mergedAcrossRounds(outcome.copy(usage = summed.toUsage()), salvaged))
         } else {
             // a failed/abandoned round has no honest final output to flush — drop the buffer, then
             // emit the round's real (error/abandon) outcome. Never a fabricated clean stop (L3).
             buffer.dropAll()
-            finish(outcome)
+            finish(rounds.withFailureSalvage(outcome, summed))
         }
     }
 }

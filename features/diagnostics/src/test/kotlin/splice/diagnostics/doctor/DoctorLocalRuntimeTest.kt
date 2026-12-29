@@ -203,6 +203,7 @@ class DoctorLocalRuntimeTest {
         assertEquals(1, checks.size)
         assertEquals(CheckStatus.INFO, checks.single().status)
         assertTrue(checks.single().detail.contains("no runtime answering"))
+        assertEquals("start it (Ollama / LM Studio / vLLM), then re-run", checks.single().fix)
     }
 
     /** The gateway serves a provider with no head all the same, so its rows are the ones a turn asks for. */

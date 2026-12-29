@@ -11,11 +11,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.SHIM_VERSION
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -24,29 +21,6 @@ import java.nio.file.attribute.PosixFilePermissions
 // all, not a tight race against it.
 private const val HANG_BOUND_SECONDS = 20.0
 private const val NANOS_PER_SECOND = 1_000_000_000.0
-
-// The install fixture is file-level, not a member: DoctorCommandTest sits at detekt's
-// LargeClass ceiling, and the sibling classes below grade the same hermetic tree. One harness
-// with one contract beats a mini-harness per class, and hoisting costs no call site.
-private fun runDoctor(env: Map<String, String?>): Pair<Boolean, String> {
-    val reader: (String) -> String? = { env[it] }
-    val buffer = ByteArrayOutputStream()
-    val original = System.out
-    System.setOut(PrintStream(buffer, true, Charsets.UTF_8))
-    return try {
-        DoctorTestPorts.doctor().doctor(reader) to buffer.toString(Charsets.UTF_8)
-    } finally {
-        System.setOut(original)
-    }
-}
-
-private fun fakeBinaries(dir: Path, vararg names: String) {
-    names.forEach { name ->
-        val script = dir.resolve(name)
-        Files.writeString(script, "#!/bin/sh\necho fake-$name 1.0\n")
-        script.toFile().setExecutable(true)
-    }
-}
 
 private fun env(tmp: Path, bin: Path, share: Path, extra: Map<String, String?> = emptyMap()) = mapOf(
     "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
@@ -76,7 +50,7 @@ class DoctorCommandTest {
         Files.writeString(configDir.resolve("splice.toml"), starterToml)
         Files.setPosixFilePermissions(configDir, PosixFilePermissions.fromString("---------"))
         val output = try {
-            runDoctor(env(tmp, bin, share, hermetic(tmp))).second
+            DoctorTestPorts.run(env(tmp, bin, share, hermetic(tmp))).second
         } finally {
             Files.setPosixFilePermissions(configDir, PosixFilePermissions.fromString("rwx------"))
         }
@@ -154,19 +128,10 @@ class DoctorCommandTest {
 
     @Test
     fun `a client-auth head reads as configured, never as a missing api key`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), clientAuthToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-splice"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, clientAuthToml).linked("claude-splice")
 
         // no credential env at all — the caller supplies it per request, not the environment
-        val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, emptyMap())))
+        val (ok, out) = DoctorTestPorts.run(install.env())
         assertTrue(ok, "a client-auth head must not fail doctor:\n$out")
         assertTrue(out.contains("client-native"), out)
         assertFalse(out.contains("CLAUDE-MAX_API_KEY"), "never offer an illegal env var name:\n$out")
@@ -175,36 +140,18 @@ class DoctorCommandTest {
 
     @Test
     fun `an api-key head with no explicit env resolves the derived KEY_API_KEY`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterTomlDerivedEnv)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, starterTomlDerivedEnv).linked("claude-openrouter")
 
-        val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
+        val (ok, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(ok, "expected the derived OPENROUTER_API_KEY to satisfy auth:\n$out")
         assertTrue(out.contains("OPENROUTER_API_KEY is set"), out)
     }
 
     @Test
     fun `a complete install with auth passes`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
 
-        val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
+        val (ok, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(ok, "expected no failures:\n$out")
         assertTrue(out.contains("OPENROUTER_API_KEY is set"), out)
         assertTrue(out.contains("1 provider(s): openrouter"), out)
@@ -213,19 +160,10 @@ class DoctorCommandTest {
 
     @Test
     fun `an absent mgmt-key with the daemon stopped is an INFO, never a failure`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
 
         // Empty state dir (hermetic) → no mgmt-key file; free control port → daemon reads as stopped.
-        val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
+        val (ok, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(ok, "a stopped daemon with no minted key must not fail doctor:\n$out")
         assertTrue(out.contains("minted on first launch"), out)
         assertFalse(out.contains("admin endpoints will 401"), out)
@@ -238,7 +176,7 @@ class DoctorCommandTest {
         val configDir = Files.createDirectories(tmp.resolve("config/splice"))
         Files.writeString(configDir.resolve("splice.toml"), "[daemon]\ncontrol_port = 4499\n")
 
-        val (_, out) = runDoctor(env(tmp, bin, share, hermetic(tmp)))
+        val (_, out) = DoctorTestPorts.run(env(tmp, bin, share, hermetic(tmp)))
         assertTrue(out.contains("not set up yet"), out)
         assertTrue(out.contains("splice setup"), out)
         assertFalse(out.contains("0 of 0 head(s) ready"), out)
@@ -250,7 +188,7 @@ class DoctorCommandTest {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
 
-        val (ok, out) = runDoctor(env(tmp, bin, share))
+        val (ok, out) = DoctorTestPorts.run(env(tmp, bin, share))
         assertFalse(ok)
         assertTrue(out.contains("no topology yet"), out)
         assertTrue(out.contains("splice init"), out)
@@ -264,18 +202,11 @@ class DoctorCommandTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a foreign non-symlink wrapper file gets a move-aside fix`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.writeString(bin.resolve("splice"), "#!/bin/sh\necho foreign\n")
-        bin.resolve("splice").toFile().setExecutable(true)
+        val install = DoctorInstall(tmp, starterToml)
+        Files.writeString(install.bin.resolve("splice"), "#!/bin/sh\necho foreign\n")
+        install.bin.resolve("splice").toFile().setExecutable(true)
 
-        val (_, out) = runDoctor(env(tmp, bin, share, mapOf("OPENROUTER_API_KEY" to "k")))
+        val (_, out) = DoctorTestPorts.run(install.env(mapOf("OPENROUTER_API_KEY" to "k")))
         assertTrue(out.contains("not this install's launcher"), out)
         assertTrue(out.contains("install --replace splice"), out)
     }
@@ -289,8 +220,8 @@ class DoctorCommandTest {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
         val coloured = env(tmp, bin, share, mapOf("TERM" to "xterm-256color"))
-        val (_, plain) = runDoctor(coloured + ("NO_COLOR" to ""))
-        val (_, painted) = runDoctor(coloured)
+        val (_, plain) = DoctorTestPorts.run(coloured + ("NO_COLOR" to ""))
+        val (_, painted) = DoctorTestPorts.run(coloured)
         assertFalse(plain.contains(ESC), "an SGR sequence reached a NO_COLOR report:\n$plain")
         assertTrue(painted.contains(ESC), "the control run carried no colour, so the arm above proves nothing")
     }
@@ -303,10 +234,10 @@ class DoctorCommandTest {
         // inherited-stdin hang the restructured capturedVersion()/probe pool must survive.
         Files.writeString(bin.resolve("claude"), "#!/bin/sh\ncat\n")
         bin.resolve("claude").toFile().setExecutable(true)
-        fakeBinaries(bin, "node", "curl", "bash")
+        DoctorTestPorts.fakeBinaries(bin, "node", "curl", "bash")
 
         val start = System.nanoTime()
-        val (_, out) = runDoctor(env(tmp, bin, share))
+        val (_, out) = DoctorTestPorts.run(env(tmp, bin, share))
         val elapsedSeconds = (System.nanoTime() - start) / NANOS_PER_SECOND
 
         assertTrue(elapsedSeconds < HANG_BOUND_SECONDS, "doctor took ${elapsedSeconds}s, expected a bound:\n$out")
@@ -315,18 +246,9 @@ class DoctorCommandTest {
 
     @Test
     fun `a missing api key is the failure and the fix names splice key set`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
 
-        val (ok, out) = runDoctor(env(tmp, bin, share))
+        val (ok, out) = DoctorTestPorts.run(install.env())
         assertFalse(ok)
         assertTrue(out.contains("OPENROUTER_API_KEY is not set"), out)
         assertTrue(out.contains("splice key set OPENROUTER_API_KEY"), out)
@@ -337,16 +259,7 @@ class DoctorCommandTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a provider the gateway could not start is a warning, never everything-checks-out`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
 
         // A live daemon whose gateway could not build the one provider splice.toml declares.
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
@@ -366,17 +279,14 @@ class DoctorCommandTest {
             // state dir carries a mgmt-key so the running-daemon key check stays green and /api/gateway is read.
             val state = Files.createDirectories(tmp.resolve("state"))
             Files.writeString(state.resolve("mgmt-key"), "k\n")
-            val envMap = env(
-                tmp,
-                bin,
-                share,
+            val envMap = install.env(
                 mapOf(
                     "OPENROUTER_API_KEY" to "k",
                     "CLAUDEX_STATE_DIR" to state.toString(),
                     "SPLICE_CONTROL_PORT" to server.address.port.toString(),
                 ),
             )
-            val (_, out) = runDoctor(envMap)
+            val (_, out) = DoctorTestPorts.run(envMap)
             assertTrue(out.contains("! provider openrouter") && out.contains("not running: no models listed"), out)
             assertTrue(out.contains("! gateway") && out.contains("serves no provider"), out)
             assertTrue(!out.contains("Everything checks out"), out)
@@ -388,16 +298,7 @@ class DoctorCommandTest {
 
     @Test
     fun `an edited splice_toml shows a stale-topology WARN with the restart fix`(@TempDir tmp: Path) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val share = Files.createDirectories(tmp.resolve("share"))
-        val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
-        Files.writeString(configDir.resolve("splice.toml"), starterToml)
-        val shim = share.resolve("splice-launch")
-        Files.writeString(shim, "#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = \"$SHIM_VERSION\";\n")
-        shim.toFile().setExecutable(true)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        Files.createSymbolicLink(bin.resolve("claude-openrouter"), shim)
-        Files.createSymbolicLink(bin.resolve("splice"), shim)
+        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
 
         // A healthy daemon whose booted digest does NOT match the file on disk (the operator
         // edited splice.toml after boot). Pre-fix: no consumer ever compared them.
@@ -414,11 +315,8 @@ class DoctorCommandTest {
         try {
             val state = Files.createDirectories(tmp.resolve("state"))
             Files.writeString(state.resolve("mgmt-key"), "k\n")
-            val (ok, out) = runDoctor(
-                env(
-                    tmp,
-                    bin,
-                    share,
+            val (ok, out) = DoctorTestPorts.run(
+                install.env(
                     mapOf(
                         "OPENROUTER_API_KEY" to "k",
                         "CLAUDEX_STATE_DIR" to state.toString(),
@@ -439,8 +337,8 @@ class DoctorCommandTest {
     fun `doctor names the logs path in the logs dir, not the state dir`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        val (_, out) = runDoctor(env(tmp, bin, share, hermetic(tmp)))
+        DoctorTestPorts.fakeBinaries(bin, "claude", "node", "curl", "bash")
+        val (_, out) = DoctorTestPorts.run(env(tmp, bin, share, hermetic(tmp)))
         // the row must point at <root>/logs/daemon.log and mention the verb — NOT the state dir
         assertTrue(out.contains("logs/daemon.log"), out)
         assertTrue(out.contains("splice logs"), out)
@@ -452,12 +350,12 @@ class DoctorCommandTest {
         val share = Files.createDirectories(tmp.resolve("share"))
         val configDir = Files.createDirectories(tmp.resolve("config").resolve("splice"))
         Files.writeString(configDir.resolve("splice.toml"), starterTomlDupPort)
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
-        val (ok, out) = runDoctor(env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k"))))
-        assertTrue(!ok, "a duplicate port must be a doctor FAILURE:\n$out")
-        assertTrue(out.contains("heads.openrouter2 is off"), out)
-        assertTrue(out.contains("port 4501 is shared by openrouter, openrouter2"), out)
-        assertTrue(out.contains("give each its own port"), out)
+        DoctorTestPorts.fakeBinaries(bin, "claude", "node", "curl", "bash")
+        val env = env(tmp, bin, share, hermetic(tmp, mapOf("OPENROUTER_API_KEY" to "k")))
+        val row = DoctorTestPorts.rows(env).single { "heads.openrouter2 is off" in it.detail }
+        assertEquals(CheckStatus.FAIL, row.status, "$row")
+        assertTrue("port 4501 is shared by openrouter, openrouter2" in row.detail, "$row")
+        assertTrue("give each its own port" in "${row.detail} ${row.fix}", "$row")
     }
 }
 
@@ -471,7 +369,7 @@ class DoctorWritableDirsTest {
     fun `an unwritable state dir is a FAIL with a chmod fix, and the probe is cleaned up`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
+        DoctorTestPorts.fakeBinaries(bin, "claude", "node", "curl", "bash")
         val state = Files.createDirectories(tmp.resolve("state"))
         // 0500: readable + executable, NOT writable. Skip if the test user is root (chmod is
         // advisory for uid 0).
@@ -487,10 +385,10 @@ class DoctorWritableDirsTest {
                 "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
                 "OPENROUTER_API_KEY" to "k",
             )
-            val (ok, out) = runDoctor(env)
-            assertTrue(!ok, "an unwritable state dir must be a doctor FAILURE:\n$out")
-            assertTrue(out.contains("state dir") && out.contains("not writable"), out)
-            assertTrue(out.contains("chmod u+rwx"), out)
+            val row = DoctorTestPorts.rows(env).single { it.name == "state dir" }
+            assertEquals(CheckStatus.FAIL, row.status, "$row")
+            assertTrue("not writable" in row.detail, "$row")
+            assertTrue("chmod u+rwx" in row.fix.orEmpty(), "$row")
             // non-mutating in spirit: no probe file survives
             val noProbe = Files.list(state).use { s ->
                 s.noneMatch { it.fileName.toString().contains("probe") }
@@ -509,7 +407,7 @@ class DoctorWritableDirsTest {
     fun `an unwritable logs dir is a FAIL of its own`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
+        DoctorTestPorts.fakeBinaries(bin, "claude", "node", "curl", "bash")
         org.junit.jupiter.api.Assumptions.assumeFalse(System.getProperty("user.name") == "root")
         // StatePaths puts the logs dir beside the state dir, so <root>/state and <root>/logs.
         val state = Files.createDirectories(tmp.resolve("state"))
@@ -526,10 +424,10 @@ class DoctorWritableDirsTest {
                     "OPENROUTER_API_KEY" to "k",
                 ),
             )
-            val (ok, out) = runDoctor(envMap)
-            assertTrue(!ok, "an unwritable logs dir must be a doctor FAILURE:\n$out")
-            assertTrue(out.contains("logs dir") && out.contains("not writable"), out)
-            assertTrue(out.contains("chmod u+rwx"), out)
+            val row = DoctorTestPorts.rows(envMap).single { it.name == "logs dir" }
+            assertEquals(CheckStatus.FAIL, row.status, "$row")
+            assertTrue("not writable" in row.detail, "$row")
+            assertTrue("chmod u+rwx" in row.fix.orEmpty(), "$row")
             val noProbe = Files.list(logs).use { s -> s.noneMatch { it.fileName.toString().contains("probe") } }
             assertTrue(noProbe, "probe leaked into the logs dir")
         } finally {
@@ -544,7 +442,7 @@ class DoctorWritableDirsTest {
     fun `a missing state root is answered writable and doctor leaves it missing`(@TempDir tmp: Path) {
         val bin = Files.createDirectories(tmp.resolve("bin"))
         val share = Files.createDirectories(tmp.resolve("share"))
-        fakeBinaries(bin, "claude", "node", "curl", "bash")
+        DoctorTestPorts.fakeBinaries(bin, "claude", "node", "curl", "bash")
         val home = Files.createDirectories(tmp.resolve("home"))
         val root = home.resolve("splice-root")
         val extra = mapOf(
@@ -553,7 +451,7 @@ class DoctorWritableDirsTest {
             "OPENROUTER_API_KEY" to "k",
         )
 
-        val (_, out) = runDoctor(env(tmp, bin, share, extra))
+        val (_, out) = DoctorTestPorts.run(env(tmp, bin, share, extra))
 
         assertFalse(Files.exists(root.resolve("state")), "doctor created the state dir:\n$out")
         assertFalse(Files.exists(root.resolve("logs")), "doctor created the logs dir:\n$out")
@@ -593,7 +491,7 @@ class DoctorTopologyLeakTest {
             port = 3111
             """.trimIndent(),
         )
-        val (_, output) = runDoctor(
+        val (_, output) = DoctorTestPorts.run(
             mapOf(
                 "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
                 "SPLICE_BIN_DIR" to Files.createDirectories(tmp.resolve("bin")).toString(),

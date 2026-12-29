@@ -1,8 +1,9 @@
 // NEW: Dec 29, 2026: a Desktop Project chat marks its mail read, and the writer's receipt has to wait for the chat's
 // helper. The mail is read from the moment the ack is taken: what happens to the chat's registration during the wait
 // takes nothing back, and a letter that comes during it is neither read nor reported as delivered. A daemon that stops
-// during it leaves the receipt to the next one, and of acks that meet, each tells of its own mail only. The delivery
-// and the receipt are the daemon's own; the stand-ins are the helpers and the writer's socket.
+// during it leaves the receipt to the next one, and of acks that meet, each tells of its own mail only. A receipt is
+// owed until it went, to the writer of the letter that was read, even when a later letter has that one's id. The
+// delivery and the receipt are the daemon's own; the stand-ins are the helpers and the writer's socket.
 package splice.app.desktop
 
 import io.ktor.client.HttpClient
@@ -36,6 +37,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.JsonScalars
@@ -88,8 +91,12 @@ class DesktopInboxAckReceiptTest {
     private val store by lazy { PeerStore(dir.resolve("settings")) }
     private val mail by lazy { PeerMailbox(store, dir.resolve("state"), log) }
 
-    /** The writer's socket: each receipt it was sent, by the id of its letter. */
+    /** The writer's socket: each receipt it was sent, by the id of its letter, and the address each `delivered` one
+     *  went to. While it is [away], none arrives, and each that was tried is in [missed]. */
     private val receipts = ConcurrentLinkedQueue<Pair<String, DeliveryStatus>>()
+    private val addresses = ConcurrentLinkedQueue<String>()
+    private val missed = ConcurrentLinkedQueue<String>()
+    private val away = AtomicBoolean()
     private val writer = object : PeerOutbox {
         override suspend fun send(
             target: SessionRecord,
@@ -104,7 +111,14 @@ class DesktopInboxAckReceiptTest {
             status: DeliveryStatus,
             detail: String?,
             sender: PeerSender,
-        ): Boolean = receipts.add(origMsgId to status)
+        ): Boolean {
+            if (away.get()) {
+                missed += origMsgId
+                return false
+            }
+            if (status == DeliveryStatus.DELIVERED) addresses += toAddress
+            return receipts.add(origMsgId to status)
+        }
     }
 
     /** What happens to the chat while its receipt waits. */
@@ -187,7 +201,7 @@ class DesktopInboxAckReceiptTest {
         }
     }
 
-    private fun letter(seq: Long, id: String) {
+    private fun letter(seq: Long, id: String, from: String = WRITER, address: String = "uds:/run/x/gary.sock") {
         val row = buildJsonObject {
             put("seq", seq)
             put("at", 1_000L + seq)
@@ -195,10 +209,10 @@ class DesktopInboxAckReceiptTest {
             put("id", id)
             put("auth", "token")
             putJsonObject("from") {
-                put("name", WRITER)
-                put("claimedName", WRITER)
+                put("name", from)
+                put("claimedName", from)
                 put("check", "registered")
-                put("address", "uds:/run/x/gary.sock")
+                put("address", address)
             }
             put("text", "are you there?")
         }
@@ -248,6 +262,35 @@ class DesktopInboxAckReceiptTest {
             SessionClient(null, null),
         )
         mail.recordSend(WRITER, SentRecord(id, chat, 1, SendOutcome.Submitted(id)))
+    }
+
+    /** What the writer reads of its send of [id]: the word for how far it got. */
+    private suspend fun status(client: HttpClient, id: String): String? {
+        val answer = client.get("$ACK$SENT/$id") { header(HttpHeaders.Authorization, key(WRITER)) }.bodyAsText()
+        return JsonScalars.str(Json.parseToJsonElement(answer).jsonObject, "status")
+    }
+
+    /** The chat acknowledges its mail up to [through], and the daemon stops while the first receipt waits. */
+    private fun stoppedBeforeReceipts(through: Long) {
+        val asked = CompletableDeferred<Unit>()
+        val requests = CoroutineScope(Dispatchers.IO)
+        testApplication {
+            val stops = Daemon(AbsentHelpers(asked))
+            stops.mount(this)
+            startApplication()
+            requests.async { ack(client, through) }
+            asked.await()
+            requests.cancel()
+            stops.delivery.close()
+        }
+        assertEquals(0, receipts.size)
+    }
+
+    /** Both files of the chat's journal have rolled since: neither holds a letter from before. */
+    private fun journalRolledTwice() {
+        val chat = dir.resolve("state/peers/$CHAT")
+        Files.delete(chat.resolve("journal.jsonl"))
+        Files.writeString(chat.resolve("journal.1.jsonl"), """{"seq":100,"at":1100,"kind":"webhook"}""" + "\n")
     }
 
     private suspend fun receiptsReach(count: Int) = withTimeout(5_000L) { while (receipts.size < count) yield() }
@@ -310,21 +353,10 @@ class DesktopInboxAckReceiptTest {
 
     @Test
     fun `a receipt that still waited when the daemon stopped is sent by the next one, once`() {
-        val asked = CompletableDeferred<Unit>()
-        val requests = CoroutineScope(Dispatchers.IO)
-        testApplication {
-            register()
-            val stops = Daemon(AbsentHelpers(asked))
-            letter(1L, "first")
-            letter(2L, "second")
-            stops.mount(this)
-            startApplication()
-            requests.async { ack(client, 2L) }
-            asked.await()
-            requests.cancel()
-            stops.delivery.close()
-        }
-        assertEquals(emptyList<Pair<String, DeliveryStatus>>(), receipts.toList())
+        runBlocking { register() }
+        letter(1L, "first")
+        letter(2L, "second")
+        stoppedBeforeReceipts(through = 2L)
 
         val told = listOf("first" to DeliveryStatus.DELIVERED, "second" to DeliveryStatus.DELIVERED)
         Daemon(ReadyHelpers()).delivery.use { next ->
@@ -432,5 +464,101 @@ class DesktopInboxAckReceiptTest {
 
         assertEquals(ids.sorted(), receipts.map { it.first }.sorted())
         assertEquals(MANY, mail.readCursor(CHAT))
+    }
+
+    @Test
+    fun `a receipt still owed is for the letter that was read, not for a later one its writer gave the same id`() {
+        runBlocking {
+            register()
+            writerSent("first")
+        }
+        letter(1L, "first")
+        stoppedBeforeReceipts(through = 1L)
+        journalRolledTwice()
+        letter(101L, "first")
+        runBlocking { writerSent("first") }
+
+        val next = Daemon(ReadyHelpers())
+        testApplication {
+            next.mount(this)
+            assertEquals("accepted", status(client, "first"), "the new letter is unread")
+            next.delivery.startRecovery()
+            receiptsReach(2)
+            // The writer's helper keeps the receipt by the letter's id, which is all a receipt names.
+            Files.writeString(
+                dir.resolve("state/peers/$WRITER/journal.jsonl"),
+                """{"seq":1,"at":1200,"kind":"receipt","origMsgId":"first","status":"delivered"}""" + "\n",
+            )
+
+            assertEquals(
+                setOf("first" to DeliveryStatus.DELIVERED, "first" to DeliveryStatus.HELD),
+                receipts.toSet(),
+                "delivered for the old letter, held for the new one",
+            )
+            assertEquals("accepted", status(client, "first"), "the new letter is still unread")
+            assertEquals(1L, mail.readCursor(CHAT))
+            assertEquals(1L, mail.counts(CHAT).unread)
+
+            assertEquals(HttpStatusCode.OK, ack(client, 101L))
+            assertEquals("delivered", status(client, "first"))
+            next.delivery.close()
+        }
+    }
+
+    @Test
+    fun `a receipt still owed goes to the letter's writer, not to the writer of a later letter with its id`() {
+        runBlocking { register() }
+        letter(1L, "first", from = "alice", address = "uds:/run/x/alice.sock")
+        stoppedBeforeReceipts(through = 1L)
+        journalRolledTwice()
+        letter(101L, "first", from = "bob", address = "uds:/run/x/bob.sock")
+
+        Daemon(ReadyHelpers()).delivery.use {
+            it.startRecovery()
+            runBlocking { receiptsReach(2) }
+        }
+
+        assertEquals(listOf("uds:/run/x/alice.sock"), addresses.toList())
+        assertEquals(1L, mail.counts(CHAT).unread)
+    }
+
+    @Test
+    fun `a receipt that could not be delivered is sent by the next daemon`() {
+        away.set(true)
+        testApplication {
+            register()
+            letter(1L, "first")
+            val daemon = Daemon(ReadyHelpers())
+            daemon.mount(this)
+            assertEquals(HttpStatusCode.OK, ack(client, 1L))
+            daemon.delivery.close()
+        }
+        assertEquals(listOf("first"), missed.toList())
+        assertFalse(mail.acknowledged(CHAT).single().told)
+
+        away.set(false)
+        Daemon(ReadyHelpers()).delivery.use {
+            it.startRecovery()
+            runBlocking { receiptsReach(1) }
+        }
+
+        assertEquals(listOf("first" to DeliveryStatus.DELIVERED), receipts.toList())
+        assertEquals(0L, mail.counts(CHAT).unread)
+    }
+
+    @Test
+    fun `nothing is owed to a writer with no inbox`() {
+        away.set(true)
+        testApplication {
+            register()
+            letter(1L, "first", address = "session:none")
+            val daemon = Daemon(ReadyHelpers())
+            daemon.mount(this)
+            assertEquals(HttpStatusCode.OK, ack(client, 1L))
+            daemon.delivery.close()
+        }
+
+        assertEquals(emptyList<String>(), missed.toList())
+        assertTrue(mail.acknowledged(CHAT).single().told)
     }
 }

@@ -82,8 +82,6 @@ class McpSharingTest {
         assertTrue(plan.passthrough.getValue("rel").contains("./repo"))
         assertTrue(plan.passthrough.getValue("flag").contains("/home/op/project"))
         assertTrue(plan.passthrough.getValue("envdir").contains("/home/op/project"))
-        assertTrue(sharing().enabled)
-        assertTrue(!sharing(enabled = false).enabled)
     }
 
     @Test

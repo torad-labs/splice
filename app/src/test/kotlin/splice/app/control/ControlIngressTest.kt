@@ -1,13 +1,17 @@
 // NEW: the real control listener spends the same JVM ledger as inference heads.
 package splice.app.control
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.memory.HeapLease
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -40,14 +44,11 @@ class ControlIngressTest {
         )
         runBlocking { server.start() }
         try {
-            val hold = checkNotNull(JvmHeap.budget.reserve(JvmHeap.budget.available.value))
-            try {
+            withFullHeap {
                 val reply = request(server.listeningPort)
                 assertTrue(reply.startsWith("HTTP/1.1 529"), reply)
                 assertTrue(reply.contains("overloaded_error"), reply)
                 assertFalse(reply.contains("readyHeads"), "the refused request reached the /health handler: $reply")
-            } finally {
-                hold.close()
             }
             val reply = request(server.listeningPort)
             assertTrue(reply.startsWith("HTTP/1.1 200"), reply)
@@ -57,6 +58,22 @@ class ControlIngressTest {
         }
         runBlocking { withTimeout(5000) { JvmHeap.budget.available.first { it >= before } } }
         assertTrue(JvmHeap.budget.available.value >= before, "the listener returns its own starting capacity")
+    }
+
+    /** Runs [block] with no heap left to reserve. What an earlier test's owner in this JVM gives back meanwhile is taken
+     *  as well: one such release let the request in. */
+    private fun withFullHeap(block: () -> Unit) = runBlocking {
+        val held = mutableListOf<HeapLease>()
+        val pressure = launch(Dispatchers.Default) {
+            JvmHeap.budget.available.collect { free -> if (free > 0) JvmHeap.budget.reserve(free)?.let(held::add) }
+        }
+        try {
+            JvmHeap.budget.available.first { it == 0L }
+            block()
+        } finally {
+            pressure.cancelAndJoin()
+            held.forEach(HeapLease::close)
+        }
     }
 
     private fun request(port: Int): String = Socket("127.0.0.1", port).use { socket ->

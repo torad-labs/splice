@@ -231,16 +231,27 @@ public class PeerSendRoute(
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }
-        val answer = when (val reply = tailnet.send(remote.machine, posted(config.name, remote.to, sending))) {
+        val reply = tailnet.send(remote.machine, posted(config.name, remote.to, sending))
+        val answer = when (reply) {
             is TailnetPeerReply.Answered -> PeerAnswer(HttpStatusCode.fromValue(reply.status), reply.body)
             is TailnetPeerReply.Unavailable ->
                 PeerReplies.unavailable(HttpStatusCode.fromValue(reply.status), reply.reason)
         }
-        recordRemote(config, remote, sending, answer)
+        recordRemote(config, remote, sending, answer, mayHaveArrived(reply, sending.turn))
         return answer
     }
 
-    /** What the other machine is posted. The pin goes along, since only that machine sees which process its target is. */
+    /** Whether a send that was not taken may still have reached its session, by this try or an earlier one under its
+     *  id. */
+    private fun mayHaveArrived(reply: TailnetPeerReply, turn: IdTurn): Boolean = turn == IdTurn.Unconfirmed ||
+        when (reply) {
+            is TailnetPeerReply.Answered -> reply.status >= HttpStatus.INTERNAL_SERVER_ERROR
+            is TailnetPeerReply.Unavailable -> reply.sent
+        }
+
+    /** What the other machine is posted. The pin goes along, since only that machine sees which process its target is.
+     *  So does `unconfirmed` when an earlier send under the id may have arrived: that machine forgets its ids when its
+     *  daemon restarts, and this one's outbox does not. */
     private fun posted(from: String, to: String, sending: Sending): JsonObject = buildJsonObject {
         put("from", from)
         put("to", to)
@@ -250,15 +261,18 @@ public class PeerSendRoute(
             put("pid", pin.pid)
             pin.procStart?.let { put("procStart", it) }
         }
+        if (sending.turn == IdTurn.Unconfirmed) put("unconfirmed", true)
     }
 
     /** The other machine's answer kept in this peer's sent mail, as a local send's is: its id, the address it went to
-     *  and the session there, and how far it got. */
+     *  and the session there, and how far it got. One that was not taken but [mayHaveArrived] is kept as failed, so the
+     *  id's next send says so. */
     private fun recordRemote(
         config: PeerConfig,
         remote: PeerDestination.Machine,
         sending: Sending,
         answer: PeerAnswer,
+        mayHaveArrived: Boolean,
     ) {
         val mail = parts.mail ?: return
         val body = answer.body
@@ -270,7 +284,7 @@ public class PeerSendRoute(
                 PeerSubmission.entries.firstOrNull { it.wire == JsonScalars.str(body, "status") }
                     ?: PeerSubmission.ACCEPTED,
             )
-            JsonScalars.str(body, "status") == UNAVAILABLE_STATUS -> SendOutcome.Failed(reason)
+            mayHaveArrived -> SendOutcome.Failed(reason)
             else -> SendOutcome.Refused(answer.status.value, reason)
         }
         val sessionId = JsonScalars.str(body["to"] as? JsonObject, "sessionId")

@@ -98,6 +98,7 @@ class PeerHelperCleanupTest {
     @Test
     fun `a socket that cannot be removed leaves no helper json that says the helper runs`() {
         val helper = started()
+        tell(helper, "not a frame")
         assertNotNull(HelperFiles().read(helper.files))
 
         inTheWay(helper.parts.socket) { helper.close() }

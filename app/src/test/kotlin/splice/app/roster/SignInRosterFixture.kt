@@ -37,9 +37,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
-import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -160,20 +158,14 @@ internal class SignInRosterFixture(
 
     private fun request(path: String, body: String? = null): HttpResponse<String> {
         val port = checkNotNull(managed) { "start the fixture first" }.head.port
-        val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
-            .timeout(java.time.Duration.ofSeconds(15))
-            .header("Authorization", "Bearer ${mgmt.get()}")
-            .header("x-claude-code-session-id", "synthetic-session")
-        if (body != null) {
-            builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body))
-        }
-        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        return client.ask(mgmt.get(), port, path, body)
     }
 
     suspend fun close() {
         scope.coroutineContext.job.cancelAndJoin()
         managed?.head?.stop()
         windows.close()
+        client.close()
         backend.close()
     }
 }

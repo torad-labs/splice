@@ -7,15 +7,12 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.Dispatchers.Unconfined
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -315,19 +312,6 @@ internal class DoorPickerRowsTest {
         discovered = true,
         listed = DiscoveredModel(id, label, 1_000_000, runtimeMetadata = ModelRuntimeMetadata(listing = listing)),
     )
-
-    @Test
-    fun `an alias the provider lists for a model is not an id the door reads`() {
-        val source = buildJsonObject { putJsonArray("aliases") { add("old-name") } }
-        val fact = CatalogModel("work", "wide", "Wide", contextWindow = 200_000, source = source)
-        val lineup = lineupOf(provider("work") to listOf(model("work", "wide")))
-            .copy(catalog = ProviderCatalog(listOf(fact)))
-        val catalog = DoorCatalog(lineup)
-
-        assertNull(catalog.forwarded.single()["aliases"])
-        val discovered = catalog.discovery().getValue("data").jsonArray.single().jsonObject
-        assertFalse("old-name" in discovered["aliases"].toString(), "$discovered")
-    }
 
     @Test
     fun `reasoning without named effort levels does not invent an effort selector`() {

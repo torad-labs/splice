@@ -537,7 +537,7 @@ no-entrance	features/configuration/src/test/kotlin/splice/configuration/topology
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DesktopModelSettingsTest.kt	2
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorPickerRowsTest.kt	17
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorRoutingTest.kt	5
-no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	4
+no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	3
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/ProjectRegistrationTest.kt	1
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/acp/DesktopPeerQueueTest.kt	4
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/acp/DesktopPeerReceiptsTest.kt	6

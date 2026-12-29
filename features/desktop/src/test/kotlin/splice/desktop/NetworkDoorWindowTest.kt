@@ -23,16 +23,12 @@ internal class NetworkDoorWindowTest {
     private val windows = NetworkDoorWindow()
 
     @Test
-    fun `reads the starting model context window from the published catalog over a stale fallback`() {
+    fun `the published catalog's window is read, and the provider's own only until there is one`() {
         val catalog = ProviderCatalog(
             listOf(CatalogModel("realinfer", "Inkwell-2-Small", "Inkwell 2 Small", contextWindow = 442_368)),
         )
+        assertEquals(409_600L, inkwellWindow(serving = 409_600, ProviderCatalog()))
         assertEquals(442_368L, inkwellWindow(serving = 409_600, catalog))
-    }
-
-    @Test
-    fun `falls back to the provider serving window when the catalog has not published yet`() {
-        assertEquals(442_368L, inkwellWindow(serving = 442_368, ProviderCatalog()))
     }
 
     /** The window read for a provider's one model, which it serves at [serving], with [catalog] published. */

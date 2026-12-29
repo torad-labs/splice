@@ -7,7 +7,6 @@ package splice.head.turn
 import io.ktor.server.application.ApplicationCall
 import splice.core.failure.HeadVoice
 import splice.core.model.TurnPrice
-import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.turn.TurnMeta
 import splice.head.HeadDeps
@@ -73,15 +72,6 @@ internal class TurnDriver(
         WsRoundDriver(
             provider,
             log,
-            ZeroEventClassifier { drive, outcome, bodyText, eventsBase ->
-                zeroEvent.classify(
-                    drive,
-                    outcome,
-                    bodyText,
-                    drive.perf.count(PerfKeys.EVENTS_IN) - eventsBase,
-                    telemetry,
-                )
-            },
             answerObserver = TurnStreamAnswers(deps.stores.usageStore),
             clock = splice.core.util.WallClock(System::currentTimeMillis),
             holds = CredentialHolds { headers, carrier -> deps.traffic.upstream.credentialCooldown(headers, carrier) },

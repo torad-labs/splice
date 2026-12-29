@@ -89,7 +89,8 @@ public class SessionSpeeds(
         val changed = synchronized(lock) {
             val before = sessions[sessionId] ?: Entry()
             val after = Entry(speed ?: before.speed, model ?: before.model, provider ?: before.provider)
-            sessions[sessionId] = after
+            // A session at the defaults already is not kept: keeping it could push out one that chose a speed.
+            if (after != before) sessions[sessionId] = after
             after != before
         }
         if (changed) store?.let(::persist)

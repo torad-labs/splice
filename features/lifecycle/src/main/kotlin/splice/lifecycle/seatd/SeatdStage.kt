@@ -6,9 +6,9 @@ import splice.lifecycle.seatd.SeatdInstaller.Location
 import splice.lifecycle.seatd.SeatdInstaller.Result
 import splice.lifecycle.upgrade.Downloaded
 import splice.lifecycle.upgrade.QuietDownload
-import splice.lifecycle.upgrade.ReleaseOrder
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.lifecycle.upgrade.UpgradeFetchFailed
+import splice.storage.install.ReleaseOrder
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException

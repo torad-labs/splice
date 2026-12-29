@@ -17,9 +17,15 @@ class RefreshedTokensRedactionTest {
         // Absence is diagnostic and is not a secret: a refresh that came back without a refresh
         // token is the thing an operator needs to see in the log.
         assertTrue(rendered.contains("refreshToken=null"), rendered)
+
+        val whole = RefreshedTokens(SECRET, REFRESH_SECRET, ID_SECRET).toString()
+        listOf(SECRET, REFRESH_SECRET, ID_SECRET).forEach { assertFalse(whole.contains(it), whole) }
+        assertTrue(whole.contains("refreshToken=<redacted>"), whole)
     }
 
     private companion object {
         const val SECRET = "sk-live-REDACTION-CANARY-8f3a91c6"
+        const val REFRESH_SECRET = "rt-live-REDACTION-CANARY-27be04d5"
+        const val ID_SECRET = "id-live-REDACTION-CANARY-c1907a3e"
     }
 }

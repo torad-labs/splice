@@ -108,6 +108,7 @@ class RemoteSendPinTest {
         assertEquals("true", JsonScalars.str(repeat.body, "repeat"), "${repeat.body}")
         assertEquals(2, inboxes.shown.size, "the peer's own inbox keeps one copy of the id")
     }
+
     @Test
     fun `an id that may have reached a Claude Code session there is not shown again after that daemon restarts`(
         @TempDir dir: Path,

@@ -23,7 +23,7 @@ class LogSurfaceAbsenceTest {
     fun `a healthy zero-byte stat re-arms the follow latch`(@TempDir tmp: Path) {
         val dir = Files.createDirectories(tmp.resolve("logs"))
         val log = dir.resolve("daemon.log")
-        Files.writeString(log, "x")
+        Files.writeString(log, "x\n")
         val said = mutableListOf<String>()
         val follow = LogFollow(log, LogFileSource(log), TerminalOutput { said += it })
         follow.start(1)

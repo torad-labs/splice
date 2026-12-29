@@ -9,6 +9,7 @@ import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.DirectoryStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -53,6 +54,7 @@ internal class PerfHistoryFiles(private val directory: Path) {
         return result
     }
 
+    /** Pruning and folding delete what this returns, so it takes only a regular file under a name [write] gives one. */
     private fun entry(path: Path): PerfHistoryEntry? {
         val name = path.fileName.toString()
         val resolution = when {
@@ -61,6 +63,8 @@ internal class PerfHistoryFiles(private val directory: Path) {
             else -> return null
         }
         val time = name.substringAfter('-').removeSuffix(".json").toLongOrNull() ?: return null
+        val written = time % resolution == 0L && name == path(time, resolution).fileName.toString()
+        if (!written || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return null
         return PerfHistoryEntry(path, time, resolution, Files.size(path))
     }
 

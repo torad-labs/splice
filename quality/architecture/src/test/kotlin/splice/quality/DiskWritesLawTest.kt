@@ -394,10 +394,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "features/setup/src/main/kotlin/splice/setup/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/CommandRetirements.kt" to mapOf(
-        "writeAtomic0600(" to 1,
-    ),
-    "integrations/storage/src/main/kotlin/splice/storage/retired/RetiredHeads.kt" to mapOf("writeAtomic0600(" to 1),
+    // Both retirement records: command-retirements.json and retired-heads.json.
+    "integrations/storage/src/main/kotlin/splice/storage/retired/RetirementRecords.kt" to
+        mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/speed/SessionSpeeds.kt" to mapOf("writeAtomic0600(" to 1),
     // Opt-in user MCP server registry and its content-addressed backups, in the mcp-registry.json disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/mcp/McpUserRegistry.kt" to mapOf("writeAtomic0600(" to 2),
@@ -467,10 +466,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Dec 24, 2026: the stops of a plan limit splice acted on, in the session-wakes.jsonl disk page row.
     "app/src/main/kotlin/splice/app/control/wake/WakeLedger.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf(
-        "Files.move(" to 1,
-        "Files.writeString(" to 1,
-    ),
+    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf("writeAtomic0600(" to 1),
     // Empty seatd mirror exclusion in each private, short-lived agy workspace.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyScratch.kt" to
         mapOf("Files.createFile(" to 1),

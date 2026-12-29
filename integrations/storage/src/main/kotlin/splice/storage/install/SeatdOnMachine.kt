@@ -42,7 +42,7 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
                 (
                     found.version != null && pinnedVersion != null &&
                         SEMVER_VERSION.matches(found.version) && SEMVER_VERSION.matches(pinnedVersion) &&
-                        order(found.version) > order(pinnedVersion)
+                        ReleaseOrder(found.version) > ReleaseOrder(pinnedVersion)
                     )
             )
         return if (keepFound) found.pipe else paths.desktopPipe
@@ -109,12 +109,13 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
             .flatMap { listOf(it.resolve(SEATD), it.resolve("bin").resolve(SEATD)) }
     }
 
-    /** The store's version folders, newest first, each number of a version compared as a number. */
+    /** The store's version folders, newest first. */
     private fun versions(root: Path): List<Path> = try {
         Files.list(root).use { all ->
             all.filter { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+                .filter { SEMVER_VERSION.matches(it.fileName.toString()) }
                 .toList()
-                .sortedByDescending { order(it.fileName.toString()) }
+                .sortedByDescending { ReleaseOrder(it.fileName.toString()) }
         }
     } catch (failure: IOException) {
         HandledFailures.record("seatd_on_machine.list_store", failure)
@@ -123,11 +124,6 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
         HandledFailures.record("seatd_on_machine.list_store_entries", failure)
         emptyList()
     }
-
-    private fun order(version: String): String =
-        version.split('.', '-').joinToString(".") { part ->
-            part.toLongOrNull()?.let { ORDER_WIDTH.format(it) } ?: part
-        }
 
     /** The pipe beside the program itself comes first: a `seatd-pipe` left in the bin folder by another install is
      *  not this seatd's. */
@@ -179,6 +175,3 @@ private const val SEATD = "seatd"
 private const val PIPE = "seatd-pipe"
 private const val SEATD_SYSTEM_ROOT_ENV = "SPLICE_SYSTEM_ROOT"
 private val SEMVER_VERSION = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")
-
-// Wide enough for any number a version holds, so text order is number order.
-private const val ORDER_WIDTH = "%019d"

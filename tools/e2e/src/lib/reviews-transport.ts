@@ -18,12 +18,12 @@ export class ReviewsTransport {
   private id = 0;
 
   private constructor(
-    private readonly url: string, readonly headers: Headers, hello: Hello, private readonly redirect: RequestRedirect,
+    private readonly url: string, readonly headers: Headers, hello: Hello, private readonly redirect: "follow" | "error",
   ) {
     this.hello = { protocolVersion: "2025-11-25", ...hello };
   }
 
-  static async open(run: ModRun, hello: Hello, redirect: RequestRedirect = "follow"): Promise<ReviewsTransport> {
+  static async open(run: ModRun, hello: Hello, redirect: "follow" | "error" = "follow"): Promise<ReviewsTransport> {
     const key = (await Bun.file(join(run.home.state, "mcp-hub/access-key")).text()).trim();
     const transport = new ReviewsTransport(run.daemon.url + "/mcp/reviews", new Headers({
       authorization: `Bearer ${key}`, accept: "application/json", "content-type": "application/json",

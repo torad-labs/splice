@@ -50,12 +50,12 @@ import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
 import splice.sessions.http.SessionDrive
 import splice.sessions.prompt.ScreenChoices
+import splice.sessions.registry.SESSION_PANES_FILE
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
-import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -70,7 +70,8 @@ private const val NOT_REGISTERED_CODE = "not_registered"
 
 // why: enough of the bottom of the screen to read the question a prompt asks, and not a page of scrollback.
 internal const val SCREEN_TAIL_LINES = 12
-private const val UNRECORDED = "the terminal opened but could not be recorded, so the member was not started: "
+private const val UNRECORDED =
+    "the terminal opened but could not be recorded in $SESSION_PANES_FILE, so the member was not started: "
 private const val NO_TERMINAL = "splice has no terminal to start sessions in yet"
 
 /** The member a request names, or the reply that says there is none. */
@@ -215,12 +216,8 @@ public class TeamStart(
         val closing = Cancellables.runCatchingCleanup { driving.terminal.close(pane) }
             .fold({ "" }, { "; its terminal would not close: ${it.message}" })
         giveBack(store, member, session)
-        return Refusals.reply(HttpStatusCode.BadGateway, UNRECORDED + reason(failure) + closing)
+        return Refusals.reply(HttpStatusCode.BadGateway, UNRECORDED + SafeFailureText.render(failure) + closing)
     }
-
-    /** What [failure] says: a file error's own message is only a path, so its kind goes with it. */
-    private fun reason(failure: Throwable): String =
-        if (failure is FileSystemException) SafeFailureText.render(failure) else failure.message.orEmpty()
 
     /** A slot whose start stopped on a question: its session never registered (a member that came up and later ended
      *  starts afresh, and the recorded listing still names it as ended) and the pane splice opened for it is still

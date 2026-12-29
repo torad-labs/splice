@@ -122,6 +122,11 @@ internal object DiskWrites {
                 "a Code tab session's program stdin (Claude Code or the translator): Process.outputStream, not a file",
             ),
             NotAFile(
+                "features/desktop/src/main/kotlin/splice/desktop/steer/ProjectSeat.kt",
+                ".bufferedWriter(",
+                "one JSON request on the Seatd command's stdin: Process.outputStream, not a file",
+            ),
+            NotAFile(
                 "integrations/mcp/src/main/kotlin/splice/control/mcp/McpContainment.kt",
                 "Files.writeString(",
                 "/proc/<pid>/oom_score_adj of a hosted MCP child: a kernel attribute that ends with the process",
@@ -362,6 +367,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/setup/ClientScriptMod.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteerMod.kt" to mapOf("writeAtomic0600(" to 2),
+    // The launch, pending receipts and transcript tip in the disk page's project-runs/<cli-id>.json row.
+    "features/desktop/src/main/kotlin/splice/desktop/steer/ProjectOwners.kt" to mapOf("writeAtomic0600(" to 1),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(

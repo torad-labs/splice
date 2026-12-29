@@ -35,12 +35,10 @@ step "install.sh from artifacts: jar+shim verified, wrappers linked" install_ste
 
 # ── 4. doctor grades the machine: every prerequisite must be a ✓ ─────────────────────────────
 doctor_prereqs() {
-  local out bin
+  local out
   out="$(splice doctor 2>&1 | strip_ansi)"
   printf '%s\n' "$out"
-  for bin in java claude curl bash; do
-    grep -qE "^\s*✓\s+$bin\b" <<<"$out" || { echo "prerequisite $bin is not ✓"; return 1; }
-  done
+  prereqs_ok "$out" || return 1
   [ "$(grep -v '^splice doctor' <<<"$out" | grep -c '✗')" = 0 ]
 }
 step "doctor: prerequisites ✓, no ✗ anywhere" doctor_prereqs
@@ -88,7 +86,7 @@ launch_recipe() { # head port
 step "launch recipe: claudex base URL + API_TIMEOUT_MS > 900s" launch_recipe claudex "$CONTROL_PORT"
 step "launch recipe: mockchat base URL + API_TIMEOUT_MS > 900s" launch_recipe mockchat "$CONTROL_PORT"
 
-# ── 7b. per-head model roster + window, packaging, the turn key (head_contract in lib.sh) ─────
+# ── 7b. per-head model + window, packaging, the turn key (head_contract in lib.sh) ─────
 step "head contract + packaging: claudex (claude-oai--5-oai @272k, status line, /login)" head_contract claudex claude-oai--5-oai 272000 "gpt-5-codex:272000"
 step "head contract + packaging: mockchat (claude-mockchat--mock-chat @128k, status line, /login)" head_contract mockchat claude-mockchat--mock-chat 128000 "mock-chat:128000"
 step "head contract + packaging: mockchat2 (claude-mockchat2--mock-chat-2 @64k, status line, /login)" head_contract mockchat2 claude-mockchat2--mock-chat-2 64000 "mock-chat-2:64000"
@@ -97,12 +95,13 @@ step "head contract + packaging: mockchat2 (claude-mockchat2--mock-chat-2 @64k, 
 # Claude Code fixes its context window per process (the pinned row's) and splice scales the counts
 # it reports so any other row compacts at its own window, so the blob Claude Code pipes back is in
 # client units. The daemon reads a post back to real units only from a reply it served, so the
-# scaled check drives a real turn on the 128k row of the 64k mockchat2 session first: the mock bills
-# 12 input tokens, the reply reports 6 (64k client / 128k row), and posting those 6 back must read
-# "12/128k" under the row's label, not the client's 6/64k. A post that matches no served reply
-# carries no factor the daemon can trust and is shown as sent: the pinned row is that control. Its
-# session takes a turn of its own first, because the line leaves out the counts of a session this head
-# has not answered yet.
+# scaled check drives a real turn on the 128k row of the 64k mockchat2 session first, naming the
+# session's window as a launch does (x-splice-client-window) and the row by its own id, since Claude Code sizes a
+# claude- id from its own table whatever the launch said. The mock bills 12 input tokens, the reply
+# must report 6 (64k client / 128k row), and posting those 6 back must read "12/128k" under the row's
+# label, not the client's 6/64k. A post that matches no served reply carries no factor the daemon can
+# trust and is shown as sent: the pinned row is that control. Its session takes a turn of its own first,
+# because the line leaves out the counts of a session this head has not answered yet.
 # Posted with the management bearer, as the installed status-line command does.
 statusline_row() { # head model session usage-json expected-fragment...
   local head="$1" model="$2" session="$3" usage="$4" line; shift 4
@@ -120,13 +119,15 @@ EOF
 served_usage() { # model session: takes one turn on mockchat2, prints the usage its reply reports
   curl_mgmt -f -X POST "http://127.0.0.1:$CHAT2_HEAD_PORT/v1/messages" \
     -H 'Content-Type: application/json' -H "x-claude-code-session-id: $2" \
+    -H 'x-splice-client-window: 64000' \
     -d "{\"model\":\"$1\",\"max_tokens\":16,\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" |
     bun -e 'const u = JSON.parse(await Bun.stdin.text()).usage ?? {}; console.log(JSON.stringify({input_tokens: u.input_tokens ?? 0, cache_read_input_tokens: u.cache_read_input_tokens ?? 0, cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0}))'
 }
 scaled_row() {
   local session="scaled-row-statusline" usage
-  usage="$(served_usage claude-mockchat2--mock-chat-2-big "$session")" || { echo "no turn on the 128k row"; return 1; }
+  usage="$(served_usage mock-chat-2-big "$session")" || { echo "no turn on the 128k row"; return 1; }
   echo "reply usage: $usage"
+  grep -qF '"input_tokens":6,' <<<"$usage" || { echo "the reply does not count the mock's 12 tokens as 6 of the 64k window"; return 1; }
   statusline_row mockchat2 mock-chat-2-big "$session" "$usage" "Chat 2 big (mock)" "12/128k"
 }
 step "status line: a scaled 128k row reads its served reply back as its label, real count and real window" scaled_row
@@ -245,14 +246,14 @@ step "cross-head sessions: both heads share ~/.claude/sessions, created on first
 # CLAUDE_CONFIG_DIR, is told to call ListAgents. The mock answers that turn with one ListAgents
 # call, then echoes the tool result back as "PEERS: …", so the caller's printed output IS what
 # ListAgents returned inside the second head. It must name the session held under the first.
-cross_head_listagents() {
-  local registry="$HOME/.claude/sessions" before held_pid held_json out rc
+hold_session() { # a claude-mockchat turn held open from ~/heldpeer; sets HELD_PID once it is registered
+  local registry="$HOME/.claude/sessions" before held_json=""
   mkdir -p "$HOME/heldpeer"
   before="$(ls "$registry" 2>/dev/null | sort)"
   ( cd "$HOME/heldpeer" && DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
       timeout 120 claude-mockchat -p "SCENARIO:hold Say END." --output-format text </dev/null >"$OUT/held-session.txt" 2>&1 ) &
-  held_pid=$!
+  HELD_PID=$!
   for _ in $(seq 1 60); do
     held_json="$(comm -13 <(printf '%s\n' "$before") <(ls "$registry" 2>/dev/null | sort) | head -1)"
     [ -n "$held_json" ] && break
@@ -260,15 +261,20 @@ cross_head_listagents() {
   done
   if [ -z "$held_json" ]; then
     echo "the held claude-mockchat session never registered"; cat "$OUT/held-session.txt"
-    pkill -f 'SCENARIO:hold' 2>/dev/null || true; return 1
+    release_session; return 1
   fi
-  echo "held session registered under claude-mockchat: $(cat "$registry/$held_json")"
+  echo "held session registered under claude-mockchat"
+}
+release_session() { pkill -f 'SCENARIO:hold' 2>/dev/null || true; wait "$HELD_PID" 2>/dev/null || true; }
+cross_head_listagents() {
+  local out rc
+  hold_session || return 1
   out="$(cd "$HOME" && DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     timeout 120 claude-mockchat2 -p "SCENARIO:listagents Call ListAgents and reply with its output." \
       --allowed-tools ListAgents --output-format text </dev/null 2>&1)"
   rc=$?
-  pkill -f 'SCENARIO:hold' 2>/dev/null || true; wait "$held_pid" 2>/dev/null || true
+  release_session
   printf '%s\n' "$out" | tail -c 2000
   [ $rc -eq 0 ] || { echo "claude-mockchat2 exit $rc"; return 1; }
   grep -qF 'PEERS:' <<<"$out" || { echo "the mock never received a ListAgents tool result: the tool was not called"; return 1; }
@@ -276,6 +282,20 @@ cross_head_listagents() {
   echo "ListAgents inside claude-mockchat2 listed the claude-mockchat session held from ~/heldpeer"
 }
 step "cross-head ListAgents: claude-mockchat2 lists a session held on claude-mockchat" cross_head_listagents
+# A finished `-p` session leaves the registry, so the CLI's own listing is read while one is held open.
+sessions_verb_step() {
+  local out
+  hold_session || return 1
+  for _ in $(seq 1 20); do
+    out="$(splice sessions </dev/null 2>&1 | strip_ansi)" || { release_session; printf '%s\n' "$out"; return 1; }
+    grep -qE '\blive\b.*~/heldpeer' <<<"$out" && break
+    sleep 0.5
+  done
+  release_session
+  printf '%s\n' "$out" | head -20
+  grep -qE '\blive\b.*~/heldpeer' <<<"$out" || { echo "splice sessions does not list the claude-mockchat session held from ~/heldpeer as live"; return 1; }
+}
+step "splice sessions lists a live session a wrapper launched" sessions_verb_step
 
 # ── 8d. the shipped example topology, on this machine, without a single credential ───────────
 # app/src/main/resources/splice.example.toml is what a fresh install starts from. Boot it here: every head it
@@ -307,27 +327,18 @@ step "shipped example topology: every head installs, boots and launches to the e
 
 # ── 8b. the 0.4.0 verbs a user runs on a clean machine, against the mocks already up ───────────────
 doctor_json_step() {
-  local out file="$OUT/doctor-report.json" mode
-  out="$(splice doctor --json </dev/null 2>/dev/null)"; local rc=$?
-  printf '%s\n' "$out" | head -c 600
-  printf '%s' "$out" | bun -e 'JSON.parse(await Bun.stdin.text())' || { echo "doctor --json is not JSON"; return 1; }
+  local printed="$OUT/doctor-stdout.json" file="$OUT/doctor-report.json" mode rc
+  splice doctor --json </dev/null > "$printed" 2>/dev/null; rc=$?
+  head -c 600 "$printed"; echo
+  [ $rc -eq 0 ] || { echo "doctor --json exit $rc on a healthy machine"; return 1; }
   rm -f "$file"
-  splice doctor --json --out "$file" </dev/null >/dev/null 2>&1
+  splice doctor --json --out "$file" </dev/null >/dev/null 2>&1 || { echo "doctor --json --out exit $?"; return 1; }
   [ -s "$file" ] || { echo "doctor --out wrote nothing"; return 1; }
-  bun -e "JSON.parse(await Bun.file('$file').text())" || { echo "the report file is not JSON"; return 1; }
+  bun "$TOPOLOGY_CHECKS" doctor-reports "$printed" "$file" || return 1
   mode="$(stat -c %a "$file")"
   [ "$mode" = 600 ] || { echo "report file mode $mode, want 600"; return 1; }
-  [ $rc -eq 0 ] || { echo "doctor --json exit $rc on a healthy machine"; return 1; }
 }
 step "splice doctor --json prints JSON, and --out writes the same report 0600" doctor_json_step
-
-sessions_verb_step() {
-  local out
-  out="$(splice sessions </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
-  printf '%s\n' "$out" | head -20
-  [ -n "$out" ] || { echo "splice sessions printed nothing"; return 1; }
-}
-step "splice sessions lists what the earlier launches created" sessions_verb_step
 
 add_second_step() {
   local out

@@ -67,13 +67,10 @@ AUTH="$CONFIG/auth"
 GROK_HEAD_PORT=3100
 KIMI_HEAD_PORT=3102
 ALL_HEADS="claudex,mockchat,mockchat2,claude-grok,claude-kimi"
+UPGRADE_TS="$REPO/tools/e2e/docker/upgrade_064.ts"
 SUBS_PORT=""
 # The vendor mock's request log holds no token VALUE (mock_subs.ts): every credential is a label.
 SUBS_LOG="$PRIVATE/mock_subs.jsonl"
-# The authorization code and the loopback redirect port xAI's own CLI flow uses
-# (GrokOAuthEndpoints.REDIRECT_PORT), which is what `splice login` binds and waits on.
-GROK_CODE="grok-e2e-code"
-GROK_REDIRECT_PORT=56121
 # The code-mode conversation the 0.3.2 file holds, named so the carried per-conversation file can be
 # found by content rather than by the hash its name is.
 CODE_MODE_KEY="5e55a0d1-0000-4000-8000-00000000c0de"
@@ -91,7 +88,6 @@ FROM_VERSION="$(jar_version "$FROM/splice.jar")"
 CANDIDATE_VERSION="$(jar_version "$CANDIDATE_JAR")"
 in_dir() { cd "$1" && shift && "$@"; }
 daemon_pid() { pgrep -u "$(id -un)" -f 'splice.jar daemon' | head -1; }
-health_version() { curl -sf -m 3 "http://127.0.0.1:$CONTROL_PORT/health" | bun "$LIB_TS" field - version; }
 # Every file splice keeps under ~/.config/splice (splice.toml, keys.toml, auth/…), hashed by path.
 config_hashes() { (cd "$CONFIG" && find . -type f | sort | xargs sha256sum); }
 launch_recipe_json() { # head args-json  -> the recipe the shim would exec
@@ -121,18 +117,7 @@ step "the release and the candidate report different versions" versions_differ
 # One loopback process serves both vendors' sign-in surfaces and the Kimi head's upstream, and
 # proxies the Grok head's upstream to the vendored responses mock once it has checked the bearer, so
 # nothing here re-implements a dialect (mock_subs.ts). It starts AFTER read_mock_ports: the proxy
-# target is the responses mock's own port.
-start_subs_mock() {
-  MOCK_SUBS_LOG="$SUBS_LOG" MOCK_SUBS_CODEX_ORIGIN="http://127.0.0.1:$CODEX_MOCK_PORT" \
-    nohup bun "$REPO/tools/e2e/docker/mock_subs.ts" 0 > "$OUT/mock_subs.out" 2> "$OUT/mock_subs.err" &
-  echo $! > "$OUT/mock_subs.pid"
-  for _ in $(seq 1 50); do
-    [ -s "$OUT/mock_subs.out" ] && break
-    sleep 0.2
-  done
-  [ -s "$OUT/mock_subs.out" ] || { echo "subs mock did not start: $(cat "$OUT/mock_subs.err")"; return 1; }
-  cat "$OUT/mock_subs.out"
-}
+# target is the responses mock's own port (lib.sh, start_subs_mock).
 read_subs_port() { # in the MAIN shell, after start_subs_mock
   step "subscription mock port readable" mock_values subs mock_subs.out port
   stop_if_failed
@@ -217,35 +202,11 @@ subs_wrappers() {
 }
 step "$FROM_TAG linked the two subscription heads' commands too" subs_wrappers
 
-# THE OLD RELEASE'S OWN BROWSER FLOW, driven the way a browser drives it. The image has no browser
-# (no xdg-utils), so LoginIo.openBrowser fails and `splice login` PRINTS the authorize URL and waits
-# on the loopback callback it bound; there is no console either, so the paste fallback is a no-op.
-# This reads the `state` out of that printed URL and makes the callback request xAI's redirect would
-# have made. The code exchange then goes to the vendor mock over the env-overridden issuer, and the
-# credential file is written by 0.3.2, not by this harness.
+# THE OLD RELEASE'S OWN BROWSER FLOW, driven the way a browser drives it (lib.sh, grok_browser_login). The code
+# exchange goes to the vendor mock over the env-overridden issuer, and the credential file is written by 0.3.2, not
+# by this harness.
 grok_login() {
-  local out="$PRIVATE/grok-login.out" pid state=""
-  : > "$out"
-  splice login claude-grok </dev/null > "$out" 2>&1 &
-  pid=$!
-  for _ in $(seq 1 100); do
-    state="$(sed -nE 's/.*[?&]state=([^&[:space:]]+).*/\1/p' "$out" | head -1)"
-    [ -n "$state" ] && break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.3
-  done
-  if [ -z "$state" ]; then
-    echo "no authorize URL with a state parameter from \`splice login claude-grok\`:"
-    sed -E 's/(state|code_challenge)=[^&[:space:]]*/\1=<withheld>/g' "$out" | tail -20
-    kill "$pid" 2>/dev/null
-    return 1
-  fi
-  curl -sS -m 10 -o /dev/null "http://127.0.0.1:$GROK_REDIRECT_PORT/callback?code=$GROK_CODE&state=$state" ||
-    { echo "the login's loopback listener refused the redirect"; kill "$pid" 2>/dev/null; return 1; }
-  wait "$pid" || { echo "splice login claude-grok exited nonzero:"; tail -20 "$out"; return 1; }
-  grep -vE 'state=|code=|code_challenge=' "$out" | tail -8
-  [ -s "$AUTH/grok.json" ] || { echo "no credential at $AUTH/grok.json"; return 1; }
-  [ "$(stat -c %a "$AUTH/grok.json")" = "600" ] || { echo "grok.json is $(stat -c %a "$AUTH/grok.json")"; return 1; }
+  grok_browser_login "$PRIVATE/grok-login.out" "$AUTH/grok.json" || return 1
   echo "$FROM_TAG wrote $AUTH/grok.json (0600) itself, from its own browser flow"
 }
 step "$FROM_TAG signs in to Grok through its own browser flow (loopback callback, code exchange)" grok_login
@@ -282,14 +243,10 @@ seed_device_identity() {
 }
 step "the Kimi device identity exists beside the credential and in the state dir" seed_device_identity
 
-step "$FROM_TAG cold start: /health ok, every head ready" cold_start
+step "$FROM_TAG cold start: /health ok, every head ready" cold_start 5
 step "$FROM_TAG /api/heads lists all five heads running" api_heads "$ALL_HEADS"
 
-subs_head_ports() {
-  ss -ltn | grep -E ":($GROK_HEAD_PORT|$KIMI_HEAD_PORT) " ||
-    { echo "the Grok and Kimi heads are not both listening"; return 1; }
-}
-step "$FROM_TAG serves the two subscription heads on their own ports" subs_head_ports
+step "$FROM_TAG serves the two subscription heads on their own ports" listening "$GROK_HEAD_PORT" "$KIMI_HEAD_PORT"
 
 # Why the release notes send a 0.3.x user to the install one-liner: the verb does not exist yet.
 no_upgrade_verb() {
@@ -306,11 +263,14 @@ step "$FROM_TAG has no \`splice upgrade\`: the install one-liner is the upgrade 
 # key of a head the user has since removed from splice.toml — which the upgrade must keep too, since
 # the store is the operator's, not the topology's.
 store_api_keys() {
-  printf '%s' "mock-chat-key" | splice key set MOCK_CHAT_API_KEY --stdin || return 1
-  printf '%s' "openrouter-key-from-0-3-2" | splice key set OPENROUTER_API_KEY --stdin || return 1
+  local chat_key="mock-chat-key" other_key="openrouter-key-from-0-3-2"
+  printf '%s' "$chat_key" | splice key set MOCK_CHAT_API_KEY --stdin || return 1
+  printf '%s' "$other_key" | splice key set OPENROUTER_API_KEY --stdin || return 1
   [ "$(stat -c %a "$CONFIG/keys.toml")" = "600" ] || { echo "keys.toml is $(stat -c %a "$CONFIG/keys.toml")"; return 1; }
   local names
   names="$(splice key list 2>&1 | strip_ansi)"
+  # Before the listing reaches the receipt, which CI uploads.
+  ! grep -qF -e "$chat_key" -e "$other_key" <<<"$names" || { echo "splice key list printed a key's value"; return 1; }
   printf '%s\n' "$names"
   for name in MOCK_CHAT_API_KEY OPENROUTER_API_KEY; do
     grep -q "$name" <<<"$names" || { echo "$name is not in the key store"; return 1; }
@@ -353,8 +313,7 @@ seed_config_json() {
   printf '%s\n' "$out" | tail -c 400
   echo
   [ -f "$state/config.json" ] || { echo "no config.json at $state/config.json"; return 1; }
-  grep -q '"maxQueued"' "$state/config.json" || { echo "config.json does not hold maxQueued:"; cat "$state/config.json"; return 1; }
-  cat "$state/config.json"
+  bun "$UPGRADE_TS" saved-knob "$state/config.json" || { cat "$state/config.json"; return 1; }
 }
 step "$FROM_TAG stores a knob in its own <state>/config.json" seed_config_json
 
@@ -416,6 +375,7 @@ step "the seeded 0.3.2 home read back: perf rows, a quota reading, credentials, 
 snapshot_before_upgrade() {
   [ -f "$TRANSCRIPT" ] || { echo "no transcript at $TRANSCRIPT"; find "$HOME" -name "$SID*" 2>/dev/null; return 1; }
   cp "$TRANSCRIPT" "$PRIVATE/transcript.pre" || return 1
+  stat -c %d:%i "$TRANSCRIPT" > "$PRIVATE/transcript.inode" || return 1
   echo "transcript $TRANSCRIPT: $(wc -c < "$TRANSCRIPT") bytes"
   local state; state="$(resolve_state_dir)"
   [ "$state" = "$PRE04_STATE" ] || { echo "$FROM_TAG state root is $state, not $PRE04_STATE"; return 1; }
@@ -463,7 +423,7 @@ step "the install one-liner (release mode) installs the candidate and keeps $FRO
 
 daemon_left_alone() {
   local old pid version
-  old="$(cat "$PRIVATE/daemon.pid")"; pid="$(daemon_pid)"; version="$(health_version)"
+  old="$(cat "$PRIVATE/daemon.pid")"; pid="$(daemon_pid)"; version="$(health_field version)"
   echo "daemon pid $pid (before the install: $old); /health version $version"
   [ "$pid" = "$old" ] || { echo "install.sh replaced or stopped the running daemon"; return 1; }
   [ "$version" = "$FROM_VERSION" ] || { echo "/health reports $version, not the still-running $FROM_VERSION"; return 1; }
@@ -493,7 +453,7 @@ config_kept_and_only_init_files_added() {
 step "every $FROM_TAG config and credential file (splice.toml, keys.toml, auth/) is byte-identical after the install, and splice init adds only manager/ and mcp-front.env" config_kept_and_only_init_files_added
 
 # The first launch replaces the stale daemon; asserted on the process, not on a version string both
-# sides could share: the daemon serving /health must be a new process holding the candidate jar open.
+# sides could share: the process /health names as its own must be a new one holding the candidate jar open.
 handover() {
   local out rc
   out="$(DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
@@ -504,14 +464,15 @@ handover() {
   grep -qF "replacing stale daemon $FROM_VERSION with $CANDIDATE_VERSION" <<<"$out" ||
     { echo "the shim did not say it replaced the stale daemon"; return 1; }
   local old pid fd target jar_sha="" want version
-  old="$(cat "$PRIVATE/daemon.pid")"; pid="$(daemon_pid)"
-  [ -n "$pid" ] || { echo "no daemon process after the launch"; return 1; }
+  old="$(cat "$PRIVATE/daemon.pid")"
+  pid="$(health_field pid)" || { echo "/health names no serving process after the launch: $pid"; return 1; }
+  [ "$pid" != "$old" ] || { echo "the $FROM_TAG daemon (pid $old) is still the one serving"; return 1; }
   for fd in /proc/"$pid"/fd/*; do
     target="$(readlink "$fd" 2>/dev/null)"
     case "$target" in */splice.jar*) jar_sha="$(sha256sum < "$fd" | cut -d' ' -f1)"; echo "fd $fd -> $target"; break ;; esac
   done
   want="$(sha256sum < "$CANDIDATE_JAR" | cut -d' ' -f1)"
-  version="$(health_version)"
+  version="$(health_field version)"
   echo "daemon pid $pid (was $old); /health version $version; open jar ${jar_sha:0:16}…, candidate ${want:0:16}…"
   ! kill -0 "$old" 2>/dev/null || { echo "the $FROM_TAG daemon (pid $old) is still alive"; return 1; }
   [ "$version" = "$CANDIDATE_VERSION" ] || { echo "/health reports $version, not the candidate's $CANDIDATE_VERSION"; return 1; }
@@ -520,7 +481,7 @@ handover() {
 }
 step "first launch after the upgrade: the shim replaces the $FROM_TAG daemon with the candidate" in_dir "$HOME" handover
 
-heads_back() { wait_health 60 && api_heads "$ALL_HEADS"; }
+heads_back() { wait_health 60 5 && api_heads "$ALL_HEADS"; }
 step "every head is back and running on the candidate" heads_back
 
 state_root_kept() {
@@ -555,7 +516,7 @@ old_session_turn() {
 }
 step "a session launched under $FROM_TAG keeps working: its env (the management key) still runs a turn" in_dir "$HOME" old_session_turn
 
-step "head contract after relaunch: claudex (turn key, 0600 header file, roster, packaging)" \
+step "head contract after relaunch: claudex (turn key, 0600 header file, model and window, packaging)" \
   head_contract claudex claude-oai--5-oai 272000 "gpt-5-codex:272000"
 
 # The same relaunch, from the release notes' side: the key lives in <state>/turn-auth-header and
@@ -626,16 +587,15 @@ step "the Kimi upstream starts reporting a different five-hour utilization" move
 # can only be the candidate's request.
 grok_reads() {
   wrapper_turn claude-grok "ok after auth" || return 1
-  bun "$LIB_TS" subs-seen "$SUBS_LOG" "$(cat "$PRIVATE/subs-lines.pre")" /grok/responses bearer current
+  bun "$LIB_TS" subs-seen "$SUBS_LOG" "$(cat "$PRIVATE/subs-lines.pre")" /grok/responses bearer=current
 }
 step "the 0.3.2 Grok credential still signs in: the candidate's upstream request carries its token" \
   in_dir "$WORK" grok_reads
 
 kimi_reads() {
   wrapper_turn claude-kimi "KIMI OK" || return 1
-  local skip; skip="$(cat "$PRIVATE/subs-lines.pre")"
-  bun "$LIB_TS" subs-seen "$SUBS_LOG" "$skip" /kimi/v1/messages x_api_key current || return 1
-  bun "$LIB_TS" subs-seen "$SUBS_LOG" "$skip" /kimi/v1/messages identity complete || return 1
+  bun "$LIB_TS" subs-seen "$SUBS_LOG" "$(cat "$PRIVATE/subs-lines.pre")" /kimi/v1/messages \
+    x_api_key=current identity=complete || return 1
   # The candidate's own turn observed the vendor's new utilization, which is the other half of the
   # retention claim: the 42% above was the kept reading, not whatever the vendor says now. The entry floor
   # is one because entries are one-minute buckets (UsageRing): v0.3.2's turn and the candidate's land in the
@@ -662,16 +622,18 @@ credentials_identical() {
 }
 step "the 0.3.2 credentials and the Kimi device identity are byte-identical after the upgrade" credentials_identical
 
-# `splice perf` is the candidate reading the JSONL the old release wrote (PerfRowsFileSource).
-perf_survives() {
-  local state out floor; state="$(resolve_state_dir)"; floor="$(cat "$PRIVATE/perf-claudex.pre")"
-  bun "$LIB_TS" perf-rows "$state/claudex-perf.jsonl" "$floor" || return 1
+# 0.3.2 booked a turn under its HEAD (claudex-perf.jsonl); the candidate books it under the PROVIDER
+# (codex-perf.jsonl), and `splice perf` lists provider books only. So the old rows are kept on disk, and the codex
+# turns the CLI counts are the candidate's own: the first launch, the bare -c and the resume, all above.
+perf_after_upgrade() {
+  local state out count; state="$(resolve_state_dir)"
+  bun "$LIB_TS" perf-rows "$state/claudex-perf.jsonl" "$(cat "$PRIVATE/perf-claudex.pre")" || return 1
   out="$(splice perf </dev/null 2>&1 | strip_ansi)" || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out" | head -30
-  grep -qE '^\s*codex\s+[0-9]+ turn\(s\)' <<<"$out" || { echo "splice perf names no codex rows"; return 1; }
-  echo "the candidate reports the $floor or more rows $FROM_TAG's turns wrote"
+  count="$(sed -nE 's/^\s*codex\s+([0-9]+) turn\(s\).*/\1/p' <<<"$out" | head -1)"
+  [ "${count:-0}" -ge 3 ] || { echo "splice perf counts ${count:-no} codex turn(s), not the candidate's three"; return 1; }
 }
-step "perf: the candidate reports the per-turn rows $FROM_TAG's turns wrote" perf_survives
+step "perf: $FROM_TAG's per-turn rows are kept on disk, and splice perf counts the candidate's own turns" perf_after_upgrade
 
 code_mode_carried() {
   local state; state="$(resolve_state_dir)"
@@ -681,13 +643,9 @@ code_mode_carried() {
 step "code-mode: the 0.3.2 whole-head file is carried into one file per conversation, and removed" code_mode_carried
 
 config_json_survives() {
-  local state out; state="$(resolve_state_dir)"
-  cat "$state/config.json"; echo
-  grep -q '"maxQueued"' "$state/config.json" || { echo "the knob is gone from config.json"; return 1; }
-  out="$(curl_mgmt -f "http://127.0.0.1:$CONTROL_PORT/api/config")" || { echo "/api/config failed"; return 1; }
-  printf '%s\n' "$out" | tail -c 600; echo
-  grep -q '"maxQueued"[: ]*"\?64' <<<"$out" ||
-    { echo "the candidate does not report the knob $FROM_TAG stored (maxQueued = 64)"; return 1; }
+  local state; state="$(resolve_state_dir)"
+  bun "$UPGRADE_TS" saved-knob "$state/config.json" || return 1
+  bun "$UPGRADE_TS" knob "http://127.0.0.1:$CONTROL_PORT" "$state/mgmt-key" || return 1
   echo "the knob $FROM_TAG wrote to <state>/config.json is in effect on the candidate"
 }
 step "config.json: the knob $FROM_TAG stored is still in effect on the candidate" config_json_survives
@@ -706,8 +664,10 @@ projects_merged() {
     ls -la "$global/$encoded" 2>&1 | head -10
     return 1
   }
-  # The merge is by link, not by copy, so the bytes 0.3.2 wrote are the first bytes of the file the
-  # global name now points at — whatever every later turn appended after them.
+  # The merge is by link, not by copy: the global name is the very file 0.3.2 wrote, so a session still
+  # writing to it is not split off, and its bytes are the first bytes of whatever later turns appended.
+  [ "$(stat -c %d:%i "$merged")" = "$(cat "$PRIVATE/transcript.inode")" ] ||
+    { echo "$merged is a copy, not the file $FROM_TAG wrote"; return 1; }
   pre="$(wc -c < "$PRIVATE/transcript.pre")"
   cmp -s -n "$pre" "$PRIVATE/transcript.pre" "$merged" ||
     { echo "the merged transcript does not begin with the $pre bytes $FROM_TAG wrote"; return 1; }
@@ -745,7 +705,7 @@ rotate_mgmt_key() {
   [ -z "$(daemon_pid)" ] || { echo "the daemon did not exit on SIGTERM"; return 1; }
   echo "daemon process ended"
   splice restart </dev/null || { echo "splice restart failed to start a daemon with no key on disk"; return 1; }
-  wait_health 60 || return 1
+  wait_health 60 5 || return 1
   [ -f "$key" ] || { echo "no fresh mgmt-key at $key after the restart"; return 1; }
   [ "$(stat -c %a "$key")" = "600" ] || { echo "the fresh mgmt-key is mode $(stat -c %a "$key")"; return 1; }
   ! cmp -s "$PRIVATE/mgmt-key.pre-rotation" "$key" || { echo "the restart put the same key back"; return 1; }
@@ -765,10 +725,15 @@ header_follows() {
   if sha256sum < "$(resolve_state_dir)/turn-auth-header" | cmp -s - "$PRIVATE/header.pre-rotation"; then
     echo "turn-auth-header still holds the pre-rotation key after a launch"; return 1
   fi
-  echo "the launch after rotation rewrote turn-auth-header with a key the head accepts"
+  # The status line's own request, on the header it posts with: a wrapper turn below runs on the terminal's key.
+  curl -fsS -m 10 -o /dev/null -H "@$(resolve_state_dir)/turn-auth-header" \
+    --data-binary '{"session_id":"rotated-header","model":{"id":"gpt-5-codex"}}' \
+    "http://127.0.0.1:$CONTROL_PORT/statusline/claudex" ||
+    { echo "the status line endpoint refuses the key in the rewritten turn-auth-header"; return 1; }
+  echo "the launch after rotation rewrote turn-auth-header with a key the status line endpoint accepts"
   wrapper_turn claudex "ok after auth"
 }
 step "rotation: the next launch rewrites turn-auth-header and a turn runs on it" in_dir "$HOME" header_follows
 
-step "splice status after the upgrade: daemon running, every head listed" status_step
+step "splice status after the upgrade: daemon running, every head listed" status_step codex mockchat mockchat2 xai kimi
 step "splice uninstall after the upgrade removes the wrappers" uninstall_step

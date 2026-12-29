@@ -6,12 +6,6 @@
 // failure, ClientAbandoned when the client is gone before any finish. finish_reason maps:
 // tool_calls→hasToolUse, length→incomplete, stop→the model's closed message, and any value the
 // dialect does not know→an honest Failure (ChatTerminalState.onFinish).
-//
-// HD-24 decomposition (2026-08-17): the frame-shape knowledge, honesty state machine, tool-call
-// buffering and usage accounting now live on collaborators (ChatEventRouter, ChatTerminalState,
-// ChatToolCalls/ChatToolFrame/ChatFinalToolFold, ChatUsage, ChatProseChannels/ChatProseFold) in
-// this same package. This file keeps exactly what the StreamTranslator contract owns: collect the
-// flow, run the NF-06 buffer check, flush pending tools, close the sink, and map the terminal.
 package splice.dialect.chat
 
 import kotlinx.coroutines.flow.Flow
@@ -116,7 +110,7 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
     private fun providerFailure(): TurnOutcome.Failure? =
         terminal.providerFailure()?.copy(
             salvagedUsage = usage.toUsage(),
-            partial = partialRound().takeIf { terminal.resendsOnce() && !clientSawContent() },
+            partial = if (terminal.resendsOnce() && !clientSawContent()) partialRound() else null,
         )
 
     private fun clientSawContent(): Boolean = channels.emittedText || channels.emittedThinking

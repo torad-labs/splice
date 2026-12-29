@@ -20,7 +20,8 @@ import { Upstream } from "../../server/lib/upstream.ts";
 export const MODEL = "glm-5.3-flash";
 export const LABEL = "GLM-5.3 Flash";
 export const DESCRIPTION = "Acme's own GLM, served in-house";
-export const SELECTOR = `claude-acme--${MODEL}`;
+/** What the gateway lists the model by: Claude Code drops an id that names another lab, so `glm` reads `zai`. */
+export const SELECTOR = "claude-acme--zai-5.3-flash";
 
 export interface Seen {
   path: string;

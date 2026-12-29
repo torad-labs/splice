@@ -79,7 +79,7 @@ describe("cp-identity", () => {
     const lines = (r.env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n").filter(Boolean);
     // the client wall is always there (docs/specs/door-default.md, decision 2)
     expect(lines.map((line) => line.toLowerCase().split(":")[0])).toContain("x-splice-client-wall-ms");
-    const own = /^x-splice-(client-wall-ms|client-window|launch-proof|client):/;
+    const own = /^x-splice-(client-wall-ms|client-window|launch-proof|launch-owner|client):/;
     for (const line of lines) expect(line.toLowerCase()).toMatch(own);
   });
 });

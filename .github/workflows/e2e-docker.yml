@@ -30,11 +30,12 @@ on:
 permissions:
   contents: read
 
-# One run per branch: the later run replaces the earlier one. Keyed on the branch's repository and name, a
+# A pull request's new push replaces its running check. Main's run finishes and only the newest waiting one follows it: on
+# Dec 29, 2026 every merge cancelled the run before it, so main never showed a failure that 12 pull requests had. Keyed on the branch's repository and name, a
 # fork's branch that shares a name with one of ours stays in a group of its own.
 concurrency:
   group: e2e-docker-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A pull request's run tests the merge GitHub makes of it, and main then usually gets exactly that content: the same

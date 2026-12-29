@@ -71,11 +71,13 @@ test("a pull request is excused from the Kotlin analysis only when it changes no
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
-  const { concurrency } = workflow as unknown as { concurrency: Record<string, string> };
-  const cancels = (event_name: string) =>
-    new Function("github", `return ${/^\$\{\{(.*)\}\}$/.exec(concurrency["cancel-in-progress"]!)![1]}`)({ workflow: "ci", event_name });
-  expect(cancels("push")).toBe(false);
-  expect(cancels("pull_request")).toBe(true);
+  for (const file of ["ci.yml", "codeql.yml", "coverage.yml", "e2e-docker.yml"]) {
+    const { concurrency } = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows", file), "utf8")) as { concurrency: Record<string, string> };
+    const cancels = (event_name: string) =>
+      new Function("github", `return ${/^\$\{\{(.*)\}\}$/.exec(concurrency["cancel-in-progress"]!)![1]}`)({ workflow: "ci", event_name });
+    expect(cancels("push"), file).toBe(false);
+    expect(cancels("pull_request"), file).toBe(true);
+  }
 });
 test("the macOS job and gate require planned journeys even with no extra platform lanes", () => {
   const { macos, gate } = workflow.jobs;

@@ -11,7 +11,7 @@ import java.nio.file.Path
 
 internal object CodeModeJournalEncoding {
     fun unchanged(record: CodeModeRecordSnapshot, prior: CodeModeRecordSnapshot?): Boolean =
-        record == prior && prior?.encodedFieldBytes != null
+        record == prior && prior.encodedFieldBytes != null
 
     /** Measures a loaded cell once; saves update only field sizes that actually changed. */
     fun liveBytes(

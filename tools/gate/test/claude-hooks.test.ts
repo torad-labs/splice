@@ -23,14 +23,13 @@ function runCommand(gate: string, target: string, content: string) {
   const commands = settings.hooks.PreToolUse.flatMap((entry) => entry.hooks.map((hook) => hook.command));
   const named = commands.filter((command) => command.includes(gate));
   expect(named).toHaveLength(1);
-  const file_path = join(spaced, target);
+  const file_path = join(repoRoot, target);
   return Bun.spawnSync(["sh", "-c", named[0]!], {
-    stdin: Buffer.from(JSON.stringify({ tool_name: "Write", tool_input: { file_path, content }, cwd: spaced })),
+    stdin: Buffer.from(JSON.stringify({ tool_name: "Write", tool_input: { file_path, content }, cwd: repoRoot })),
     env: {
       ...process.env,
       PATH: `${dirname(process.execPath)}:${process.env.PATH}`,
       CLAUDE_PROJECT_DIR: spaced,
-      SPLICE_HOOK_ROOT: spaced,
     },
   });
 }
@@ -44,8 +43,8 @@ describe("the hook commands in a checkout whose path holds a space", () => {
 
   test("the no-python guard refuses a Python file", () => {
     const ran = runCommand("tools/gate no-python", "tools/probe.py", "print('hi')\n");
-    expect(ran.stdout.toString() + ran.stderr.toString()).toContain("tools/probe.py");
-    expect(ran.stderr.toString()).not.toContain("Module not found");
+    expect(ran.stderr.toString()).toContain("tools/probe.py is a .py file");
+    expect(ran.exitCode).toBe(2);
   });
 });
 

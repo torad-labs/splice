@@ -16,6 +16,13 @@ import java.nio.file.StandardOpenOption.READ
 // why: a segment uploads well inside a bucket PUT's minute, and a snapshot carries less than one for each file.
 private const val JOURNAL_SEGMENT_BYTES = 8 * 1024 * 1024
 
+// why: a line end is looked for past a segment's bytes only under a line longer than one; 64 KiB at a time reads it
+// without holding the line.
+private const val SCAN_BYTES = 64 * 1024
+
+// The byte a line ends with, `\n`.
+private const val LINE_END: Byte = 10
+
 /** Where the segment whose bytes hash to [hash] is stored. */
 internal data class SegmentKey(val hash: String) {
     val path: String get() = "splice-state/segments/$hash.jsonl"
@@ -46,22 +53,49 @@ internal class BackupJournals(
 
     private suspend fun storeNew(file: JournalFile, store: SnapshotTarget): String? {
         var refused: String? = null
-        while (refused == null) {
-            val segment = file.next() ?: break
-            val key = SegmentKey(Utf8Digest().of(segment))
-            refused = if (key.hash in stored) null else store.put(key.path, segment)
-            if (refused == null) {
-                stored += key.hash
-                file.cut(key.hash, segment.size)
+        var more = true
+        while (more && refused == null) {
+            when (val cut = file.next()) {
+                JournalCut.NotYet -> more = false
+                JournalCut.Unended -> refused = unended(file)
+                is JournalCut.Segment -> refused = put(file, store, cut.bytes)
             }
+        }
+        return refused
+    }
+
+    private fun unended(file: JournalFile): String =
+        "${file.name} holds more than $JOURNAL_SEGMENT_BYTES bytes after its last line end and no line end after " +
+            "them; it is backed up once that line ends"
+
+    private suspend fun put(file: JournalFile, store: SnapshotTarget, segment: ByteArray): String? {
+        val key = SegmentKey(Utf8Digest().of(segment))
+        val refused = if (key.hash in stored) null else store.put(key.path, segment)
+        if (refused == null) {
+            stored += key.hash
+            file.cut(key.hash, segment.size)
         }
         return refused
     }
 }
 
+/** What a growing file has to cut next. */
+private sealed class JournalCut {
+    /** Whole lines, [bytes] of them. */
+    class Segment(val bytes: ByteArray) : JournalCut()
+
+    /** The file has not grown by a segment. */
+    data object NotYet : JournalCut()
+
+    /** More than a segment follows the file's last line end, and no line end follows that. */
+    data object Unended : JournalCut()
+}
+
 /** One growing file, and the segments cut from its start so far. */
 private class JournalFile(private val file: Path) {
     private var end = 0L
+
+    val name: String get() = file.fileName.toString()
 
     var segments: List<String> = emptyList()
         private set
@@ -76,11 +110,30 @@ private class JournalFile(private val file: Path) {
         return there
     }
 
-    /** The next segment, whole lines alone; null until the file has grown by one. */
-    fun next(): ByteArray? {
-        if (Files.size(file) - end < JOURNAL_SEGMENT_BYTES) return null
-        val bytes = read(JOURNAL_SEGMENT_BYTES)
-        return bytes.copyOf(bytes.lastIndexOf('\n'.code.toByte()) + 1).takeIf { it.isNotEmpty() }
+    /** The next segment, whole lines alone. A line longer than a segment is a segment of its own, once its end is
+     *  written: until then nothing says the line will stay as it is. */
+    fun next(): JournalCut {
+        if (Files.size(file) - end < JOURNAL_SEGMENT_BYTES) return JournalCut.NotYet
+        val window = read(JOURNAL_SEGMENT_BYTES)
+        val whole = window.lastIndexOf(LINE_END) + 1
+        if (whole > 0) return JournalCut.Segment(window.copyOf(whole))
+        val lineEnd = lineEndFrom(end + window.size) ?: return JournalCut.Unended
+        return JournalCut.Segment(read(Math.toIntExact(lineEnd + 1 - end)))
+    }
+
+    /** Where the first line end at or after [from] is, or null when the file has none there. */
+    private fun lineEndFrom(from: Long): Long? = FileChannel.open(file, READ).use { channel ->
+        channel.position(from)
+        val bytes = ByteBuffer.allocate(SCAN_BYTES)
+        var at = from
+        var lineEnd: Long? = null
+        while (lineEnd == null && channel.read(bytes) >= 0) {
+            bytes.flip()
+            lineEnd = (0 until bytes.limit()).firstOrNull { bytes.get(it) == LINE_END }?.let { at + it }
+            at += bytes.limit()
+            bytes.clear()
+        }
+        lineEnd
     }
 
     fun cut(hash: String, bytes: Int) {

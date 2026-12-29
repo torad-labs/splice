@@ -11,6 +11,7 @@ package splice.server.backup
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -203,9 +204,11 @@ public class ServerBackupStore public constructor(
         SecureFile.writeAtomic0600(path, content)
     }
 
+    /** One scheduled snapshot. A stop does not cut it off: its hour's file and `latest.json` are written together. */
     private suspend fun tick(store: SnapshotTarget) {
-        val why = Cancellables.runCatchingCancellable { snapshot(store).why }
-            .getOrElse(SafeFailureText::render)
+        val why = withContext(NonCancellable) {
+            Cancellables.runCatchingCancellable { snapshot(store).why }.getOrElse(SafeFailureText::render)
+        }
         why?.let { run.log("[server] state backup to ${LogSafe.str(config.to)} failed: ${LogSafe.str(it)}\n") }
     }
 

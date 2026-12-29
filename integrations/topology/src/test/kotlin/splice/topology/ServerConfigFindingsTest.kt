@@ -6,45 +6,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.TopologyFinding
 import java.nio.file.Files
-import java.nio.file.Path
 
-class ServerConfigFindingsTest {
-    @TempDir lateinit var directory: Path
-
-    /** A head served as `claude-team`, on a provider signing with [auth]. */
-    private fun head(dialect: String = "openai-chat", auth: String = API_KEY): String =
-        """
-        [providers.box]
-        dialect = "$dialect"
-        base_url = "http://127.0.0.1:8080/v1"
-        auth = $auth
-
-        [[providers.box.models]]
-        id = "team-model"
-        label = "team-model"
-        context_window = 131072
-
-        [heads.box]
-        provider = "box"
-        port = 3190
-        discovery_prefix = "claude-box--"
-        pinned_model = "team-model"
-        [heads.box.claude]
-        command = "claude-team"
-        """.trimIndent() + "\n"
-
-    private fun server(lines: String = "", commands: String = "\"claude-team\""): String =
-        "[server]\nlisten = \"0.0.0.0:3443\"\ncommands = [$commands]\n$lines\n"
-
-    /** The findings under `server`, as `check-config` lists them. */
-    private fun refused(toml: String): List<TopologyFinding> {
-        val read = ConfigFindings.read(toml, directory, configDir = directory)
-        return assertInstanceOf(ConfigRead.Refused::class.java, read).findings.filter { it.path.startsWith("server") }
-    }
-
+class ServerConfigFindingsTest : TeamServerConfigFixture() {
     @Test
     fun `a server on an API-key head boots, with its proxies, admins, keepalive, limits and TLS files`() {
         Files.writeString(directory.resolve("fullchain.pem"), "-----BEGIN CERTIFICATE-----\n")
@@ -130,7 +94,7 @@ class ServerConfigFindingsTest {
             [providers.other]
             dialect = "openai-chat"
             base_url = "http://127.0.0.1:8081/v1"
-            auth = $API_KEY
+            auth = $TEAM_API_KEY
             [[providers.other.models]]
             id = "other-model"
             context_window = 131072
@@ -189,6 +153,12 @@ class ServerConfigFindingsTest {
         assertEquals(
             setOf("server.tls_cert", "server.tls_key"),
             refused(server(lines) + head()).map { it.path }.toSet(),
+        )
+        val folder = "tls_cert = \".\"\ntls_key = \".\""
+        assertEquals(
+            setOf("server.tls_cert", "server.tls_key"),
+            refused(server(folder) + head()).map { it.path }.toSet(),
+            "a folder is no PEM file",
         )
     }
 
@@ -412,6 +382,13 @@ class ServerConfigFindingsTest {
         assertEquals("s3://team-backups/prod", backup.to)
         assertEquals("30m", backup.every)
 
+        val folder = "[server.backup]\nto = \"file:///var/lib/splice-backup\"\nevery = \"30m\""
+        val local = ConfigFindings.read(server(folder) + head(), directory, configDir = directory)
+        val kept = assertInstanceOf(ConfigRead.Ready::class.java, local, local.toString()).topology.server.backup
+        assertEquals("file:///var/lib/splice-backup", kept.to)
+        val malformed = refused(server("[server.backup]\nto = \"ftp://team-backups\"") + head())
+        assertEquals(listOf("server.backup.to"), malformed.map { it.path })
+
         val bad = """
             [server.backup]
             to = "s3://team-backups/prod"
@@ -424,5 +401,3 @@ class ServerConfigFindingsTest {
         )
     }
 }
-
-private const val API_KEY = """{ kind = "api-key", env = "BOX_KEY" }"""

@@ -23,6 +23,7 @@ import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 import splice.provider.antigravity.MCP_WIRE_PREFIX
 import splice.provider.antigravity.McpBridgeWire
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
@@ -176,11 +177,12 @@ internal class DoorToolBridge(
     private fun handle(exchange: HttpExchange) {
         try {
             val serverName = wire.validate(exchange) ?: return
-            val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             if (serverName == DOOR_HOOK_SERVER) {
+                exchange.requestBody.transferTo(OutputStream.nullOutputStream())
                 wire.send(exchange, HttpStatus.OK, systemSteps.getAndSet(null) ?: "{}")
                 return
             }
+            val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
             val msg = JsonScalars.objectOrNull(Json, rawBody)
             if (msg == null) {
                 wire.send(exchange, HttpStatus.BAD_REQUEST, "")

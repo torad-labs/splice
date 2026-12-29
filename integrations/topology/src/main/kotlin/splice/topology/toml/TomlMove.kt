@@ -105,7 +105,10 @@ public class TomlMove(private val lines: List<String>) {
         val inline = line.substring(equals + 1).trimStart().startsWith("{")
         return when {
             names.first() != leaf -> null
-            names.size > 1 -> Definition(index, end, Kind.DOTTED, key.trim().substringBefore('.').trim())
+            names.size > 1 -> {
+                val head = key.substring(0, TomlLine(key).indexOutsideQuotes('.'))
+                Definition(index, end, Kind.DOTTED, head.trim())
+            }
             inline -> Definition(index, end, Kind.INLINE, key.trim())
             else -> Definition(index, end, Kind.OTHER, key.trim())
         }

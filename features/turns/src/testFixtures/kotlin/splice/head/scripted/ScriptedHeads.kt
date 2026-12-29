@@ -463,15 +463,20 @@ public class ScriptedHeads(
         build: (ProviderTuning, LogSink) -> Provider,
     ): ScriptedHead = head(kind, shape, HeadAccounts(), build = build)
 
-    /** Releases the provider's holds, stops every head, closes the clock and stops the provider. */
+    /** Releases the provider's holds, stops every head, closes the clock and stops the provider, even when the caller
+     *  was cancelled. A stop that fails keeps none of the others from running: the first failure is thrown, and the
+     *  later ones ride on it as suppressed exceptions. */
     public suspend fun stop() {
         provider.release()
-        try {
-            heads.forEach { it.stop() }
-        } finally {
+        val failures = withContext(NonCancellable) {
+            val stops = heads.map { head -> runCatching { head.stop() } }
             heads.clear()
             time.close()
-            provider.stop()
+            stops + runCatching { provider.stop() }
+        }.mapNotNull { it.exceptionOrNull() }
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach(first::addSuppressed)
+            throw first
         }
     }
 
@@ -574,7 +579,7 @@ public suspend fun <T> withScriptedHeads(
 ): T {
     val heads = ScriptedHeads(tmp, time, sessions, observer)
     val outcome = runCatching { heads.block() }
-    val stopped = withContext(NonCancellable) { runCatching { heads.stop() } }
+    val stopped = runCatching { heads.stop() }
     stopped.exceptionOrNull()?.let { failure -> outcome.exceptionOrNull()?.addSuppressed(failure) }
     return outcome.getOrThrow().also { stopped.getOrThrow() }
 }

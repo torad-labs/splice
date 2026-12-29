@@ -9,13 +9,6 @@
 # default). Where an alternate shape genuinely needs a name, put a factory method on a dedicated
 # class or builder (top-level functions are forbidden by kt-no-top-level-functions.yml). NOT a
 # companion-object factory.
-#
-# PROMOTED 2026-08-16 (HD-17) from the dormant .rules/kotlin/ast-grep pack, which was wired to
-# nothing and so had never run. The source rule's `files: **/*.kt` + `ignores: **/test/**` were
-# replaced with this repo's production glob; `gateway/*/src/main/**/*.kt` already excludes
-# src/test/ and src/testFixtures/ (both are siblings of src/main, not children), so no redundant
-# ignores: block is needed — verified by scanning identical violating content at all three paths.
-# 0 findings in gateway/*/src/main at promotion.
 id: kt-no-secondary-constructor
 language: kotlin
 severity: error

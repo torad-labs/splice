@@ -83,11 +83,15 @@ class PassthroughUnmintedThinkingTest {
         val lines = mutableListOf<String>()
         val builder = builder(verifying = true, LogSink { lines += it })
         repeat(3) {
-            build(builder, """{"type":"thinking","thinking":"a","signature":""},{"type":"text","text":"t"}""")
+            build(
+                builder,
+                """{"type":"thinking","thinking":"PRIVATE-REASONING","signature":""},
+                   {"type":"text","text":"t"}""",
+            )
         }
         val reason = lines.filter { it.contains("thinking with no signature") }
         assertEquals(1, reason.size, lines.toString())
-        assertFalse(reason.single().contains("**"), "the log names the reason, never the reasoning text")
+        assertFalse(lines.any { it.contains("PRIVATE-REASONING") }, "the log never holds the reasoning text: $lines")
     }
 
     private fun assistantBlocks(verifying: Boolean, content: String): List<JsonObject> =

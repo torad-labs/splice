@@ -122,10 +122,8 @@ class DesktopSetupTest {
             records.update { it.copy(on = true, appId = "foreign-corp") }
             app.putIn("http://127.0.0.1:3096/door")
             assertTrue(Files.exists(foreignConfig), "bare invalid app_id must never delete a foreign config file")
-            assertTrue(
-                records.get().appId != "foreign-corp" && records.get().appId?.length == 36,
-                "putIn must allocate a valid UUID: ${records.get().appId}",
-            )
+            val laid = records.get().appId.orEmpty()
+            assertTrue(Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}").matches(laid), "not a UUID: $laid")
         }
 
     @Test

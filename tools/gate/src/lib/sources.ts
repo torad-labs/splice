@@ -6,7 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { includedBuildDirs } from "./gradle-settings.ts";
-import { modeFolders } from "./modes.ts";
+import { modeFolders, settingsModules } from "./modes.ts";
 import { isGitCheckout, isSnapshotRoot, snapshotTreeFiles } from "./repo.ts";
 
 export interface GradleModule {
@@ -65,20 +65,14 @@ export function workingTreeFiles(repoRoot: string): string[] {
  */
 export function readGradleModules(repoRoot: string, buildRoot: string): GradleModule[] {
   const settings = join(buildRoot, "settings.gradle.kts");
-  const text = readFileSync(settings, "utf8");
-  const ids = [...text.matchAll(/(?:^|[(,\s])["']:([A-Za-z0-9_.:-]+)["']/gm)].map((m) => m[1]!);
-  if (ids.length === 0) throw new Error(`gate: ${settings} declares no include() — the module list cannot be empty`);
-  const overrides = new Map<string, string>();
-  for (const m of text.matchAll(/project\(\s*["']:([A-Za-z0-9_.:-]+)["']\s*\)\s*\.projectDir\s*=\s*\w*\(?\s*["']([^"']+)["']/g)) {
-    overrides.set(m[1]!, m[2]!);
-  }
+  const declared = settingsModules(readFileSync(settings, "utf8"));
+  if (declared.length === 0) throw new Error(`gate: ${settings} declares no include() — the module list cannot be empty`);
   const seen = new Set<string>();
   const modules: GradleModule[] = [];
-  for (const id of ids) {
-    if (seen.has(id)) continue;
+  for (const { path, dir } of declared) {
+    const id = path.slice(1);
     seen.add(id);
-    const override = overrides.get(id);
-    const abs = override ? join(buildRoot, override) : join(buildRoot, ...id.split(":"));
+    const abs = join(buildRoot, dir);
     if (!existsSync(join(abs, "build.gradle.kts"))) {
       throw new Error(`gate: module :${id} is included by ${settings} but has no build.gradle.kts at ${abs}`);
     }

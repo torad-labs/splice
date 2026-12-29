@@ -132,9 +132,12 @@ class AccountTurnSelectionTest(@param:TempDir private val root: Path) {
         try {
             rig.start()
             rig.deletePrimaryCredential()
-            rig.messages().also { it.bodyAsText() }
+            val refused = rig.messages()
+            val refusal = refused.bodyAsText()
             val next = rig.messages().also { it.bodyAsText() }
 
+            assertEquals(HttpStatusCode.Forbidden, refused.status, refusal)
+            assertTrue("permission_error" in refusal && "Run claudex login" in refusal, refusal)
             assertEquals(HttpStatusCode.OK, next.status)
             assertEquals(listOf("Bearer backup-token"), rig.authHeaders())
             assertEquals(listOf("backup-id"), rig.accountHeaders())

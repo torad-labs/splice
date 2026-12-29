@@ -71,7 +71,7 @@ internal class AddArgParser {
     fun usage(output: TerminalOutput): Boolean {
         output.line(
             "usage: splice add <profile> [--name NAME] [--base-url URL] [--model ID[:WINDOW]]... [--live] [--yes]\n" +
-                "       splice add provider <file|https-url> [--check]",
+                "       splice add provider <file|https-url> [--check] [--take-over]",
         )
         return false
     }

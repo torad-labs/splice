@@ -6,56 +6,19 @@
 // supported, so an add writes the provider alone and the gateway serves it in `claude`'s /model.
 package splice.onboarding
 
-import splice.core.model.ModelRates
-
-// V4-35: the content blocks DeepSeek's Anthropic-compatibility table marks Supported.
-// Everything absent here — redacted_thinking, image, document, search_result, mcp_tool_use,
-// mcp_tool_result, container_upload, code_execution_tool_result — they reject.
-// ORACLE 2026-09-16: NOT a reading of DeepSeek's compatibility table — the table says what is
-// SUPPORTED, which is a different claim from what is REJECTED, and reading the first as the second
-// is how image and document spent a campaign being dropped. This is the endpoint's own accepted set,
-// read out of its deserializer by POSTing an unknown variant: it answers `unknown variant X,
-// expected one of ...` and names all nine. Re-probe rather than edit from docs.
-
 /** In a profile's extra provider lines, where the provider's key goes: a second provider from the same profile is
  *  named by the operator, so a table header cannot spell the catalogue's own key. */
 internal const val KEY_SLOT = "{key}"
 
-/** One model row; [slots] are the Claude model slots a passthrough head maps it to (fable/opus/...). */
+/** One model row an add writes. */
 internal data class AddModel(
     val id: String,
     val label: String,
     val contextWindow: Long,
-    val slots: List<String> = emptyList(),
-    /** V4-37: this row's rate card, USD per million tokens, so a freshly added head prices its own
-     *  spend instead of the client's Anthropic-priced figure. Null = no card, and the statusline
-     *  renders the client's number exactly as it did before. */
-    val rates: ModelRates? = null,
-    /** V4-232: the Claude model the client resolves this row as (ModelEntry.clientModel). Null = none. */
-    val clientModel: String? = null,
     /** False when the operator omitted `:window` (or `context_window` in JSON) so the endpoint's served window
      *  should be adopted when smaller than [DEFAULT_WINDOW]. */
     val windowDeclared: Boolean = true,
-) {
-    /** The rate card emitted INLINE on the model row — never as a `[providers.X.models.rates]`
-     *  sub-table. That spelling repeats its header once per model, and splice's own
-     *  TomlStructurePreflight.rejectDuplicateModelKeys refuses a repeated single-bracket header
-     *  ("defined twice ... ktoml silently merges both bodies"), so it is a hard parse error for any
-     *  provider with more than one model. Inline is the only form that survives. */
-    internal fun ratesLine(): List<String> = rates?.let { r ->
-        val write = r.cacheWrite?.let { w -> ", cache_write = $w" }.orEmpty() +
-            r.cacheWriteHourly?.let { w -> ", cache_write_1h = $w" }.orEmpty()
-        // V4-240: the long-context tier rides FLAT on the same inline card, `long_context_` keys, for
-        // the reason above and because ktoml cannot read a table nested in it (ModelRatesToml).
-        val tier = r.longContext?.let { t ->
-            val tierWrite = t.cacheWrite?.let { w -> ", long_context_cache_write = $w" }.orEmpty() +
-                t.cacheWriteHourly?.let { w -> ", long_context_cache_write_1h = $w" }.orEmpty()
-            ", long_context_over_input_tokens = ${t.overInputTokens}, long_context_input = ${t.input}, " +
-                "long_context_cache_read = ${t.cacheRead}, long_context_output = ${t.output}$tierWrite"
-        }.orEmpty()
-        listOf("rates = { input = ${r.input}, cache_read = ${r.cacheRead}, output = ${r.output}$write$tier }")
-    } ?: emptyList()
-}
+)
 
 /** One profile. What `splice setup` reads to tick a head — [name], [AddHeadSpec.key], [AddProviderSpec.authKind] —
  *  is public (LAYOUT-01); the rest is this verb's, and only this module constructs one. */
@@ -155,7 +118,7 @@ public class AddProfiles {
     internal fun modelsToml(profile: AddProfile, key: String): String =
         (listOf("", "# Added by `${profile.origin}`.") + modelTables(profile.models, key)).joinToString("\n") + "\n"
 
-    /** The model windows and tier bindings belong to the provider. */
+    /** The model windows belong to the provider. */
     private fun providerTable(profile: AddProfile, key: String, family: String?): List<String> {
         val authKind = profile.provider.authKind
         val auth = if (authKind == API_KEY) {
@@ -173,7 +136,6 @@ public class AddProfiles {
             profile.models.firstOrNull()?.id
                 ?.takeUnless { profile.policy.clientRoster }
                 ?.let { "pinned_model = \"$it\"" },
-            tierLine(profile),
         ) + mergedExtras + modelTables(profile.models, key) + trailingFamily
     }
 
@@ -192,20 +154,13 @@ public class AddProfiles {
         return extras.mapIndexed { idx, s -> if (idx == inlineIdx) merged else s } to emptyList()
     }
 
-    private fun tierLine(profile: AddProfile): String? {
-        if (profile.policy.clientRoster) return null
-        val tiers = profile.models.flatMap { model -> model.slots.map { "$it = \"${model.id}\"" } }
-        return tiers.takeIf { it.isNotEmpty() }?.joinToString(prefix = "model_slots = { ", postfix = " }")
-    }
-
     private fun modelTables(models: List<AddModel>, key: String): List<String> = models.flatMap { model ->
-        listOfNotNull(
+        listOf(
             "[[providers.$key.models]]",
             "id = \"${model.id}\"",
             "label = \"${model.label}\"",
             "context_window = ${model.contextWindow}",
-            model.clientModel?.let { "client_model = \"$it\"" },
-        ) + model.ratesLine()
+        )
     }
 }
 

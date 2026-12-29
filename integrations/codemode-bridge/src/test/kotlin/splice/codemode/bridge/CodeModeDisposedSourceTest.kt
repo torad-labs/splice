@@ -303,6 +303,8 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             when (disposition) {
                 "lost" -> registry.lose(record, "synthetic disposal")
                 "expired" -> {
+                    // Its start has ended; one still starting is never expired.
+                    registry.startup.release(record)
                     registry.changes.edit(record) {
                         it.update {
                             val stale = progress.updatedAt - 25.hours.inWholeMilliseconds

@@ -3,11 +3,6 @@
 // subagent after the turn's `result`, when the user stops the turn, or when agy exits between turns.
 package splice.provider.antigravity
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -22,13 +17,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.ClaudeProjectFolder
-import splice.core.util.EnvReader
-import splice.core.util.LogSink
-import splice.core.util.WallClock
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
+import splice.provider.antigravity.AgyFrames.answer
+import splice.provider.antigravity.AgyFrames.update
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -51,12 +41,12 @@ internal class SubagentPanesTest {
             "read l",
             delegated(CALL_A, PROMPT_A, ROLE_A),
             delegated(CALL_B, PROMPT_B, ROLE_B),
-            upd("""{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_A","status":"completed"}"""),
-            upd(
+            update("""{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_A","status":"completed"}"""),
+            update(
                 """{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_B","status":"completed",""" +
                     """"content":[{"type":"content","content":{"type":"text","text":"b.py: clean"}}]}""",
             ),
-            upd("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}"""),
+            update("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}"""),
             answer(PROMPT_ID, "end_turn"),
             "read l",
         ).joinToString("\n")
@@ -89,7 +79,7 @@ internal class SubagentPanesTest {
             "read l",
             delegated(CALL_A, PROMPT_A, ROLE_A),
             delegated(CALL_B, PROMPT_B, ROLE_B),
-            upd(
+            update(
                 """{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_A","status":"failed",""" +
                     """"content":[{"type":"content","content":{"type":"text","text":"crashed"}}]}""",
             ),
@@ -126,9 +116,9 @@ internal class SubagentPanesTest {
             opened,
             "read l",
             delegated(CALL_A, PROMPT_A, ROLE_A),
-            upd("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started."}}"""),
+            update("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started."}}"""),
             answer(PROMPT_ID, "end_turn"),
-            upd(
+            update(
                 """{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_A","status":"completed",""" +
                     """"content":[{"type":"content","content":{"type":"text","text":"audit ok"}}]}""",
             ),
@@ -154,7 +144,7 @@ internal class SubagentPanesTest {
             opened,
             "read l",
             delegated(CALL_A, PROMPT_A, ROLE_A),
-            upd("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started."}}"""),
+            update("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started."}}"""),
             answer(PROMPT_ID, "end_turn"),
         ).joinToString("\n")
         val seen = runSession(script) {
@@ -178,7 +168,7 @@ internal class SubagentPanesTest {
             opened,
             "read l",
             delegated(CALL_A, PROMPT_A, ROLE_A),
-            upd("""{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_A","status":"failed"}"""),
+            update("""{"sessionUpdate":"tool_call_update","toolCallId":"$CALL_A","status":"failed"}"""),
             answer(PROMPT_ID, "end_turn"),
             "read l",
         ).joinToString("\n")
@@ -241,7 +231,7 @@ internal class SubagentPanesTest {
             opened,
             "read l",
             delegated(CALL_A, PROMPT_A, ROLE_A),
-            upd("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started."}}"""),
+            update("""{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started."}}"""),
             """echo '{"jsonrpc":"2.0","id":$PROMPT_ID,"error":{"code":-32001,"message":"boom"}}'""",
             "read l",
         ).joinToString("\n")
@@ -265,87 +255,21 @@ internal class SubagentPanesTest {
 
     private val project: Path get() = tmp.resolve("work.dir")
 
-    private fun runSession(script: String, drive: suspend Driver.() -> Unit): List<JsonObject> {
-        val agent = tmp.resolve("fake-agy.sh")
-        Files.writeString(agent, script)
-        Files.createDirectories(project)
-        val args = listOf(
-            "--output-format",
-            "stream-json",
-            "--model=claude-antigravity--gem-4-neon",
-            "--permission-mode=default",
-            "--stands-in-for=/home/me/.config/Claude/claude-code/2.1.328/10f24c9cfcbf/claude",
-        )
-        val env = EnvReader { name -> if (name == "HOME") home.toString() else null }
-        val driver = Driver()
-        runBlocking {
-            withTimeout(TIMEOUT_MS) {
-                val run = async(Dispatchers.IO) {
-                    val agy = listOf("sh", agent.toString())
-                    DesktopAcp(args, project, env, Dispatchers.IO, LogSink {}, WallClock { CLOCK_MS }, agy)
-                        .run(driver.stdin, driver.stdout)
-                }
-                driver.drive()
-                driver.close()
-                assertEquals(0, run.await())
-            }
-        }
-        return driver.seen
-    }
+    private fun runSession(script: String, drive: suspend AgyDriver.() -> Unit): List<JsonObject> =
+        AgyRig(tmp).runScript(script, deadlineMs = TIMEOUT_MS, drive = drive)
 
     private fun transcript(id: String): Path = home.resolve(".claude").resolve("projects")
         .resolve(ClaudeProjectFolder.of(project.toString())).resolve("$id.jsonl")
 
-    private fun delegated(id: String, prompt: String, role: String): String = upd(
+    private fun delegated(id: String, prompt: String, role: String): String = update(
         """{"sessionUpdate":"tool_call","toolCallId":"$id","title":"invoke_subagent","name":"invoke_subagent",""" +
             """"status":"in_progress","rawInput":{"Prompt":"$prompt","Role":"$role","TypeName":"research"}}""",
     )
-
-    private fun upd(update: String): String =
-        """echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":$update}}'"""
-
-    private fun answer(id: Int, stop: String): String =
-        """echo '{"jsonrpc":"2.0","id":$id,"result":{"stopReason":"$stop"}}'"""
 
     private fun taskInput(role: String, prompt: String): JsonObject = buildJsonObject {
         put("description", role)
         put("prompt", prompt)
         put("subagent_type", "research")
-    }
-
-    private class Driver {
-        private val toSession = PipedOutputStream()
-        val stdin = PipedInputStream(toSession, PIPE_SIZE)
-        private val received = Channel<JsonObject>(Channel.UNLIMITED)
-        val seen = mutableListOf<JsonObject>()
-        val stdout: OutputStream = object : OutputStream() {
-            private val buf = ByteArrayOutputStream()
-
-            override fun write(b: Int) {
-                if (b != '\n'.code) {
-                    buf.write(b)
-                    return
-                }
-                val line = buf.toString(Charsets.UTF_8).trim()
-                buf.reset()
-                if (line.isNotEmpty()) received.trySend(Json.parseToJsonElement(line).jsonObject)
-            }
-        }
-
-        fun send(line: String) {
-            toSession.write((line + "\n").toByteArray(Charsets.UTF_8))
-            toSession.flush()
-        }
-
-        suspend fun next(match: (JsonObject) -> Boolean): JsonObject {
-            while (true) {
-                val line = received.receive()
-                seen += line
-                if (match(line)) return line
-            }
-        }
-
-        fun close() = toSession.close()
     }
 }
 
@@ -357,8 +281,6 @@ private fun JsonObject.blocks(): List<JsonObject> =
     ((obj("message")["content"] as? JsonArray)?.map { it.jsonObject }).orEmpty()
 
 private const val TIMEOUT_MS = 15_000L
-private const val CLOCK_MS = 1_795_300_000_000L
-private const val PIPE_SIZE = 1 shl 16
 private const val PROMPT_ID = 3
 private const val CALL_A = "call_sub_1"
 private const val CALL_B = "call_sub_2"

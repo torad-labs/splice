@@ -17,7 +17,6 @@ import splice.core.server.UpstreamStateReading
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerState
 import splice.core.topology.UpstreamConfig
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.server.pool.PoolMemberObservation
@@ -30,7 +29,6 @@ import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams
 import splice.server.relay.ProviderChat
 import java.net.Socket
-import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -183,20 +181,8 @@ internal class ServerOpenAiAdmissionTest {
     }
 
     private fun stalledUpload(socket: Socket): String? {
-        val head = "POST /box/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
-            "Authorization: Bearer $key\r\nContent-Type: application/json\r\n" +
-            "Content-Length: ${CHAT.length}\r\nConnection: close\r\n\r\n"
-        socket.getOutputStream().apply {
-            write((head + CHAT.take(1)).encodeToByteArray())
-            flush()
-        }
-        socket.soTimeout = IMMEDIATE_REFUSAL_MS
-        return try {
-            socket.getInputStream().bufferedReader().readLine()
-        } catch (failure: SocketTimeoutException) {
-            HandledFailures.record("server_openai_admission_test.stalled_upload_timeout", failure)
-            null
-        }
+        val request = "POST /box/v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer $key\r\n"
+        return stalledUpload(socket, request, CHAT, "server_openai_admission_test.stalled_upload_timeout")
     }
 
     private fun start(external: ServerState? = null, limits: ServerLimits = ServerLimits()) {
@@ -273,7 +259,6 @@ private class ObservedChatWire : HeadUpstreams {
     }
 }
 
-private const val IMMEDIATE_REFUSAL_MS = 1_000
 private const val STARTING_SECONDS = 29
 private const val RETRY_SECONDS = 17
 private const val BODY_CAP = 512

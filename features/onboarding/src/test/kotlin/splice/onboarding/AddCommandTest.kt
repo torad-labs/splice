@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -17,6 +18,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.EnvReader
+import splice.core.util.TopologyRefusal
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -47,12 +49,6 @@ class AddCommandTest {
 
     /** What happens to splice.toml while the sign-in runs, the race the verb must refuse to overwrite. */
     private enum class DuringLogin { NOTHING, EDIT, DELETE }
-
-    private fun withHome(home: Path, block: () -> Unit) {
-        UserHome.within(home) {
-            block()
-        }
-    }
 
     private fun http(routes: Map<String, String>) = AddHttp { method, url, _, _ ->
         routes["$method $url"]?.let { AddHttpReply(200, it) }
@@ -122,13 +118,12 @@ class AddCommandTest {
     private val fwRoutes = mapOf(
         "GET http://localhost:1/v1" to "{}",
         "GET http://localhost:1/v1/models" to """{"data":[{"id":"m"},{"id":"other"}]}""",
-        "POST http://localhost:1/v1/chat/completions" to """{"choices":[{"message":{"content":"pong"}}]}""",
     )
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an add on an empty file writes only its provider and checks it through the gateway`(@TempDir home: Path) =
-        withHome(home) {
+        UserHome.within(home) {
             Files.createDirectories(config().parent)
             Files.writeString(config(), "")
             val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m:1000")
@@ -153,7 +148,7 @@ class AddCommandTest {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `an add after the starter appends to it`(@TempDir home: Path) = withHome(home) {
+    fun `an add after the starter appends to it`(@TempDir home: Path) = UserHome.within(home) {
         val before = starter()
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m:1000")
         assertTrue(runBlocking { command(http(fwRoutes)).add(args + "--yes", env) })
@@ -165,15 +160,15 @@ class AddCommandTest {
     @Test
     fun `a config that does not parse is left byte-identical and nothing is asked or installed`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         Files.createDirectories(config().parent)
         Files.writeString(config(), "not = [toml")
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1") +
             listOf("--model", "m:1000", "--yes")
 
-        val ok = runCatching { runBlocking { command(http(fwRoutes)).add(args, env) } }.getOrDefault(false)
+        val refused = assertThrows<TopologyRefusal> { runBlocking { command(http(fwRoutes)).add(args, env) } }
 
-        assertFalse(ok)
+        assertTrue(refused.findings.any { it.line == 1 }, refused.findings.toString())
         assertEquals("not = [toml", Files.readString(config()))
         assertTrue(logins.isEmpty())
         assertEquals(0, restarted)
@@ -181,7 +176,7 @@ class AddCommandTest {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `the live check turn is not sent unless asked for`(@TempDir home: Path) = withHome(home) {
+    fun `the live check turn is not sent unless asked for`(@TempDir home: Path) = UserHome.within(home) {
         starter()
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1") +
             listOf("--model", "m:1000", "--yes")
@@ -194,7 +189,7 @@ class AddCommandTest {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `an unreachable endpoint or an unlisted model writes nothing`(@TempDir home: Path) = withHome(home) {
+    fun `an unreachable endpoint or an unlisted model writes nothing`(@TempDir home: Path) = UserHome.within(home) {
         val before = starter()
         val base = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--yes")
         val unreachable = runBlocking { command(http(emptyMap())).add(base + listOf("--model", "m:1000"), env) }
@@ -209,7 +204,7 @@ class AddCommandTest {
     @Test
     fun `a taken key, a missing base url and an unknown profile are refused before anything is asked`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = configuredOpenRouter()
         val cmd = command(http(fwRoutes))
         val taken = listOf("api-key", "--name", "openrouter", "--base-url", "http://x", "--model", "m")
@@ -224,7 +219,7 @@ class AddCommandTest {
     @Test
     fun `a mistyped flag, a flag without its value or a second word is refused, not swallowed`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val cmd = command(http(fwRoutes))
         val good = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m", "--yes")
@@ -242,7 +237,7 @@ class AddCommandTest {
     @Test
     fun `a config edited while the sign-in ran is not overwritten, and a failed restart is not a success`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val routes = mapOf("GET https://chatgpt.com/backend-api/codex" to "{}")
         val racing = command(http(routes), daemonUp = true, during = DuringLogin.EDIT)
@@ -260,7 +255,7 @@ class AddCommandTest {
     @Test
     fun `a config deleted while the sign-in ran is refused, not recreated from the stale candidate`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         starter()
         val routes = mapOf("GET https://chatgpt.com/backend-api/codex" to "{}")
         val racing = command(http(routes), daemonUp = true, during = DuringLogin.DELETE)
@@ -273,7 +268,7 @@ class AddCommandTest {
     @Test
     fun `a typed context window takes 32k or commas, asks again on non-integers, refuses after three misses`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--yes")
         val shorthand = command(
@@ -319,7 +314,7 @@ class AddCommandTest {
     @Test
     fun `omitting model window adopts the smaller window served by the endpoint instead of failing against 128000`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         starter()
         val routes = fwRoutes + (
             "GET http://localhost:1/v1/models" to """{"data":[{"id":"qwen3:4b","context_length":32768}]}"""
@@ -335,7 +330,7 @@ class AddCommandTest {
     @Test
     fun `a model id may carry colons and the window is the last segment, a non-positive window is refused`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val routes = fwRoutes + ("GET http://localhost:1/v1/models" to """{"data":[{"id":"qwen3:4b"},{"id":"m"}]}""")
         val base = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--yes")
@@ -354,7 +349,7 @@ class AddCommandTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a config without a trailing newline, or empty, is still added to`(@TempDir home: Path) =
-        withHome(home) {
+        UserHome.within(home) {
             val trimmed = starter().trimEnd('\n')
             Files.writeString(config(), trimmed)
             val base = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m", "--yes")
@@ -369,17 +364,18 @@ class AddCommandTest {
     @Test
     fun `a server with no model list lets the add go on with the models the person typed`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         starter()
         val noList = fwRoutes.filterKeys { !it.endsWith("/models") }
         val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1") +
             listOf("--model", "m:1000", "--yes")
         assertTrue(runBlocking { command(http(noList)).add(args, env) })
-        assertTrue(Files.readString(config()).contains("m"), "the typed model was saved")
+        val saved = TopologyLoader.parse(Files.readString(config())).providers.getValue("fw").models.single()
+        assertEquals("m", saved.id, "the typed model was saved")
     }
 
     @Test
-    fun `an oauth file without token material still requires a sign-in`(@TempDir home: Path) = withHome(home) {
+    fun `an oauth file without token material still requires a sign-in`(@TempDir home: Path) = UserHome.within(home) {
         val before = starter()
         Files.writeString(authFile("chatgpt-oauth"), "{}")
         val routes = mapOf("GET https://chatgpt.com/backend-api/codex" to "{}")
@@ -392,7 +388,7 @@ class AddCommandTest {
     @Test
     fun `a kimi file with only an access token requires a sign-in, one with a refresh token is accepted`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val routes = mapOf("GET https://api.kimi.com/coding" to "{}")
         Files.writeString(authFile("kimi-oauth"), """{"access_token":"dead"}""")
@@ -408,7 +404,7 @@ class AddCommandTest {
     @Test
     fun `a muse file with an account token is accepted even without a minted key`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val routes = mapOf("GET https://api.meta.ai/v1" to "{}")
         Files.writeString(authFile("muse-oauth"), "{}")
@@ -425,7 +421,7 @@ class AddCommandTest {
     @Test
     fun `a chatgpt file with token fields under a decoy object and an empty tokens object requires a sign-in`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         val before = starter()
         val decoy = """{"metadata":{"access_token":"a","refresh_token":"r"},"tokens":{}}"""
         Files.writeString(authFile("chatgpt-oauth"), decoy)
@@ -437,7 +433,7 @@ class AddCommandTest {
     @Test
     fun `a grok file with an expired token and no refresh requires a sign-in, a future expiry is accepted`(
         @TempDir home: Path,
-    ) = withHome(home) {
+    ) = UserHome.within(home) {
         starter()
         val routes = mapOf("GET https://api.x.ai/v1" to "{}")
         Files.writeString(authFile("grok-oauth"), """{"tokens":{"access_token":"a"},"expires":1}""")
@@ -450,7 +446,7 @@ class AddCommandTest {
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
-    fun `the claude profile lands with no credential of its own`(@TempDir home: Path) = withHome(home) {
+    fun `the claude profile lands with no credential of its own`(@TempDir home: Path) = UserHome.within(home) {
         starter()
         val routes = mapOf("GET https://api.anthropic.com" to "{}")
         assertTrue(runBlocking { command(http(routes), login = false).add(listOf("claude", "--yes"), env) })

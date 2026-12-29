@@ -23,8 +23,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import splice.codemode.bridge.CodeModeBridgeConfig
-import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
@@ -46,10 +44,6 @@ import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
-import splice.upstream.codemode.CodeModeCell
-import splice.upstream.codemode.NativeCodeModeCell
-import splice.upstream.codemode.NativeCodeModeLifecycle
-import splice.upstream.codemode.NativeCodeModeOptions
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -75,7 +69,7 @@ class CodeModeSourceRefusalHttpTest {
         @TempDir tempDir: Path,
     ) = runBlocking {
         val upstream = sseUpstream()
-        val bridge = bridge(tempDir)
+        val bridge = CodeModeSourceRefusalFixtures.bridge(tempDir)
         val head = headServer(tempDir, "http://127.0.0.1:${upstream.address.port}", bridge)
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
         try {
@@ -107,7 +101,7 @@ class CodeModeSourceRefusalHttpTest {
             entered.complete(Unit)
             release.await(HTTP_WAIT_SECONDS, TimeUnit.SECONDS)
         }
-        val bridge = bridge(tempDir)
+        val bridge = CodeModeSourceRefusalFixtures.bridge(tempDir)
         val head = headServer(tempDir, "http://127.0.0.1:${upstream.address.port}", bridge) { line ->
             if ("client left mid-turn" in line) detached.complete(Unit)
             if ("collect non-stream retry matches a detached one" in line) matched.complete(Unit)
@@ -201,11 +195,6 @@ class CodeModeSourceRefusalHttpTest {
         )
     }
 
-    private fun bridge(tempDir: Path): CodexCodeModeBridge {
-        val state = CodeModeStateLocation(tempDir.resolve("code-mode"), tempDir.resolve("state.json"))
-        return CodexCodeModeBridge(CodeModeBridgeConfig({ UnusedNativeRuntime() }, state))
-    }
-
     private fun sseUpstream(beforeReply: () -> Unit = {}): HttpServer {
         val sse = refusalSse()
         return HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -260,23 +249,5 @@ class CodeModeSourceRefusalHttpTest {
         override suspend fun credentials(): Credentials = Credentials.Bearer("tok-fixture", "acct-fixture")
         override suspend fun refresh(): Credentials = credentials()
         override suspend fun describe(): AuthDescription = AuthDescription(true, "fixture")
-    }
-
-    private class UnusedNativeRuntime : NativeCodeModeLifecycle {
-        override suspend fun start(
-            source: String,
-            tools: Set<String>,
-            descriptions: Map<String, String>,
-        ): CodeModeCell = error("unused")
-
-        override suspend fun startNativeSession(
-            sessionKey: String,
-            source: String,
-            tools: Set<String>,
-            descriptions: Map<String, String>,
-            options: NativeCodeModeOptions,
-        ): NativeCodeModeCell = error("unfinished source must not start a native cell")
-
-        override fun close() = Unit
     }
 }

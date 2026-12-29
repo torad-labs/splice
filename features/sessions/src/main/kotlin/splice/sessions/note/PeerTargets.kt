@@ -45,8 +45,8 @@ public class PeerTargets(private val registry: SessionSource) {
     }
 
     /** Validates an already-identified live [record] (for example, a native-inbox peer owner already pinned by PID and
-     *  procStart): verifies it is live, has a messaging socket, and is alone on that socket without re-querying by
-     *  sessionId, which fails when another live process resumed the same session UUID. */
+     *  procStart): verifies it is live, has a messaging socket, and is still the one session on that socket, without
+     *  re-querying by sessionId, which fails when another live process resumed the same session UUID. */
     public fun resolveRecord(record: SessionRecord, label: String): PeerTarget {
         if (record.availability == SessionAvailability.GONE) return PeerTarget.NotRunning("$label is not running")
         return validateSocket(record, label, registry.read())
@@ -54,11 +54,15 @@ public class PeerTargets(private val registry: SessionSource) {
 
     private fun validateSocket(record: SessionRecord, label: String, all: List<SessionRecord>): PeerTarget {
         val socket = record.process.messagingSocketPath
-        val live = all.filter { it.availability != SessionAvailability.GONE }
+        val holders = all.filter {
+            it.availability != SessionAvailability.GONE && it.process.messagingSocketPath == socket
+        }
         return when {
             socket == null -> PeerTarget.NoSocket("$label has no messaging socket")
-            live.count { it.process.messagingSocketPath == socket } > 1 ->
+            holders.size > 1 ->
                 PeerTarget.SharedSocket("more than one running session answers on the socket of $label")
+            holders.none { it.sessionId == record.sessionId && it.process.sameAs(record.process) } ->
+                PeerTarget.NotRunning("the session of $label is not running any more")
             else -> PeerTarget.One(record)
         }
     }
@@ -87,10 +91,14 @@ public class PeerTargets(private val registry: SessionSource) {
         }
     }
 
-    private fun matches(all: List<SessionRecord>, query: String): List<SessionRecord> {
-        val byId = all.filter { it.sessionId == query }
-        val byName = all.filter { it.name == query }
-        val byPrefix = all.filter { query.length >= MIN_PREFIX_CHARS && it.sessionId?.startsWith(query) == true }
-        return listOf(byId, byName, byPrefix).firstOrNull { it.isNotEmpty() }.orEmpty()
-    }
+    private fun matches(all: List<SessionRecord>, query: String): List<SessionRecord> =
+        all.filter { it.sessionId == query }
+            .ifEmpty { all.filter { it.name == query } }
+            .ifEmpty {
+                if (query.length < MIN_PREFIX_CHARS) {
+                    emptyList()
+                } else {
+                    all.filter { it.sessionId?.startsWith(query) == true }
+                }
+            }
 }

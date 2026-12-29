@@ -39,14 +39,20 @@ private fun bashAvailable(): Boolean = runCatching {
 }
 
 private fun run(script: Path, stdin: String, dir: Path, path: String? = null): Ran {
+    val out = dir.resolve("run.out")
+    val err = dir.resolve("run.err")
     val builder = ProcessBuilder("bash", script.toString()).directory(dir.toFile())
+        .redirectOutput(out.toFile())
+        .redirectError(err.toFile())
     path?.let { builder.environment()["PATH"] = it }
     val p = builder.start()
-    p.outputStream.use { it.write(stdin.toByteArray()) }
-    val out = p.inputStream.readBytes().decodeToString()
-    val err = p.errorStream.readBytes().decodeToString()
-    p.waitFor(30, TimeUnit.SECONDS)
-    return Ran(p.exitValue(), out, err)
+    try {
+        p.outputStream.use { it.write(stdin.toByteArray()) }
+        assertTrue(p.waitFor(30, TimeUnit.SECONDS), "$script did not exit")
+    } finally {
+        p.destroyForcibly()
+    }
+    return Ran(p.exitValue(), Files.readString(out), Files.readString(err))
 }
 
 private fun write(dir: Path, name: String, body: String): Path = Files.write(dir.resolve(name), body.toByteArray())
@@ -103,6 +109,8 @@ class LoginHookScriptSafetyTest(@param:TempDir private val tmp: Path) {
             "SPLICE_CODEX_LOGIN ",
             """/login\t--label ops\n""",
             """\/login""",
+            """/lo\u0067in""",
+            """\u002flogin""",
         ).forEachIndexed { i, prompt ->
             val ran = run(accounts, """{"prompt":"$prompt"}""", tmp, path)
             assertTrue(ran.out.isNotEmpty(), "$prompt is answered: ${ran.err}")
@@ -141,7 +149,8 @@ class LoginHookScriptSafetyTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a console that does not open is said in its own words, inside parseable JSON`() {
         assumeTrue(bashAvailable(), "bash is required to execute the generated hook")
-        val reason = decision(run(accounts, """{"prompt":"/login"}""", tmp, desk("splice: the \"daemon\" isn't \\ up")))
+        val path = desk("splice: \u001b[31mthe \"daemon\" isn't \\ up")
+        val reason = decision(run(accounts, """{"prompt":"/login"}""", tmp, path))
         assertTrue(reason.startsWith("splice's accounts page did not open"), reason)
         assertTrue(reason.contains("the \"daemon\" isn't \\ up"), reason)
         assertTrue(reason.contains("splice console"), reason)
@@ -189,6 +198,43 @@ class LoginHookScriptSafetyTest(@param:TempDir private val tmp: Path) {
         assertTrue(ran.out.contains("/login"), ran.out)
         assertTrue(!ran.out.contains("claude-splice login"), "must not advertise <head> login: ${ran.out}")
         assertTrue(!ran.out.contains("paste your"), "must not advertise pasting keys in chat: ${ran.out}")
+    }
+
+    /** A PATH whose `curl` is refused, as by a daemon that is down, and whose `sleep` takes no time. */
+    private fun daemonDown(): String {
+        val bin = Files.createDirectories(tmp.resolve("down"))
+        write(bin, "curl", "#!/usr/bin/env bash\nexit 7\n").toFile().setExecutable(true)
+        write(bin, "sleep", "#!/usr/bin/env bash\n").toFile().setExecutable(true)
+        return "$bin:/usr/bin:/bin"
+    }
+
+    @Test
+    fun `every spelling of slash ultrafast is a speed command, and a prompt that only mentions one is not`() {
+        assumeTrue(bashAvailable(), "bash is required to execute the generated hook")
+        val header = write(tmp, "auth.hdr", "Authorization: Bearer test\n")
+        val body = SpeedHook.script(controlPort = 1, authHeaderFile = header, headKey = DOOR_HOOK_KEY)
+        val script = write(tmp, "door-speed.sh", body)
+        val path = daemonDown()
+
+        listOf(
+            "/ultrafast  on",
+            " /ultrafast on",
+            """\/ultrafast""",
+            """\u002fultrafast off""",
+            """SPLICE_SPEED ultrafast on\n""",
+        ).forEach { prompt ->
+            val reason = decision(run(script, """{"prompt":"$prompt"}""", tmp, path))
+            assertTrue("daemon did not answer" in reason, "$prompt -> $reason")
+        }
+        listOf("/ultrafastest", "what does /ultrafast do?", " /fast on").forEach { prompt ->
+            assertEquals("", run(script, """{"prompt":"$prompt"}""", tmp, path).out, prompt)
+        }
+        val nested = """{"prompt":"hello","metadata":{"prompt":"/ultrafast"}}"""
+        assertEquals("", run(script, nested, tmp, path).out)
+
+        val head = write(tmp, "head-speed.sh", SpeedHook.script(1, header, headKey = "claudex"))
+        val reason = decision(run(head, """{"prompt":" /fast on"}""", tmp, path))
+        assertTrue("daemon did not answer" in reason, reason)
     }
 
     @Test
@@ -245,6 +291,31 @@ class LoginHookReceiptAgeTest(@param:TempDir private val tmp: Path) {
         assertTrue(ctx.contains("signed in as someone\"quoted"), "a fresh receipt must announce; ctx=$ctx")
         assertTrue(!Files.exists(receipt), "the receipt is consumed on announce")
         assertEquals("", context(run(hook(receipt), """{"prompt":"hello"}""", tmp)), "once")
+    }
+
+    @Test
+    fun `slash login is answered while a receipt waits, and the next prompt tells the receipt`() {
+        assumeTrue(bashAvailable(), "bash is required to execute the generated hook")
+        val receipt = tmp.resolve("receipt-waits.txt")
+        Files.writeString(receipt, "signed in\n")
+        decision(run(hook(receipt), """{"prompt":"/login"}""", tmp))
+        assertTrue(context(run(hook(receipt), """{"prompt":"hello"}""", tmp)).contains("signed in"))
+    }
+
+    @Test
+    fun `a receipt written while another is being told is kept for the next prompt`() {
+        assumeTrue(bashAvailable(), "bash is required to execute the generated hook")
+        val receipt = tmp.resolve("receipt-meanwhile.txt")
+        Files.writeString(receipt, "first\n")
+        // `cat` reads the hook's input, then the receipt: the second sign-in ends right after the receipt is read.
+        val bin = Files.createDirectories(tmp.resolve("bin"))
+        val cat = "#!/usr/bin/env bash\n/bin/cat \"$@\"\n[ $# = 0 ] || echo second > '$receipt'\n"
+        write(bin, "cat", cat).toFile().setExecutable(true)
+
+        val first = context(run(hook(receipt), """{"prompt":"hello"}""", tmp, "$bin:/usr/bin:/bin"))
+        assertTrue(first.contains("first"), first)
+        val second = context(run(hook(receipt), """{"prompt":"hello"}""", tmp))
+        assertTrue(second.contains("second"), second)
     }
 
     @Test

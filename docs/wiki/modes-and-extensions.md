@@ -372,8 +372,8 @@ The store keeps the last 100 finished tasks and 100 chapters of a session, and t
 | Route (management key) | What it does |
 | --- | --- |
 | `GET /api/suggested-tasks` | `{tasks}`; `?session=<id>` narrows to one session |
-| `POST /api/suggested-tasks/{task_id}/claim` | Claim one (body such as `{"surface": "console"}`; `unknown` when absent). Answers `{task}`; 409 `in_flight` or `not_pending`, 404 `not_found`, 400 `invalid_task_id`. A claim nothing resolves within 60 seconds lapses, and the task is pending again |
-| `POST /api/suggested-tasks/{task_id}/resolve` | Record its `outcome`: `started` (with `session_id`), `here`, `dismissed` or `released`. Answers `{task}`; 400 `body_required` without a body |
+| `POST /api/suggested-tasks/{task_id}/claim` | Claim one (body such as `{"surface": "console"}`; `unknown` when absent). Answers `{task, claim_id}`; 409 `in_flight` or `not_pending`, 404 `not_found`, 400 `invalid_task_id`. A claim nothing resolves within 60 seconds lapses, and the task is pending again |
+| `POST /api/suggested-tasks/{task_id}/resolve` | Record its `outcome`: `started` (with `session_id`), `here`, `dismissed` or `released` (with the `claim_id` the claim answered). Answers `{task}`; 400 `body_required` without a body; 409 `claim_not_held` for a `released` that names no claim or one the task is no longer held under, which leaves the task with its holder until that claim is resolved or lapses |
 | `GET /api/chapters` | `{chapters}`; `?session=<id>` narrows to one session |
 
 To turn it off (the table key is the folder name, not the server name):

@@ -24,7 +24,8 @@ import splice.setup.desktop.DoorClient
 import splice.setup.desktop.DoorVerbs
 
 public const val CLAUDE_USAGE: String = "[--json] | door [--model <selector>] | retire <command|key>... | " +
-    "use [<path>] | unwrap [<path>] | retire --all | restore <command|key>... | restore --all | check [--json]"
+    "use [<path>] | unwrap [<path>] | retire --all | restore <command|key>... | restore --all | check [--json]; " +
+    "retire and restore take --anyway"
 
 internal class ClaudeCommand(
     env: EnvReader,

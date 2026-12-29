@@ -77,6 +77,72 @@ test("a request that a finished turn was still preparing does not take the next 
   }
 });
 
+test.each(["chosen", "desk", "late"])("a %s decision uses its own signed ticket and native tool", async scenario => {
+  const hooks = new Map<string, Hook>();
+  register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);
+  const author = Promise.withResolvers<unknown>();
+  const idle = Promise.withResolvers<Response>();
+  const ready = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<string>();
+  const confirmation = { target: "local_chat", card: { id: "cmsg_exact", revision: "v1", kind: "choice", choice: 1 } };
+  const ticket = "project:option:ticket";
+  const inbox = [Response.json({ id: ticket, text: "Choose green", asUser: true, confirmation })];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === "/next") return inbox.shift() ?? idle.promise;
+      if (path === "/idle") idle.resolve(new Response(null, { status: 204 }));
+      if (path === "/receipt") receipt.resolve(((await request.json()) as { status: string }).status);
+      if (path === "/project") {
+        const event = await request.json() as Record<string, unknown>;
+        if (event.event === "ready") {
+          expect(event).toEqual({ event: "ready", session: "cli", turn: "wake", token: ticket, confirmation });
+          ready.resolve();
+        }
+        if (event.event === "confirm" && scenario !== "desk") return Response.json({ token: ticket });
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  const engine = {
+    session: { info: async () => ({ transcriptPath: "/chats/cli.jsonl" }) },
+    fs: { read: async () => "authorization: Bearer test" },
+    tool: { list: async () => [] },
+    clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, run: () => void) => queueMicrotask(run) },
+    prompt: { submit: async (input: unknown) => author.resolve(input) },
+    http: {
+      fetch: async (url: string, init: RequestInit) => {
+        const res = await fetch(url.replace("@mailbox@", server.url.origin), init);
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      },
+    },
+  };
+  const run = (event: string, input: unknown, next: () => Promise<unknown> = async () => undefined) =>
+    hooks.get(event)!(engine, input, next);
+  try {
+    await run("turn.start", { turnId: "wake", text: "" });
+    await ready.promise;
+    const close = {
+      tool: "mcp__session_info__close_decision", tool_use_id: "toolu_splice_card_one",
+      message_id: "cmsg_exact", chose: 1,
+    };
+    const call = scenario === "late" ? { tool: "ToolSearch", tool_use_id: "toolu_load" } : close;
+    const outcome = await run("tool.call", call, async () => "native result");
+    if (scenario === "desk") {
+      expect(outcome).toHaveProperty("deny");
+    } else {
+      expect(outcome).toBe("native result");
+      expect(await author.promise).toEqual({ text: "Choose green", asUser: true, wait: false });
+    }
+    await run("turn.complete", {});
+    expect(await receipt.promise).toBe(scenario === "desk" ? "missed" : "entered");
+  } finally {
+    server.stop(true);
+  }
+});
+
 test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thread mail separate", async start => {
   const hooks = new Map<string, Hook>();
   register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);

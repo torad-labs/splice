@@ -503,6 +503,37 @@ test("the composer offers only what it sends, and a refused message comes back t
   }
 }, 30_000);
 
+test("words sent while a message is still on its way go out next, in order", async () => {
+  const first = Promise.withResolvers<void>();
+  const on = board(() => [row("s-open", "chart-writer")], {
+    "/api/sessions/s-open/transcript": { messages: [], earlier: null },
+    "POST /api/sessions/s-open/say": async (_u: URL, body: { text: string }) => {
+      if (body.text === "Read the tide table") await first.promise;
+      return { ok: true };
+    },
+  });
+  const said = () => bodies(on, "/api/sessions/s-open/say");
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-open`);
+    await expect(page.locator("#title")).toHaveText("chart-writer", { timeout: 10_000 });
+    const box = page.locator("#compWrap textarea");
+    await box.fill("Read the tide table");
+    await box.press("Enter");
+    await expect.poll(said).toEqual([{ text: "Read the tide table" }]);
+    await box.fill("Then draw it");
+    await box.press("Enter");
+    await expect(page.locator(".comp-context")).toContainText("Sends when the last message has arrived");
+    first.resolve();
+    await expect.poll(said).toEqual([{ text: "Read the tide table" }, { text: "Then draw it" }]);
+    await expect(box).toHaveValue("");
+  } finally {
+    first.resolve();
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
 // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
 test("a team message one member refuses says which, and is not put back to be sent twice to the others", async () => {
   const on = board(() => [row("s-one", "chart-writer"), row("s-two", "chart-checker")], {

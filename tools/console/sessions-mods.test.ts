@@ -287,7 +287,7 @@ test("an action whose result did not come back is not called completed", async (
     await expect(sheet(page)).not.toContainText("Completed");
     state.resultLost = false;
     await button(page, "Run again").click();
-    await expect(sheet(page)).toContainText("Approved");
+    await expect(sheet(page)).toContainText("Review r1: approved");
   } finally { await page.close(); }
 }, 30_000);
 

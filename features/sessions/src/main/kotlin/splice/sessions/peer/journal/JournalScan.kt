@@ -115,20 +115,30 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
         return null
     }
 
-    /** The newest codex record in the tail of either file, or null when there is none; with [handOver], the newest
-     *  one that names a message (`ref`), past the records of the thread's start and end. */
-    fun lastCodex(handOver: Boolean = false): JsonObject? {
+    /** The newest codex record in the tail of either file, or null when there is none. */
+    fun lastCodex(): JsonObject? {
         for (file in listOf(live, rolled)) {
             val record = JournalLines.tail(file).asReversed().firstNotNullOfOrNull { line ->
-                JournalLines.parse(line)?.takeIf { codex(it, handOver) }
+                JournalLines.parse(line)?.takeIf { JournalLines.isKind(it, PEER_KIND_CODEX) }
             }
             if (record != null) return record
         }
         return null
     }
 
-    private fun codex(record: JsonObject, handOver: Boolean): Boolean =
-        JournalLines.isKind(record, PEER_KIND_CODEX) && (!handOver || record.containsKey("ref"))
+    /** The newest codex record that names a message (`ref`), or null when neither file holds one. Both files are read
+     *  whole, since any number of messages can wait behind one hand-over. The record comes after the message it names,
+     *  so no roll drops the record and keeps the message. */
+    fun lastHandOver(): JsonObject? {
+        for (file in listOf(live, rolled)) {
+            var last: JsonObject? = null
+            each(file) { _, record ->
+                if (JournalLines.isKind(record, PEER_KIND_CODEX) && record.containsKey("ref")) last = record
+            }
+            if (last != null) return last
+        }
+        return null
+    }
 
     /** The highest seq and every message id's mark, from the rolled file to the live one. */
     fun load(): Loaded {

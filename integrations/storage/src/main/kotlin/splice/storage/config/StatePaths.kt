@@ -95,17 +95,10 @@ private const val MGMT_KEY: String = "mgmt-key"
 private const val DIRECTORY: String = "isDirectory"
 private const val FILE: String = "isRegularFile"
 
-// WHY THESE FOUR ARE internal AND NOT public (V4-177, the public-surface ratchet, 2026-09-20).
-// Nothing outside :core resolves a state root — that is this file's whole reason to exist and the
-// ast-grep wall's subject — so a public spelling would be surface no module consumes, which the
-// ratchet gates by name. :core's own tests still read them (a test compilation is associated with
-// its main compilation, so `internal` is visible there), which is where the constants earn their
-// keep: StateRootTest builds every filesystem shape out of these rather than out of literals, so
-// the table cannot quietly test a root the production code stopped using.
-//
-// :app's tests deliberately do NOT reach across for them. They spell the two roots locally and
-// assert StatePaths agrees on a clean home, which fails LOUDLY on divergence rather than importing
-// the boundary away — the module law is not a thing a test gets an exemption from.
+// Only StatePaths resolves a state root; an ast-grep wall holds everyone else to it (V4-177). StateRootTest builds
+// every filesystem shape out of the names above rather than out of literals, so its table cannot quietly test a root
+// the production code stopped using. :app's tests spell the two roots locally on purpose and assert StatePaths agrees
+// on a clean home, which fails loudly on divergence.
 
 /** How [StatePaths.stateDir] got its value — the fact doctor reports, so an adopted legacy root is
  *  never mistaken for a daemon that came up with an empty one. */
@@ -252,18 +245,20 @@ public class StatePaths(
         .joinToString("; ").takeIf { it.isNotEmpty() }
 
     /** Why a FIRST start must not happen yet, as a sentence naming paths only — null whenever
-     *  one may. With the pre-0.4 root unreadable, neither adoption arm can fire and [stateDir] falls to the
-     *  current layout; a mgmt-key minted there is permanent, because once it exists the key decides above and
+     *  one may. With the pre-0.4 root or its key unreadable, neither adoption arm can fire and [stateDir] falls to
+     *  the current layout; a mgmt-key minted there is permanent, because once it exists the key decides above and
      *  keeps the current root live after access to the pre-0.4 one comes back, so that history and every
      *  bearer it issued stay out of reach while its files sit untouched. Only a probe that FAILED refuses: a
      *  fresh box (proven absent) and a file at the path (inspected, holds no state) still start, and a
      *  current root that already holds its key is never asked, since [MgmtKey] reads the key before minting. */
-    public val freshStartRefusal: String? = (legacyProbe as? RootProbe.Unusable)?.takeIf { it.unresolved }?.let {
-        "the pre-0.4 state dir $legacyDir ${it.reason}; splice will not start a new installation in $defaultDir " +
-            "until it can be inspected, because a new management key would hide that state dir's history and " +
-            "revoke its bearers for good. Restore access to $legacyDir, or set $STATE_DIR_ENV to choose a state " +
-            "dir, then start again"
-    }
+    public val freshStartRefusal: String? = listOf(legacyProbe, legacyKeyProbe)
+        .firstNotNullOfOrNull { probe -> (probe as? RootProbe.Unusable)?.takeIf { it.unresolved } }
+        ?.let {
+            "the pre-0.4 state dir $legacyDir ${it.reason}; splice will not start a new installation in $defaultDir " +
+                "until it can be inspected, because a new management key would hide that state dir's history and " +
+                "revoke its bearers for good. Restore access to $legacyDir, or set $STATE_DIR_ENV to choose a state " +
+                "dir, then start again"
+        }
 
     public val rootDir: Path = stateDir.parent ?: stateDir
 

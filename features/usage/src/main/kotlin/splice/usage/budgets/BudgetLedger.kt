@@ -63,7 +63,7 @@ internal class BudgetLedger(
     override fun admit(): BudgetBlock? {
         val limit = limit() ?: return null
         val now = context.clock()
-        val reached = seededTally(now)?.takeIf { it.usd >= limit.usd } ?: return null
+        val reached = seededFigures(now)?.takeIf { it.usd >= limit.usd } ?: return null
         if (limit.action == KnobWords.BUDGET_WARN) warnOnce(now, limit.usd)
         return reached.takeIf { limit.action == KnobWords.BUDGET_BLOCK }
             ?.let { BudgetText.refusal(head, it, limit.usd, Instant.ofEpochMilli(context.dayStart(it.day + 1))) }
@@ -84,7 +84,7 @@ internal class BudgetLedger(
     /** Read the exact enforcement ledger, never a second history total or a per-account attribution. */
     fun snapshot(): BudgetSpend {
         val now = context.clock()
-        seededTally(now)
+        seededFigures(now)
         return synchronized(lock) {
             val tally = tallyAt(now) ?: return@synchronized BudgetSpend(null, 0)
             val complete = tally.seeded && tally.historyReadable && tally.unpriced == 0L
@@ -109,7 +109,7 @@ internal class BudgetLedger(
         }
     }
 
-    private fun reached(atMs: Long, limit: Double): Boolean = (seededTally(atMs)?.usd ?: 0.0) >= limit
+    private fun reached(atMs: Long, limit: Double): Boolean = (seededFigures(atMs)?.usd ?: 0.0) >= limit
 
     /** Today's tally for [atMs], rolled forward on a new local day, or null for a row stamped on a day
      *  already gone (a turn that ended across midnight belongs to the day it was stamped). Called
@@ -120,8 +120,8 @@ internal class BudgetLedger(
         return today.takeIf { it.day == day }
     }
 
-    /** Return the current tally immediately and claim at most one background seed for its day. */
-    private fun seededTally(atMs: Long): DayTally? {
+    /** Return the day's figures as they stand and claim at most one background seed for the day. */
+    private fun seededFigures(atMs: Long): DayFigures? {
         val unseeded = synchronized(lock) {
             val tally = tallyAt(atMs) ?: return@synchronized null
             val dayStart = context.dayStart(tally.day)
@@ -138,7 +138,7 @@ internal class BudgetLedger(
                 if (limit?.action == KnobWords.BUDGET_WARN && reached(atMs, limit.usd)) warnOnce(atMs, limit.usd)
             }
         }
-        return synchronized(lock) { tallyAt(atMs) }
+        return synchronized(lock) { tallyAt(atMs)?.figures() }
     }
 
     /** The spend recorded on [day] before this daemon's boot. */

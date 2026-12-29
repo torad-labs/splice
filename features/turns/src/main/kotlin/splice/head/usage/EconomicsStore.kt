@@ -21,12 +21,6 @@
 //
 // SHAPE MIRRORS UsageStore deliberately — same bounded file lane, same coalesced debounce, same
 // atomic replace, same best-effort doctrine. A turn must never pay for, nor fail on, telemetry.
-//
-// V4-221: DOLLARS ARE PRICED PER TURN, AT RECORD TIME, at the card of the model that turn ran. A bucket
-// holds a head's hour, and an hour mixes models (a haiku subagent, a compaction model on a head pinned
-// to fable), so the console pricing the hour's token sums at the pinned card mispriced every turn on
-// another model. Each turn is priced by core's TurnPrice (the budget's arithmetic), summed into
-// [EconomicsBucket.costUsd], and a turn with no card counts in [EconomicsBucket.unpricedTurns].
 package splice.head.usage
 
 import kotlinx.serialization.ExperimentalSerializationApi

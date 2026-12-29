@@ -279,19 +279,19 @@ class LoginInterceptionWireTest {
     @Test
     fun `concurrent writers of one capture hook never race through a shared stage`(@TempDir tmp: Path) {
         val hookPath = tmp.resolve("splice-key-capture-hook.sh")
-        val expected = LoginHookScripts.captureHookScript(capture)
         val failures = ConcurrentLinkedQueue<Throwable>()
         repeat(64) { round ->
             val start = CountDownLatch(1)
             val done = CountDownLatch(2)
-            repeat(2) {
+            val specs = List(2) { writer -> capture.copy(providerLabel = "Round $round writer $writer") }
+            specs.forEach { spec ->
                 Thread {
                     start.await()
                     try {
                         wire(
                             tmp,
                             loginCommand = "",
-                            tokenCapture = capture,
+                            tokenCapture = spec,
                             log = mutableListOf(),
                             execProbe = passProbe,
                         )
@@ -304,7 +304,9 @@ class LoginInterceptionWireTest {
             }
             start.countDown()
             done.await()
-            assertEquals(expected, Files.readString(hookPath), "round $round published a torn body")
+            val published = Files.readString(hookPath)
+            val whole = specs.count { LoginHookScripts.captureHookScript(it) == published }
+            assertEquals(1, whole, "round $round published a torn or an earlier body")
             assertTrue(
                 strayFiles(tmp, "splice-key-capture-hook.sh.*.tmp").isEmpty(),
                 "round $round stranded a stage",

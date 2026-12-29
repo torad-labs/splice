@@ -20,16 +20,18 @@ internal class JournalCursors(dir: Path, private val files: PeerJournalFiles) {
     private val codexFile: Path = dir.resolve(PEER_CODEX_CURSOR_FILE)
     private val acknowledged = AcknowledgedMessages(dir, files)
 
-    /** The seq of the last message a codex peer finished handing to its thread, or 0 before the first. */
-    fun codex(): Long = numberIn(codexFile) ?: 0L
+    /** The seq of the last message a codex peer finished handing to its thread; null when the file is not there or
+     *  holds no number, and the journal's hand-over records then say how far it got. */
+    fun codex(): Long? = numberIn(codexFile)
 
     fun advanceCodex(to: Long) {
         files.writeNumber(codexFile, to)
     }
 
-    /** A new Codex consumer inherits acknowledged mail once; later acknowledgments cannot skip its pending work. */
+    /** A Codex consumer with no place of its own inherits acknowledged mail once; later acknowledgments cannot skip its
+     *  pending work. */
     fun inheritReadForCodex() {
-        if (Files.notExists(codexFile)) advanceCodex(read())
+        if (codex() == null) advanceCodex(read())
     }
 
     /** The last seq the reader acknowledged, or 0. */

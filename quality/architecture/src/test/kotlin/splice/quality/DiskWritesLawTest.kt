@@ -738,7 +738,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/MaterializeFiles.kt" to mapOf(
         "Files.move(" to 1,
     ),
-    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 3),
+    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     // splice's /login, the one file it lays in the person's Claude folder: created only where nothing is there, and
     // one of splice's own written again (door-default, decision 5).
     "integrations/claude-code/src/main/kotlin/splice/client/login/DoorLogin.kt" to mapOf(
@@ -751,6 +754,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.writeString(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/login/LoginOutcomeFile.kt" to mapOf(
+        "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
     // Terminal launch profiles (issue #791): a profile's own Claude folder, rebuilt before each `--profile` launch: its
@@ -763,7 +767,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfileLinks.kt" to
         mapOf("Files.createSymbolicLink(" to 2),
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfilePluginCache.kt" to
-        mapOf("Files.createSymbolicLink(" to 2, "Files.move(" to 2, "writeAtomic0600(" to 1),
+        mapOf("Files.createSymbolicLink(" to 2, "Files.move(" to 3, "writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/profile/ProfilePlugins.kt" to
         mapOf("writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt" to mapOf(
@@ -813,7 +817,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The re-linked entries, and the stage-and-swap (HeadRealDir) of the commands and skills dirs.
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/GlobalEntryLinks.kt" to mapOf(
         "Files.createSymbolicLink(" to 2,
-        "Files.move(" to 2,
+        "Files.move(" to 4,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/HeadCommandsDir.kt" to mapOf(
         "writeAtomic0600(" to 1,
@@ -826,7 +830,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrappedHead.kt" to mapOf(
         "Files.createSymbolicLink(" to 1,
         "Files.copy(" to 1,
-        "Files.move(" to 1,
+        "Files.move(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrapStateStore.kt" to mapOf(
         "writeAtomic0600(" to 2,

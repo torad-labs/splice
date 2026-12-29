@@ -290,7 +290,6 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
         val record = CodeModeRecords.of("synthetic-disposal-key", 0, config.clock.millis()).also {
             it.update { copy(origin = origin.copy(source = "")) }
             assertTrue(registry.add(it))
-            registry.startup.release(it)
             it.update { copy(phase = CodeModePhase.ACTIVE) }
         }
         val outcome = TurnOutcome.Success(
@@ -304,6 +303,8 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             when (disposition) {
                 "lost" -> registry.lose(record, "synthetic disposal")
                 "expired" -> {
+                    // Its start has ended; one still starting is never expired.
+                    registry.startup.release(record)
                     registry.changes.edit(record) {
                         it.update {
                             val stale = progress.updatedAt - 25.hours.inWholeMilliseconds

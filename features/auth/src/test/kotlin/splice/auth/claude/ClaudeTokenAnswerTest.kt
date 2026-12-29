@@ -33,7 +33,7 @@ class ClaudeTokenAnswerTest {
     private val endpoint = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { exchange ->
             exchange.use {
-                it.requestBody.readBytes()
+                val _ = it.requestBody.readBytes()
                 val (status, body) = answer
                 val bytes = body.toByteArray()
                 it.sendResponseHeaders(status, bytes.size.toLong())

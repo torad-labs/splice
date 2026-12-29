@@ -63,6 +63,8 @@ internal class RetirementRig(root: Path, liveSessions: List<String> = emptyList(
     private val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Head(HEAD) })
 
     init {
+        // A running daemon has its key already, so a test that locks the state folder does not lock out the key.
+        key.get()
         val pid = ProcessHandle.current().pid()
         liveSessions.forEach { id ->
             sessions.resolve("$pid.json").writeText("""{"pid":$pid,"sessionId":"$id","kind":"interactive"}""")

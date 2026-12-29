@@ -60,7 +60,7 @@ public class McpStreamableHttp(
             stream = body
             val open = requests.ok(response) && requests.streams(response)
             if (open && !closed.get()) {
-                withContext(io) { replies.events(McpSseEvents(body.bufferedReader()), out, keep = false) }
+                withContext(io) { replies.events(McpSseEvents(body.bufferedReader()), out) }
             }
         } finally {
             body.close()
@@ -78,23 +78,17 @@ public class McpStreamableHttp(
     private fun answer(message: JsonObject, response: HttpResponse<InputStream>, out: TerminalOutput): McpStdioSent {
         val body = response.body()
         return if (requests.ok(response)) {
-            val answered = if (requests.streams(response)) {
-                replies.events(McpSseEvents(body.bufferedReader()), out)
+            val reply = if (requests.streams(response)) {
+                replies.events(McpSseEvents(body.bufferedReader()), out, message)
             } else {
-                replies.whole(body.readAllBytes().toString(Charsets.UTF_8), out)
+                replies.answerTo(message, replies.whole(body.readAllBytes().toString(Charsets.UTF_8), out))
             }
-            val reply = reply(message, answered)
             (reply?.get(STDIO_RESULT) as? JsonObject)?.let { agreed(message, it, response) }
             val request = STDIO_ID in message && STDIO_METHOD in message
             if (reply != null || !request) McpStdioSent.Delivered else McpStdioSent.Unanswered
         } else {
             McpStdioSent.Refused(response.statusCode())
         }
-    }
-
-    /** The result or error in [answered] for [message]; the server's own request may carry the same id. */
-    private fun reply(message: JsonObject, answered: List<JsonObject>): JsonObject? = answered.firstOrNull {
-        it[STDIO_ID] == message[STDIO_ID] && STDIO_METHOD !in it && (STDIO_RESULT in it || "error" in it)
     }
 
     /** The session and protocol version the server gave, kept when [message] is the `initialize` [result] answers. */
@@ -110,5 +104,5 @@ private val STREAMED: HttpResponse.BodyHandler<InputStream> = HttpResponse.BodyH
 /** A JSON-RPC message's method, id, and the method that starts an MCP session. */
 internal const val STDIO_METHOD: String = "method"
 internal const val STDIO_ID: String = "id"
-private const val STDIO_RESULT = "result"
+internal const val STDIO_RESULT: String = "result"
 internal const val STDIO_INITIALIZE: String = "initialize"

@@ -101,12 +101,20 @@ public class McpStdioBridge(
         listening: McpStdioListening,
     ) = coroutineScope {
         // Reading goes on while a message waits for its turn, or the end of [input] would go unseen until then.
-        val inbox = Channel<String>(Channel.UNLIMITED)
-        val delivering = launch { supervisorScope { for (line in inbox) handle(line, out, this, listening) } }
+        val inbox = McpStdioInbox()
+        val delivering = launch {
+            supervisorScope {
+                var line = inbox.next()
+                while (line != null) {
+                    handle(line, out, this, listening)
+                    line = inbox.next()
+                }
+            }
+        }
         try {
             var line = withContext(io) { input.readLine() }
             while (line != null) {
-                if (line.isNotBlank()) inbox.send(line)
+                if (line.isNotBlank() && !inbox.offer(line)) overfull(line, out)
                 line = withContext(io) { input.readLine() }
             }
             inbox.close()
@@ -117,6 +125,14 @@ public class McpStdioBridge(
                 withContext(NonCancellable) { end() }
             }
         }
+    }
+
+    /** [line] not taken, since the server has not taken those before it: a request is told so, and stderr says it. */
+    private fun overfull(line: String, out: TerminalOutput) {
+        val why = "the MCP server '$name' is not taking messages, and too many already wait for it"
+        err.line("splice mcp stdio: $why")
+        val request = WireJson.fields(line, STDIO_ROUTING_FIELDS)?.takeIf { STDIO_METHOD in it }?.get(STDIO_ID)
+        request?.let { out.line(replies.error(it, STDIO_SERVER_ERROR, why)) }
     }
 
     private suspend fun handle(line: String, out: TerminalOutput, scope: CoroutineScope, listening: McpStdioListening) {

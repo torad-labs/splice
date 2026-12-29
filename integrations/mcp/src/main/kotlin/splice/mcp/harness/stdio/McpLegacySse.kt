@@ -67,7 +67,7 @@ public class McpLegacySse(
     override suspend fun listen(out: TerminalOutput) {
         val heard = events ?: return
         if (closed.get() || !listening.compareAndSet(false, true)) return
-        withContext(io) { replies.events(heard, out, keep = false) }
+        withContext(io) { replies.events(heard, out) }
     }
 
     override suspend fun close() {

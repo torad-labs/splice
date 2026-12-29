@@ -28,17 +28,22 @@ internal class McpStdioReplies {
         return messages
     }
 
-    /** The `message` events of [events] written to [out] a message per line until the stream ends; the messages when
-     *  [keep] (a reply to one request, which ends), none for a stream that may never end. */
-    public fun events(events: McpSseEvents, out: TerminalOutput, keep: Boolean = true): List<JsonObject> {
-        val messages = mutableListOf<JsonObject>()
+    /** The `message` events of [events] written to [out] a message per line until the stream ends; the one that
+     *  answers [message], if any. Nothing else is kept: a stream may carry any number of others, or never end. */
+    public fun events(events: McpSseEvents, out: TerminalOutput, message: JsonObject? = null): JsonObject? {
+        var answer: JsonObject? = null
         var event = events.next()
         while (event != null) {
             val heard = if (event.name == STDIO_SSE_DEFAULT_EVENT) whole(event.data, out) else emptyList()
-            if (keep) messages += heard
+            if (message != null && answer == null) answer = answerTo(message, heard)
             event = events.next()
         }
-        return messages
+        return answer
+    }
+
+    /** The result or error in [heard] for [message]; the server's own request may carry the same id. */
+    public fun answerTo(message: JsonObject, heard: List<JsonObject>): JsonObject? = heard.firstOrNull {
+        it[STDIO_ID] == message[STDIO_ID] && STDIO_METHOD !in it && (STDIO_RESULT in it || "error" in it)
     }
 
     /** A JSON-RPC error answering [id] with [code] and [text], as one line. */

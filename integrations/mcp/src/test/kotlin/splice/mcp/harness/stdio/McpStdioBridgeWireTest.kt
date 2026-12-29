@@ -41,6 +41,13 @@ private const val BACKSTOP_S = 30L
 private const val FLOOD_S = 2L
 private const val FLOOD_LINES = 20_000
 
+// why: past the 64 MiB the bridge lets wait for the server.
+private const val WAITING_LINES = 70
+
+// why: read as JSON, each event is about 45 MB of objects, so holding them all takes more than a test's 2 GB of memory.
+private const val PROGRESS_EVENTS = 64
+private const val PROGRESS_VALUES = 512 * 1024
+
 /** `splice mcp stdio` between a client's pipes and a server that misbehaves over HTTP. */
 class McpStdioBridgeWireTest {
     private val threads = Executors.newCachedThreadPool()
@@ -71,6 +78,41 @@ class McpStdioBridgeWireTest {
         val ran = bridged("$CALL\n${CALL.replace("4", "5")}\n", ByteArrayOutputStream())
 
         assertTrue(ran.get(BACKSTOP_S, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a server that stops taking messages leaves later requests answered and the bridge able to end`() {
+        serve { _, _ -> released.await() }
+        val notification = """{"jsonrpc":"2.0","method":"notifications/n","params":"${"x".repeat(1024 * 1024)}"}\n"""
+
+        val lines = answers(notification.repeat(WAITING_LINES) + "$CALL\n")
+
+        assertEquals("4", lines.single()["id"].toString())
+        assertTrue("error" in lines.single(), "$lines")
+    }
+
+    @Test
+    fun `a call that reports progress without end still gets its answer`() {
+        val values = "0" + ",1".repeat(PROGRESS_VALUES)
+        val progress = """{"jsonrpc":"2.0","method":"notifications/progress","params":[$values]}"""
+        serve { exchange, _ ->
+            exchange.responseHeaders.add("Content-Type", EVENTS)
+            exchange.sendResponseHeaders(200, 0)
+            repeat(PROGRESS_EVENTS) { exchange.responseBody.write("data: $progress\n\n".toByteArray()) }
+            exchange.responseBody.write("data: {\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}\n\n".toByteArray())
+        }
+        val last = StringBuilder()
+        val stdout = object : OutputStream() {
+            override fun write(byte: Int): Unit = error("the bridge writes whole lines")
+
+            override fun write(line: ByteArray) {
+                last.setLength(0)
+                last.append(line.decodeToString(0, minOf(line.size, CALL.length)))
+            }
+        }
+
+        assertTrue(bridged("$CALL\n", stdout).get(BACKSTOP_S, TimeUnit.SECONDS))
+        assertTrue("\"result\"" in last, "$last")
     }
 
     @Test

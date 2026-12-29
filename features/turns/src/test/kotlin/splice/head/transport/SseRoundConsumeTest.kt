@@ -77,6 +77,7 @@ import splice.upstream.RoundResult
 import splice.upstream.StreamRead
 import splice.upstream.StreamTranslator
 import splice.upstream.TurnSignals
+import splice.upstream.failure.SentKey
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BodyChannelSource
@@ -94,7 +95,6 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
-import splice.upstream.failure.SentKey
 
 private class ConsumeFakeAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("tok-consume", "acct-consume")

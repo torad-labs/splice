@@ -35,6 +35,9 @@ private val HEADER_NAME = """(?:(?:[A-Za-z0-9_.]++-)++[A-Za-z0-9_.]++|(?i:${ONE_
 /** A JSON string, or the start of one the text's cut left open. */
 private const val JSON_STRING = """"(?:[^"\\]++|(?s:\\.))*+(?:"|\\?\z)"""
 
+/** The group of a matched member that holds its value. */
+private const val VALUE = "value"
+
 public object HeaderRedaction {
     public const val REDACTED: String = "[redacted]"
 
@@ -83,16 +86,11 @@ public object HeaderRedaction {
             val start = memberStart(text, colon, nested)
             if (start >= resume && member.region(start, text.length).lookingAt()) {
                 val secret = isSecret(member.group("name"))
-                val value = member.start("value")
-                resume = when {
-                    !secret && text[value] == '[' -> value + 1
-                    nested -> nestedEnd(text, member)
-                    else -> member.end()
-                }
+                resume = memberEnd(text, member, nested, secret)
                 val replacement = if (secret) replacement(text, member, nested, resume) else null
                 if (replacement != null) {
                     result = (result ?: StringBuilder(text.length))
-                        .append(text, copied, member.start("value"))
+                        .append(text, copied, member.start(VALUE))
                         .append(replacement)
                     copied = resume
                 }
@@ -102,10 +100,19 @@ public object HeaderRedaction {
         return result?.append(text, copied, text.length)?.toString() ?: text
     }
 
+    private fun memberEnd(text: String, member: Matcher, nested: Boolean, secret: Boolean): Int {
+        val value = member.start(VALUE)
+        return when {
+            !secret && text[value] == '[' -> value + 1
+            nested -> nestedEnd(text, member)
+            else -> member.end()
+        }
+    }
+
     private fun replacement(text: String, member: Matcher, nested: Boolean, end: Int): String? {
         val quote = if (nested) member.group(1) + "\"" else "\""
         val masked = "$quote$REDACTED$quote"
-        val start = member.start("value")
+        val start = member.start(VALUE)
         return if (end - start == masked.length && text.startsWith(masked, start)) null else masked
     }
 
@@ -151,7 +158,7 @@ public object HeaderRedaction {
 
     private fun nestedEnd(text: String, member: Matcher): Int {
         val slashes = member.end(1) - member.start(1)
-        val array = text[member.start("value")] == '['
+        val array = text[member.start(VALUE)] == '['
         return if (array) nestedArrayEnd(text, member.end(), slashes) else nestedStringEnd(text, member.end(), slashes)
     }
 

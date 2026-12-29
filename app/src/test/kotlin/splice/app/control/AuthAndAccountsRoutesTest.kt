@@ -125,7 +125,7 @@ class AuthAndAccountsRoutesTest {
 
     @Test
     fun `a sign-in starts on an absent or empty body, and a body that is no JSON object starts none`() = runBlocking {
-        awaitPort()
+        control.awaitPort()
         accounts.onStart = { LoginStart.Started(LoginStatus("login-9", WIRED, LoginState.STARTING)) }
 
         for (legacy in listOf("", "{}")) {

@@ -3,12 +3,14 @@
 // (except Claude Desktop, which supplies its own), and serves /api/suggested-tasks and /api/chapters.
 package splice.modes.ccdsession
 
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeRoute
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.time.Clock
 
@@ -60,7 +62,12 @@ internal class CcdSessionMode(clock: Clock = Clock.systemUTC()) : Mode {
     }
 
     private fun validateCwd(cwd: String): String? {
-        val path = Path.of(cwd)
+        val path = try {
+            Path.of(cwd)
+        } catch (failure: InvalidPathException) {
+            HandledFailures.record("modes.ccdsession.cwd", failure)
+            return "cwd is not a valid path (${failure.reason}); omit cwd to use the current folder."
+        }
         val hasDotSegment = cwd.split('/', '\\').any { it == "." || it == ".." }
         return when {
             !path.isAbsolute -> "cwd must be an absolute path (got \"$cwd\"); omit cwd to use the current folder."

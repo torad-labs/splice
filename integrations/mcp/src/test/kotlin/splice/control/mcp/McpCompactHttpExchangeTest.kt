@@ -24,7 +24,7 @@ class McpCompactHttpExchangeTest {
             server.soTimeout = READ_WAIT_MS
             val url = "http://127.0.0.1:${server.localPort}/mcp"
             val asked = async(Dispatchers.IO) {
-                JdkCompactHttpExchange().exchange("POST", url, emptyMap(), "{}") { false }
+                JdkCompactHttpExchange().exchange("POST", url, emptyMap(), "{}", null)
             }
             server.accept().use { connection ->
                 connection.soTimeout = READ_WAIT_MS

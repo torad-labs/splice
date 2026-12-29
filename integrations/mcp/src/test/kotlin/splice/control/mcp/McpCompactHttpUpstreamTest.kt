@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.control.mcp.compact.CompactAwaited
 import splice.control.mcp.compact.CompactHttpExchange
 import splice.control.mcp.compact.CompactHttpReply
 import splice.control.mcp.compact.McpCompactHost
@@ -103,7 +102,7 @@ private class FakeUpstream(
         url: String,
         headers: Map<String, String>,
         body: String?,
-        awaited: CompactAwaited,
+        awaited: JsonElement?,
     ): CompactHttpReply {
         val msg = body?.let { Json.parseToJsonElement(it).jsonObject }
         val rpc = JsonScalars.str(msg, "method")

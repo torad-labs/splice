@@ -2,6 +2,7 @@
 // the event that answers the request, since a server may hold its stream open long after that.
 package splice.control.mcp.compact
 
+import kotlinx.serialization.json.JsonElement
 import splice.control.mcp.CHILD_FRAME_MIB
 import splice.mcp.harness.stdio.McpSseEvents
 import java.io.ByteArrayOutputStream
@@ -18,11 +19,12 @@ private const val COMPACT_MESSAGE_BYTES = CHILD_FRAME_MIB * 1024 * 1024
 private const val LF: Byte = 10
 private const val CR: Byte = 13
 
-/** One response body: all of it, or of an event stream (when [events]) the one event that [awaited] takes, and nothing
- *  when the stream ends without it. */
+/** One response body: all of it, or of an event stream (when [events]) the one event that answers request [awaited],
+ *  and nothing when the stream ends without it. */
 internal class CompactHttpBody(
     private val events: Boolean,
-    private val awaited: CompactAwaited,
+    private val awaited: JsonElement?,
+    private val wire: CompactHttpWire,
 ) : HttpResponse.BodySubscriber<String> {
     private val taken = CompletableFuture<String>()
     private val message = ByteArrayOutputStream()
@@ -75,7 +77,8 @@ internal class CompactHttpBody(
         val text = message.toString(Charsets.UTF_8)
         message.reset()
         val data = McpSseEvents(text.reader().buffered()).next()?.data
-        if (data != null && awaited(data)) {
+        val answers = awaited?.let { id -> data?.let { wire.answers(it, id) } } == true
+        if (answers) {
             upstream?.cancel()
             taken.complete(text)
         }

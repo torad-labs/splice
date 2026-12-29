@@ -11,7 +11,7 @@ import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import java.util.concurrent.ConcurrentHashMap
 
-private const val TOOLS = "tools"
+private const val COMPACT_TOOLS = "tools"
 private const val CURSOR = "cursor"
 private const val NEXT_CURSOR = "nextCursor"
 
@@ -41,7 +41,7 @@ internal class CompactCatalogs(private val codec: JsonRpcCodec, private val proj
             val reply = page(asking, asked(request, cursor, cursors.size))
             val answer = reply.body?.let(codec::parse) ?: return reply
             val result = answer["result"] as? JsonObject
-            val listed = result?.get(TOOLS) as? JsonArray
+            val listed = result?.get(COMPACT_TOOLS) as? JsonArray
                 ?: return reply.copy(body = codec.encode(codec.withId(answer, id)))
             tools.addAll(listed)
             cursor = JsonScalars.str(result, NEXT_CURSOR)?.ifEmpty { null }
@@ -68,7 +68,7 @@ internal class CompactCatalogs(private val codec: JsonRpcCodec, private val proj
     ): McpReply {
         val projected = projector.project(call.name, call.visible(JsonArray(tools)))
         projections[key(call)] = projected
-        val whole = JsonObject(result - NEXT_CURSOR + (TOOLS to projected.tools))
+        val whole = JsonObject(result - NEXT_CURSOR + (COMPACT_TOOLS to projected.tools))
         return last.copy(body = codec.encode(codec.result(id, whole)))
     }
 

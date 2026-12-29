@@ -2,6 +2,8 @@
 package splice.control.mcp.compact
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.JsonElement
+import splice.control.mcp.JsonRpcCodec
 import splice.http.HttpClients
 import java.net.URI
 import java.net.http.HttpClient
@@ -36,30 +38,21 @@ internal data class CompactHttpReply(
     val body: String,
 )
 
-/** Whether one message of an event stream is the answer its request waits for. */
-internal fun interface CompactAwaited {
-    operator fun invoke(message: String): Boolean
-}
-
 /** Transport seam so upstream Streamable HTTP tests run hermetically without real sockets. The caller bounds the
- *  exchange by cancelling it. An event stream is read up to the [CompactAwaited] message, whether or not it ends. */
+ *  exchange by cancelling it. An event stream is read up to the answer to request [awaited], whether or not it ends. */
 internal fun interface CompactHttpExchange {
     suspend fun exchange(
         method: String,
         url: String,
         headers: Map<String, String>,
         body: String?,
-        awaited: CompactAwaited,
+        awaited: JsonElement?,
     ): CompactHttpReply
-}
-
-internal object CompactMedia {
-    fun eventStream(contentType: String?): Boolean =
-        contentType.orEmpty().substringBefore(';').trim().equals("text/event-stream", ignoreCase = true)
 }
 
 /** Default `java.net.http.HttpClient` Streamable HTTP transport (plain UTF-8 JSON, never gzipped). */
 internal class JdkCompactHttpExchange : CompactHttpExchange {
+    private val wire = CompactHttpWire(JsonRpcCodec())
     private val client: HttpClient by lazy {
         HttpClients().jdk(
             connectTimeout = Duration.ofSeconds(COMPACT_HANDSHAKE_SECONDS),
@@ -72,7 +65,7 @@ internal class JdkCompactHttpExchange : CompactHttpExchange {
         url: String,
         headers: Map<String, String>,
         body: String?,
-        awaited: CompactAwaited,
+        awaited: JsonElement?,
     ): CompactHttpReply {
         val builder = HttpRequest.newBuilder(URI(url))
         headers.forEach { (k, v) -> builder.header(k, v) }
@@ -93,9 +86,9 @@ internal class JdkCompactHttpExchange : CompactHttpExchange {
 
     /** A caller that stops waiting drops the request with `cancel(true)`, the one way the JDK's client closes it; a
      *  plain cancel leaves its connection open until the upstream answers. */
-    private suspend fun answer(request: HttpRequest, awaited: CompactAwaited): HttpResponse<String> {
+    private suspend fun answer(request: HttpRequest, awaited: JsonElement?): HttpResponse<String> {
         val handler = HttpResponse.BodyHandler<String> { head ->
-            CompactHttpBody(CompactMedia.eventStream(contentType(head.headers())), awaited)
+            CompactHttpBody(wire.eventStream(contentType(head.headers())), awaited, wire)
         }
         val sending = client.sendAsync(request, handler)
         return suspendCancellableCoroutine { waiting ->

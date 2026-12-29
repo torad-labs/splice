@@ -89,10 +89,16 @@ internal class CompactHttpWire(private val codec: JsonRpcCodec) {
         return codec.answers(message, id) || (unaddressed && codec.method(message).isEmpty())
     }
 
+    /** Whether [message], as one event carried it, answers request [id]. */
+    fun answers(message: String, id: JsonElement): Boolean = codec.parse(message)?.let { answers(it, id) } == true
+
+    fun eventStream(contentType: String?): Boolean =
+        contentType.orEmpty().substringBefore(';').trim().equals("text/event-stream", ignoreCase = true)
+
     private fun isHttpTransport(type: String?): Boolean = type == null || type == "http" || type == "sse"
 
     private fun isSseBody(contentType: String?, trimmedBody: String): Boolean =
-        CompactMedia.eventStream(contentType) ||
+        eventStream(contentType) ||
             trimmedBody.startsWith("event:") ||
             trimmedBody.startsWith(COMPACT_SSE_DATA_PREFIX)
 

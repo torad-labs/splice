@@ -165,7 +165,7 @@ internal class McpCompactHttpUpstream(
         val upstreamId = session.upstreamSessionId ?: return
         val headers = wire.buildHeaders(target, upstreamId, null, includeBodyHeaders = false)
         Cancellables.runCatchingCancellable {
-            withTimeoutOrNull(handshakeTimeout) { transport.exchange("DELETE", target.url, headers, null) { false } }
+            withTimeoutOrNull(handshakeTimeout) { transport.exchange("DELETE", target.url, headers, null, null) }
                 ?: log("[mcp-compact] ${LogSafe.str(target.name)}: upstream did not end its session in time\n")
         }.onFailure { HandledFailures.record("mcp.compact.upstream_delete", it, log) }
     }
@@ -229,9 +229,7 @@ internal class McpCompactHttpUpstream(
     ): CompactSent = Cancellables.runCatchingCancellable {
         val headers = wire.buildHeaders(target, upstreamSessionId, protocolVersion, includeBodyHeaders = true)
         withTimeoutOrNull(budget) {
-            transport.exchange("POST", target.url, headers, codec.encode(message)) { heard ->
-                message["id"]?.let { id -> codec.parse(heard)?.let { wire.answers(it, id) } } == true
-            }
+            transport.exchange("POST", target.url, headers, codec.encode(message), message["id"])
         }
     }.fold(
         { reply ->

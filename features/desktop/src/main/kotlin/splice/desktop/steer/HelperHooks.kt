@@ -61,7 +61,7 @@ internal class HelperHooks(
                 turn = event.turn,
                 recipientTurn = event.turn.takeIf { bell.destination == binding.main },
             ),
-            renewAt = clock() + RENEW_AFTER_MS,
+            renewAt = clock() + helperRenewAfterMs,
         )
         return HelperDispatch(token, worker.target).takeIf { book.replace(binding, next) }
     }

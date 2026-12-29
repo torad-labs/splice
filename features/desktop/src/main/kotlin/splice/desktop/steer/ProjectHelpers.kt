@@ -58,7 +58,7 @@ internal data class HelperThread(
 
 private const val HOURLY_LIMIT = 60
 private const val DAILY_LIMIT = 120
-internal val RENEW_AFTER_MS = 23.hours.inWholeMilliseconds
+internal val helperRenewAfterMs = 23.hours.inWholeMilliseconds
 
 /** Saved before releasing the helper. A retry of the same report cannot reserve another successor. */
 @Serializable

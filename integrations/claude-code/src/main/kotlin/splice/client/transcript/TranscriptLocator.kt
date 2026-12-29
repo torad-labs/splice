@@ -36,6 +36,7 @@
 package splice.client.transcript
 
 import splice.client.Keys
+import splice.client.resume.ProjectFolder
 import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
@@ -101,7 +102,7 @@ internal class TranscriptLocator(private val files: TranscriptFiles = DiskTransc
     /** The first candidate in root order (the header says how it is found and when the walk runs). */
     fun locate(roots: List<Path>, sessionId: String, cwd: String? = null): Path? {
         val key = Key(roots, sessionId)
-        val own = cwd?.let(::projectName)
+        val own = cwd?.let(ProjectFolder::nameOf)
         val known = found[key]
         if (known != null && trusted(known, own)) return known.path
         if (known != null) found.remove(key)
@@ -180,11 +181,6 @@ internal class TranscriptLocator(private val files: TranscriptFiles = DiskTransc
     /** Where [sessionId]'s transcript would be in each project directory of [tree], listed when the walk reaches it. */
     private fun candidates(index: Int, tree: Path, sessionId: String): Sequence<Hit> =
         files.directories(tree).asSequence().map { Hit(index, it.resolve("$sessionId.jsonl")) }
-
-    /** Claude Code's project directory name for a working directory: every character not a letter or digit as '-'. */
-    private fun projectName(cwd: String): String = cwd.replace(nonAlphanumeric, "-")
-
-    private val nonAlphanumeric = Regex("[^A-Za-z0-9]")
 
     /** The [search] stand-in for a remembered miss: nothing was found, and no tree moved to say a walk would. */
     private val noHit = Hit(-1, Path.of(""))

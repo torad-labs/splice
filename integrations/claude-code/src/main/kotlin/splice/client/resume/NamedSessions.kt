@@ -23,16 +23,12 @@ public class NamedSessions(
     private val listing: DirectoryListing = FilesListing,
     private val log: LogSink = LogSink(DaemonLog::write),
 ) {
-    // why: Claude Code names a folder's transcripts by the folder's path with every character outside letters and
-    // digits a dash, the same name ResumeAcrossHeads prefers a copy under
-    private val notAlphanumeric = Regex("[^A-Za-z0-9]")
-
     /** Every session named [name] among the transcripts [configDir]'s tree holds for the folder [cwd]: none when no
      *  session there carries the name, and more than one when several do, a session and the copy another command
      *  goes on with among them. A name is the last title the session was given, compared without regard to case. */
     public fun all(configDir: Path, cwd: String, name: String): List<NamedSession> {
         val wanted = TranscriptMetadata.title(name) ?: return emptyList()
-        val folder = configDir.resolve(Keys.PROJECTS).resolve(cwd.replace(notAlphanumeric, "-"))
+        val folder = configDir.resolve(Keys.PROJECTS).resolve(ProjectFolder.nameOf(cwd))
         return transcripts(folder).filter { titleOf(it).equals(wanted, ignoreCase = true) }
             .map { NamedSession(it.fileName.toString().removeSuffix(TRANSCRIPT_SUFFIX), it) }
     }

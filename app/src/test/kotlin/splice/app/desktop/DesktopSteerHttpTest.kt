@@ -7,10 +7,12 @@
 // - `DesktopSteerMod` gates on `torad-code.pub`, respects explicit `false`, and leaves unreadable JSON untouched.
 package splice.app.desktop
 
+import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -20,9 +22,14 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -55,6 +62,7 @@ import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.WallClock
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.steer.DesktopPeerDirectDelivery
@@ -81,6 +89,9 @@ import java.security.Signature
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class DesktopSteerHttpTest {
     @TempDir
@@ -273,6 +284,78 @@ internal class DesktopSteerHttpTest {
         }
 
     @Test
+    fun `a poll picked for a message waits for it past its own time limit`() = claims("late") { calls, stall ->
+        val poll = calls.held(this, timeoutMs = 200L)
+        val sent = async(Dispatchers.IO) { calls.send() }
+        stall.awaitRecording()
+        withContext(Dispatchers.IO) { withTimeoutOrNull(1_000L) { poll.join() } }
+        stall.release()
+
+        assertEquals("handed", sent.await().field("delivery"))
+        assertEquals(CLAIM_ID, poll.await().field("id"))
+    }
+
+    @Test
+    fun `the same message sent twice at once is given to one poll only`() = claims("twice") { calls, stall ->
+        val first = calls.held(this, timeoutMs = 30_000L)
+        val sent = async(Dispatchers.IO) { calls.send() }
+        stall.awaitRecording()
+        val second = calls.held(this, timeoutMs = 30_000L)
+        assertEquals("handed", calls.send().field("status"))
+        stall.release()
+
+        assertEquals("duplicate", sent.await().field("status"))
+        assertEquals(HttpStatusCode.NoContent, first.await().status)
+        assertEquals(CLAIM_ID, second.await().field("id"))
+    }
+
+    @Test
+    fun `a message handed over late is never given out again while handed or unknown`() =
+        claims("again") { calls, stall ->
+            val poll = calls.held(this, timeoutMs = 200L)
+            val sent = async(Dispatchers.IO) { calls.send() }
+            stall.awaitRecording()
+            withContext(Dispatchers.IO) { withTimeoutOrNull(1_000L) { poll.join() } }
+            stall.release()
+            assertEquals("handed", sent.await().field("status"))
+
+            for (state in listOf("handed", "unknown")) {
+                if (state == "unknown") assertEquals(HttpStatusCode.OK, calls.receipt(state).status)
+                val next = calls.held(this, timeoutMs = 500L)
+                val again = calls.send()
+                assertEquals(listOf("duplicate", state), listOf(again.field("status"), again.field("delivery")))
+                assertEquals(HttpStatusCode.NoContent, next.await().status, "nothing is given out while $state")
+            }
+        }
+
+    @Test
+    fun `a poll picked for a message that could not be recorded is let go`() {
+        // A folder that is not empty stands where the mailbox keeps its record.
+        val record = StatePaths(baseOverride = tempDir.resolve("state-unrecorded")).desktopSteerFile
+        Files.createDirectories(record.resolve("in-the-way"))
+        claims("unrecorded") { calls, stall ->
+            stall.release()
+            val poll = calls.held(this, timeoutMs = 30_000L)
+            assertEquals(HttpStatusCode.InternalServerError, calls.send().status)
+            assertEquals(HttpStatusCode.NoContent, poll.await().status)
+        }
+    }
+
+    /** [block] against a mailbox that stalls as it records its first handoff. */
+    private fun claims(name: String, block: suspend CoroutineScope.(SteerCalls, StalledRecord) -> Unit) =
+        UserHome.within(tempDir.resolve("home-$name")) {
+            testApplication {
+                val keys = generateEd25519()
+                val stall = StalledRecord()
+                val rig = steerRig(tempDir.resolve("state-$name"), keys, clock = stall)
+                routing { rig.routes.register(this) }
+                val signature = sign(keys, CLAIM_TARGET, CLAIM_ID, CLAIM_TEXT)
+                val message = steerPayload(CLAIM_TARGET, CLAIM_ID, CLAIM_TEXT, signature)
+                coroutineScope { block(SteerCalls(client, rig, message), stall) }
+            }
+        }
+
+    @Test
     fun `DesktopSteerMod gates on torad-code pub, respects explicit false, and leaves broken JSON untouched`() =
         UserHome.within(tempDir.resolve("home-mod")) {
             testApplication {
@@ -441,7 +524,7 @@ internal class DesktopSteerHttpTest {
         return DesktopPeerFixture(stateDir, xdg, cliId, dpPeer, peerDir, mailbox)
     }
 
-    private data class SteerRig(
+    internal data class SteerRig(
         val routes: DesktopRoutes,
         val steer: DesktopSteer,
         val mgmtToken: String,
@@ -453,6 +536,7 @@ internal class DesktopSteerHttpTest {
         keys: KeyPair?,
         xdgConfigHome: Path? = null,
         controlPort: Int = 0,
+        clock: WallClock = WallClock(System::currentTimeMillis),
     ): SteerRig {
         Files.createDirectories(stateDir)
         if (keys != null) {
@@ -500,6 +584,7 @@ internal class DesktopSteerHttpTest {
             log = log,
             library = DesktopAppLibrary(appDir, managedPaths = emptyList()),
             turnKey = turnKey,
+            steerClock = clock,
         )
         val rosters = ModelRosters(statePaths, log, EndpointModels(statePaths.envReader))
         daemon.open(
@@ -534,3 +619,65 @@ internal class DesktopSteerHttpTest {
             put("signature", signature)
         }.toString()
 }
+
+/** One signed [message] for one chat, sent as Torad Code sends it and polled for as the chat's session mod does. */
+private class SteerCalls(
+    private val client: HttpClient,
+    private val rig: DesktopSteerHttpTest.SteerRig,
+    private val message: String,
+) {
+    suspend fun send(): HttpResponse = client.post("/api/desktop/steer") {
+        header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        contentType(ContentType.Application.Json)
+        setBody(message)
+    }
+
+    suspend fun receipt(status: String): HttpResponse = client.post("/hooks/steer/receipt") {
+        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+        contentType(ContentType.Application.Json)
+        setBody("""{"id":"$CLAIM_ID","status":"$status"}""")
+    }
+
+    /** A poll the mailbox holds by the time this returns. */
+    suspend fun held(scope: CoroutineScope, timeoutMs: Long): Deferred<HttpResponse> {
+        val poll = scope.async(Dispatchers.IO) {
+            client.get("/hooks/steer/next?session=$CLAIM_TARGET&timeout_ms=$timeoutMs") {
+                header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+            }
+        }
+        rig.steer.awaitWaiting(CLAIM_TARGET, poll)
+        return poll
+    }
+}
+
+/** A clock that holds the mailbox as it records its first handoff, until [release]. The mailbox reads it for the poll,
+ *  then for the duplicate check, the pick and the record: that fourth read is the one held. */
+private class StalledRecord : WallClock {
+    private val reads = AtomicInteger()
+    private val recording = CountDownLatch(1)
+    private val released = CountDownLatch(1)
+
+    override fun invoke(): Long {
+        if (reads.incrementAndGet() == RECORD_READ) {
+            recording.countDown()
+            check(released.await(CLAIM_WAIT_S, TimeUnit.SECONDS)) { "the record was never let through" }
+        }
+        return 1_000L
+    }
+
+    fun awaitRecording() = assertTrue(recording.await(CLAIM_WAIT_S, TimeUnit.SECONDS), "nothing was recorded")
+
+    fun release() = released.countDown()
+}
+
+private suspend fun HttpResponse.field(name: String): String? {
+    val text = bodyAsText()
+    assertEquals(HttpStatusCode.OK, status, text)
+    return Json.parseToJsonElement(text).jsonObject[name]?.jsonPrimitive?.content
+}
+
+private const val CLAIM_TARGET = "cli-session-claim"
+private const val CLAIM_ID = "steer-claim"
+private const val CLAIM_TEXT = "Please look"
+private const val RECORD_READ = 4
+private const val CLAIM_WAIT_S = 10L

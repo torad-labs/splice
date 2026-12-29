@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
+import splice.core.util.WallClock
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
 import splice.sessions.peer.journal.PeerInbox
@@ -62,7 +63,11 @@ class PeerHelperCleanupTest {
         val answer = runBlocking { PeerStore(dir.resolve("settings")).register(request, emptySet()) }
         assertInstanceOf(PeerRegistration.Registered::class.java, answer)
         val runtime = Files.createDirectories(dir.resolve("run"))
-        return PeerHelperFixture.start(PEER, dir, registryDir, PeerSockets(runtime, null, user))
+        val sockets = PeerSockets(runtime, null, user)
+        val places = listOf("settings", "state").map(dir::resolve)
+        val setup = HelperSetup(PEER, places[0], places[1], listOf(registryDir), sockets, "test")
+        val start = PeerHelper(setup, WallClock(System::currentTimeMillis)).start()
+        return assertInstanceOf(HelperStart.Started::class.java, start).helper
     }
 
     /** Puts a folder that is not empty where [file] is, keeps the file, and puts it back once [blocked] is done. */

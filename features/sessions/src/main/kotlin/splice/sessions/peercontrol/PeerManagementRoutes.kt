@@ -21,6 +21,7 @@ import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSnapshot
+import splice.sessions.peer.store.RevokeReason
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.sessions.peerhost.owner.PeerOwnerRetirement
 import splice.sessions.registry.SessionRecord
@@ -91,10 +92,8 @@ public class PeerManagementRoutes(
         } else {
             retirement.sweep().onEach { dropRuntime(it, purge) }
         }
-        val pruned = stalePersistentCandidates(staleDays, retired.toSet())
-        if (!dryRun) {
-            pruned.forEach { name -> if (store.revoke(name)) dropRuntime(name, purge) }
-        }
+        val stale = stalePersistentCandidates(staleDays, retired.toSet())
+        val pruned = if (dryRun) stale.map { it.name } else pruneStale(stale, purge)
         PeerReplies.ok(HttpStatusCode.OK, Describe.pruneResult(retired, pruned, dryRun, purge)).send(call)
     }
 
@@ -108,11 +107,15 @@ public class PeerManagementRoutes(
     /** Resolves the thread's registered name, including an existing peer attached under its original name. */
     public suspend fun detachCodex(call: ApplicationCall) {
         val thread = call.parameters["thread"]
-        val name = store.codexThreads.entries.singleOrNull { it.value.thread == thread }?.key
+        val seen = store.snapshot
+        val name = seen.codexes.entries.singleOrNull { it.value.thread == thread }?.key
         val answer = if (name == null) {
             PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
         } else {
-            revoked(name, call.request.queryParameters["purge"] == "true")
+            val createdAt = seen.peers[name]?.createdAt
+            revoked(name, call.request.queryParameters["purge"] == "true") { now ->
+                now.codexes[name]?.thread == thread && now.peers[name]?.createdAt == createdAt
+            }
         }
         answer.send(call)
     }
@@ -130,8 +133,14 @@ public class PeerManagementRoutes(
         answer.send(call)
     }
 
-    private suspend fun revoked(name: String, purge: Boolean): PeerAnswer {
-        if (!store.wellFormed(name) || !store.revoke(name)) return PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
+    private suspend fun revoked(
+        name: String,
+        purge: Boolean,
+        stillApplies: RevokeReason? = null,
+    ): PeerAnswer {
+        if (!store.wellFormed(name) || !store.revoke(name, stillApplies = stillApplies)) {
+            return PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
+        }
         val purged = dropRuntime(name, purge)
         parts.log("[peers] revoked ${LogSafe.str(name)}\n")
         return PeerReplies.ok(
@@ -170,16 +179,29 @@ public class PeerManagementRoutes(
         }
     }
 
-    private fun stalePersistentCandidates(staleDays: Long?, alreadyRetired: Set<String>): List<String> {
+    private fun stalePersistentCandidates(staleDays: Long?, alreadyRetired: Set<String>): List<StalePeer> {
         if (staleDays == null) return emptyList()
         val snap = store.snapshot
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(staleDays)
-        return snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
-            val persistent = peer.name !in snap.nativeOwners && peer.name !in alreadyRetired
-            val activeAt = maxOf(peer.createdAt, parts.mail?.lastActivityAt(peer.name) ?: 0L)
-            peer.name.takeIf { persistent && activeAt < cutoff }
-        }
+        return snap.peers.keys.sorted()
+            .filter { it !in alreadyRetired }
+            .map { StalePeer(it, cutoff) }
+            .filter { isStale(it, snap) }
     }
+
+    private fun isStale(stale: StalePeer, snap: PeerSnapshot): Boolean {
+        val peer = snap.peers[stale.name] ?: return false
+        val activeAt = maxOf(peer.createdAt, parts.mail?.lastActivityAt(peer.name) ?: 0L)
+        return peer.name !in snap.nativeOwners && activeAt < stale.cutoff
+    }
+
+    /** Revokes each of [stale] that is still stale at its turn: one that got mail, or was registered anew, since the
+     *  look that chose it stays. The names it revoked. */
+    private suspend fun pruneStale(stale: List<StalePeer>, purge: Boolean): List<String> =
+        stale.filter { candidate ->
+            store.revoke(candidate.name) { now -> isStale(candidate, now) }
+                .also { revoked -> if (revoked) dropRuntime(candidate.name, purge) }
+        }.map { it.name }
 
     private fun describe(
         snap: PeerSnapshot,
@@ -238,6 +260,9 @@ public class PeerManagementRoutes(
         val helper = parts.helpers?.running(name)
         Triple(helper?.pid, helper != null, helper?.socket)
     }
+
+    /** A registered peer with no owner and no activity since [cutoff] (epoch ms). */
+    private data class StalePeer(val name: String, val cutoff: Long)
 
     private object Describe {
         fun webhook(config: PeerConfig, lastOutcome: String?) = config.webhook?.let { webhook ->

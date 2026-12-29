@@ -25,7 +25,6 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.head.turn.TurnDrive
-import splice.head.turn.ZeroEventClassifier
 import splice.upstream.PathLiveness
 import splice.upstream.Provider
 import splice.upstream.RoundBody
@@ -36,12 +35,11 @@ import splice.upstream.transport.HeaderRedaction
 internal class WsRoundDriver(
     private val provider: Provider,
     private val log: LogSink,
-    classifyZeroEvent: ZeroEventClassifier,
     answerObserver: StreamAnswerObserver = StreamAnswerObserver { _, _, _, _ -> },
     clock: WallClock = WallClock(System::currentTimeMillis),
     holds: CredentialHolds = CredentialHolds { _, _ -> null },
 ) {
-    private val roundDrive = WsRoundDrive(provider, classifyZeroEvent)
+    private val roundDrive = WsRoundDrive(provider)
     private val roundAcquire = WsRoundAcquire(provider, answerObserver, clock, holds)
 
     /** Run the round, or null to fall through to the SSE path. */
@@ -53,18 +51,18 @@ internal class WsRoundDriver(
         // A socket that failed before any output (the 60-minute limit, a close, a drop) is
         // replaced at once on the same login, with no backoff, the way codex-rs reconnects. HTTP is for a second
         // failure. The first round already reported its bypass, so the chain is clear and the new socket full-sends.
+        // The line loses a header value the server's words quote, as the fallback line does ([bypassToSse]).
         val result = if (first is WsRoundResult.NeedsSse && first.freshSocket) {
             drive.perf.add(PerfKeys.WS_FRESH_SOCKET_RETRIES, 1)
             log(
-                "[${provider.key}] websocket ${first.reasonCode} before any output (${first.detail}); " +
-                    "sending again on a fresh socket, ${who(drive)}\n",
+                "[${provider.key}] websocket ${first.reasonCode} before any output " +
+                    "(${HeaderRedaction.redactText(first.detail)}); sending again on a fresh socket, ${who(drive)}\n",
             )
             driveRound(runner, drive, inputs)
         } else {
             first
         }
         return when (result) {
-            null -> null
             is WsRoundResult.Streamed -> result.outcome
             is WsRoundResult.NeedsSse -> bypassToSse(drive, result)
         }
@@ -94,7 +92,7 @@ internal class WsRoundDriver(
         runner: WsRoundRunner,
         drive: TurnDrive,
         inputs: WsRoundInputs,
-    ): WsRoundResult? {
+    ): WsRoundResult {
         // CON-003 + DR-91: every exit below reports the round exactly once, INCLUDING a
         // cancellation that lands while credentials()/attempt() are in flight — the WS send may
         // already have advanced the runner's chaining state, and an unreported unwind left the

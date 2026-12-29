@@ -18,15 +18,22 @@ export interface GradleModule {
   readonly dir: string;
 }
 
+/** Every project [text], a settings.gradle.kts, names, in order, each with its directory under the build root: the one its
+ *  `projectDir` line gives it, or the one Gradle derives from its path (`:a:b` is `a/b`). */
+export function settingsModules(text: string): GradleModule[] {
+  const moved = new Map<string, string>();
+  for (const m of text.matchAll(/project\(\s*["'](:[A-Za-z0-9_.:-]+)["']\s*\)\s*\.projectDir\s*=\s*\w*\(?\s*["']([^"']+)["']/g)) {
+    moved.set(m[1]!, m[2]!.replace(/\/$/, ""));
+  }
+  const paths = new Set([...text.matchAll(/(?:^|[(,\s])["'](:[A-Za-z0-9_.:-]+)["']/gm)].map((m) => m[1]!));
+  return [...paths].map((path) => ({ path, dir: moved.get(path) ?? path.slice(1).replaceAll(":", "/") }));
+}
+
 /** The gradle projects of settings.gradle.kts, each with its directory, the modes its folder listing includes among them. */
 export function gradleModules(root: string): GradleModule[] {
   const settings = join(root, "settings.gradle.kts");
   if (!existsSync(settings)) return [];
-  const re = /project\("([^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g;
-  const modules: GradleModule[] = [];
-  for (const m of readFileSync(settings, "utf8").matchAll(re)) {
-    modules.push({ path: m[1] ?? "", dir: (m[2] ?? "").replace(/\/$/, "") });
-  }
+  const modules = settingsModules(readFileSync(settings, "utf8"));
   for (const folder of modeFolders(root)) modules.push({ path: `:modes-${folder}`, dir: `modes/${folder}` });
   return modules;
 }

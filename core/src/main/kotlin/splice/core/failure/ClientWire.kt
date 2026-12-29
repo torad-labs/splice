@@ -58,10 +58,9 @@ public const val RECHECK_SECONDS: Long = 30L
 
 public object ClientWire {
     /** How Claude Code acts on an ending (final-design.md section 11). [KEPT] answers as before slice 4, through [Kept]:
-     *  a held turn's ending, whose family is slice 5's; a request too slow to reach splice, which keeps its own 408; and
-     *  the refusal of a session's own splice key at the door, which keeps its 401 with no x-should-retry, since 2.1.310
-     *  answers a 401 by re-reading its key helper and sending what it returns (http-401) — the recovery a rotated key
-     *  needs. */
+     *  a request too slow to reach splice, which keeps its own 408; and the refusal of a session's own splice key at the
+     *  door, which keeps its 401 with no x-should-retry, since 2.1.310 answers a 401 by re-reading its key helper and
+     *  sending what it returns (http-401) — the recovery a rotated key needs. */
     internal enum class Family { R, P, CLIENT_LOGIN, HELD_LOGIN, T, H, L, KEPT }
 
     /** P's status, where a re-send of the same bytes meets the same verdict: x-should-retry false stops the client
@@ -99,8 +98,7 @@ public object ClientWire {
         val family = family(cause, repeated)
         if (family == ClientWire.Family.KEPT) return Kept.answer(cause, at)
         val told = when (at.moment) {
-            Moment.ADMISSION, Moment.BEFORE_COMMIT, Moment.NON_STREAM ->
-                if (family == ClientWire.Family.L) handedOver(cause, otherLogin) else status(cause, family, at)
+            Moment.ADMISSION, Moment.BEFORE_COMMIT, Moment.NON_STREAM -> status(cause, family, at, otherLogin)
             Moment.COMMITTED -> inBand(committedType(cause, family))
             Moment.MID_CONTENT -> afterContent(cause, repeated)
         }
@@ -134,14 +132,19 @@ public object ClientWire {
     }
 
     /** While the status is splice's to choose. */
-    private fun status(cause: FailureCause, family: ClientWire.Family, at: Position): WireAnswer = when (family) {
+    private fun status(
+        cause: FailureCause,
+        family: ClientWire.Family,
+        at: Position,
+        otherLogin: Boolean,
+    ): WireAnswer = when (family) {
         ClientWire.Family.R -> resend(cause, at)
         // A request too large keeps its 413 wherever it is found, which 2.1.310 does not send again (http-413).
         ClientWire.Family.P -> if (tooLarge(cause)) Kept.refusal(cause) else STOPPED
         // H stops on a limit too far to wait for. The record shows 2.1.310 sends a 429 again even with x-should-retry
         // false (http-429-should-retry-false), so H takes P's status and its line names the true reset.
         ClientWire.Family.T, ClientWire.Family.H -> STOPPED
-        ClientWire.Family.L -> handedOver(cause, otherLogin = false)
+        ClientWire.Family.L -> handedOver(cause, otherLogin)
         ClientWire.Family.CLIENT_LOGIN -> CLIENT_LOGIN_REFUSED
         ClientWire.Family.HELD_LOGIN -> HELD_LOGIN_REFUSED
         ClientWire.Family.KEPT -> Kept.answer(cause, at)
@@ -187,32 +190,22 @@ public object ClientWire {
     private fun inBand(type: ErrorType): WireAnswer = WireAnswer(null, type, null)
 }
 
-/** The answers slice 4 keeps as they were: a refusal at admission by its own status, in band before content with a
- *  retryable type relabelled as an overload, the cause's own type after content, and its type's status without
- *  streaming. A held turn's ending (slice 5), a request too slow to arrive, the caller's own credential at splice's
- *  door, and a request too large, whose 413 the record shows is not re-sent, are answered here. */
+/** The answers slice 4 keeps as they were: a refusal at admission by its own status, the cause's own type in band, and
+ *  its type's status without streaming. A request too slow to arrive, the caller's own credential at splice's door,
+ *  and a request too large, whose 413 the record shows is not re-sent, are answered here. */
 private object Kept {
     fun answer(cause: FailureCause, at: Position): WireAnswer = when (at.moment) {
         Moment.ADMISSION -> refusal(cause)
-        Moment.BEFORE_COMMIT, Moment.COMMITTED -> WireAnswer(null, beforeContent(cause), null)
+        Moment.BEFORE_COMMIT, Moment.COMMITTED -> WireAnswer(null, ClientWire.ownType(cause), null)
         Moment.MID_CONTENT -> WireAnswer(null, ClientWire.ownType(cause), null, afterContent = true)
         Moment.NON_STREAM -> ClientWire.ownType(cause).let { WireAnswer(statusOf(it), it, null) }
-    }
-
-    /** Before content (V4-81), for a held turn's ending: a rate limit reads as an overload, which the client
-     *  re-sends, and so does an api_error unless a re-send reproduces it. */
-    private fun beforeContent(cause: FailureCause): ErrorType {
-        val own = ClientWire.ownType(cause)
-        val repeats = cause.permanent || cause.deterministic
-        val retryable = own == ErrorType.RATE_LIMIT || (own == ErrorType.API_ERROR && !repeats)
-        return if (retryable) ErrorType.OVERLOADED else own
     }
 
     /** A refusal before any turn exists keeps its real type: the status owns the client's retry, not the SSE rule. */
     fun refusal(cause: FailureCause): WireAnswer {
         val own = ClientWire.ownType(cause)
         val why = (cause as? FailureCause.Splice.Declined)?.why
-        return WireAnswer(why?.let(::refusalStatus) ?: statusOf(own), own, why?.let(::refusalRetry))
+        return WireAnswer(why?.let(::refusalStatus) ?: statusOf(own), own, null)
     }
 
     /** The refusals whose status is not their type's own: a request too large is a 413, which 2.1.310 does not send
@@ -220,25 +213,12 @@ private object Kept {
     private fun refusalStatus(why: Decline): Int? = when (why) {
         is Decline.TooLarge, is Decline.Unfit -> HttpStatus.CONTENT_TOO_LARGE
         Decline.ReadTimeout -> HttpStatus.REQUEST_TIMEOUT
-        is Decline.ToolPolicyDisallowed -> HttpStatus.BAD_REQUEST
         Decline.NoSharedLogin, Decline.HeapBusy, is Decline.UpstreamsFull, is Decline.Budget, is Decline.Preflight,
         is Decline.BadBody, is Decline.UnknownModel, is Decline.ModelUnavailable, Decline.ForeignHost,
         Decline.BadLocalKey, Decline.NotLaunched,
         is Decline.SpliceKeyAsLogin, Decline.LivenessProbe, is Decline.Untranslatable, is Decline.UnknownFields,
         is Decline.CapabilityRefused, is Decline.CapabilityFailed, is Decline.ModeRefused,
-        -> null
-    }
-
-    /** x-should-retry false where a re-send of the same bytes meets the same refusal: the compaction preflight's size
-     *  bound, which the client answers by compacting. */
-    private fun refusalRetry(why: Decline): Boolean? = when (why) {
-        is Decline.Preflight, is Decline.ToolPolicyDisallowed -> false
-        Decline.NoSharedLogin, is Decline.TooLarge, is Decline.Unfit, Decline.HeapBusy, is Decline.UpstreamsFull,
-        is Decline.Budget, is Decline.BadBody, Decline.ReadTimeout, is Decline.UnknownModel,
-        is Decline.ModelUnavailable, Decline.ForeignHost, Decline.BadLocalKey, Decline.NotLaunched,
-        is Decline.SpliceKeyAsLogin, Decline.LivenessProbe,
-        is Decline.Untranslatable, is Decline.UnknownFields, is Decline.CapabilityRefused,
-        is Decline.CapabilityFailed, is Decline.ModeRefused,
+        is Decline.ToolPolicyDisallowed,
         -> null
     }
 
@@ -254,9 +234,6 @@ private object Kept {
         ErrorType.API_ERROR -> HttpStatus.BAD_GATEWAY
     }
 }
-
-/** Each leaf's family (final-design.md section 11). A limit and a spent account end through a hold step, which keeps
- *  today's R wire until slice 5 brings holds; a cut round never ends a turn, and reads as R were it asked. */
 
 /** Each leaf's own type: what the site that decides it wrote before slice 1. */
 private object OwnTypes {

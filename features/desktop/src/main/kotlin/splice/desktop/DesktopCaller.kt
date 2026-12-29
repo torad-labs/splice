@@ -59,12 +59,15 @@ public class DesktopCaller(
     /** A request of Desktop's app mode came, here or at the relay to another machine's door (RemoteDoorRelay), from a
      *  Desktop that loaded the [revision] of splice's configuration. Only the revision splice wrote last says Desktop
      *  has been reopened since: the Desktop that was open before goes on sending the one it loaded. Recorded once
-     *  after each change, so a turn writes nothing while the record already says so. */
+     *  after each change, so a turn writes nothing while the record already says so. Read again as it is recorded: a
+     *  configuration splice wrote in between is not the one this request came from. */
     public fun appSeen(revision: String?) {
-        val record = records.get()
-        if (record.seenSinceWritten() || revision != record.configRevision) return
-        kept("Claude Desktop's request") { it.copy(appSeenAt = now()) }
+        if (!newlySeen(records.get(), revision)) return
+        kept("Claude Desktop's request") { if (newlySeen(it, revision)) it.copy(appSeenAt = now()) else it }
     }
+
+    private fun newlySeen(record: DesktopRecord, revision: String?): Boolean =
+        !record.seenSinceWritten() && revision == record.configRevision
 
     /** An app-mode discovery, which Desktop makes once as it starts, answered with [rows]: what its picker now lists,
      *  beside the MCP servers it has just read from its file. */

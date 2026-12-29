@@ -40,13 +40,15 @@ class CodeModeStreamPortsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `source buffering refuses changed dispatched bytes and completion cannot replace them`() {
+    fun `source buffering joins its deltas and completion cannot replace them`() {
         val buffer = CodeModeSourceBuffer()
-        buffer.publish("certified")
-        assertThrows(IllegalStateException::class.java) { buffer.publish("changed") }
+        buffer.publish("certi")
+        buffer.publish("fied")
+        assertEquals("certified", buffer.text)
         assertThrows(IllegalStateException::class.java) { buffer.complete("changed") }
+        assertThrows(IllegalStateException::class.java) { buffer.complete("certi") }
         buffer.complete("certified suffix")
-        assertThrows(IllegalStateException::class.java) { buffer.publish("certified suffix later") }
+        assertThrows(IllegalStateException::class.java) { buffer.publish(" later") }
     }
 
     @Test

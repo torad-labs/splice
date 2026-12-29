@@ -1,10 +1,10 @@
 package splice.core.perf
 
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import splice.core.wire.NETWORK_PORT_MAX
 import java.net.URI
 import java.net.URISyntaxException
@@ -41,17 +41,11 @@ public object PerfExportValidation {
                 value.length <= MAX_HEADER_VALUE && value.all { it in ' '..'~' }
         }
 
+    /** The headers [text] names, or null when it is no JSON object of valid ones. A header written twice is refused
+     *  here, before a map could keep only one of its values. */
     public fun parseHeaders(text: String): Map<String, String>? {
         if (text.length > MAX_HEADER_JSON) return null
-        return try {
-            (Json.parseToJsonElement(text) as? JsonObject)?.let(::stringHeaders)
-        } catch (failure: SerializationException) {
-            HandledFailures.record("perf_export.parse_headers_json", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("perf_export.parse_headers_arg", failure)
-            null
-        }
+        return JsonScalars.strictObjectOrNull(Json, text)?.let(::stringHeaders)
     }
 
     private fun stringHeaders(value: JsonObject): Map<String, String>? {

@@ -15,7 +15,6 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -69,9 +68,9 @@ class HeadServerCapacityTest {
     private val port: Int get() = head.port
     private lateinit var head: HeadServer
 
-    // maxRetries = 1: V4-61 makes a 429 with budget left wait the 15s floor in REAL time before
-    // retrying; these tests need the ARM that follows exhaustion, not the schedule (:upstream
-    // pins the schedule), so the budget is a single attempt and the arm is immediate.
+    // A 429 that fits the client's wall is held in REAL time before its retry; these tests need the ARM that follows
+    // exhaustion, not the schedule (:upstream pins the schedule). So the quota request below names a client wall too
+    // short for any hold, and the arm is immediate.
     private val upstreamClient = UpstreamClient(totalTimeoutMs = 30_000)
     private val gate = InflightGate(maxInflight = { 1 }, maxQueued = { 1 })
     private lateinit var tmp: java.nio.file.Path
@@ -124,26 +123,10 @@ class HeadServerCapacityTest {
 
     // A deadline poll, the rule's sanctioned shape: gate, mock and file state change server-side
     // after the client's response, and none of them offers a signal to await.
-    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + capMs
-        while (System.currentTimeMillis() < deadline) {
-            if (cond()) return true
-            delay(POLL_MS)
-        }
-        return cond()
-    }
+    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean = pollUntil(capMs, POLL_MS, cond)
 
-    private suspend fun heldTurn(): String =
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            header("Content-Type", "application/json")
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":64,
-                    "system":"You are a test. SCENARIO:hold",
-                    "messages":[{"role":"user","content":"go"}]}""",
-            )
-        }.bodyAsText()
-
-    private suspend fun rejectedTurn(): HttpResponse =
+    /** One turn the upstream holds, once the head answers it: at its end when it was admitted, at once when shed. */
+    private suspend fun holdTurn(): HttpResponse =
         client.post("http://127.0.0.1:$port/v1/messages") {
             header("Content-Type", "application/json")
             setBody(
@@ -156,19 +139,18 @@ class HeadServerCapacityTest {
     @Test
     fun `third concurrent request is shed with a 529 at capacity`() = runBlocking {
         mock.resetHold()
-        val first = async(Dispatchers.IO) { heldTurn() }
+        val first = async(Dispatchers.IO) { holdTurn().bodyAsText() }
         assertTrue(waitFor(5_000) { gate.snapshot().inflight == 1 }, "expected the first turn to hold the one slot")
 
-        val second = async(Dispatchers.IO) { heldTurn() }
+        val second = async(Dispatchers.IO) { holdTurn().bodyAsText() }
         assertTrue(
             waitFor(5_000) { gate.snapshot().queued == 1 },
             "expected the second turn to fill the one queue spot",
         )
 
-        val response = rejectedTurn()
+        val response = holdTurn()
         assertEquals(529, response.status.value)
         val body = response.bodyAsText()
-        assertTrue(body.contains("overloaded_error"), "expected overloaded_error in: $body")
         val line = "[splice] claudex is already running 1 turn, its limit. Claude Code sends this turn again."
         assertEquals("""{"type":"error","error":{"type":"overloaded_error","message":"$line"}}""", body)
 
@@ -191,7 +173,7 @@ class HeadServerCapacityTest {
         // it must return 200 immediately, never touch upstream, and never occupy the gate.
         mock.resetHold()
         val upstreamAtStart = mock.upstreamBodies.size
-        val held = async(Dispatchers.IO) { heldTurn() }
+        val held = async(Dispatchers.IO) { holdTurn().bodyAsText() }
         assertTrue(waitFor(5_000) { gate.snapshot().inflight == 1 }, "expected the held turn to occupy the slot")
         // V4-80: WAIT FOR THE HELD TURN'S OWN BODY BEFORE SAMPLING THE BASELINE. The gate counts a
         // turn at ADMISSION, which is strictly before its upstream body is posted, so a baseline

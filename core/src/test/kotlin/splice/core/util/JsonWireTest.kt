@@ -5,6 +5,9 @@ import com.sun.management.ThreadMXBean
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.jsonObject
@@ -26,22 +29,38 @@ class JsonWireTest {
     fun `wire strings preserve non ASCII escaping nested tool blocks and scalar spellings`() {
         val golden = """{"text":"café 🐉\nquote \" and slash \\",""" +
             """"tool":{"input":{"nested":[{"tab":"\t"}],"number":1.0,"null":null}}}"""
-        val tree = Json.parseToJsonElement(golden)
+        assertWire(golden, Json.parseToJsonElement(golden))
+        // Provider JSON has no nesting limit. The members after each child show the walk returns to its container.
+        val levels = 0 until 100_000
+        val deep = levels.fold<Int, JsonElement>(Json.parseToJsonElement("1.0")) { child, level ->
+            if (level % 2 == 0) {
+                JsonObject(mapOf("a" to child, "é" to JsonNull))
+            } else {
+                JsonArray(listOf(child, JsonPrimitive("\"")))
+            }
+        }
+        val spelled = buildString {
+            for (level in levels.reversed()) append(if (level % 2 == 0) """{"a":""" else "[")
+            append("1.0")
+            for (level in levels) append(if (level % 2 == 0) ""","é":null}""" else ""","\""]""")
+        }
+        assertWire(spelled, deep)
+    }
+
+    /** Every writer and the counter agree on [golden], [tree]'s one spelling. */
+    private fun assertWire(golden: String, tree: JsonElement) {
+        val bytes = golden.toByteArray(Charsets.UTF_8)
         assertEquals(golden, JsonWire.string(tree))
         val output = ByteArrayOutputStream()
         JsonWire.write(tree, output)
-        assertArrayEquals(golden.toByteArray(Charsets.UTF_8), output.toByteArray())
-        assertEquals(golden.toByteArray(Charsets.UTF_8).size.toLong(), JsonWire.byteSize(tree))
+        assertArrayEquals(bytes, output.toByteArray())
+        assertEquals(bytes.size.toLong(), JsonWire.byteSize(tree))
     }
 
     @Test
     fun `raw numeric lexemes remain byte identical`() {
         for (raw in listOf("1e2", "1.00", "-0", "184467440737095516160", "1e-300")) {
-            val tree = Json.parseToJsonElement(raw)
-            assertEquals(raw, JsonWire.string(tree))
-            val output = ByteArrayOutputStream()
-            JsonWire.write(tree, output)
-            assertArrayEquals(raw.toByteArray(Charsets.UTF_8), output.toByteArray())
+            assertWire(raw, Json.parseToJsonElement(raw))
         }
     }
 
@@ -106,12 +125,7 @@ class JsonWireTest {
         }
         for (text in texts) {
             val tree = JsonPrimitive(text)
-            val output = ByteArrayOutputStream()
-            JsonWire.write(tree, output)
-            val expected = tree.toString().toByteArray(Charsets.UTF_8)
-            assertEquals(tree.toString(), JsonWire.string(tree))
-            assertArrayEquals(expected, output.toByteArray())
-            assertEquals(expected.size.toLong(), JsonWire.byteSize(tree))
+            assertWire(tree.toString(), tree)
         }
     }
 
@@ -158,11 +172,7 @@ class JsonWireTest {
                 for (index in depth - 2 downTo 0) append(if (index % 2 == 0) "]" else "}")
             }
             JsonWire.requireRequestNesting(golden)
-            val tree = Json.parseToJsonElement(golden)
-            assertEquals(golden, JsonWire.string(tree))
-            val output = ByteArrayOutputStream()
-            JsonWire.write(tree, output)
-            assertArrayEquals(golden.toByteArray(Charsets.UTF_8), output.toByteArray())
+            assertWire(golden, Json.parseToJsonElement(golden))
         }
         val over = "[".repeat(JsonWire.MAX_REQUEST_DEPTH + 1) + "0" + "]".repeat(JsonWire.MAX_REQUEST_DEPTH + 1)
         assertThrows(IllegalArgumentException::class.java) { JsonWire.requireRequestNesting(over) }

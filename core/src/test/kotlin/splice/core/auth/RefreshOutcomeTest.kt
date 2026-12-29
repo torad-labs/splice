@@ -29,15 +29,18 @@ class RefreshOutcomeTest {
 
     @Test
     fun `every failure branch nulls with exactly one tagged distinguishable line`() {
+        // One detail for every branch that takes one, so only its own words can tell its line from the others.
         val branches = mapOf<RefreshOutcome, String>(
             RefreshOutcome.NoCredentialsFile to "no credential file",
             RefreshOutcome.NoRefreshToken to "no refresh token",
             RefreshAttempt.InvalidGrant("revoked").rejection to "invalid_grant",
-            RefreshOutcome.Rejected("denied") to "denied",
-            RefreshOutcome.ReadFailed(IOException("corrupt")) to "read failed",
-            RefreshOutcome.TransportFailed(IOException("dns")) to "transport failed",
+            RefreshOutcome.Rejected("offline") to "rejected by token endpoint: offline",
+            RefreshOutcome.Unavailable("offline") to "could not answer (offline)",
+            RefreshOutcome.ReadFailed(IOException("offline")) to "read failed",
+            RefreshOutcome.TransportFailed(IOException("offline")) to "transport failed",
             RefreshOutcome.PersistFailed.UnreadableAfterWrite to "persist failed",
         )
+        val told = mutableSetOf<String>()
         for ((outcome, marker) in branches) {
             val (out, lines) = logsOf(outcome)
             assertNull(out, "$outcome must flatten to null")
@@ -47,6 +50,8 @@ class RefreshOutcomeTest {
                 lines.single().contains(marker, ignoreCase = true),
                 "$outcome line must tell its own story (wanted '$marker' in: ${lines.single()})",
             )
+            told += lines.single()
         }
+        assertEquals(branches.size, told.size, "every branch tells its own story: $told")
     }
 }

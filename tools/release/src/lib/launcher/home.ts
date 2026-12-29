@@ -60,8 +60,8 @@ export const homeArms: readonly Arm[] = [
         HOME: otherHome, LAUNCHER_REFUSAL: refusal,
         SPLICE_CONTROL_PORT: String(ctx.daemon.toml).padStart(6, "0"),
       });
-      if (ctx.daemon.healthPorts.length !== aliasReads || aliased.code !== 1) {
-        return "a zero-padded spelling of the unit's port must also refuse before health";
+      if (ctx.daemon.healthPorts.length !== aliasReads || aliased.code !== 1 || !aliased.stderr.includes(refusal)) {
+        return `a zero-padded spelling of the unit's port must reach lifecycle as it is and be refused before health: ${aliased.output}`;
       }
       writeFileSync(config, `[daemon]\ncontrol_port = ${ctx.daemon.state}\n`);
       ctx.cold();
@@ -380,9 +380,9 @@ export const homeArms: readonly Arm[] = [
       const user = execFileSync("id", ["-un"], { encoding: "utf8" }).trim();
       const fallback =
         process.platform === "darwin"
-          ? (execFileSync("dscl", [".", "-read", `/Users/${user}`, "NFSHomeDirectory"], { encoding: "utf8" })
+          ? execFileSync("dscl", [".", "-read", `/Users/${user}`, "NFSHomeDirectory"], { encoding: "utf8" })
               .trim()
-              .split(/\s+/)[1] ?? "")
+              .replace(/^NFSHomeDirectory:\s*/, "")
           : (execFileSync("getent", ["passwd", user], { encoding: "utf8" }).trim().split(":")[5] ?? "");
       const expected = `-Duser.home=${fallback}`;
       for (const home of [undefined, "", "  "]) {

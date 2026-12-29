@@ -6,54 +6,31 @@
 // needs (`shim-version`, in every release since 0.3.0) and the launcher carries the same marker
 // (SPLICE_SHIM_VERSION, the line InstallShim.kt reads), so the installer can keep a pair.
 //
-// The harness is install-rollback.test.ts's: a PATH farm of the real tools the script needs, java faked
+// The harness is install-fixture.ts's release farm: a PATH farm of the real tools the script needs, java faked
 // for a jar that needs `shim-new`, and the script run from a copy outside the repo so it does not build.
 // The release the installer may fetch from is a file:// directory, so nothing touches the network.
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { layout } from "../../gate/src/lib/repo.ts";
+import { exe, releaseFarm } from "./install-fixture.ts";
 
-const { repoRoot } = layout();
 const workspaces: string[] = [];
 afterAll(() => {
   for (const dir of workspaces) rmSync(dir, { recursive: true, force: true });
 });
 
-const scriptDir = mkdtempSync(join(tmpdir(), "install-shim-pairing-script-"));
-workspaces.push(scriptDir);
-const INSTALLER = join(scriptDir, "install.sh");
-writeFileSync(INSTALLER, readFileSync(join(repoRoot, "install.sh")));
-
-const TOOLS = [
-  "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cmp", "cp", "mv", "rm",
-  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "timeout", "printf", "perl", "mkfifo",
-];
-
 // Real host tools are immutable symlink targets. Keep each install's fake java/node/claude in its
 // private PATH prefix, while avoiding a fresh farm of the same system tools per scenario.
-const TOOL_FARM = mkdtempSync(join(tmpdir(), "install-shim-pairing-tools-"));
-workspaces.push(TOOL_FARM);
-for (const tool of TOOLS) {
-  const real = Bun.which(tool);
-  // `timeout` is optional to the installer (it only bounds `gh auth status`) and is not on a stock Mac.
-  if (!real && tool === "timeout") continue;
-  if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
-  symlinkSync(real, join(TOOL_FARM, tool));
-}
+const { installer: INSTALLER, tools: TOOL_FARM, made } = releaseFarm("install-shim-pairing", true);
+workspaces.push(...made);
 
 const launcher = (marker: string, release = "9.9.9") =>
   `#!/usr/bin/env node\nconst SPLICE_SHIM_VERSION = "${marker}";\nconst SPLICE_GATEWAY_VERSION = "${release}";\n`;
 const NEW = launcher("shim-new");
 const OLD = launcher("shim-old");
 const PREVIOUS_JAR = "previous jar\n";
-
-function exe(path: string, body: string) {
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-}
 
 interface Setup {
   /** The launcher already installed beside the previous jar. */

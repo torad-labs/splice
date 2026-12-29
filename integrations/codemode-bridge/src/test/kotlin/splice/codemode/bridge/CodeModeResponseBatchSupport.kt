@@ -156,30 +156,29 @@ abstract class CodeModeResponseBatchSupport : CodeModeBridgeTestSupport() {
                 check(!restored) { "accepted first source was rerun" }
                 Cell(
                     "first-cell",
-                    if (callback) callbackSteps() else ArrayDeque(listOf(CodeModeStep.Completed("first-output"))),
+                    if (callback) callSteps("read", "Read", "first-output") else done("first-output"),
                     observed,
                 )
             }
             "second-source" -> Cell(
                 "second-cell",
-                if (secondCallback) secondSteps() else ArrayDeque(listOf(CodeModeStep.Completed("second-output"))),
+                if (secondCallback) callSteps("edit", "Edit", "second-output") else done("second-output"),
                 observed,
                 secondOutput,
             )
             else -> error("unknown source")
         }
-        private fun callbackSteps(): ArrayDeque<CodeModeStep> = ArrayDeque(
+
+        private fun done(output: String): ArrayDeque<CodeModeStep> = ArrayDeque(listOf(CodeModeStep.Completed(output)))
+
+        /** One client call, then the script's [output]. */
+        private fun callSteps(id: String, name: String, output: String): ArrayDeque<CodeModeStep> = ArrayDeque(
             listOf(
-                CodeModeStep.Calls(listOf(CodeModeCall("read", "Read", JsonObject(emptyMap())))),
-                CodeModeStep.Completed("first-output"),
+                CodeModeStep.Calls(listOf(CodeModeCall(id, name, JsonObject(emptyMap())))),
+                CodeModeStep.Completed(output),
             ),
         )
-        private fun secondSteps(): ArrayDeque<CodeModeStep> = ArrayDeque(
-            listOf(
-                CodeModeStep.Calls(listOf(CodeModeCall("edit", "Edit", JsonObject(emptyMap())))),
-                CodeModeStep.Completed("second-output"),
-            ),
-        )
+
         override fun close() = Unit
     }
 
@@ -213,47 +212,21 @@ abstract class CodeModeResponseBatchSupport : CodeModeBridgeTestSupport() {
         id: String,
         name: String = "Read",
         output: String = "read-result",
-    ): String = buildJsonObject {
-        put(
-            "input",
-            JsonArray(
-                listOf(
-                    buildJsonObject { put("role", "developer"); put("content", "s") },
-                    buildJsonObject {
-                        put(
-                            "type",
-                            "function_call",
-                        ); put("call_id", id); put("name", name); put("arguments", "{}")
-                    },
-                    buildJsonObject {
-                        put(
-                            "type",
-                            "function_call_output",
-                        ); put("call_id", id); put("output", output)
-                    },
-                ),
-            ),
-        )
+    ): String = clientRequest(answeredCall(id, name, output))
+
+    protected fun bothResults(first: String, second: String): String =
+        clientRequest(answeredCall(first, "Read", "read-result") + answeredCall(second, "Edit", "edit-result"))
+
+    private fun clientRequest(items: List<JsonObject>): String = buildJsonObject {
+        put("input", JsonArray(listOf(buildJsonObject { put("role", "developer"); put("content", "s") }) + items))
     }.toString()
 
-    protected fun bothResults(first: String, second: String): String {
-        val baseline = Json.parseToJsonElement(followup(first)).jsonObject.getValue("input").jsonArray
-        val extra = listOf(
-            buildJsonObject {
-                put(
-                    "type",
-                    "function_call",
-                ); put("call_id", second); put("name", "Edit"); put("arguments", "{}")
-            },
-            buildJsonObject {
-                put(
-                    "type",
-                    "function_call_output",
-                ); put("call_id", second); put("output", "edit-result")
-            },
-        )
-        return buildJsonObject { put("input", JsonArray(baseline + extra)) }.toString()
-    }
+    private fun answeredCall(id: String, name: String, output: String): List<JsonObject> = listOf(
+        buildJsonObject {
+            put("type", "function_call"); put("call_id", id); put("name", name); put("arguments", "{}")
+        },
+        buildJsonObject { put("type", "function_call_output"); put("call_id", id); put("output", output) },
+    )
 
     protected fun canonical(input: JsonArray): List<JsonObject> = input.filterIsInstance<JsonObject>().filter {
         JsonScalars.str(it, "type") in setOf("custom_tool_call", "custom_tool_call_output")

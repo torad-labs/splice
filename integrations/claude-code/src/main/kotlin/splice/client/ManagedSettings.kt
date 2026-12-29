@@ -104,12 +104,15 @@ public class ManagedSettings(
     private fun remote(configDir: Path): PolicyDocument? =
         read(configDir.resolve(REMOTE_SETTINGS))?.let { PolicyDocument(it, unreadable = false) }
 
-    /** The platform's managed settings files as one document ([effective]), unreadable where a file of them exists
-     *  and can't be read as an object; null where no file exists. */
+    /** The platform's managed settings files as one document, each file read once: merged as Claude Code merges them
+     *  ([sources]), each over the ones before it, and unreadable where a file of them exists and can't be read as an
+     *  object; null where no file exists. A later file's value for a key replaces an earlier one, a list joins the
+     *  earlier one's, an object such as `env` merges key by key, and a key a later file sets to `null` is no longer
+     *  set. */
     private fun files(): PolicyDocument? {
-        val present = sources().filter(Files::exists)
+        val present = sources().filter(Files::exists).map(::read)
         if (present.isEmpty()) return null
-        return PolicyDocument(effective(), unreadable = present.any { read(it) == null })
+        return PolicyDocument(present.filterNotNull().fold(EMPTY, ::merged), unreadable = present.any { it == null })
     }
 
     /** The `env` of the admin sources, ranked highest first, merged per variable: each variable's value comes from
@@ -125,11 +128,8 @@ public class ManagedSettings(
     private fun policyKeyed(settings: JsonObject?): Boolean =
         settings.orEmpty().any { (key, value) -> key !in CONTROL_KEYS && value !is JsonNull }
 
-    /** The platform's managed settings as Claude Code merges its files ([sources]), each over the ones before it: a
-     *  later file's value for a key replaces an earlier one, a list joins the earlier one's, an object such as `env`
-     *  merges key by key, and a key a later file sets to `null` is no longer set. A file that is absent, unreadable
-     *  or no object adds nothing. */
-    private fun effective(): JsonObject = sources().mapNotNull(::read).fold(EMPTY, ::merged)
+    /** What the platform's managed settings files set together; empty where none can be read. */
+    internal fun effective(): JsonObject = files()?.settings ?: EMPTY
 
     /** [over] laid on [under], key by key: a `null` in [over] at any depth, the first file's own included, sets
      *  nothing. */

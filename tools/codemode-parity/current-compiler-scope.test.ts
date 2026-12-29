@@ -41,7 +41,6 @@ function fixture() {
 
 test("exact source prefixes bind full UTF8 AST declarations while pretty paths and same-name siblings have no authority", () => {
   const f = fixture(), scope = compilerScope(f.index, f.source, f.files, f.census), found = scope.resolve(f.query);
-  expect(found.status).toBe("bound");
   if (found.status !== "bound") throw new Error("source-backed fixture did not bind");
   expect(found.target.id).toBe(f.alpha.id); expect(found.target.sha256).toBe(f.alpha.sha256);
   expect(found.owner.id).toBe(f.owner.id); expect(found.evidence[0]!.compilerTarget).toBe("alpha");

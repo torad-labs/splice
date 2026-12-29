@@ -16,14 +16,15 @@ internal object PerfMultiCursor {
         .digest(queryJson(query.copy(filters = query.filters.toSortedMap())).toString().toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
-    fun encode(query: PerfQuery, cursors: Map<String, HeadCursor>): String = Base64.getUrlEncoder().withoutPadding()
+    fun encode(query: PerfQuery, frozen: FrozenHeads): String = Base64.getUrlEncoder().withoutPadding()
         .encodeToString(
             buildJsonObject {
                 put("query_hash", hash(query))
+                put("account_issue", textValue(frozen.accountIssue))
                 put(
                     "heads",
                     JsonObject(
-                        cursors.mapValues { (_, state) ->
+                        frozen.heads.mapValues { (_, state) ->
                             buildJsonObject {
                                 put("start", textValue(state.start))
                                 put("next", textValue(state.next))
@@ -34,7 +35,7 @@ internal object PerfMultiCursor {
             }.toString().toByteArray(Charsets.UTF_8),
         )
 
-    fun decode(token: String, query: PerfQuery, heads: List<String>): Map<String, HeadCursor>? {
+    fun decode(token: String, query: PerfQuery, heads: List<String>): FrozenHeads? {
         if (token.length > MAX_CURSOR_CHARS) return null
         return try {
             val decoded = Base64.getUrlDecoder().decode(token).toString(Charsets.UTF_8)
@@ -42,10 +43,11 @@ internal object PerfMultiCursor {
             require(JsonScalars.str(json, "query_hash") == hash(query))
             val values = requireNotNull(json["heads"] as? JsonObject)
             require(values.keys == heads.toSet())
-            values.mapValues { (_, value) ->
+            val states = values.mapValues { (_, value) ->
                 val state = requireNotNull(value as? JsonObject)
                 HeadCursor(requireNotNull(JsonScalars.str(state, "start")), JsonScalars.str(state, "next"))
             }
+            FrozenHeads(states, JsonScalars.str(json, "account_issue"))
         } catch (failure: IllegalArgumentException) {
             HandledFailures.record("perf_multi_cursor.decode", failure)
             null

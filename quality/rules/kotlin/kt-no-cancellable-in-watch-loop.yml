@@ -17,9 +17,13 @@ files:
   - "**/src/main/**/*.kts"
 rule:
   kind: call_expression
+  # the call's own callee, qualified or imported bare
   has:
-    kind: navigation_expression
-    regex: '\brunCatchingCancellable$'
+    any:
+      - kind: navigation_expression
+        regex: '\brunCatchingCancellable$'
+      - kind: simple_identifier
+        regex: '^runCatchingCancellable$'
   inside:
     stopBy: end
     kind: while_statement

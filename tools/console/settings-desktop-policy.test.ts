@@ -159,8 +159,12 @@ test("a refused value keeps its reason across later reads, and Enter saves a goo
     await field.press("Enter");
     await expect(row(page, "mcpToolTimeoutSec").locator(".lr-why")).toHaveText("expected a whole number from 60 to 3600");
     await expect(row(page, "mcpToolTimeoutSec").locator("input")).toHaveValue("1800");
+    // the new version is drawn only once every read of that round, the policy's among them, has landed
+    s.answers["/api/upgrade"] = { installed: "1.2.4", latest: "1.2.4", rollback_target: null };
+    const later = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/desktop/policy" && r.request().method() === "GET");
     await page.evaluate(() => dispatchEvent(new CustomEvent("splice:signed-in")));
-    await page.waitForTimeout(800);
+    await later;
+    await expect(page.locator('[data-part="splice"]')).toContainText("1.2.4");
     await expect(row(page, "mcpToolTimeoutSec").locator(".lr-why")).toHaveText("expected a whole number from 60 to 3600");
 
     await row(page, "mcpToolTimeoutSec").locator("input").fill("600");

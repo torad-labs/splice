@@ -7,11 +7,7 @@
 // skips the prompt that would have asked (proof b).
 package splice.client.mcp
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
 
 private const val ENABLE_ALL_REPO_SERVERS = "enableAllProjectMcpServers"
 private const val ENABLED_REPO_SERVERS = "enabledMcpjsonServers"
@@ -30,15 +26,14 @@ internal enum class RepoVerdict(val reason: String?) {
 /** [sources]: every settings object Claude Code reads approvals from for the folder, already filtered by trust,
  *  the folder's own `.claude.json` record among them (its legacy lists count the same). */
 internal class McpRepoApproval(private val sources: List<JsonObject>) {
+    private val entries = PlanEntryText()
+
     fun verdict(name: String): RepoVerdict = when {
-        sources.any { name in names(it, DISABLED_REPO_SERVERS) } -> RepoVerdict.REJECTED
-        sources.any { approvesAll(it) || name in names(it, ENABLED_REPO_SERVERS) } -> RepoVerdict.APPROVED
+        sources.any { name in entries.names(it, DISABLED_REPO_SERVERS) } -> RepoVerdict.REJECTED
+        sources.any { approves(it, name) } -> RepoVerdict.APPROVED
         else -> RepoVerdict.PENDING
     }
 
-    private fun approvesAll(source: JsonObject): Boolean =
-        (source[ENABLE_ALL_REPO_SERVERS] as? JsonPrimitive)?.booleanOrNull == true
-
-    private fun names(source: JsonObject, key: String): Set<String> =
-        (source[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet().orEmpty()
+    private fun approves(source: JsonObject, name: String): Boolean =
+        entries.flag(source[ENABLE_ALL_REPO_SERVERS]) == true || name in entries.names(source, ENABLED_REPO_SERVERS)
 }

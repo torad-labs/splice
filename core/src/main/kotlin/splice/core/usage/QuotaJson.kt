@@ -78,8 +78,11 @@ public class QuotaJson {
         val obj = element as? JsonObject ?: return null
         val name = (obj["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         val resets = (obj[RESETS_AT] as? JsonPrimitive)?.longOrNull
-        return (obj[USED] as? JsonPrimitive)?.doubleOrNull?.let { ModelQuota(name, it, resets) }
+        return used(obj)?.let { ModelQuota(name, it, resets) }
     }
+
+    /** A quoted `"NaN"` or `"Infinity"` reads as a double, and JSON has no spelling to write it back with. */
+    private fun used(obj: JsonObject): Double? = (obj[USED] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
 
     private fun window(into: JsonObjectBuilder, w: QuotaWindow) {
         into.put(USED, w.usedPercent)
@@ -88,9 +91,8 @@ public class QuotaJson {
     }
 
     private fun window(obj: JsonObject): QuotaWindow? {
-        val used = (obj[USED] as? JsonPrimitive)?.doubleOrNull ?: return null
         return QuotaWindow(
-            usedPercent = used,
+            usedPercent = used(obj) ?: return null,
             resetsAt = (obj[RESETS_AT] as? JsonPrimitive)?.longOrNull,
             windowSeconds = (obj["window_seconds"] as? JsonPrimitive)?.longOrNull,
         )

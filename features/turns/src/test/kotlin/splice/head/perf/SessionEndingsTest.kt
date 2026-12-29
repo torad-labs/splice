@@ -105,7 +105,9 @@ class SessionEndingsTest {
     fun `a stop on its own opens no run`() {
         ended("aaaa1111", "client_abort")
 
-        assertNull(stats.endings.endingFor("aaaa1111-full-id")?.runSince)
+        val ending = stats.endings.endingFor("aaaa1111-full-id")
+        assertEquals("client_abort", ending?.outcome, "the stop itself is noted")
+        assertNull(ending?.runSince)
         AsyncFileIo.drain()
     }
 

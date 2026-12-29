@@ -1,6 +1,6 @@
-// PORT-OF: splice/control/api/ControlAudit.kt (LogSafe) @ a850540f — invariants unchanged: the same
-// escaping, byte for byte (CR/LF/control bytes escaped, list elements quoted, every field bounded),
-// and V4-107's rule still reads it by name (any expression beginning `LogSafe.`).
+// PORT-OF: splice/control/api/ControlAudit.kt (LogSafe) @ a850540f — the same escaping (CR/LF/control
+// bytes escaped, list elements quoted, every field bounded), but a bounded field now ends on a whole
+// escape. V4-107's rule still reads it by name (any expression beginning `LogSafe.`).
 //
 // Shared by the control HTTP adapter and the independent MCP host. Pure text escaping lives below
 // both integrations so neither imports the other just to render a safe diagnostic.
@@ -23,22 +23,28 @@ public object LogSafe {
     // why: 0x7f is DEL, the last control code, so printable text begins above it
     private const val DELETE_CODE = 0x7f
 
-    public fun str(value: String): String = escape(value).take(MAX_FIELD)
+    public fun str(value: String): String = escape(value)
 
     public fun list(values: List<String>): String =
-        values.joinToString(prefix = "[", postfix = "]") { "\"" + escape(it).take(MAX_FIELD) + "\"" }
+        values.joinToString(prefix = "[", postfix = "]") { "\"" + escape(it) + "\"" }
 
-    private fun escape(value: String): String = buildString(value.length) {
+    /** [value] escaped, up to the last whole escape within [MAX_FIELD]: a cut one would end the field in a backslash,
+     *  which escapes the quote that closes a list element. */
+    private fun escape(value: String): String = buildString {
         for (c in value) {
-            when (c) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> append(controlOr(c))
-            }
+            val shown = escaped(c)
+            if (length + shown.length > MAX_FIELD) break
+            append(shown)
         }
+    }
+
+    private fun escaped(c: Char): String = when (c) {
+        '\\' -> "\\\\"
+        '"' -> "\\\""
+        '\n' -> "\\n"
+        '\r' -> "\\r"
+        '\t' -> "\\t"
+        else -> controlOr(c)
     }
 
     private fun controlOr(c: Char): String =

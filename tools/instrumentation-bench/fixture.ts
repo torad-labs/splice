@@ -61,9 +61,16 @@ export function startUpstream(m: Manifest) {
   const matchesBody = requestBodyMatcher(JSON.stringify(expected));
   const upstreamManifest = { ...m, protocol: m.upstream?.protocol ?? m.protocol };
   const all = frames(upstreamManifest);
+  // A conversion may add its own items; every client message must still be there, in order, with its tools.
+  const carriesScenario = (converted: any) => {
+    const text = (content: any) => typeof content === 'string' ? content : content?.map((part: any) => part.text).join('');
+    let found = 0;
+    for (const item of converted.input) if (found < expected.messages.length && item.role === expected.messages[found].role && text(item.content) === expected.messages[found].content) found++;
+    return found === expected.messages.length && (expected.tools ?? []).every((tool: any) => converted.tools?.some((t: any) => t.type === 'function' && t.name === tool.name));
+  };
   const validBody = (body: Uint8Array | string, websocket: boolean) => {
     if (m.target.kind === 'direct' || !m.upstream || m.upstream.protocol === 'anthropic') return matchesBody(body);
-    try { const v = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)); return v.model === 'fixture-model' && Array.isArray(v.input) && (websocket ? v.type === 'response.create' : typeof v.stream === 'boolean'); }
+    try { const v = JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)); return v.model === 'fixture-model' && Array.isArray(v.input) && (websocket ? v.type === 'response.create' : typeof v.stream === 'boolean') && carriesScenario(v); }
     catch (err) { recordHandledError('bench.fixture.parse-upstream-body', err); return false; }
   };
   const schedule = async (emit: (value: any) => void, alive: () => boolean) => {
@@ -83,8 +90,8 @@ export function startUpstream(m: Manifest) {
       if (m.scenario === 'refusal' || (m.scenario === 'retry' && attempts % 3 === 1))
         return Response.json({ type: 'error', error: { type: 'rate_limit_error', message: 'scripted refusal' } }, { status: 429, headers: { 'retry-after': '0' } });
       const upstreamStreaming = m.upstream?.protocol === 'responses' ? JSON.parse(new TextDecoder().decode(body)).stream === true : anthropicProxy || m.streaming;
-      if (!upstreamStreaming) { await sleep(m.fixture.first_wait_ms); return Response.json(nonstream(upstreamManifest)); }
       active++; peak = Math.max(peak, active); let cancelled = false;
+      if (!upstreamStreaming) try { await sleep(m.fixture.first_wait_ms); return Response.json(nonstream(upstreamManifest)); } finally { active--; }
       return new Response(new ReadableStream({
         async start(controller) {
           const encoder = new TextEncoder();

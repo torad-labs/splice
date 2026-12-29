@@ -21,17 +21,14 @@
 //
 // SHAPE MIRRORS UsageStore deliberately — same bounded file lane, same coalesced debounce, same
 // atomic replace, same best-effort doctrine. A turn must never pay for, nor fail on, telemetry.
-//
-// V4-221: DOLLARS ARE PRICED PER TURN, AT RECORD TIME, at the card of the model that turn ran. A bucket
-// holds a head's hour, and an hour mixes models (a haiku subagent, a compaction model on a head pinned
-// to fable), so the console pricing the hour's token sums at the pinned card mispriced every turn on
-// another model. Each turn is priced by core's TurnPrice (the budget's arithmetic), summed into
-// [EconomicsBucket.costUsd], and a turn with no card counts in [EconomicsBucket.unpricedTurns].
 package splice.head.usage
 
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.decodeToSequence
 import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.perf.HISTORY_DEFAULT_DAYS
@@ -60,9 +57,6 @@ private const val HOUR_MS = 60L * 60 * 1000
 // no dependency edge to this module, so the comment that used to claim the two mirrored each other is
 // replaced by one declaration both read — and now by one setting the person sets once for both files.
 
-// 840 buckets (35 days) at the ~340 bytes a live head writes is under 300 KB; 4MB is a corrupt-file guard
-// with headroom. Measured Oct 10, 2026 on claude-splice: 182 buckets, 61231 bytes.
-private const val MAX_FILE_BYTES = 4L * 1024 * 1024
 private const val ECONOMICS_FLUSH_DELAY_MS = 1_000L
 
 public class EconomicsStore(
@@ -274,18 +268,16 @@ public class EconomicsStore(
     // that left the file root-owned would lose the whole window at the next turn (audit, Nov 9, 2026). Now
     // the file is marked, and the first write sets it aside ([UnreadableFile]) before it writes a new one.
     // Cold path: the lazy bucket map reads once per instance.
+    //
+    // No size is too large: a window of forever keeps every hour, so the file this store writes has no largest
+    // size, and a cap here set a head's own history aside at its next start. The hours are read one at a time
+    // instead, so what the load holds is the buckets and never the file's text or its whole tree.
+    @OptIn(ExperimentalSerializationApi::class)
     private fun readFromDisk(): List<EconomicsBucket> = Cancellables.runCatchingCancellable {
-        val size = Files.size(file)
-        if (size > MAX_FILE_BYTES) {
-            unreadable.found = true
-            log(
-                "[economics] $file is ${size}B > ${MAX_FILE_BYTES}B cap; history starts empty and the file is " +
-                    "set aside, not overwritten, at the next write\n",
-            )
-            emptyList()
-        } else {
-            json.parseToJsonElement(Files.readString(file)).jsonArray
+        Files.newInputStream(file).use { stream ->
+            json.decodeToSequence(stream, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)
                 .mapNotNull { (it as? JsonObject)?.let(codec::bucketFrom) }
+                .toList()
         }
     }.getOrElse { failure ->
         val genuinelyAbsent = failure is java.nio.file.NoSuchFileException &&

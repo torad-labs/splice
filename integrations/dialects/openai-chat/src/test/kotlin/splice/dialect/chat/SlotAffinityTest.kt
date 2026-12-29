@@ -63,9 +63,9 @@ class SlotAffinityTest {
         assertNull(a.lease("conv-a"))
 
         answer = 2
-        val leased = a.lease("conv-a")
+        val leased = a.lease("conv-a")!!
         answer = null
-        assertEquals(leased?.slot, a.lease("conv-a")?.slot)
+        assertEquals(leased.slot, a.lease("conv-a")!!.slot)
     }
 
     // V4-166. Mutant: keep the first count forever (V4-165's cache). A server restarted from -np 4

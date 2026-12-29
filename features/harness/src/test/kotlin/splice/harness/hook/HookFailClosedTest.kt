@@ -139,6 +139,43 @@ class HookFailClosedTest {
     }
 
     @Test
+    fun `an answer without the text or model it needs obeys failClosed`() {
+        val incomplete = listOf(
+            HookMoment.ON_STOP to """{"answer":"replace"}""",
+            HookMoment.ON_STOP to """{"answer":"replace","text":null}""",
+            HookMoment.ON_STOP to """{"answer":"continue"}""",
+            HookMoment.SESSION_START to """{"answer":"context"}""",
+            HookMoment.SESSION_START to """{"answer":"model"}""",
+            HookMoment.SESSION_START to """{"answer":"model","model":" "}""",
+        )
+        incomplete.forEach { (moment, reply) ->
+            withHttpWorker(reply) { url ->
+                val closed = runs(mutableListOf())
+                    .one(httpSpec(url, moment, failClosed = true), moment, session, JsonObject(emptyMap()))
+                assertTrue(closed is HookAnswer.Refuse && "without its" in closed.reason, "`$reply` answered $closed")
+                val open = runs(mutableListOf())
+                    .one(httpSpec(url, moment, failClosed = false), moment, session, JsonObject(emptyMap()))
+                assertEquals(HookAnswer.Pass, open, "`$reply`")
+            }
+        }
+    }
+
+    @Test
+    fun `an empty replacement and a model given as text are answers`() {
+        val answers = listOf(
+            Triple(HookMoment.ON_STOP, """{"answer":"replace","text":""}""", HookAnswer.Replace("")),
+            Triple(HookMoment.SESSION_START, """{"answer":"model","text":"m"}""", HookAnswer.ChooseModel("m")),
+        )
+        answers.forEach { (moment, reply, expected) ->
+            withHttpWorker(reply) { url ->
+                val answer = runs(mutableListOf())
+                    .one(httpSpec(url, moment, failClosed = true), moment, session, JsonObject(emptyMap()))
+                assertEquals(expected, answer)
+            }
+        }
+    }
+
+    @Test
     fun `a mode's own hook that blocks past its limit, deaf to interrupts, does not hold the turn`() = runBlocking {
         val release = CompletableFuture<Unit>()
         // join waits through an interrupt; the hook answers by itself only long past its limit

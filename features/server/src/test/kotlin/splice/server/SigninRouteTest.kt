@@ -119,9 +119,11 @@ internal class SigninRouteTest {
         assertEquals(200, answer.statusCode(), answer.body())
         val minted = json(answer)
         assertEquals("dana@team.example", text(minted, "person"))
-        val lives = Duration.between(Instant.now(), Instant.parse(text(minted, "expires_at")))
-        val days = (KEY_DAYS - 1) * HOURS..KEY_DAYS * HOURS
-        assertTrue(lives.toHours() in days, "the key lives $lives, not $KEY_DAYS days")
+        val lives = Duration.between(
+            Instant.parse(text(minted, "created_at")),
+            Instant.parse(text(minted, "expires_at")),
+        )
+        assertEquals(Duration.ofDays(KEY_DAYS.toLong()), lives)
         assertEquals(200, opens(text(minted, "key")))
 
         val row = keysOf("dana@team.example").single()
@@ -189,4 +191,3 @@ private const val REDIRECT = "http://127.0.0.1:1/callback"
 
 // Not 30, so a server that ignored `key_days` for a month is caught.
 private const val KEY_DAYS = 7
-private const val HOURS = 24

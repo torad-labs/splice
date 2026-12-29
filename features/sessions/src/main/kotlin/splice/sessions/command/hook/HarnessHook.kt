@@ -83,9 +83,7 @@ internal class HarnessHook(
         if (terminal.isTerminal()) return HookLook(forced, piped = false, sessionId = null, cwd = null, err)
         val payload = read(stdin())
         val active = forced || payload.event != null || payload.sessionId != null
-        val session = if (active) payload.sessionId else null
-        val cwd = if (active) payload.cwd else null
-        return HookLook(active, piped = true, session, cwd, err)
+        return HookLook(active, piped = true, payload.sessionId, payload.cwd, err)
     }
 
     private fun read(text: String): HookFields {

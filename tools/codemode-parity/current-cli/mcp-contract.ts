@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { objectValue as object } from "./object-value";
 import type { CliRun, ObjectValue } from "./types";
 import { mcpRpcError, mcpRpcErrorVectors } from "./mcp-rpc-cases";
 
@@ -38,11 +39,6 @@ export function mcpFixtureCall(name: unknown, argumentsValue: unknown): McpExcha
     _meta: { privateFixtureMetadata: "excluded-from-code-mode-result" },
   };
   return { name: name as McpFixtureName, arguments: { value }, result };
-}
-
-function object(value: unknown, label: string): ObjectValue {
-  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value), `${label} must be an object`);
-  return value as ObjectValue;
 }
 
 /** The newer protocol's opening request, which a server of 2025-06-18 does not know. */
@@ -96,6 +92,7 @@ export function parseMcpTranscript(bytes: string): McpTranscript {
           assert.deepEqual(response.result, call.expected.result, "Actual peer tool result differs from its bound input");
         }
       } else if (request.method === mcpDiscovery.method) {
+        assert.equal(response.result, undefined, "A refused protocol cannot also claim a successful result");
         assert.deepEqual(response.error, mcpDiscovery.refusal, "MCP peer did not refuse the newer protocol");
       } else assert.equal(response.error, undefined, "MCP peer returned an unexpected protocol failure");
     }

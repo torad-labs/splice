@@ -43,11 +43,14 @@ class GrokAccountMetadataTest {
             auth.refresh()
 
             val onDisk = Json.parseToJsonElement(Files.readString(file)).jsonObject
+            val tokens = onDisk["tokens"]!!.jsonObject
+            assertEquals("new", tokens["access_token"]?.jsonPrimitive?.content)
+            assertEquals("rotated", tokens["refresh_token"]?.jsonPrimitive?.content)
             if (labeled) {
                 assertEquals("grok-oauth", onDisk["splice_auth_kind"]?.jsonPrimitive?.content)
                 assertEquals("backup", onDisk["splice_account_label"]?.jsonPrimitive?.content)
-                assertFalse("splice_auth_kind" in onDisk["tokens"]!!.jsonObject)
-                assertFalse("splice_account_label" in onDisk["tokens"]!!.jsonObject)
+                assertFalse("splice_auth_kind" in tokens)
+                assertFalse("splice_account_label" in tokens)
             } else {
                 assertFalse("splice_auth_kind" in onDisk)
                 assertFalse("splice_account_label" in onDisk)

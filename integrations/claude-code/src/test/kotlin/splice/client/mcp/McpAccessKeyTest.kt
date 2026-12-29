@@ -10,6 +10,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 class McpAccessKeyTest {
     @Test
@@ -44,6 +46,16 @@ class McpAccessKeyTest {
         val next = McpAccessKey(stateDir = state) { management }
         assertFalse(next.matchesBearer("Bearer $old"))
         assertTrue(next.matchesBearer("Bearer ${next()}"))
+
+        // Rotations at once from one bearer: one of them replaces it, and the bearer it returns is the one in force.
+        repeat(20) { round ->
+            val expected = next()
+            val pool = Executors.newFixedThreadPool(4)
+            val rotated = pool.invokeAll(List(4) { Callable { runCatching { next.rotate(expected) } } })
+                .mapNotNull { it.get().getOrNull() }
+            pool.shutdown()
+            assertEquals(listOf(next()), rotated, "round $round")
+        }
     }
 
     @Test

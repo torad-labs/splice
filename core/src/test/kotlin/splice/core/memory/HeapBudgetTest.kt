@@ -1,6 +1,10 @@
 // NEW: independent domains and handoffs spend one finite ledger.
 package splice.core.memory
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -122,7 +126,14 @@ class HeapBudgetTest {
     }
 
     @Test
-    fun `empty and overflowing ingress sizes cannot escape metadata charging`() {
+    fun `empty, overflowing and deeply nested sizes cannot escape charging`() {
+        // Every level costs its object (64), its map entry (64) and its one-letter key (64 + 2).
+        var nested: JsonElement = JsonArray(emptyList())
+        repeat(100_000) { nested = JsonObject(mapOf("k" to nested)) }
+        assertEquals(100_000 * 194L + 64L, HeapJson.bytes(nested))
+        val pair = JsonArray(listOf(JsonPrimitive("x"), JsonPrimitive("")))
+        assertEquals(64L + 2 * 16L + 66L + 64L, HeapJson.bytes(pair))
+
         val empty = HeapWeights.ingress(0)
         assertTrue(empty > HeapWeights.request(0))
         assertEquals(empty, HeapWeights.ingress(-1))

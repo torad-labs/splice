@@ -12,8 +12,10 @@
 // that nothing moved in the trees ahead of it in root order: each tree's own time (a new project directory) and, when the
 // session's working directory was known, its project directory in each (a new transcript there). A copy appearing ahead
 // would win the walk, so either change sends the lookup back to finding it. A transcript in the first tree has nothing
-// ahead of it and costs one stat. One a lookup found in a later tree without the session's working directory is not
-// remembered: nothing then says where a copy ahead of it would land, so that lookup walks as before.
+// ahead of it and costs one stat. One the walk found outside the session's own project directory gives way to a copy in
+// that directory in any tree, as a first lookup would choose, so that directory is checked in every tree. One a lookup
+// found in a later tree without the session's working directory is not remembered: nothing then says where a copy ahead
+// of it would land, so that lookup walks as before.
 //
 // THE SESSION'S OWN PROJECT DIRECTORY is tried before any walk when the caller knows the session's working directory:
 // Claude Code files a transcript under `projects/<cwd with every character that is not a letter or digit as '-'>/`
@@ -90,8 +92,7 @@ internal class TranscriptLocator(private val files: TranscriptFiles = DiskTransc
             own?.let { name -> times.filterKeys { it.fileName?.toString() != name } } ?: times
     }
 
-    /** A transcript found in tree [tree], with the [stamp] of every tree ahead of it in root order: a copy appearing
-     *  there would win. */
+    /** A transcript found in tree [tree], with the [stamp] of every directory where a copy appearing would win. */
     private data class Found(val path: Path, val stamp: Stamp, val tree: Int)
 
     private data class Hit(val tree: Int, val path: Path)
@@ -131,7 +132,7 @@ internal class TranscriptLocator(private val files: TranscriptFiles = DiskTransc
         if (hit != null) {
             missed.remove(key)
             if (hit.tree == 0 || own != null) {
-                found[key] = Found(hit.path, Stamp(merged(times.take(hit.tree)), own), hit.tree)
+                found[key] = Found(hit.path, Stamp(rivals(hit, times, own), own), hit.tree)
             }
         } else if (own != null) {
             missed[key] = Stamp(merged(times), own)
@@ -143,11 +144,19 @@ internal class TranscriptLocator(private val files: TranscriptFiles = DiskTransc
     private fun chosen(trees: List<Path>, own: String?, sessionId: String, standing: Hit?): Hit? {
         val probe = own?.let { ownDirectory(trees, it, sessionId) }
         return when {
-            standing == null -> probe ?: walk(trees, sessionId)
-            probe != null && (standing === noHit || probe.tree <= standing.tree) -> probe
+            probe != null -> probe
+            standing == null -> walk(trees, sessionId)
             standing === noHit -> null
             else -> standing
         }
+    }
+
+    /** The [times] whose move means a copy may have appeared that wins over [hit]: every tree ahead of it, and, when the
+     *  walk found it outside the session's [own] project directory, that directory in every tree. */
+    private fun rivals(hit: Hit, times: List<Map<Path, Long?>>, own: String?): Map<Path, Long?> {
+        val ahead = merged(times.take(hit.tree))
+        if (own == null || hit.path.parent.fileName.toString() == own) return ahead
+        return ahead + merged(times).filterKeys { it.fileName.toString() == own }
     }
 
     private fun merged(times: List<Map<Path, Long?>>): Map<Path, Long?> =

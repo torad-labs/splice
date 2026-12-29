@@ -58,8 +58,8 @@ internal class ProviderAccountMembership(
     private var live: List<WiredAccount> = source.current()
 
     init {
+        // No signature yet: the files may have changed since [source] read them, so the first refresh reads them again.
         watch(source)
-        signature = fingerprint()
     }
 
     /** Another route over these same logins reads the membership as it is now and follows each change. */

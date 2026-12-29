@@ -24,7 +24,7 @@ export function generatedProtoSymbols(files: ScopeFile[], moduleName: (file:stri
       }
       for(const block of blocks)block.parent=blocks.filter(parent=>parent!==block&&parent.open<block.start&&block.end<=parent.end).sort((a,b)=>(a.end-a.start)-(b.end-b.start))[0];
       const selectors=[module,build,schema].map(file=>({path:file.path,sha256:sha256(file.source)}));
-      const unit=(kind:string,start:number)=>schema.path+"#proto-"+kind+"@"+Buffer.byteLength(clean.slice(0,start));
+      const unit=(kind:string,start:number)=>schema.path+"#proto-"+kind+"@"+Buffer.byteLength(schema.source.slice(0,start));
       const put=(path:string,id:string)=>{const entry=result.get(path)??{selectors,schema:[]};if(!entry.schema.includes(id))entry.schema.push(id);result.set(path,entry);};
       const modulePath=(block:Block):string=>block.parent ? modulePath(block.parent)+"::"+snake(block.parent.name):prefix;
       for(const block of blocks){
@@ -44,7 +44,10 @@ export function generatedProtoSymbols(files: ScopeFile[], moduleName: (file:stri
           for(const side of ["client","server"]){
             const servicePath=prefix+"::"+snake(block.name)+"_"+side+"::"+block.name+(side==="client"?"Client":"Server");
             put(servicePath,id);
-            for(const constructor of ["new","with_origin"])put(servicePath+"::"+constructor,id);
+            put(servicePath+"::new",id);
+            // On the server the RPCs are methods of the trait its caller implements, not of the server type.
+            if(side==="server")continue;
+            put(servicePath+"::with_origin",id);
             for(const match of clean.slice(block.open+1,block.end-1).matchAll(/\brpc\s+(\w+)/g))put(servicePath+"::"+snake(match[1]!),unit("rpc",block.open+1+match.index!));
           }
         }

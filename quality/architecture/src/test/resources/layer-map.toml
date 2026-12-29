@@ -6,7 +6,8 @@
 # bound to a layer yet, so no rule's files: globs are proved against a layer's source roots.
 #
 # THE LAYERS, by the direction the module graph (build-logic/.../splice.module-law.gradle.kts) allows:
-#   domain       :core. Pure values, ports and ids. Imports nothing but itself and the kotlin stdlib.
+#   domain       :core, pure values, ports and ids, and :modes-api, the contract every mode builds on. They import
+#                domain code and the kotlin libraries.
 #   adapter      the integrations/* modules. Speak to the outside world and implement domain ports.
 #                They import domain and adapter code, never features or the composition root.
 #   feature      the features/* modules. Behaviour built from domain and adapters, with the
@@ -14,8 +15,9 @@
 #   composition  :app, the one process entry, and :integrations-codemode-probes, the external parity runner.
 #                They may import everything.
 #   tooling      the quality modules. They are not product code. Their main sources are graded: they may import no product module.
-#   mode         :modes-api and every mode (modes/README.md), a leaf layer of its own: a mode imports the domain and the
-#                contract, and nothing imports a mode but the composition root, which finds it through the ServiceLoader.
+#   mode         every mode (modes/README.md), a leaf layer of its own: a mode imports the domain, the
+#                contract with it, and nothing imports a mode but the composition root, which finds it through the
+#                ServiceLoader.
 #
 # A MODULE IS CLASSIFIED BY ITS DEPENDENCIES, NOT BY ITS NAME. A module that depends on a feature is a
 # feature, because an adapter may not reach up into a feature. integrations-claude-code implements the

@@ -1,6 +1,6 @@
 package splice.codemode.bridge
 
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -117,11 +117,8 @@ class CodeModeSourceFailureTest : CodeModeBridgeTestSupport() {
                     .intercept(BASE_REQUEST, RecordingSink(), unfinishedPost(failure))
                     .turn() as TurnOutcome.Failure
                 assertEquals(cause, outcome.cause)
-                assertEquals(cause.persisted, outcome.cause.persisted)
-                assertEquals(cause.permanent, outcome.cause.permanent)
-                assertEquals(cause.providerReported, outcome.cause.providerReported)
                 val wire = ClientWire.answer(outcome.cause, Position(Moment.BEFORE_COMMIT, streamBegan = true))
-                assertEquals(!cause.permanent, wire.clientResends)
+                assertEquals(kind in setOf("server-error", "overloaded"), wire.clientResends)
             } finally {
                 manager.onHeadStop()
             }
@@ -303,10 +300,7 @@ class CodeModeSourceFailureTest : CodeModeBridgeTestSupport() {
             source: CodeModeSource,
             tools: Set<String>,
             descriptions: Map<String, String>,
-        ): CodeModeCell {
-            CompletableDeferred<Unit>().await()
-            error("unreachable")
-        }
+        ): CodeModeCell = awaitCancellation()
 
         override fun close() = Unit
     }

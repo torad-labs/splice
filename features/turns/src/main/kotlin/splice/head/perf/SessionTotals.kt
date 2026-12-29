@@ -18,7 +18,7 @@
 // in a total. A total is born carrying it as [PerfSessionTotal.fromMs], and a session that began
 // earlier may have rows no total counted, so its figure stays a lower bound. Dropping a total (idle
 // past SESSION_IDLE_RETENTION_MS, or past MAX_SESSION_TOTALS) moves [since] past that total's newest
-// row, so the same tag coming back is born after its lost rows and cannot claim them; a live total
+// row, so the same session coming back is born after its lost rows and cannot claim them; a live total
 // keeps the start it was born with. The file says whether a head stop wrote it last ("clean").
 // Anything else (a kill, a crash, a failed final write) may have lost rows the file never saw: the
 // last second's, by the debounce. Every row such a total does hold is its session's, so the totals
@@ -26,6 +26,12 @@
 // none before, and its session reads as a lower bound with the figure it had (SessionCost). Until
 // Nov 12, 2026 these totals started over, and after each of two machine stops in two days a session
 // days long was priced from the last rows of the head's log alone. A corrupt file still starts over.
+//
+// WHOSE TOTAL IT IS. A total is kept under its session's full id. Until Dec 29, 2026 it was kept under the id's first
+// 8 characters, which sessions started within about a minute of each other share when their ids are UUIDv7, and each
+// then read the others' cost as its own. A file from before then still reads: a session with no total of its own reads
+// the one under its tag, and takes that total over at its next row. What such a total mixed cannot be separated, so a
+// second session with the tag starts its own, which claims no row the old total may hold.
 package splice.head.perf
 
 import kotlinx.serialization.json.JsonElement
@@ -46,6 +52,7 @@ import splice.core.model.TurnPrice
 import splice.core.perf.PerfModelGaps
 import splice.core.perf.PerfModelTotal
 import splice.core.perf.PerfSessionTotal
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.JsonWire
@@ -77,14 +84,14 @@ private const val TOTALS_FLUSH_DELAY_MS = 1_000L
 /** One session's total as the store keeps it, with the ts of its newest row. */
 private data class Kept(val total: PerfSessionTotal, val lastMs: Long)
 
-/** What the file held: whether a head stop wrote it last, when its counting began, each tag's total. */
+/** What the file held: whether a head stop wrote it last, when its counting began, each session's total. */
 private data class Loaded(val clean: Boolean, val since: Long, val sessions: List<Pair<String, Kept>>) {
     /** These totals begun again at [at]: what each counted stays, and it claims no row from before then (the
      *  header's "what a total may claim"). */
     fun fromStart(at: Long): Loaded = Loaded(
         clean = false,
         since = at,
-        sessions = sessions.map { (tag, kept) -> tag to kept.copy(total = kept.total.copy(fromMs = at)) },
+        sessions = sessions.map { (id, kept) -> id to kept.copy(total = kept.total.copy(fromMs = at)) },
     )
 }
 
@@ -100,7 +107,8 @@ public class SessionTotals(
     private val lock = Any()
     private val ioLock = Any()
 
-    // Guarded by [lock]. Insertion order is recency: a tag is re-inserted on each of its rows.
+    // Guarded by [lock]. Insertion order is recency: a session is re-inserted on each of its rows. The key is the
+    // session's full id, or the tag an older file kept it under until its next row.
     private val sessions = LinkedHashMap<String, Kept>()
     private var since = 0L
     private var loaded = false
@@ -115,6 +123,11 @@ public class SessionTotals(
 
     @Volatile
     private var persistedVersion = -1L
+
+    /** The version at which a trim last dropped a session. The file owes the person that cut until a write at or
+     *  past it lands. It starts where [persistedVersion] does, so a store that never trimmed owes nothing.
+     *  Guarded by [lock]. */
+    private var trimmedVersion = -1L
     private val writeScheduled = AtomicBoolean(false)
 
     /** Guarded by [ioLock]: the last write failed. The flush retries itself, so only the first failure of
@@ -124,21 +137,22 @@ public class SessionTotals(
     /** Fold one appended row into its session's total. Memory plus an enqueue, so it never blocks
      *  the turn; the first row after a head stop writes the file through, marked not clean. */
     public fun add(
-        sessionTag: String,
+        sessionId: String,
         model: String,
         counters: Map<String, Long>,
         rowTs: Long,
         pricedBy: TurnPrice? = null,
     ) {
-        if (sessionTag.isEmpty()) return
+        if (sessionId.isEmpty()) return
         if (!TurnBill.isCounted(counters)) return
         val usd = (pricedBy ?: price).usd(model, counters, rowTs)
         val reopened = synchronized(lock) {
             loadUnderLock()
             dropIdleUnderLock()
-            val kept = sessions.remove(sessionTag) ?: Kept(PerfSessionTotal(since, emptyMap()), rowTs)
+            val kept = sessions.remove(sessionId) ?: takeTaggedUnderLock(sessionId)
+                ?: Kept(PerfSessionTotal(since, emptyMap()), rowTs)
             val models = kept.total.models + (model to folded(kept.total.models[model], counters, usd))
-            sessions[sessionTag] = Kept(kept.total.copy(models = models), maxOf(kept.lastMs, rowTs))
+            sessions[sessionId] = Kept(kept.total.copy(models = models), maxOf(kept.lastMs, rowTs))
             while (sessions.size > MAX_SESSION_TOTALS) dropUnderLock(sessions.keys.first())
             version += 1
             deleted = false
@@ -147,13 +161,13 @@ public class SessionTotals(
         if (reopened) persist(clean = false) else schedule()
     }
 
-    /** [sessionId]'s total, matched the way PerfStats matches a row: the stored tag is a truncation of
-     *  the id the caller holds. Null for a session with no counted row, and for an empty id. */
+    /** [sessionId]'s own total, or the one an older file kept under its tag while it has none of its own. Null for a
+     *  session with no counted row, and for an empty id. */
     public fun totalFor(sessionId: String): PerfSessionTotal? {
         if (sessionId.isEmpty()) return null
         return synchronized(lock) {
             loadUnderLock()
-            sessions.entries.firstOrNull { (tag, _) -> tag.isNotEmpty() && sessionId.startsWith(tag) }?.value?.total
+            (sessions[sessionId] ?: sessions[sessionId.take(SESSION_TAG_CHARS)])?.total
         }
     }
 
@@ -196,20 +210,33 @@ public class SessionTotals(
      * for someone who chose "Today only". An old session resumed later starts its total again from
      * the resume, which is what [since] is for. [dropIdleUnderLock]'s thirty days still applies on
      * every append, so the SHORTER of the two cuts wins and nothing is left behind either way.
+     *
+     * The promise is about the FILE, as EconomicsStore.trimBefore's is: the next start reads it. A cut the file
+     * could not take is thrown with the write's own failure, so the save names this store, and the ordinary flush
+     * goes on retrying it. Until one lands, a later call finishes the cut even when it drops nothing itself.
      */
     public fun trimBefore(momentMs: Long): Int {
-        val dropped = synchronized(lock) {
+        val (dropped, owed) = synchronized(lock) {
             loadUnderLock()
             val going = sessions.filterValues { it.lastMs < momentMs }.keys.toList()
             going.forEach(::dropUnderLock)
-            if (going.isNotEmpty()) version += 1
-            going.size
+            if (going.isNotEmpty()) {
+                version += 1
+                trimmedVersion = version
+            }
+            going.size to trimmedVersion
         }
         // persist(clean = false), never flushNow: `clean` is the mark a head STOP leaves, and writing
         // it from a running daemon would tell the next boot this file was closed properly when it
         // was not. The write is immediate because a page reading straight after the yes must not be
-        // served the old file.
-        if (dropped > 0) persist(clean = false)
+        // served the old file. A turn appended meanwhile makes this snapshot stale and persist passes
+        // it over, so the write is taken again from the newer totals.
+        while (owed > persistedVersion) {
+            persist(clean = false)?.let { failure ->
+                schedule()
+                throw failure
+            }
+        }
         return dropped
     }
 
@@ -235,10 +262,17 @@ public class SessionTotals(
         sessions.filterValues { it.lastMs < cutoff }.keys.forEach(::dropUnderLock)
     }
 
-    /** Drop [tag]'s total, and move [since] past its newest row so no later total claims its rows. */
-    private fun dropUnderLock(tag: String) {
-        val kept = sessions.remove(tag) ?: return
+    /** Drop the total kept under [key], and move [since] past its newest row so no later total claims its rows. */
+    private fun dropUnderLock(key: String) {
+        val kept = sessions.remove(key) ?: return
         since = maxOf(since, kept.lastMs + 1)
+    }
+
+    /** The total an older file kept under [sessionId]'s tag, taken from there for it to go on with. [since] moves
+     *  past its newest row as for a dropped one: another session with that tag may have rows in it. */
+    private fun takeTaggedUnderLock(sessionId: String): Kept? {
+        val tag = sessionId.take(SESSION_TAG_CHARS)
+        return sessions[tag]?.also { dropUnderLock(tag) }
     }
 
     private fun loadUnderLock() {
@@ -248,7 +282,7 @@ public class SessionTotals(
         since = disk?.since ?: bornAt
         // A file a head stop closed carries the clean mark on disk until the first row after boot takes it away.
         closed = disk?.clean == true
-        disk?.sessions?.sortedBy { (_, kept) -> kept.lastMs }?.forEach { (tag, kept) -> sessions[tag] = kept }
+        disk?.sessions?.sortedBy { (_, kept) -> kept.lastMs }?.forEach { (id, kept) -> sessions[id] = kept }
     }
 
     // DR-60 (class law): only PROVEN absence is the quiet first run. A file past the size guard and one
@@ -291,19 +325,20 @@ public class SessionTotals(
         if (synchronized(lock) { version > persistedVersion }) schedule()
     }
 
-    private fun persist(clean: Boolean) {
+    /** Why this write failed, or null: it landed, or it had nothing newer than the file to write. */
+    private fun persist(clean: Boolean): Throwable? {
         val (encoded, v) = synchronized(lock) { TotalsFile.encode(clean, since, sessions) to version }
-        synchronized(ioLock) {
+        return synchronized(ioLock) {
             // A snapshot captured before deletion is stale even if a head stop asked for clean.
-            if (synchronized(lock) { deleted || v < version }) return
+            if (synchronized(lock) { deleted || v < version }) return null
             // A clean write goes out even at a version already written, because its mark is the news.
-            if (v <= persistedVersion && !clean) return
-            Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(file, encoded) }.fold(
-                onSuccess = {
+            if (v <= persistedVersion && !clean) return null
+            Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(file, encoded) }
+                .onSuccess {
                     persistedVersion = maxOf(persistedVersion, v)
                     failing = false
-                },
-                onFailure = { failure ->
+                }
+                .onFailure { failure ->
                     if (!failing) {
                         log(
                             "[session-totals] $file could not be written (${SafeFailureText.render(failure)}); the " +
@@ -312,15 +347,15 @@ public class SessionTotals(
                         )
                     }
                     failing = true
-                },
-            )
+                }
+                .exceptionOrNull()
         }
     }
 }
 
 /** The totals file's format, apart from the store's state and locking. Strict on purpose: a field that
  *  will not read fails the whole file, which then starts over. Dropping one session instead would let
- *  its tag come back with a start that claims its lost rows. Every failure is an
+ *  it come back with a start that claims its lost rows. Every failure is an
  *  IllegalArgumentException (require, requireNotNull, kotlinx's jsonObject and jsonPrimitive), the
  *  type the store's read catches. */
 private object TotalsFile {
@@ -337,10 +372,10 @@ private object TotalsFile {
             put(
                 "sessions",
                 buildJsonArray {
-                    sessions.forEach { (tag, kept) ->
+                    sessions.forEach { (id, kept) ->
                         add(
                             buildJsonObject {
-                                put("session", tag)
+                                put("session", id)
                                 put("from", kept.total.fromMs)
                                 put("last", kept.lastMs)
                                 putJsonObject("models") {
@@ -381,8 +416,8 @@ private object TotalsFile {
                 ),
             )
         }
-        val tag = field(o, "session").jsonPrimitive.content
-        return tag to Kept(PerfSessionTotal(long(o, "from"), models), long(o, "last"))
+        val id = field(o, "session").jsonPrimitive.content
+        return id to Kept(PerfSessionTotal(long(o, "from"), models), long(o, "last"))
     }
 
     private fun long(o: JsonObject, key: String): Long = field(o, key).jsonPrimitive.long

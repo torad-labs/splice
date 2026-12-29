@@ -23,11 +23,17 @@ internal object CodexOutcome {
 /** A journaled message as a hand-over names it: its seq and its msg_id, which Codex keeps as the input's client id. */
 internal data class CodexMessage(val seq: Long, val id: String)
 
+/** The newest step the journal holds of handing over [message]. */
+internal data class CodexStep(val message: CodexMessage, val outcome: String) {
+    /** Codex answered, or its answer was given up on: the message is not handed over again. */
+    val finished: Boolean get() = outcome != CodexOutcome.ISSUING && outcome != CodexOutcome.UNSENT
+}
+
 /** One codex peer's records in its [journal]. */
 internal class CodexLedger(private val journal: PeerJournal) {
     /** Converts an existing inbox without replaying acknowledged mail or hiding an interrupted hand-over. */
     public fun inheritAcknowledgedInbox() {
-        if (journal.scanner.lastCodex(handOver = true) == null) journal.cursors.inheritReadForCodex()
+        if (journal.scanner.lastHandOver() == null) journal.cursors.inheritReadForCodex()
     }
 
     /** The thread can no longer be reached: the helper is about to stop, and the peer is to be revoked. */
@@ -49,16 +55,22 @@ internal class CodexLedger(private val journal: PeerJournal) {
         journal.appendCodex(JournalRecords.CodexEntry(message.seq, message.id, outcome, turn, detail))
     }
 
-    /** The message whose hand-over was journaled as `issuing` with no outcome after it: its seq and id, or null. */
-    internal fun interrupted(): CodexMessage? {
-        val last = journal.scanner.lastCodex(handOver = true)
-            ?.takeIf { JsonScalars.str(it, "outcome") == CodexOutcome.ISSUING }
-        val ref = JsonScalars.long(last, "ref")?.takeIf { it > journal.cursors.codex() }
-        val id = JsonScalars.str(last, "id")
-        return if (ref != null && id != null) CodexMessage(ref, id) else null
-    }
+    /** The last hand-over when the cursor has not passed it: the last helper stopped before it moved the cursor. */
+    internal fun unsettled(): CodexStep? = lastStep()?.takeIf { it.message.seq > cursor() }
 
+    /** The seq of the last message handed over. A cursor file that holds no number is answered from the journal:
+     *  messages go in seq order, so every one before the last hand-over is done, and that one too once it finished. */
     internal fun cursor(): Long = journal.cursors.codex()
+        ?: lastStep()?.let { if (it.finished) it.message.seq else it.message.seq - 1 }
+        ?: 0L
+
+    private fun lastStep(): CodexStep? {
+        val last = journal.scanner.lastHandOver()
+        val ref = JsonScalars.long(last, "ref")
+        val id = JsonScalars.str(last, "id")
+        val outcome = JsonScalars.str(last, "outcome").orEmpty()
+        return if (ref != null && id != null) CodexStep(CodexMessage(ref, id), outcome) else null
+    }
 
     internal fun advance(to: Long) {
         journal.cursors.advanceCodex(to)

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
@@ -65,10 +64,16 @@ class TmuxCommandTest {
         assertEquals(FILLED_ROWS, screen.lines().count { it == row }, "every filled row came back whole")
     }
 
-    /** `sh` stands in for a client here, since tmux cannot be told to hang: what is under test is how a call ends. */
+    /** `sh` stands in for a client here, since tmux cannot be told to hang: what is under test is how a call ends.
+     *  Java closes an ended client's output itself when no read is waiting on it, so the call may have the whole
+     *  answer; when one is, the process left behind holds it open and the deadline ends the call. */
     private fun aProcessLeftHoldingTheOutputDoesNotOutlastTheDeadline() {
         assertTimeoutPreemptively(Duration.ofMillis(DEADLINE_MS)) {
-            assertThrows<IOException> { TmuxCommand("sh", null, 500).run(listOf("-c", "sleep 30 & echo started")) }
+            try {
+                assertEquals("started\n", TmuxCommand("sh", null, 500).run(listOf("-c", "sleep 30 & echo started")).out)
+            } catch (late: IOException) {
+                assertEquals("tmux -c did not answer within 500 ms", late.message)
+            }
         }
     }
 

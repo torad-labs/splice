@@ -38,7 +38,7 @@ class TemplateAppCatalogTest {
         assertTrue("ui/initialize" in html && "ui/notifications/tool-input" in html)
         // it loads nothing from anywhere, as its content security policy says
         assertTrue(
-            listOf("<script src", "<link ", "http://", "fetch(").none {
+            listOf("<script src", "<link ", "http://", "https://", "fetch(").none {
                 it in html.replace("https://modelcontextprotocol.io", "")
             },
         )

@@ -92,22 +92,6 @@ internal object HookScriptFiles {
         }
     }
 
-    /**
-     * The generated hook script, owner-only and EXECUTABLE — or an [IOException] (DR-8 redo).
-     *
-     * A chmod failure used to be logged and shallowed here, which quietly defeated the fail-closed
-     * capture leg above: the script was written 0644, [hookEntry] registered its path in
-     * settings.json, and Claude Code could not run it. A registered hook that cannot execute is
-     * indistinguishable from no hook at all, so for the capture leg it means a pasted credential
-     * reaches the model — the exact outcome that leg exists to prevent. Throwing instead lets each
-     * caller's EXISTING wrap decide the policy: the login and advertiser legs catch it and log a
-     * dropped leg, the unwrapped capture leg fails the launch.
-     *
-     * The condition is the OUTCOME, not the call: [Files.isExecutable] holds on a filesystem that
-     * ignores modes but mounts exec (the LNC-005 case this used to tolerate wholesale) and fails on
-     * one that leaves the script unrunnable, whatever the chmod itself reported.
-     */
-
     /** Stage-and-swap (DR-31): Claude Code parses these scripts on every prompt, so the LIVE hook
      *  must never be observable truncated, torn, or mode-broken. Content and mode land on a staged
      *  same-dir copy FIRST; the atomic move publishes it whole (rename keeps the inode, so the

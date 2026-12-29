@@ -6,7 +6,10 @@ package splice.app.mods
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,15 +34,23 @@ import splice.head.port.VerifiedProject
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeBoot
 import splice.modeshost.ModeTools
+import splice.modeshost.PROJECT_CALL_PATH
+import splice.modeshost.ProjectToolCall
 import splice.modeshost.ProjectTools
 import splice.mods.ModProjects
+import splice.mods.ProjectTrust
 import splice.mods.run.ModRunner
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -47,9 +58,11 @@ class ProjectToolCallTest {
     @TempDir
     lateinit var temp: Path
 
+    private val http = HttpClient.newHttpClient()
     private val log = CopyOnWriteArrayList<String>()
     private val now = AtomicLong(1_000L)
     private var verified: VerifiedProject? = null
+    private var together: CountDownLatch? = null
     private val home get() = temp.resolve("home").toRealPath()
     private val project get() = temp.resolve("harbor").toRealPath()
     private val session
@@ -93,6 +106,23 @@ class ProjectToolCallTest {
         served(port) { assertEquals(PONG, answer.await()) }
 
         assertEquals(1, Files.readAllLines(runs).size)
+    }
+
+    @Test
+    fun `a call asked for again runs once, however many other calls came between`() {
+        val port = TestPorts.reserve()
+        served(port) { daemon ->
+            daemon.ping()
+            val runs = temp.resolve("runs")
+            val lost = handedOver("lost", project, buildJsonObject { put("runs", "$runs") })
+            val answered = daemon.handed(port, lost)
+            assertEquals("""{"text":"pong","error":false}""", answered)
+
+            repeat(CALLS_BETWEEN) { daemon.handed(port, handedOver("other-$it", home, JsonObject(emptyMap()))) }
+
+            assertEquals(answered, daemon.handed(port, lost))
+            assertEquals(1, Files.readAllLines(runs).size)
+        }
     }
 
     @Test
@@ -145,6 +175,71 @@ class ProjectToolCallTest {
     }
 
     @Test
+    fun `a project let go for newer ones stops its mod`() {
+        val others = List(FOLDER_LIMIT) { emptyProject("other-$it") }
+        trust(true, others)
+        val port = TestPorts.reserve()
+        val runs = temp.resolve("runs")
+        served(port) { daemon ->
+            daemon.ping()
+            daemon.handed(port, handedOver("first", project, buildJsonObject { put("runs", "$runs") }))
+            val mod = ProcessHandle.of(Files.readString(runs).trim().toLong()).orElseThrow()
+            for (other in others.dropLast(1)) {
+                verified = VerifiedProject(other, "folder")
+                daemon.offered()
+            }
+
+            now.addAndGet(IDLE_MS)
+            verified = VerifiedProject(others.last(), "folder")
+            daemon.offered()
+
+            assertTrue(daemon.rig.eventually { true.takeIf { !mod.isAlive } }, "the dropped project's mod ended")
+        }
+    }
+
+    @Test
+    fun `a project asked for again as it is let go is offered its tools`() {
+        val newcomers = List(EVICTIONS) { emptyProject("new-$it") }
+        val others = List(FOLDER_LIMIT - 1) { emptyProject("other-$it") }
+        trust(true, others + newcomers)
+        served { daemon ->
+            for (newcomer in newcomers) {
+                others.forEach { daemon.offeredIn(it) }
+                daemon.rig.eventually { true.takeIf { daemon.offeredIn(project) == listOf(PING) } }
+                now.addAndGet(IDLE_MS)
+
+                val again = async(Dispatchers.IO) { daemon.offeredIn(project) }
+                val fresh = async(Dispatchers.IO) { daemon.offeredIn(newcomer) }
+                awaitAll(again, fresh)
+
+                daemon.rig.eventually { true.takeIf { daemon.offeredIn(project) == listOf(PING) } }
+            }
+        }
+    }
+
+    @Test
+    fun `two worktrees of one repository first used together are served as one project`() {
+        assertTrue(project.resolve(".splice").toFile().deleteRecursively())
+        val worktrees = listOf("alpha", "beta").map { name ->
+            val worktree = Files.createDirectory(temp.resolve(name)).toRealPath()
+            val git = Files.createDirectories(project.resolve(".git/worktrees/$name"))
+            Files.writeString(git.resolve("commondir"), "../..\n")
+            Files.writeString(worktree.resolve(".git"), "gitdir: $git\n")
+            toolkit("pong", worktree)
+            worktree
+        }
+        trust(true, worktrees)
+        together = CountDownLatch(worktrees.size)
+        served { daemon ->
+            val first = worktrees.map { async(Dispatchers.IO) { daemon.offeredIn(it) } }.awaitAll()
+
+            assertEquals(listOf(listOf(PING), listOf(PING)), first, log.toString())
+            assertEquals(1, log.count { "serving the trusted project" in it }, log.toString())
+            worktrees.forEach { assertEquals(listOf(PING), daemon.offeredIn(it), "asked again in $it") }
+        }
+    }
+
+    @Test
     fun `the first request after a folder's trust came back is offered its tools`() = served { daemon ->
         daemon.ping()
         trust(false)
@@ -156,7 +251,7 @@ class ProjectToolCallTest {
     /** One daemon's mods and project tools over [home], taking the calls of the one before it on [port]. */
     private inner class Served(private val port: Int?) {
         val rig = RunnerTestRig(home)
-        private val projects = ModProjects(rig.paths, {}, ProjectRegistration(home), home, WallClock(now::get))
+        private val projects = ModProjects(rig.paths, { log += it }, MeetingTrust(), home, WallClock(now::get))
         private val runner = ModRunner(rig.paths, rig.mods, {}, projects = projects)
         private val boot = ModeBoot(claimsFactory = ::ControlRouteClaims)
         private val tools = ProjectTools(rig.paths, boot, runner, LogSink { log += it })
@@ -166,6 +261,8 @@ class ProjectToolCallTest {
         private var stopping = "daemon stop"
 
         suspend fun start() {
+            // As the daemon does before its port opens: the next one then reads this key, and mints none of its own.
+            key.get()
             runner.start()
             val listen = port ?: return
             val auth = ControlAuth(mgmtKey = key, log = LogSink {})
@@ -185,9 +282,25 @@ class ProjectToolCallTest {
         suspend fun offered(): List<String> =
             ModeTools(modes, "claude").offer(session).tools.map { it.name }.filter { it.startsWith("mcp__project_") }
 
+        /** As [offered], to a session of its own in [folder]. */
+        suspend fun offeredIn(folder: Path): List<String> {
+            val identity = ProjectIdentity { VerifiedProject(folder, "folder") }
+            val asking = AgentSession("s-$folder", "$folder", "claude", "opus", "door", identity)
+            return ModeTools(modes, "claude").offer(asking).tools.map { it.name }
+                .filter { it.startsWith("mcp__project_") }
+        }
+
         /** Whether every copy of a mod has ended and its files are gone. */
         fun withdrawn(): Boolean = Files.list(rig.paths.modsDir.resolve("generations")).use { copies ->
             copies.noneMatch { it.fileName.toString().startsWith(".generation-") }
+        }
+
+        /** What this daemon's HTTP door answers [call], as the daemon before it asks. */
+        fun handed(port: Int, call: ProjectToolCall): String {
+            val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$PROJECT_CALL_PATH"))
+                .header("Authorization", "Bearer ${key.get()}")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.encodeToString(call))).build()
+            return http.send(request, HttpResponse.BodyHandlers.ofString()).body()
         }
 
         fun handOver(next: Int) {
@@ -213,6 +326,9 @@ class ProjectToolCallTest {
             }
         }
 
+    private fun handedOver(id: String, folder: Path, input: JsonObject) =
+        ProjectToolCall(id, "$folder", PING, input, "s1", "$folder", "claude", "opus", "door")
+
     /** Calls the tool, which writes a line to [runs] as it begins and waits for [release] where one is given. */
     private suspend fun AgentOfferedTool.call(runs: Path? = null, release: Path? = null): AgentToolAnswer {
         val input = buildJsonObject {
@@ -222,7 +338,23 @@ class ProjectToolCallTest {
         return checkNotNull(source).answer(name, input, session)
     }
 
-    private fun toolkit(says: String) {
+    /** The operator's trust, whose readers wait a moment for each other where a test sets [together]. */
+    private inner class MeetingTrust(private val trust: ProjectTrust = ProjectRegistration(home)) :
+        ProjectTrust by trust {
+        override fun granted(root: Path): Boolean {
+            together?.run {
+                countDown()
+                await(MEET_MS, TimeUnit.MILLISECONDS)
+            }
+            return trust.granted(root)
+        }
+    }
+
+    /** A project folder that holds no mod yet. */
+    private fun emptyProject(name: String): Path =
+        Files.createDirectories(temp.resolve("$name/.splice/mods")).parent.parent.toRealPath()
+
+    private fun toolkit(says: String, folder: Path = project) {
         val files = mapOf(
             ".splice-mod/mod.json" to
                 """{"name":"toolkit","version":"1.0.0","description":"Pings","surfaces":["mcp"],"tools":["ping"]}""",
@@ -243,21 +375,22 @@ class ProjectToolCallTest {
                 """.trimIndent(),
         )
         files.forEach { (name, text) ->
-            val file = project.resolve(".splice/mods/toolkit").resolve(name)
+            val file = folder.resolve(".splice/mods/toolkit").resolve(name)
             Files.createDirectories(file.parent)
             Files.writeString(file, text)
         }
     }
 
-    private fun trust(trusted: Boolean) {
-        val file = home.resolve(".claude.json")
-        Files.writeString(file, """{"projects":{"$project":{"hasTrustDialogAccepted":$trusted}}}""")
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
-    }
+    private fun trust(trusted: Boolean, others: List<Path> = emptyList()) =
+        writeTrusts(home, others.plusElement(project), trusted)
 }
 
 private const val PING = "mcp__project_toolkit__ping"
 private const val IDLE_MS = 31 * 60 * 1_000L
 private const val STEPS = 20
+private const val EVICTIONS = 3
+private const val MEET_MS = 500L
+private const val CALLS_BETWEEN = 300
+private const val FOLDER_LIMIT = 64 // why: a daemon watches this many projects at once (ModProjectFolders)
 private const val FOLDER_LOOK_MS = 750L // why: a served folder is looked at this often (ModFolderWatch)
 private val PONG = AgentToolAnswer("pong", false)

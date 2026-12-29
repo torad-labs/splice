@@ -5,8 +5,10 @@
 real="${JAVA_HOME:+$JAVA_HOME/bin/java}"
 [ -x "$real" ] || real=java
 if [ -z "$SPLICE_FORK_HOME_BASE" ]; then exec "$real" "$@"; fi
-fork="$SPLICE_FORK_HOME_BASE/fork-$$"
-mkdir -p "$fork"
+fork=$(mktemp -d "$SPLICE_FORK_HOME_BASE/fork-XXXXXX") || {
+  echo "fork-home java: no fresh home could be made under $SPLICE_FORK_HOME_BASE" >&2
+  exit 1
+}
 export HOME="$fork"
 unset XDG_CONFIG_HOME SPLICE_CONFIG
 count=$#

@@ -61,18 +61,11 @@ class ClaudeNativePoolWiringTest {
     private val fixture by lazy { ClaudeNativePoolFixture(home) }
     private val paths get() = fixture.paths
 
-    private fun seed(place: String, expiresAt: Long = NATIVE_ACCESS_EXPIRY) = fixture.seed(place, expiresAt)
-
-    private suspend fun rig(
-        probes: QuotaProbes? = null,
-        upstreamUrl: String = "https://synthetic.example",
-    ): ClaudeNativePoolFixture.Rig = fixture.rig(probes, upstreamUrl)
-
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the native place becomes an active pool and is the one sent`() = runBlocking {
-        seed("native")
-        val rig = rig()
+        fixture.seed("native")
+        val rig = fixture.rig()
         try {
             assertTrue(
                 requireNotNull(rig.head.authSurface.accountPool).active,
@@ -97,20 +90,18 @@ class ClaudeNativePoolWiringTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a weekly limit preserves the credential and the true reset`() = runBlocking {
-        seed("native")
+        fixture.seed("native")
         val files = listOf(home.resolve(".claude/.credentials.json"))
         val before = files.map(Files::readAllBytes)
         val sent = java.util.concurrent.CopyOnWriteArrayList<String?>()
         val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
         val upstream = fixture.nativeUpstream(sent, bodies).start()
         val port = upstream.engine.resolvedConnectors().single().port
-        val rig = rig(upstreamUrl = "http://127.0.0.1:$port")
+        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port")
         try {
             HttpClient(Java).use { client ->
-                val first = nativeTurn(client, rig)
-                val second = nativeTurn(client, rig)
-                assertWeeklyRefusal(first)
-                assertWeeklyRefusal(second)
+                assertWeeklyRefusal(client, rig)
+                assertWeeklyRefusal(client, rig)
                 assertEquals(listOf("Bearer synthetic-native", "Bearer synthetic-native"), sent)
             }
             files.forEachIndexed { index, file -> assertArrayEquals(before[index], Files.readAllBytes(file)) }
@@ -121,7 +112,10 @@ class ClaudeNativePoolWiringTest {
     }
 
     /** Family L retains the real weekly reset: the one login has no standby to recheck. */
-    private suspend fun assertWeeklyRefusal(turn: HttpResponse) {
+    private suspend fun assertWeeklyRefusal(client: HttpClient, rig: ClaudeNativePoolFixture.Rig) {
+        val before = System.currentTimeMillis() / 1_000L
+        val turn = nativeTurn(client, rig)
+        val after = System.currentTimeMillis() / 1_000L
         assertEquals(HttpStatusCode.TooManyRequests, turn.status)
         val error = Json.parseToJsonElement(turn.bodyAsText()).jsonObject.getValue("error").jsonObject
         assertEquals("rate_limit_error", error.getValue("type").jsonPrimitive.content)
@@ -129,8 +123,12 @@ class ClaudeNativePoolWiringTest {
         assertTrue(message.startsWith("[splice] "), message)
         val reset = checkNotNull(turn.headers["anthropic-ratelimit-unified-7d-reset"]).toLong()
         val wait = checkNotNull(turn.headers["retry-after"]).toLong()
-        assertTrue(wait > 30, "no other login can serve a recheck, so the client waits for the true reset: $wait")
-        assertTrue(reset > System.currentTimeMillis() / 1_000L, "the per-window member retains the true reset")
+        // nativeUpstream names a reset one hour after it answers.
+        assertTrue(reset in before + 3_600L..after + 3_600L, "the per-window member retains the true reset: $reset")
+        assertTrue(
+            wait in reset - after..reset - before,
+            "no other login can serve a recheck, so the client waits for the true reset: $wait",
+        )
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
@@ -154,7 +152,7 @@ class ClaudeNativePoolWiringTest {
             val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
             val upstream = fixture.nativeUpstream(sent, bodies, claim = "seven_day_overage_included").start()
             val port = upstream.engine.resolvedConnectors().single().port
-            val rig = rig(upstreamUrl = "http://127.0.0.1:$port")
+            val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port")
             try {
                 HttpClient(Java).use { client ->
                     assertEquals(HttpStatusCode.TooManyRequests, nativeTurn(client, rig).status)
@@ -187,11 +185,11 @@ class ClaudeNativePoolWiringTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `native expiry is read on the next selection without waiting for the cached evidence TTL`() = runBlocking {
-        seed("native")
-        val rig = rig()
+        fixture.seed("native")
+        val rig = fixture.rig()
         try {
             assertEquals(NATIVE_SELECTOR, rig.plane.playgroundProviders.target(NATIVE_HEAD)?.login?.label)
-            seed("native", expiresAt = 1L)
+            fixture.seed("native", expiresAt = 1L)
             val expired = rig.head.authSurface.accountPool?.view(null)?.accounts?.single { it.label == NATIVE_SELECTOR }
             assertEquals(false, expired?.available)
         } finally {
@@ -202,13 +200,13 @@ class ClaudeNativePoolWiringTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `removing the native credential restores forwarding and readding one restores selection`() = runBlocking {
-        seed("native")
-        val rig = rig()
+        fixture.seed("native")
+        val rig = fixture.rig()
         try {
             Files.delete(home.resolve(".claude/.credentials.json"))
             assertEquals(false, rig.head.authSurface.accountPool?.active)
             assertNull(rig.plane.playgroundProviders.target(NATIVE_HEAD)?.login)
-            seed("native")
+            fixture.seed("native")
             assertEquals(true, rig.head.authSurface.accountPool?.active)
             assertEquals(NATIVE_SELECTOR, rig.plane.playgroundProviders.target(NATIVE_HEAD)?.login?.label)
         } finally {
@@ -219,8 +217,8 @@ class ClaudeNativePoolWiringTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a captured native refusal cannot hold a replacement credential at the same physical place`() = runBlocking {
-        seed("native")
-        val rig = rig()
+        fixture.seed("native")
+        val rig = fixture.rig()
         val entered = CompletableDeferred<Unit>()
         val released = CompletableDeferred<Unit>()
         fixture.delayedClient(entered, released).use { client ->
@@ -254,7 +252,7 @@ class ClaudeNativePoolWiringTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `native pollers use live access tokens and never change credentials`() = runBlocking {
-        seed("native")
+        fixture.seed("native")
         val nativeFile = home.resolve(".claude/.credentials.json")
         val nativeBefore = Files.readAllBytes(nativeFile)
         val polled = CompletableDeferred<Unit>()
@@ -267,7 +265,7 @@ class ClaudeNativePoolWiringTest {
                 respond("""{"five_hour":{"utilization":37.0,"resets_at":"2039-12-31T00:00:00Z"}}""", HttpStatusCode.OK)
             },
         ).use { client ->
-            val rig = rig(QuotaProbes(client))
+            val rig = fixture.rig(QuotaProbes(client))
             try {
                 withTimeout(10_000L) {
                     polled.await()
@@ -319,7 +317,7 @@ class ClaudeNativePoolWiringTest {
         val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
         val upstream = fixture.nativeUpstream(sent, bodies, refusedCredential = null).start()
         val port = upstream.engine.resolvedConnectors().single().port
-        val rig = rig(upstreamUrl = "http://127.0.0.1:$port")
+        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port")
         try {
             HttpClient(Java).use { client ->
                 assertEquals(HttpStatusCode.OK, nativeTurn(client, rig).status)
@@ -356,10 +354,10 @@ class ClaudeNativePoolWiringTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `an expired native place is read as expired and its credential is never refreshed or written`() = runBlocking {
-        seed("native", expiresAt = 1L)
+        fixture.seed("native", expiresAt = 1L)
         val file = home.resolve(".claude/.credentials.json")
         val before = Files.readAllBytes(file)
-        val rig = rig()
+        val rig = fixture.rig()
         try {
             val native = rig.plane.providerAssembly.claudeAccounts(NATIVE_HEAD, ClientAuthProvider(NATIVE_HEAD))
                 .single { it.label == NATIVE_SELECTOR }

@@ -15,9 +15,6 @@ package splice.core.session
 // V4-130 ADDED THREE METHODS, ALL ABSTRACT: messageSent, activityLabel, labelQueryUpstream. None has a
 // default no-op body, on purpose: a defaulted method is how a producer forgets a family; an
 // implementer of this interface must now say what it does with each fact, even if that is nothing.
-//
-// WHY IN THIS FILE: HeadSeams.events is the interface's only holder, and every other seam a head is
-// built with is declared here; the seam's type sits beside the field that carries it.
 
 public interface HeadEvents {
     /** A turn was admitted and is about to be served or refused with a perf row. Fired for exactly

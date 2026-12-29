@@ -51,26 +51,28 @@ export function openRequests(rows) {
   return [...open.values()];
 }
 
-const closesCard = (row, card) => {
-  const line = JSON.stringify(row);
-  return line.includes(card) && (line.includes("The user answered your decision card " + card) ||
-    (row.type === "assistant" && line.includes("mcp__session_info__close_decision")));
-};
+/** Whether a row says this card was answered. One card's id can begin another's. */
+const answersCard = (row, card) =>
+  JSON.stringify(row).split("The user answered your decision card " + card).slice(1).some(rest => !/^\w/.test(rest));
+const closesCard = (row, card) => answersCard(row, card) || (row.type === "assistant" && Array.isArray(row.message?.content) &&
+  row.message.content.some(block => block.type === "tool_use" && block.name === "mcp__session_info__close_decision" && block.input?.message_id === card));
 
 /** Whether these later rows say that what `act` names is over. */
 export function over(act, rows) {
   if (act.kind === "stop") return rows.some(row => endsTurn(row, act.turn));
   if (act.card) return rows.some(row => closesCard(row, act.card));
-  return rows.some(row => row.type === "result" || (row.subtype === "permission_response" && row.uuid === act.request));
+  // Desktop can also allow it itself, or take it back.
+  return rows.some(row => row.type === "result" ||
+    (row.uuid === act.request && row.subtype !== "permission_request" && row.subtype?.startsWith("permission_")));
 }
 
 /** Desktop's own words for the press of a card's option. While a turn runs, it logs them without the card's id. */
 const chose = (row, label) => row.type === "user" && !row.isReplay && typeof row.message?.content === "string" &&
-  row.message.content.startsWith(`Chose "${label.replace(/\s*\(recommended\)\s*$/i, "")}`);
+  row.message.content.startsWith(`Chose "${label.replace(/\s*\(recommended\)\s*$/i, "")}"`);
 
 /** Whether these later rows show that Desktop took it. */
 export function took(act, rows) {
   if (act.kind === "stop") return over(act, rows);
-  if (act.kind === "card") return rows.some(row => chose(row, act.options[act.option]) || JSON.stringify(row).includes("The user answered your decision card " + act.card));
+  if (act.kind === "card") return rows.some(row => chose(row, act.options[act.option]) || answersCard(row, act.card));
   return rows.some(row => row.subtype === "permission_response" && row.uuid === act.request);
 }

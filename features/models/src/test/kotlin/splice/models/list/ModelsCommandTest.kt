@@ -1,14 +1,18 @@
 package splice.models.list
 
+import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
+import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
+import java.net.InetSocketAddress
 
 class ModelsCommandTest {
     // `splice models --help` dropped the flag and ran the whole report, a request to every
@@ -89,6 +93,42 @@ class ModelsCommandTest {
         assertTrue(painted.any { ESC in it }, "the control run carried no colour, so the arm below proves nothing")
         assertFalse(plain.any { ESC in it }, "an SGR sequence reached a NO_COLOR report: $plain")
         assertEquals(painted.map { it.replace(SGR, "") }, plain, "colour is never the only carrier")
+    }
+
+    @Test
+    fun `a local runtime's tagged list is one row for the model it declares, and the rest join only when opted in`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/models") { request ->
+            val body = """{"data":[{"id":"qwen3:latest"},{"id":"boreal-2"}]}""".encodeToByteArray()
+            request.sendResponseHeaders(200, body.size.toLong())
+            request.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val local = ProviderConfig(
+                dialect = Dialect.OPENAI_CHAT,
+                baseUrl = "http://127.0.0.1:${server.address.port}/v1",
+                auth = AuthConfig(kind = "api-key"),
+                models = listOf(ModelEntry("qwen3", "Qwen 3", contextWindow = 32_768)),
+            )
+            val optedIn = local.copy(discovery = ModelDiscoveryConfig(local = true))
+
+            assertEquals("1 declared · 0 discovered · 1 kept out · 0 need a decision", summary(local))
+            assertEquals("1 declared · 1 discovered · 0 kept out · 0 need a decision", summary(optedIn))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    /** The last line of [provider]'s report, which counts its rows. */
+    private fun summary(provider: ProviderConfig): String {
+        val lines = mutableListOf<String>()
+        ModelsCommand(
+            ModelConfigurationSource { ModelConfiguration("/fixture/splice.toml", mapOf("mine" to provider)) },
+            ModelCredentialSource { _, _, _ -> null },
+            TerminalOutput { lines.add(it) },
+        ).models(listOf("--all"), EnvReader { null })
+        return lines.last().trim()
     }
 
     private fun render(env: Map<String, String>): List<String> {

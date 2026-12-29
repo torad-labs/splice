@@ -21,8 +21,9 @@
 package splice.core.prompt
 
 import splice.core.util.Cancellables
+import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 
 /** A blank line in any line ending — CR, LF or CRLF — and the WHOLE run of them: a gap of two blank
  *  lines is one separator, so the paragraph after it does not begin with a stray newline that would
@@ -30,10 +31,19 @@ import java.util.concurrent.ConcurrentHashMap
 private val PARAGRAPH_BREAK = Regex("\\R(?:[ \\t]*\\R)+")
 private const val COMMENT = "#"
 
-/** Compiled pattern lists, keyed by the layer text that declared them. A layer is configured once and
- *  read on every turn at every seam, so without this each turn recompiled the whole list on the
- *  request path (V4-172). Bounded by the number of distinct strip layers in the topology. */
-private val COMPILED = ConcurrentHashMap<String, List<Regex>>()
+// why: far more strip layers than a topology configures, so a configured layer stays compiled while the lists a
+// person tries in a prompt preview, or edits out of the config, are dropped.
+private const val PATTERN_LISTS_KEPT = 64
+
+/** Compiled pattern lists, keyed by the layer text that declared them, the least recently used going first. A layer
+ *  is configured once and read on every turn at every seam, so without this each turn recompiled the whole list on
+ *  the request path (V4-172). */
+private val COMPILED: MutableMap<String, List<Regex>> = Collections.synchronizedMap(
+    object : LinkedHashMap<String, List<Regex>>(LruSizing.INITIAL_CAPACITY, LruSizing.LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Regex>>?): Boolean =
+            size > PATTERN_LISTS_KEPT
+    },
+)
 
 /** The result of one strip: [text] with [removed] paragraphs gone. When [removed] is 0, [text] is the
  *  SAME INSTANCE that went in, so a seam can leave the wire's bytes untouched by identity. */
@@ -57,7 +67,7 @@ public class ParagraphStrip(text: String, source: String) {
         for (edge in breaks) {
             val next = keep(kept, text.substring(start, edge.range.first), pending, edge.value)
             if (next == null) removed += 1
-            pending = next ?: pending ?: edge.value
+            pending = next ?: pending
             start = edge.range.last + 1
         }
         if (keep(kept, text.substring(start), pending, "") == null) removed += 1
@@ -65,13 +75,12 @@ public class ParagraphStrip(text: String, source: String) {
     }
 
     /** Appends [paragraph] to [kept] behind [pending] — the separator that followed the previous kept
-     *  paragraph, so a removed paragraph takes exactly one separator with it and never leaves a
-     *  double gap — and returns [next], the separator to hold for the paragraph after this one. Null
-     *  when a pattern matched and the paragraph is dropped instead. */
+     *  paragraph (null while none is kept), so a removed paragraph takes exactly one separator with it
+     *  and never leaves a double gap — and returns [next], the separator to hold for the paragraph
+     *  after this one. Null when a pattern matched and the paragraph is dropped instead. */
     private fun keep(kept: StringBuilder, paragraph: String, pending: String?, next: String): String? {
         if (patterns.any { it.containsMatchIn(paragraph) }) return null
-        if (kept.isNotEmpty()) kept.append(pending.orEmpty())
-        kept.append(paragraph)
+        kept.append(pending.orEmpty()).append(paragraph)
         return next
     }
 

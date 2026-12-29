@@ -26,6 +26,7 @@ import splice.daemonclient.DaemonRestart
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
+import splice.lifecycle.CapturedStdout
 import splice.lifecycle.seatd.RuntimeFixture
 import splice.onboarding.AddProfiles
 import splice.setup.TestHost
@@ -35,8 +36,6 @@ import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
 import splice.terminal.WizardFrame
 import splice.topology.TopologyLoader
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -161,7 +160,7 @@ class SetupCommandTest {
         var checkups = 0
         // The lines are read bare, whatever terminal runs the suite.
         val plain = EnvReader { if (it == "NO_COLOR") "1" else TestHost.env(it) }
-        val log = captureStdout {
+        val log = CapturedStdout.of {
             withHome(home) {
                 seedShim(home)
                 runBlocking {
@@ -224,7 +223,7 @@ class SetupCommandTest {
                 ),
             ),
         )
-        val log = captureStdout {
+        val log = CapturedStdout.of {
             SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, TestHost.out, CliPalette(ColorDepth.NONE)).printNextSteps(
                 topology,
                 GatewayReadiness(topology, GatewayLineup(listOf(GatewayProvider("kimi", servedModels = 1)))),
@@ -271,7 +270,7 @@ class SetupCommandTest {
                 "fixed" to box.copy(pinnedModel = "m"),
             ),
         )
-        val setup = captureStdout {
+        val setup = CapturedStdout.of {
             SetupSignIn(NO_REAL_LOGIN, env, TestHost.out, CliPalette(ColorDepth.NONE)).printNextSteps(
                 plans,
                 GatewayReadiness(
@@ -298,7 +297,7 @@ class SetupCommandTest {
     // Operator ruling, 2026-09-26: no disclaimer anywhere. The walk says where the sign-in lands, nothing more.
     @Test
     fun `sign-in walk names its own credential file and prints no disclaimer`(@TempDir home: Path) {
-        val log = captureStdout {
+        val log = CapturedStdout.of {
             withHome(home) {
                 seedOauthTopology(home)
                 val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(TestHost.env))
@@ -315,7 +314,7 @@ class SetupCommandTest {
     @Test
     fun `setup on a providers-only file offers each provider's sign-in, by its key`(@TempDir home: Path) {
         val signedIn = mutableListOf<String>()
-        val log = captureStdout {
+        val log = CapturedStdout.of {
             withHome(home) {
                 seedShim(home)
                 seedOauthTopology(home, extra = GROK_PROVIDER)
@@ -338,7 +337,7 @@ class SetupCommandTest {
 
     @Test
     fun `unattended setup leaves pending OAuth for explicit login`(@TempDir home: Path) {
-        val log = captureStdout {
+        val log = CapturedStdout.of {
             withHome(home) {
                 seedShim(home)
                 seedOauthTopology(home)
@@ -418,7 +417,7 @@ class SetupCommandTest {
         @Test
         fun `setup never wraps default claude and names splice launch commands`(@TempDir home: Path) {
             val chrome = StringBuilder()
-            val log = captureStdout {
+            val log = CapturedStdout.of {
                 withHome(home) {
                     seedShim(home)
                     runBlocking {
@@ -542,9 +541,8 @@ class SetupCommandTest {
             assertFalse("api-key" in offered)
             assertTrue("local" in named, "a local model needs a name, URL and model before adding: $log")
             assertFalse("local" in offered, "the wizard cannot tick an incomplete local profile")
-            // door-default (docs/specs/door-default.md, decision 8): the Claude plan left the tick list, since `claude`
-            // runs on the door; it is named by its command instead, as a deprecated head. This replaces V4-175's
-            // "claude is tickable" arm, which pinned the old behaviour.
+            // This machine has no Claude Code login, so the Claude plan is named by its command instead of offered.
+            // SetupClaudeLoginTest has the machine that is signed in, where it is ticked.
             assertTrue("claude" in named, log)
             assertFalse("claude" in offered, log)
         }
@@ -637,47 +635,21 @@ class SetupCommandTest {
         }
 
         @Test
-        fun `a plan whose provider is in the file is shown installed and not tickable`(@TempDir home: Path) {
-            val offered = mutableListOf<String>()
-            val chrome = StringBuilder()
-            withHome(home) {
-                seedShim(home)
-                seedGrok(home)
-                runBlocking {
-                    SetupCommand(
-                        TestHost.host,
-                        TestHost.env,
-                        prompts = SetupPrompts(
-                            TestHost.err,
-                            frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
-                            pickHeads = HeadPicker { options, _ ->
-                                offered += options.map { it.value }
-                                MultiSelectOutcome.Chosen(emptyList())
-                            },
-                        ),
-                        loginHead = NO_REAL_LOGIN,
-                        detect = { emptyFacts() },
-                        effects = SetupEffects(
-                            TestHost.host,
-                            TestHost.env,
-                            add = ProfileAdd { error("empty tick must not add") },
-                        ),
-                    ).setup()
-                }
-            }
-            assertFalse("grok" in offered, offered.toString())
-            assertTrue("already installed: grok" in chrome.toString(), chrome.toString())
-        }
+        fun `a plan whose provider is in the file is shown installed and not tickable`(@TempDir home: Path) =
+            grokIsInstalled(home) { seedGrok(home) }
 
         @Test
         fun `an upgraded file whose grok head runs on another provider shows grok installed, not offered`(
             @TempDir home: Path,
-        ) {
+        ) = grokIsInstalled(home) { seedGrokHeadOnXai(home) }
+
+        /** Setup on a machine that [seed] left with grok shows it as installed and does not offer it. */
+        private fun grokIsInstalled(home: Path, seed: () -> Unit) {
             val offered = mutableListOf<String>()
             val chrome = StringBuilder()
             withHome(home) {
                 seedShim(home)
-                seedGrokHeadOnXai(home)
+                seed()
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
@@ -778,7 +750,7 @@ class SetupCommandTest {
     private fun seedShim(home: Path) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n")
+        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n").toFile().setExecutable(true)
     }
 
     private fun seedGrok(home: Path) {
@@ -840,18 +812,6 @@ class SetupCommandTest {
         RuntimeFixture.install(home)
         return UserHome.within(home) {
             block()
-        }
-    }
-
-    private fun captureStdout(block: () -> Unit): String {
-        val buf = ByteArrayOutputStream()
-        val prev = System.out
-        System.setOut(PrintStream(buf, true))
-        return try {
-            block()
-            buf.toString()
-        } finally {
-            System.setOut(prev)
         }
     }
 }

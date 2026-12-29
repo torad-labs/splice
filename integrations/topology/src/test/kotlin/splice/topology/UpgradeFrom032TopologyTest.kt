@@ -8,7 +8,6 @@
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class UpgradeFrom032TopologyTest {
@@ -20,8 +19,15 @@ class UpgradeFrom032TopologyTest {
     fun `the published 0-3-2 example still parses, so no key it uses was dropped or renamed`() {
         val topology = TopologyLoader.parse(text)
 
-        assertTrue(topology.providers.isNotEmpty(), "the 0.3.2 example declares providers")
-        assertTrue(topology.heads.isNotEmpty(), "the 0.3.2 example declares heads")
+        assertEquals(
+            setOf("codex", "xai", "openrouter", "fireworks", "kimi", "anthropic"),
+            topology.providers.keys,
+        )
+        assertEquals(
+            setOf("claudex", "claude-grok", "openrouter", "fireworks", "claude-kimi", "claude-splice"),
+            topology.heads.keys,
+        )
+        assertEquals(emptyList<String>(), topology.off.map { it.text() })
     }
 
     /** A 0.3.2 file names no head on the control port, and 0.4.0 now counts that collision

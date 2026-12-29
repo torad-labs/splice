@@ -44,12 +44,13 @@ class LawReadSetTest {
     }
 
     @Test
-    fun `the listed files are exactly the declared ones, so the reader walks nothing else`(@TempDir root: Path) {
+    fun `the listed files are the declared ones, sorted by name, and nothing else`(@TempDir root: Path) {
         val kept = write(root, ".dev/kept.sh")
+        val alsoKept = write(root, ".dev/also-kept.sh")
         write(root, ".dev/stray-untracked-and-undeclared.sh")
-        val set = LawReadSet(root, declare(root, ".dev/kept.sh"))
+        val set = LawReadSet(root, declare(root, ".dev/kept.sh", ".dev/also-kept.sh"))
 
-        assertEquals(listOf(kept), set.files())
+        assertEquals(listOf(alsoKept, kept), set.files())
     }
 
     @Test

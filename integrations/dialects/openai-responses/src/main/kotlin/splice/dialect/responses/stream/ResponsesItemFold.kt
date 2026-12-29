@@ -20,6 +20,10 @@ internal fun interface CompletedItemSnapshot {
     public operator fun invoke(): TurnOutcome.Success
 }
 
+// why: the evidence is one log line. A round that ends empty streamed a handful of items, each a type or a few counts.
+private const val MAX_EVIDENCE_ITEMS = 64
+private const val MAX_EVIDENCE_CHARS = 200
+
 internal class ResponsesItemFold(
     private val state: ResponsesTurnState,
     private val reasoningFold: ResponsesReasoningFold,
@@ -39,7 +43,7 @@ internal class ResponsesItemFold(
 
     suspend fun onItemAdded(evt: JsonObject, sink: WireSink) {
         val item = evt["item"] as? JsonObject ?: return
-        state.streamedItemTypes.add(JsonScalars.strOrEmpty(item["type"]).ifEmpty { "?" })
+        recordItem(JsonScalars.strOrEmpty(item["type"]).ifEmpty { "?" })
         val oi = messages.index(
             JsonScalars.str(item, "id"),
             JsonScalars.int(evt, OUTPUT_INDEX) ?: JsonScalars.int(item, "index"),
@@ -84,7 +88,7 @@ internal class ResponsesItemFold(
             JsonScalars.str(item, "id"),
             JsonScalars.int(evt, OUTPUT_INDEX) ?: JsonScalars.int(item, "index"),
         )
-        state.nativeOutput.collect(item, oi, enabled = state.nativePrefix != null)
+        state.nativeOutput.collect(item, enabled = state.nativePrefix != null)
         // codex parity: OutputItemDone takes the active item — a summary done-event arriving
         // between items (or after a later item started) is stale and must not render.
         state.activeItemId = null
@@ -172,7 +176,17 @@ internal class ResponsesItemFold(
         if (type != "message" && type != "reasoning") return
         val detail = harvest.describeItem(item)
         val idx = state.streamedItemTypes.indexOfLast { it == type }
-        if (idx >= 0) state.streamedItemTypes[idx] = detail else state.streamedItemTypes.add(detail)
+        if (idx >= 0) state.streamedItemTypes[idx] = detail.take(MAX_EVIDENCE_CHARS) else recordItem(detail)
+    }
+
+    /** Adds one item to that evidence, which the backend's own words fill, so its length and count are capped here.
+     *  "…" ends a list that goes on. */
+    private fun recordItem(words: String) {
+        val recorded = state.streamedItemTypes
+        when {
+            recorded.size < MAX_EVIDENCE_ITEMS -> recorded.add(words.take(MAX_EVIDENCE_CHARS))
+            recorded.size == MAX_EVIDENCE_ITEMS -> recorded.add("…")
+        }
     }
 
     /** onItemDone's block-closing half: close both the tool/message block and any reasoning block at

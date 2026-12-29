@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -25,10 +26,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a script turn the retiring daemon finishes beside the next one is in that conversation's next request`() =
         runTest {
-            val runtime = ScriptedRuntime(
-                ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))),
-            )
-            val retiring = bridge(runtime)
+            val retiring = bridge(readThenDone())
             val answering = CompletableDeferred<Unit>()
             val upstreamAnswers = CompletableDeferred<Unit>()
             val first = RecordingSink()
@@ -65,8 +63,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     fun `a script the restart stopped is told to that conversation's next request to the next daemon`() = runTest {
         // The script asked its client for a read and waits for the answer when the daemon retires. No turn of the
         // conversation is answering, so the retiring daemon lets it go, and the script is lost with its process.
-        val steps = listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))
-        val retiring = bridge(ScriptedRuntime(ArrayDeque(steps)), retention = CodeModeRetention())
+        val retiring = bridge(readThenDone(), retention = CodeModeRetention())
         val first = RecordingSink()
         retiring.interceptor(turn(), disableParallel = false)
             .intercept(BASE_REQUEST, first) { RoundResult.Outcome(outerOutcome()) }
@@ -92,7 +89,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         val convA = turn().copy(conversationKey = "conv-held")
         val convB = turn().copy(conversationKey = "conv-idle")
         val retiring = bridge(
-            QueuedRuntime(ArrayDeque(listOf(twoStep(), ArrayDeque(listOf(CodeModeStep.Completed("held-done")))))),
+            QueuedRuntime(ArrayDeque(listOf(readSteps(), ArrayDeque(listOf(CodeModeStep.Completed("held-done")))))),
             retention = CodeModeRetention(),
         )
         val idleId = finishScript(retiring, convB, "outer-idle", "B")
@@ -111,6 +108,11 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         answering.await()
         retiring.onHeadRetire()
         retiring.onProviderStop()
+        assertEquals(
+            listOf(retiring.registry.files.path(keyOf(convB))),
+            stateFiles.files(),
+            "the hold and the list of let-go conversations are not conversation files",
+        )
 
         val next = bridge(QueuedRuntime(ArrayDeque()), retention = CodeModeRetention())
         assertTrue(logLines.any { "1 conversation(s) still held by the retiring daemon" in it }, "$logLines")
@@ -146,7 +148,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         val convA = turn().copy(conversationKey = "conv-fence-a")
         val convB = turn().copy(conversationKey = "conv-fence-b")
         val retiring = bridge(
-            QueuedRuntime(ArrayDeque(listOf(twoStep(), ArrayDeque(listOf(CodeModeStep.Completed("old-a-done")))))),
+            QueuedRuntime(ArrayDeque(listOf(readSteps(), ArrayDeque(listOf(CodeModeStep.Completed("old-a-done")))))),
             retention = CodeModeRetention(),
         )
         finishScript(retiring, convB, "outer-old-b", "B")
@@ -167,7 +169,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         retiring.onHeadRetire()
         retiring.onProviderStop()
 
-        val next = bridge(QueuedRuntime(ArrayDeque(listOf(twoStep(), twoStep()))), retention = CodeModeRetention())
+        val next = bridge(QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))), retention = CodeModeRetention())
         val nextBRequest = """{"input":[{"role":"developer","content":"s"},{"role":"user","content":"Next B."}]}"""
         val nextBId = finishScript(next, convB, "outer-next-b", "NB", nextBRequest)
         release.complete(Unit)
@@ -191,7 +193,10 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     fun `retired head rejects late turns for let-go conversations without altering disk`() = runTest {
         val convA = turn().copy(conversationKey = "conv-active")
         val convB = turn().copy(conversationKey = "conv-letgo")
-        val retiring = bridge(QueuedRuntime(ArrayDeque(listOf(twoStep(), twoStep()))), retention = CodeModeRetention())
+        val retiring = bridge(
+            QueuedRuntime(ArrayDeque(listOf(readSteps(), readSteps()))),
+            retention = CodeModeRetention(),
+        )
         retiring.interceptor(convB, disableParallel = false)
             .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-b")) }
         val answering = CompletableDeferred<Unit>()
@@ -225,7 +230,7 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `stale hold file from a crashed retiring daemon is removed at boot and conversation loads`() = runTest {
-        val retiring = bridge(ScriptedRuntime(twoStep()), retention = CodeModeRetention())
+        val retiring = bridge(readThenDone(), retention = CodeModeRetention())
         val first = RecordingSink()
         retiring.interceptor(turn(), disableParallel = false)
             .intercept(BASE_REQUEST, first) { RoundResult.Outcome(outerOutcome("outer-stale")) }
@@ -287,10 +292,6 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         request.removeSuffix("]}") +
             """,{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"},""" +
             """{"type":"function_call_output","call_id":"$id","output":"$output"}]}"""
-
-    private fun twoStep(): ArrayDeque<CodeModeStep> = ArrayDeque(
-        listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done")),
-    )
 
     private fun result(id: String, output: String) = splice.upstream.codemode.CodeModeResult(id, output)
 

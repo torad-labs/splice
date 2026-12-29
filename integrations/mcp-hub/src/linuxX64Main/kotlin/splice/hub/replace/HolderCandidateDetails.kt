@@ -100,7 +100,7 @@ internal class HolderCandidateDetails {
                 Rpc.str(document, Rpc.PROTOCOL),
                 document[CAPABILITIES] as? JsonObject,
             ),
-            candidate(document).replacement(),
+            candidate(document).candidate(),
             moved(document),
             phaseCodec.parse(Rpc.str(document, PHASE)),
             Rpc.str(document, BLOCKER),
@@ -108,7 +108,7 @@ internal class HolderCandidateDetails {
         )
     }
 
-    private fun candidate(document: JsonObject): StoredCandidateRecord = StoredCandidateRecord(
+    private fun candidate(document: JsonObject): CandidateRecord = CandidateRecord(
         Rpc.str(document, CANDIDATE_SOCKET),
         Rpc.str(document, CANDIDATE_TUPLE),
         Rpc.str(document, CANDIDATE_GENERATION),
@@ -200,26 +200,3 @@ private data class StoredTarget(
     val server: String?,
     val launch: String?,
 )
-
-private data class StoredCandidateRecord(
-    val socket: String?,
-    val tuple: String?,
-    val generation: String?,
-    val shared: Boolean?,
-) {
-    fun replacement(): ReplacementCandidate? = if (complete()) {
-        ReplacementCandidate(
-            requireNotNull(socket),
-            requireNotNull(tuple),
-            requireNotNull(generation),
-            requireNotNull(shared),
-        )
-    } else {
-        null
-    }
-
-    private fun complete(): Boolean {
-        val hasIdentity = socket != null && tuple != null
-        return hasIdentity && generation != null && shared != null
-    }
-}

@@ -66,7 +66,6 @@ internal object PerfLegacyMetrics {
     )
 
     private fun transport(): List<PerfMetricDefinition> = listOf(
-        duration(PerfKeys.ARRIVAL_TO_FIRST_CLIENT_BYTE_MS),
         duration(
             PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS,
             "Arrival to the final successfully flushed request byte of the latest upstream attempt.",

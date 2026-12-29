@@ -102,35 +102,30 @@ internal class CodeModeColdRecords(
         if (!entries.containsKey(key)) return null
         monitor?.unlock()
         return try {
-            files.restore(key)
-        } catch (failure: IOException) {
-            throw CodeModePersistenceException(failure, diskFull = false, CodeModeStorageOperation.RESTORE)
-        } catch (failure: IllegalArgumentException) {
-            throw CodeModePersistenceException(
-                CodeModeStorageException.Invalid(CodeModeStorageProblem.COLD_STATE, failure),
-                diskFull = false,
-                CodeModeStorageOperation.RESTORE,
-            )
+            reading { files.restore(key) }
         } finally {
             monitor?.lock()
         }
+    }
+
+    /** What a journal that cannot be read, or is not this conversation's state, means to the turn that asked for it. */
+    private inline fun <T> reading(read: () -> T): T = try {
+        read()
+    } catch (failure: IOException) {
+        throw CodeModePersistenceException(failure, diskFull = false, CodeModeStorageOperation.RESTORE)
+    } catch (failure: IllegalArgumentException) {
+        throw CodeModePersistenceException(
+            CodeModeStorageException.Invalid(CodeModeStorageProblem.COLD_STATE, failure),
+            diskFull = false,
+            CodeModeStorageOperation.RESTORE,
+        )
     }
 
     /** #525 (2026-11-12): a conversation another daemon held at boot, read from its journal now that the hold is free,
      *  as the boot reads one: its records wait here, cold, for the turn that restores them, and its expiry markers
      *  are returned for the registry's history. A conversation with no journal yet has neither. */
     fun adopt(key: String): List<CodeModeExpiredSnapshot> {
-        val state = try {
-            files.reload(key)
-        } catch (failure: IOException) {
-            throw CodeModePersistenceException(failure, diskFull = false, CodeModeStorageOperation.RESTORE)
-        } catch (failure: IllegalArgumentException) {
-            throw CodeModePersistenceException(
-                CodeModeStorageException.Invalid(CodeModeStorageProblem.COLD_STATE, failure),
-                diskFull = false,
-                CodeModeStorageOperation.RESTORE,
-            )
-        } ?: return emptyList()
+        val state = reading { files.reload(key) } ?: return emptyList()
         kept[key] = CodeModeKeptState(state.version, state, heap)
         if (state.records.isNotEmpty()) evict(key)
         return state.expired

@@ -25,7 +25,14 @@ public class ProjectCoordinator internal constructor(
     internal val changes = MutableStateFlow(0L)
     internal val held = ConcurrentHashMap<String, HelperHold>()
     private val hooks = HelperHooks(book, chats, clock)
-    private val permission = ConcurrentHashMap<String, String>()
+
+    private class Permission(val turn: String, val owner: ProcessHandle) {
+        val exit = owner.onExit()
+    }
+
+    private data class Observed(val binding: ProjectBinding, val owner: ProcessHandle)
+
+    private val permission = ConcurrentHashMap<String, Permission>()
     private val ready = ConcurrentHashMap<String, String>()
 
     internal fun changed() {
@@ -58,7 +65,7 @@ public class ProjectCoordinator internal constructor(
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
-        if (event.event in setOf("clear", "abort", "finish")) clearPermission(poll, event)
+        if (event.event in setOf("start", "clear", "abort", "finish")) clearPermission(poll, event)
         val reply = when (event.event) {
             PERMISSION_EVENT, "ready", "abort" -> {
                 observe(poll, event)
@@ -70,7 +77,7 @@ public class ProjectCoordinator internal constructor(
         return reply
     }
 
-    internal fun needsComputer(cli: String): Boolean = permission.containsKey(cli)
+    internal fun needsComputer(cli: String): Boolean = permission[cli]?.owner?.isAlive == true
 
     internal fun dispatchable(binding: ProjectBinding): ProjectMessage? {
         if (needsComputer(binding.main.session)) return null
@@ -88,7 +95,7 @@ public class ProjectCoordinator internal constructor(
 
     internal fun describe(receipt: ProjectReceipt, address: ProjectAddress): ProjectReceipt {
         if (receipt.reason != null || receipt.delivery != "queued") return receipt
-        if (permission.containsKey(address.session)) return receipt.copy(reason = PERMISSION)
+        if (needsComputer(address.session)) return receipt.copy(reason = PERMISSION)
         val binding = book.read().singleOrNull {
             it.main.space == address.space && chats.member(it.main, address) != null
         } ?: return receipt
@@ -139,9 +146,14 @@ public class ProjectCoordinator internal constructor(
 
     private fun clearPermission(poll: ProjectPoll, event: ProjectHook) {
         val session = event.session
-        if (event.event != "clear") ready.remove(session)
-        if (permission[session] != event.turn || observedBinding(poll, session) == null) return
-        if (permission.remove(session, event.turn)) inbox.notifySession(session)
+        if (event.event == "abort" || event.event == "finish") ready.remove(session)
+        val waiting = permission[session] ?: return
+        // A new authenticated turn supersedes a lost finish. A late clear cannot release its successor.
+        val clears = if (event.event == "start") waiting.turn != event.turn else waiting.turn == event.turn
+        if (clears && observedBinding(poll, session) != null && permission.remove(session, waiting)) {
+            waiting.exit.cancel(false)
+            inbox.notifySession(session)
+        }
     }
 
     private fun observe(poll: ProjectPoll, event: ProjectHook) {
@@ -158,16 +170,21 @@ public class ProjectCoordinator internal constructor(
         observeBound(binding, event)
     }
 
-    private fun observedBinding(poll: ProjectPoll, cli: String): ProjectBinding? {
-        return book.read().singleOrNull { binding ->
-            val file = chats.owner(binding.main, cli)
-            file != null && poll.owns(file, cli)
-        }
-    }
+    private fun observedBinding(poll: ProjectPoll, cli: String): Observed? =
+        book.read().mapNotNull { binding ->
+            val file = chats.owner(binding.main, cli) ?: return@mapNotNull null
+            poll.owner(file, cli)?.let { Observed(binding, it) }
+        }.singleOrNull()
 
-    private fun observeBound(binding: ProjectBinding, event: ProjectHook) {
+    private fun observeBound(observed: Observed, event: ProjectHook) {
+        val binding = observed.binding
         if (event.event == PERMISSION_EVENT) {
-            permission[event.session] = event.turn
+            val waiting = Permission(event.turn, observed.owner)
+            permission.put(event.session, waiting)?.exit?.cancel(false)
+            // A crashed CLI cannot send a clear. Wake the held helper even if no new poll arrives.
+            waiting.exit.thenRun {
+                if (permission.remove(event.session, waiting)) changed()
+            }
         } else if (event.session == binding.main.session) {
             binding.bell?.takeIf { it.turn == event.turn }?.let { book.settle(it, null) }
         } else {

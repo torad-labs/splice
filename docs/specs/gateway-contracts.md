@@ -191,7 +191,8 @@ routes the old aggregate served; the full set is whatever the mounts under
   relay an opaque wake to a thread of this same Project and account. Only the target CLI can take signed text.
   The gateway answers coordination steps locally with an offered tool lookup or an empty session listing;
   ordinary model requests retain their own history and tools. A pending permission question requires the
-  computer, never a phone approval. On a crash the receipt keeps the words queued and tells the person how
+  computer, never a phone approval. That wait ends when its CLI exits or a new authenticated turn starts.
+  On a crash the receipt keeps the words queued and tells the person how
   to open the helper once. No window automation runs. A `limited` helper reports `retryAt` (Unix milliseconds)
   for the next allowed wake. Only `entered` confirms delivery.
 - **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/lifecycle/`):

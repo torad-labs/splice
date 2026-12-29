@@ -70,9 +70,12 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         )
     }
 
-    private suspend fun rig(): SteerRig {
+    private suspend fun rig(cli: Process? = null): SteerRig {
         listOf(main, helper, target).forEach { record(it) }
-        val origin = ProjectOrigin { _, file, id -> Files.readString(file).contains(id) }
+        val origin = ProjectOrigin { _, file, id ->
+            val process = cli?.toHandle() ?: ProcessHandle.current()
+            process.takeIf { it.isAlive && Files.readString(file).contains(id) }
+        }
         return steerRig(state, keys, xdg, clock = WallClock { now }, projectOrigin = origin)
     }
 
@@ -242,33 +245,72 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
             }
         }
 
+    private fun permissionCase(test: suspend Calls.(Process) -> Unit) =
+        UserHome.within(tempDir.resolve("home")) {
+            val cli = ProcessBuilder("cat").start()
+            try {
+                testApplication {
+                    val daemon = rig(cli)
+                    routing { daemon.routes.register(this) }
+                    val calls = Calls(client, daemon)
+                    calls.start()
+                    calls.test(cli)
+                }
+            } finally {
+                cli.outputStream.close()
+                cli.waitFor()
+            }
+        }
+
     @Test
     fun `permission waits stay on the computer and hold signed input without answering the prompt`() =
-        UserHome.within(tempDir.resolve("home")) {
-            testApplication {
-                val daemon = rig()
-                routing { daemon.routes.register(this) }
-                val calls = Calls(client, daemon)
-                calls.start()
-                val event = ProjectHook(target.session, "t", "permission")
-                assertEquals(HttpStatusCode.NoContent, calls.hook(event).status)
-                calls.queue(target, "waiting")
-                val receipt = client.get("$PHONE_API/waiting") {
-                    header(HttpHeaders.Authorization, "Bearer ${daemon.mgmtToken}")
-                }.json()
-                assertEquals("queued", receipt.str("delivery"))
-                assertEquals(
-                    "A permission question is open in Claude Desktop; answer it at the computer.",
-                    receipt.str("reason"),
-                )
-                assertEquals(HttpStatusCode.NoContent, calls.poll(target).status)
-                assertEquals(HttpStatusCode.NoContent, calls.hook(event.copy(event = "clear")).status)
-                assertEquals(PHONE_WORDS, calls.poll(target).json().str("text"))
-                calls.hook(event.copy(session = main.session))
-                val status = calls.setup("status").json()
-                assertEquals("permission", status.str("status"))
-                assertEquals(helper.target, status.getValue("threads").jsonArray.single().jsonPrimitive.content)
-            }
+        permissionCase {
+            val event = ProjectHook(target.session, "t", "permission")
+            assertEquals(HttpStatusCode.NoContent, hook(event).status)
+            queue(target, "waiting")
+            val receipt = http.get("$PHONE_API/waiting") {
+                header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            }.json()
+            assertEquals("queued", receipt.str("delivery"))
+            assertEquals(
+                "A permission question is open in Claude Desktop; answer it at the computer.",
+                receipt.str("reason"),
+            )
+            assertEquals(HttpStatusCode.NoContent, poll(target).status)
+            assertEquals(HttpStatusCode.NoContent, hook(event.copy(event = "clear")).status)
+            assertEquals(PHONE_WORDS, poll(target).json().str("text"))
+            hook(event.copy(session = main.session))
+            val status = setup("status").json()
+            assertEquals("permission", status.str("status"))
+            assertEquals(helper.target, status.getValue("threads").jsonArray.single().jsonPrimitive.content)
+        }
+
+    @Test
+    fun `a new turn releases a permission whose clear never came but a duplicate start does not`() =
+        permissionCase {
+            val waiting = ProjectHook(target.session, "old", "permission")
+            hook(waiting)
+            queue(target, "next-turn")
+            hook(waiting.copy(event = "start"))
+            assertEquals(HttpStatusCode.NoContent, poll(target, "old").status)
+            hook(waiting.copy(turn = "new", event = "start"))
+            assertEquals(PHONE_WORDS, poll(target, "new").json().str("text"))
+        }
+
+    @Test
+    fun `a dead main no longer reports a permission question even before its next turn`() =
+        permissionCase { cli ->
+            hook(ProjectHook(main.session, "lost", "permission"))
+            queue(target, "dead-main")
+            assertEquals("permission", setup("status").json().str("status"))
+            cli.outputStream.close()
+            assertEquals(0, cli.waitFor())
+            assertEquals("interrupted", setup("status").json().str("status"))
+            val receipt = http.get("$PHONE_API/dead-main") {
+                header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            }.json()
+            assertEquals("queued", receipt.str("delivery"))
+            assertFalse(receipt.str("reason").contains("permission"))
         }
 
     @Test

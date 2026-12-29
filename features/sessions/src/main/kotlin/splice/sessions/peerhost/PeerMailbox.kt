@@ -19,8 +19,10 @@ import splice.sessions.peer.journal.AcknowledgedMessage
 import splice.sessions.peer.journal.AcknowledgedRange
 import splice.sessions.peer.journal.PROGRESS_LOG
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.journal.PeerJournalFiles
 import splice.sessions.peer.journal.PeerOutboxLog
 import splice.sessions.peer.journal.PeerProgressLog
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
@@ -95,11 +97,17 @@ public class PeerMailbox(
         journal(name).told(seq)
     }
 
+    override fun threadTicket(name: String): PeerThreadTicket? = PeerJournalFiles(dir(name)).threadTicket()
+
+    override fun recordThreadTicket(name: String, ticket: PeerThreadTicket) {
+        PeerJournalFiles(dir(name)).recordThreadTicket(ticket)
+    }
+
     override fun readCursor(name: String): Long = journal(name).readCursor()
 
     override fun seqOfMessage(name: String, msgId: String): Long? = journal(name).seqOfMessage(msgId)
 
-    override fun ackMessage(name: String, msgId: String): Long? = journal(name).ackMessage(msgId)
+    override fun ackMessage(name: String, seq: Long): Long = journal(name).ackMessage(seq)
 
     override fun sent(name: String, msgId: String): JsonObject? {
         val record = PeerOutboxLog(dir(name)).find(msgId) ?: return null

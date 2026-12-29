@@ -13,6 +13,8 @@ internal class DesktopProjectMail(
     val sender: String,
     text: String,
     title: String? = null,
+    // The live notification can precede the journal append. Recovery already has the exact row.
+    var seq: Long? = null,
 ) {
     val steerId = "peer-" + Utf8Digest().of("$peer\u0000$id").take(PEER_STEER_DIGEST_CHARS)
     val formatted = "Message from the session $sender (mail $id):\n\n$text"
@@ -40,7 +42,7 @@ internal class DesktopJournalMail {
             ?: title?.takeIf(address::matches)
             ?: JsonScalars.str(from, "sessionId")?.takeIf(address::matches)
             ?: return null
-        return DesktopProjectMail(peer, id, sender, text, title)
+        return JsonScalars.long(item, "seq")?.let { seq -> DesktopProjectMail(peer, id, sender, text, title, seq) }
     }
 
     private fun verifiedSender(item: JsonObject): JsonObject? = (item["from"] as? JsonObject)?.takeIf {

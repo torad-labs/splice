@@ -25,8 +25,7 @@ export const ELSEWHERE = [
 export interface Row {
   model: string;
   label: string;
-  head: string;
-  command: string;
+  provider: string;
 }
 
 export interface Lane {
@@ -34,7 +33,7 @@ export interface Lane {
   door?: string;
   default_model?: string;
   models?: Row[];
-  left_out?: { head: string; command: string; reason: string }[];
+  left_out?: { provider: string; reason: string }[];
 }
 
 /** What `splice claude --json` says. */

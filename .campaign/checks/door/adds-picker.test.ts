@@ -82,9 +82,8 @@ describe("adds-picker", () => {
     await until("splice claude lists the added model", () => (lane(s).models ?? []).some((m) => m.model === ASTRA));
     const l = lane(s);
     expect(l.lane).toBe("head");
-    expect((l.models ?? []).map((m) => ({ model: m.model, head: m.head, command: m.command }))).toEqual([{ model: ASTRA, head: "astra", command: "claude-astra" }]);
-    const out = (l.left_out ?? []).find((h) => h.head === "terra");
-    expect(out?.command).toBe("claude-terra");
+    expect((l.models ?? []).map((m) => [m.model, m.provider])).toEqual([[ASTRA, "astra"], ["claude-borealis--borealis-large", "borealis"], ["claude-borealis--borealis-small", "borealis"]]);
+    const out = (l.left_out ?? []).find((h) => h.provider === "terra");
     expect(out?.reason ?? "").toMatch(/sign|log/i);
     const text = s.cli(["claude"]);
     expect(text.code).toBe(0);

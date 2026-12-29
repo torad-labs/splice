@@ -81,14 +81,14 @@ describe("door-picker", () => {
     expect(rows.length).toBeGreaterThan(0);
     expect(rows!.map((r) => r.model)).toEqual([ASTRA, BOREALIS_BIG, BOREALIS_SMALL, LOCAL]);
     expect(rows![0]!.label ?? "").not.toBe("");
-    expect(rows![0]!.description ?? "").toContain("claude-astra");
+    expect(rows![0]!.description ?? "").toContain("astra");
     expect(rows![0]!.description ?? "").toMatch(/splice/i);
-    expect(rows![1]!.description ?? "").toContain("claude-borealis");
+    expect(rows![1]!.description ?? "").toContain("borealis");
     expect(lane(s).models).toEqual([
-      { model: ASTRA, label: rows![0]!.label!, head: "astra", command: "claude-astra" },
-      { model: BOREALIS_BIG, label: rows![1]!.label!, head: "borealis", command: "claude-borealis" },
-      { model: BOREALIS_SMALL, label: rows![2]!.label!, head: "borealis", command: "claude-borealis" },
-      { model: LOCAL, label: rows![3]!.label!, head: "local", command: "claude-local" },
+      { model: ASTRA, label: rows![0]!.label!, provider: "astra" },
+      { model: BOREALIS_BIG, label: rows![1]!.label!, provider: "borealis" },
+      { model: BOREALIS_SMALL, label: rows![2]!.label!, provider: "borealis" },
+      { model: LOCAL, label: rows![3]!.label!, provider: "local" },
     ]);
   });
 
@@ -103,13 +103,12 @@ describe("door-picker", () => {
   });
 
   test("a head whose login is missing is left out, and splice claude names it with the reason", async () => {
-    await until("splice claude names the signed-out head", () => (lane(s).left_out ?? []).some((h) => h.head === "terra"));
-    const out = (lane(s).left_out ?? []).find((h) => h.head === "terra")!;
-    expect(out.command).toBe("claude-terra");
+    await until("splice claude names the signed-out head", () => (lane(s).left_out ?? []).some((h) => h.provider === "terra"));
+    const out = (lane(s).left_out ?? []).find((h) => h.provider === "terra")!;
     expect(out.reason).toMatch(/sign|log/i);
     const text = s.cli(["claude"]);
     expect(text.code).toBe(0);
-    expect(text.out).toContain("claude-terra");
+    expect(text.out).toContain("terra");
   });
 
   test("an account signed in while splice runs is in the next session's picker, with no restart", async () => {

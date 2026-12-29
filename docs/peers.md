@@ -97,8 +97,9 @@ shows its sender as Splice checked it:
 
 `--ack` marks everything shown as read. `--follow` keeps polling every 2 seconds.
 
-For a Splice-managed inbox, `accepted` means the receiver confirmed saving the message, not that a chat
-read it. A stalled socket, a disconnect without confirmation or a failed journal write is a send failure.
+For a Splice inbox advertising `splice-journal-ack-v1`, `accepted` means the receiver confirmed saving
+the message, not that a chat read it. During an upgrade, an older helper still confirms transport only.
+A stalled socket, a disconnect without confirmation or a failed journal write is a send failure.
 If the reply was lost, retry with the same ID and words. A native client owns its own receipt protocol.
 
 A sender may send the same message again under the same `msg_id`, as one does when it never heard whether the first

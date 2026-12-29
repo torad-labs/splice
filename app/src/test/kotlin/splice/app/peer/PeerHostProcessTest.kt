@@ -148,6 +148,7 @@ class PeerHostProcessTest {
         val wire = PeerNoteSocket(Dispatchers.IO, registryDirs = listOf(fixture.registry))
         for (chat in chats) {
             val target = targets.getValue(chat)
+            assertTrue("splice-journal-ack-v1" in target.client.peerFeatures)
             for (round in rounds) {
                 val id = "$chat-$round"
                 val outcome = wire.send(target, "Mail for $chat in $round", sender, id)
@@ -161,6 +162,9 @@ class PeerHostProcessTest {
             assertTrue(rows.all { it.getValue("auth").jsonPrimitive.content == "token" })
             assertTrue(rows.all { it.getValue("from").jsonObject.getValue("name").jsonPrimitive.content == "writer" })
         }
+        val first = chats.first()
+        val refused = wire.send(targets.getValue(first), "Different words", sender, "$first-first")
+        assertTrue(refused is SendOutcome.Failed, "a refused write cannot be accepted")
     }
 
     @Test

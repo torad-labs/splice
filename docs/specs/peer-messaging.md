@@ -338,7 +338,7 @@ These are the fields grokbot writes, with Splice's values:
 ```json
 {"pid":<helper pid>,"sessionId":"<peer.json sessionId>","cwd":"<peer.json cwd>","startedAt":<ms>,
  "procStart":"<from PidIdentity.procStart(pid)>","version":"splice-peer/<GATEWAY_VERSION>","peerProtocol":1,
- "peerFeatures":["splice-peer-v1"],"kind":"splice-peer","entrypoint":"splice-peer",
+ "peerFeatures":["splice-peer-v1","splice-journal-ack-v1"],"kind":"splice-peer","entrypoint":"splice-peer",
  "pidDomain":"<PidIdentity.hostDomain()>","messagingSocketPath":"<socket>","name":"<name>","nameSource":"user",
  "nameSince":<ms>,"status":"idle","updatedAt":<ms>,"statusUpdatedAt":<ms>}
 ```
@@ -481,8 +481,11 @@ All of these are named constants, each with a `// why:` line, as the silent-cons
   drop. The host exits 10 s after it last served a peer, so nothing runs while no peer is registered.
 - **A waiting peer does not reserve a shared worker.** Process exit notifications use `onExit()`. Each
   blocking accept or socket read parks a virtual thread. The four-connection limit is per peer.
-- **Journal acknowledgment.** When sending to a local `kind: splice-peer` helper Splice adds
-  `"splice_ack":true` to the message frame. The helper replies on that same connection with
+- **Journal acknowledgment.** A local `kind: splice-peer` helper advertises `splice-journal-ack-v1` in
+  `peerFeatures`. Only then does Splice add `"splice_ack":true` to the message frame. Older helpers during
+  adoption retain the original transport-only protocol even if their release number is identical. A
+  `spliceStandIn` record never advertises this feature and is excluded from Splice's own registry reads.
+  A supporting helper replies on that same connection with
   `{"type":"splice_journaled","msg_id":"…"}` and a newline only after a forced append or an exact
   duplicate. Only a matching response within the send deadline permits `accepted`. A missing or wrong
   acknowledgment fails the send. The sender can repeat the same ID safely. Native clients do not need

@@ -15,10 +15,12 @@ import org.junit.jupiter.api.io.TempDir
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionStatus
 import java.net.StandardProtocolFamily
@@ -35,6 +37,12 @@ private const val STALLED_INBOX_MS = 250L
 
 class PeerNoteSocketTest {
     private val gary = PeerSender("/run/user/1000/cc-socks/42.sock", "gary")
+    private val currentHelper = SessionClient(
+        "splice-peer",
+        "splice-peer/1",
+        1,
+        peerFeatures = listOf("splice-peer-v1", "splice-journal-ack-v1"),
+    )
 
     private fun perms(text: String) = PosixFilePermissions.fromString(text)
 
@@ -98,9 +106,27 @@ class PeerNoteSocketTest {
     private fun refusal(target: SessionRecord) = assertInstanceOf(NoteOutcome.Refused::class.java, send(target))
 
     @Test
+    fun `an old host accepts one ordinary message without the new acknowledgment`(@TempDir root: Path) {
+        val inbox = inbox(root)
+        val pid = ProcessHandle.current().pid()
+        val registry = Files.createDirectory(root.resolve("sessions"))
+        Files.writeString(
+            registry.resolve("$pid.json"),
+            """{"pid":$pid,"sessionId":"s-1","kind":"splice-peer","version":"splice-peer/1","peerProtocol":1,""" +
+                """"peerFeatures":["splice-peer-v1"],"messagingSocketPath":"${inbox.socket}"}""",
+        )
+        val peer = SessionRegistry(registry, RouteOfPid { SessionRoute.Unknown }).read().single()
+        val wire = PeerNoteSocket(Dispatchers.IO)
+        val outcome = runBlocking { wire.send(peer, "old host", gary, "original") }
+        assertEquals(SendOutcome.Submitted("original"), outcome)
+        assertEquals(PeerWire.encodeMessage("original", "s-1", "old host", gary), inbox.received())
+        assertTrue(inbox.untouched())
+    }
+
+    @Test
     fun `a full write to a silent helper never counts as saved`(@TempDir root: Path) {
         val inbox = inbox(root)
-        val peer = record(inbox.socket).copy(client = SessionClient("splice-peer", "splice-peer/1", 1))
+        val peer = record(inbox.socket).copy(client = currentHelper)
         val wire = PeerNoteSocket(Dispatchers.IO, timeoutMs = STALLED_INBOX_MS)
         val outcome = runBlocking { wire.send(peer, "waiting", gary, "stalled") }
         val failure = assertInstanceOf(SendOutcome.Failed::class.java, outcome)
@@ -111,7 +137,7 @@ class PeerNoteSocketTest {
     @Test
     fun `disconnect or another id cannot acknowledge a Splice send`(@TempDir root: Path) {
         val inbox = inbox(root)
-        val peer = record(inbox.socket).copy(client = SessionClient("splice-peer", "splice-peer/1", 1))
+        val peer = record(inbox.socket).copy(client = currentHelper)
         val wire = PeerNoteSocket(Dispatchers.IO)
         runBlocking {
             for (reply in listOf(ByteArray(0), PeerWire.journalAck("other"))) {

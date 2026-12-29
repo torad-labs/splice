@@ -19,6 +19,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.sessions.peer.helper.JOURNAL_ACK_FEATURE
 import splice.sessions.peer.helper.PEER_KIND
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerOutbox
@@ -98,7 +99,8 @@ public class PeerNoteSocket(
     override suspend fun send(target: SessionRecord, text: String, sender: PeerSender, msgId: String?): SendOutcome {
         val socket = target.process.messagingSocketPath?.let(PathProbe::spelled)
         val id = msgId ?: newId.next()
-        val journal = target.client.kind == PEER_KIND
+        // Adoption runs alongside the first sends. The old and new hosts can share a release version.
+        val journal = target.client.kind == PEER_KIND && JOURNAL_ACK_FEATURE in target.client.peerFeatures
         val message = PeerWire.encodeMessage(id, target.sessionId, text, sender, journal)
         refusal(target, socket, message, text, sender)?.let { return it }
         val inbox = checkNotNull(socket) { "a target with no socket is refused" }

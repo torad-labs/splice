@@ -2,10 +2,11 @@
 // worker outside splice that answers the way docs/specs/harness.md (decision 4) says an HTTP worker does, the
 // splice.toml text of a head and of a capability, and a session's requests sent the way Claude Code sends them.
 
-import { spawnSync } from "node:child_process";
 import type { Splice } from "../../server/lib/harness.ts";
 import type { Launched } from "../../speed/lib/session.ts";
 import { sessionKey } from "../../speed/lib/session.ts";
+
+export { line as statusLine } from "./held.ts";
 
 type Server = ReturnType<typeof Bun.serve>;
 
@@ -62,12 +63,16 @@ export class Provider {
     return this.turns.filter((t) => sessionOf(t.body) === session);
   }
 
+  /** What the provider waits for between recording a request and answering it: nothing here. */
+  protected async beforeReply(_body: SeenTurn["body"]): Promise<void> {}
+
   private async answer(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     if (!path.endsWith("/v1/messages")) return Response.json({ type: "error", error: { type: "not_found_error", message: `no route ${path}` } }, { status: 404 });
     const raw = await req.text();
     const body = JSON.parse(raw) as SeenTurn["body"];
     this.turns.push({ headers: Object.fromEntries(req.headers), body, raw, at: Date.now() });
+    await this.beforeReply(body);
     const usage = { input_tokens: 12, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 4 };
     if (body.stream !== true) {
       return Response.json({ id: "msg_check", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: this.reply() }], stop_reason: "end_turn", stop_sequence: null, usage });
@@ -87,7 +92,7 @@ export class Provider {
 
 /** The session a request's body names, the way Claude Code 2.1.326 names it: `metadata.user_id` is a JSON string with
  *  `device_id`, `account_uuid` and `session_id`. */
-function sessionOf(body: SeenTurn["body"]): string | null {
+export function sessionOf(body: SeenTurn["body"]): string | null {
   const id = (body.metadata as { user_id?: unknown } | undefined)?.user_id;
   if (typeof id !== "string") return null;
   try {
@@ -207,9 +212,9 @@ command = "${o.command}"
 /** The environment a daemon with such heads needs: the provider's key. */
 export const KEYS = { MOCK_UPSTREAM_KEY: "sk-check-upstream", WORKER_KEY: "wk-check-worker-key" };
 
-export interface Declared {
+/** What a capability's table says whatever its worker is. */
+export interface RuleDeclared {
   heads: string[];
-  url: string;
   /** The rule, as TOML: `{ mode = "any" }`. */
   when?: string;
   place?: string;
@@ -219,14 +224,17 @@ export interface Declared {
   timeout?: number;
   onFailure?: string;
   send?: string[];
+}
+
+export interface Declared extends RuleDeclared {
+  url: string;
   authEnv?: string;
   /** Lines added to the table as they are. */
   extra?: string;
 }
 
-/** A capability's table in splice.toml, with an HTTP worker at `url`. */
-export function capability(name: string, o: Declared): string {
-  const worker = `{ kind = "http", url = "${o.url}"${o.authEnv ? `, auth_env = "${o.authEnv}"` : ""} }`;
+/** A capability's table in splice.toml, up to its worker. */
+export function ruleTable(name: string, o: RuleDeclared): string {
   return `
 [capabilities.${name}]
 heads = [${o.heads.map((h) => `"${h}"`).join(", ")}]
@@ -238,8 +246,13 @@ message = "${o.message ?? "Reading the request"}"
 color = "${o.color ?? "cyan"}"
 timeout_s = ${o.timeout ?? 30}
 on_failure = "${o.onFailure ?? "open"}"
-send = [${(o.send ?? ["first_user_message"]).map((f) => `"${f}"`).join(", ")}]
-worker = ${worker}
+send = [${(o.send ?? ["first_user_message"]).map((f) => `"${f}"`).join(", ")}]`;
+}
+
+/** A capability's table in splice.toml, with an HTTP worker at `url`. */
+export function capability(name: string, o: Declared): string {
+  return `${ruleTable(name, o)}
+worker = { kind = "http", url = "${o.url}"${o.authEnv ? `, auth_env = "${o.authEnv}"` : ""} }
 ${o.extra ?? ""}
 `;
 }
@@ -260,6 +273,11 @@ export function opening(typed: string): Block[] {
 /** `blocks` as Claude Code sends them on a later turn, when its cache marks have moved off them. */
 export function unmarked(blocks: Block[]): Block[] {
   return blocks.map(({ cache_control: _, ...rest }) => rest);
+}
+
+/** The key the session's Claude Code presents: the gateway's, where the launch puts it on the gateway, else the head's own. */
+export function presentedKey(l: Launched): string {
+  return l.sets.ANTHROPIC_AUTH_TOKEN ?? sessionKey(l);
 }
 
 const DEVICE = "c0ffee".repeat(11).slice(0, 64);
@@ -299,7 +317,7 @@ export async function send(l: Launched, session: string, messages: Message[], o:
     "anthropic-version": "2023-06-01",
     "user-agent": o.userAgent ?? INTERACTIVE,
     "x-app": "cli",
-    "x-api-key": sessionKey(l),
+    "x-api-key": presentedKey(l),
     "x-claude-code-session-id": session,
   };
   if (o.agent) headers["x-claude-code-agent-id"] = o.agent;
@@ -325,8 +343,8 @@ export async function send(l: Launched, session: string, messages: Message[], o:
 
 function errorOf(body: string): Sent["error"] {
   for (const block of body.split(/\r?\n\r?\n/)) {
-    const data = block.split(/\r?\n/).find((line) => line.startsWith("data:"));
-    const text = data ? data.slice(5).trim() : block.trim();
+    const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:"));
+    const text = data.length ? data.map((line) => line.slice(5).trim()).join("\n") : block.trim();
     if (!text.startsWith("{")) continue;
     try {
       const parsed = JSON.parse(text) as { type?: string; error?: { type?: string; message?: string } };
@@ -381,15 +399,4 @@ export async function rows(s: Splice, key: string, session: string, n = 1): Prom
 export function blocks(m: Message | undefined): Block[] {
   if (!m) return [];
   return typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
-}
-
-/** The session's status line as Claude Code draws it: its own command, run with a tick on its input, colours taken
- *  out. */
-export function statusLine(l: Launched, session: string): string {
-  const command = String((l.settings.statusLine as { command?: string } | undefined)?.command ?? "");
-  if (!command) throw new Error("the session's settings name no status line command");
-  const tick = JSON.stringify({ session_id: session, model: { id: l.sets.ANTHROPIC_MODEL, display_name: l.sets.ANTHROPIC_MODEL }, workspace: { current_dir: l.cwd }, cwd: l.cwd });
-  const r = spawnSync("bash", ["-c", command], { input: tick, env: l.env, cwd: l.cwd, encoding: "utf8" });
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape that starts a terminal colour
-  return `${r.stdout ?? ""}`.replace(/\u001b\[[0-9;]*m/g, "");
 }

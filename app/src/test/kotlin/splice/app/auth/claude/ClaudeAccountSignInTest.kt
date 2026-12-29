@@ -153,6 +153,9 @@ class ClaudeAccountSignInTest {
         }
     }
 
+    private fun pendingLeft(): List<Path> =
+        Files.list(state.resolve("claude-accounts-pending").resolve(HEAD)).use { it.toList() }
+
     private suspend fun waiting(owner: ClaudeAccountSignIn, id: String) =
         withTimeout(5_000) { while (owner.poll(id)?.state != LoginState.WAITING) yield() }
 
@@ -168,7 +171,7 @@ class ClaudeAccountSignInTest {
             assertEquals(LoginFailure.CANCELLED, ended?.failureKind)
             assertFalse(child.isAlive, "Claude Code's sign-in is stopped")
             assertEquals(emptyList<LoginStatus>(), owner.open())
-            assertFalse(Files.exists(state.resolve("claude-accounts-pending").resolve(HEAD).resolve("work")))
+            assertEquals(emptyList<Path>(), pendingLeft())
             assertEquals(emptyList<String>(), folders().accounts(HEAD).map { it.label })
         }
     }
@@ -296,7 +299,7 @@ class ClaudeAccountSignInTest {
         assertEquals("the sign-in recorded no account", refused.failureReason)
         assertEquals(LoginFailure.NOT_COMPLETED, refused.failureKind)
         assertEquals(emptyList<String>(), folders().accounts(HEAD).map { it.label })
-        assertFalse(Files.exists(state.resolve("claude-accounts-pending").resolve(HEAD).resolve("work")))
+        assertEquals(emptyList<Path>(), pendingLeft())
     }
 
     @Test

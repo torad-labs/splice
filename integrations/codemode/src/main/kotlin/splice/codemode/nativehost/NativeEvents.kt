@@ -16,6 +16,12 @@ internal class NativeEvents {
     private val earlyCompletions = ConcurrentHashMap.newKeySet<Pair<String, String>>()
     private val receivers = NativeDelegateReceivers()
 
+    // The channel each pump reads. Its frames are of use to that pump alone.
+    private val reading = ConcurrentHashMap<NativeDelegatePump, Channel<JsonObject>>()
+
+    // Held while a delegate is registered with its cell, and while a cell gives up its channel and its delegates.
+    private val routing = Any()
+
     fun cell(sessionId: String, id: String): Channel<JsonObject> = cells.computeIfAbsent(sessionId to id) {
         Channel<JsonObject>(
             Channel.UNLIMITED,
@@ -24,10 +30,13 @@ internal class NativeEvents {
 
     fun attach(sessionId: String, id: String, consumer: NativeDelegatePump) {
         receivers.attach(sessionId, id, consumer)
+        reading[consumer] = cell(sessionId, id)
     }
 
+    /** The pump has ended, so frames it left unread have no reader. The cell of a lost session may never be released. */
     fun detach(sessionId: String, id: String, consumer: NativeDelegatePump) {
         receivers.detach(sessionId, id, consumer)
+        reading.remove(consumer)?.let { cells.remove(sessionId to id, it) }
     }
 
     fun deliver(frame: JsonObject) {
@@ -36,13 +45,16 @@ internal class NativeEvents {
         val id = JsonScalars.str(invocation, "cell_id") ?: JsonScalars.str(request, "cellId")
             ?: error("Native delegate has no cell id")
         val sessionId = JsonScalars.str(frame, "sessionId") ?: error("Native delegate has no session id")
-        delegates[frame.getValue("id").toString()] = sessionId to id
-        check(cell(sessionId, id).trySend(frame).isSuccess) { "Native delegate arrived for a closed cell" }
+        synchronized(routing) {
+            delegates[frame.getValue("id").toString()] = sessionId to id
+            check(cell(sessionId, id).trySend(frame).isSuccess) { "Native delegate arrived for a closed cell" }
+        }
     }
 
     fun cancel(frame: JsonObject) {
         delegates.remove(frame.getValue("id").toString())?.let { key ->
-            cell(key.first, key.second).trySend(frame)
+            // A cell released meanwhile has no channel, and must not get a new one for this.
+            cells[key]?.trySend(frame)
         }
     }
 
@@ -89,8 +101,10 @@ internal class NativeEvents {
         // Keep the receipt until cell/closed arrives, so an older terminal cell cannot consume a newer start's slot.
         leases[key]?.close()
         receivers.release(key)
-        cells.remove(key)?.close()
-        delegates.entries.removeIf { it.value == key }
+        synchronized(routing) {
+            cells.remove(key)?.close()
+            delegates.entries.removeIf { it.value == key }
+        }
     }
 
     fun fail(error: IOException) {

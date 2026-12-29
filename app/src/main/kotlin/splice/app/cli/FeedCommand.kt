@@ -6,9 +6,6 @@
 // where it is read, and a stream with no newline cannot grow the command.
 package splice.app.cli
 
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -20,9 +17,7 @@ import splice.daemonclient.PostReading
 import splice.setup.DaemonRecovery
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URLEncoder
 import java.nio.charset.CharacterCodingException
-import java.nio.charset.StandardCharsets
 
 // why: a feed's value is at most 64 KiB and the daemon answers from memory; a reply this late is a daemon in trouble.
 private const val FEED_TIMEOUT_MS = 10_000
@@ -65,6 +60,8 @@ internal class FeedCommand(
     private val input: InputStream = System.`in`,
     private val recovery: DaemonRecovery? = null,
 ) {
+    private val ask = DaemonAsk("feed", errors)
+
     /** What one write came to: the daemon's sentence when it kept the value, or why not, and whether it answered. */
     private data class Sent(val said: String?, val why: String?, val answered: Boolean)
 
@@ -75,7 +72,7 @@ internal class FeedCommand(
     fun run(name: String, follow: Boolean, envReader: EnvReader): Boolean {
         val daemon = LocalDaemon(envReader, errors)
         val port = daemon.controlPort()
-        val target = Target("http://127.0.0.1:$port/api/visual/feeds/${encoded(name)}", port, daemon)
+        val target = Target("http://127.0.0.1:$port/api/visual/feeds/${ask.encoded(name)}", port, daemon)
         return if (follow) Follow(target).run() else once(target)
     }
 
@@ -201,7 +198,7 @@ internal class FeedCommand(
     }
 
     private fun answered(reply: ControlReply): Sent {
-        val body = parsed(reply.body)
+        val body = ask.parsed(reply.body)
         if (reply.status in ControlPlaneClient.OK_RANGE) {
             val said = JsonScalars.str(body, "said")
             return Sent(said, FEED_UNCONFIRMED.takeIf { said == null }, answered = true)
@@ -217,13 +214,4 @@ internal class FeedCommand(
         HandledFailures.record("cli.feed.decode_utf8", failure)
         null
     }
-
-    private fun parsed(body: String): JsonObject? = try {
-        Json.parseToJsonElement(body) as? JsonObject
-    } catch (failure: SerializationException) {
-        HandledFailures.record("cli.feed.parse_reply", failure)
-        null
-    }
-
-    private fun encoded(part: String): String = URLEncoder.encode(part, StandardCharsets.UTF_8).replace("+", "%20")
 }

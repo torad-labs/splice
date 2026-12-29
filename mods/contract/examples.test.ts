@@ -46,25 +46,26 @@ const cases: ReadonlyArray<readonly [file: string, type: string]> = [
   [join(mod, "tools/board.meta.json"), "ToolMeta"],
 ];
 
+const strict: ts.CompilerOptions = {
+  strict: true,
+  noEmit: true,
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.Preserve,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  allowImportingTsExtensions: true,
+  types: [],
+  skipLibCheck: true,
+};
+
 /** Type errors of `const x: <type> = <json>;` compiled beside the contract. */
 function errors(type: string, json: string): string[] {
   const probe = join(here, "__probe__.ts");
   const source = `import type * as Contract from "./index.ts";\nexport const x: Contract.${type} = ${json};\n`;
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    target: ts.ScriptTarget.ESNext,
-    module: ts.ModuleKind.Preserve,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    allowImportingTsExtensions: true,
-    types: [],
-    skipLibCheck: true,
-  };
-  const host = ts.createCompilerHost(options);
+  const host = ts.createCompilerHost(strict);
   const read = host.getSourceFile.bind(host);
   host.getSourceFile = (name, version, ...rest) =>
     name === probe ? ts.createSourceFile(name, source, version) : read(name, version, ...rest);
-  const program = ts.createProgram([probe, contract], options, host);
+  const program = ts.createProgram([probe, contract], strict, host);
   return ts
     .getPreEmitDiagnostics(program)
     .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
@@ -131,18 +132,7 @@ describe("the example mod", () => {
   test("the declared hook modules exist and compile against the contract", () => {
     expect(modules.length).toBeGreaterThan(0);
     for (const module of modules) expect(statSync(module).isFile()).toBe(true);
-    const options: ts.CompilerOptions = {
-      strict: true,
-      noEmit: true,
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.Preserve,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      allowImportingTsExtensions: true,
-      types: [],
-      lib: ["lib.esnext.d.ts"],
-      skipLibCheck: true,
-    };
-    const program = ts.createProgram(modules, options);
+    const program = ts.createProgram(modules, { ...strict, lib: ["lib.esnext.d.ts"] });
     const found = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
     expect(found).toEqual([]);
   });

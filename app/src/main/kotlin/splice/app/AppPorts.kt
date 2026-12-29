@@ -7,11 +7,8 @@
 // root. What lives HERE is only what :app itself owns — daemon lifecycle and the CLI's
 // process/HTTP edges; the OAuth flows' own ports moved with them to integrations/oauth (LAYOUT-01).
 //
-// WHY BY ROLE AND NEVER BY SHAPE, the cleanest example in the tree: [HaltJvm] and [Teardown] are
-// function types, both returning Unit, that sit as adjacent parameters of the SAME function, and are exact
-// opposites — one is the orderly shutdown, the other is the guillotine that fires when the orderly shutdown
-// overruns its deadline. Transposing them was a two-token edit that once compiled, and it would have made
-// every clean stop a halt. It is now a type error.
+// [HaltJvm] and [Teardown] go to the same function and are opposites: one is the orderly shutdown, the other halts
+// the JVM when the orderly shutdown overruns its deadline. Each has a type of its own, so one is never the other.
 package splice.app
 
 import splice.app.control.ManagedHead

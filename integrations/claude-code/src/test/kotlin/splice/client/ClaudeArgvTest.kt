@@ -35,6 +35,15 @@ class ClaudeArgvTest {
         assertEquals(listOf("claude", "--system-prompt", "<4 chars withheld>"), logged("--system-prompt", "be x"))
         assertEquals(listOf("claude", "--system-prompt=<4 chars withheld>"), logged("--system-prompt=be x"))
         assertEquals(listOf("claude", "--cloud", "<4 chars withheld>"), logged("--cloud", "task"))
+        // an option that needs a value takes the next word whatever it looks like, so these words are the prompt
+        assertEquals(
+            listOf("claude", "--system-prompt", "<7 chars withheld>", "<7 chars withheld>"),
+            logged("--system-prompt", "--model", "private"),
+        )
+        assertEquals(
+            listOf("claude", "--system-prompt", "<2 chars withheld>", "--model", "opus", "--", "<3 chars withheld>"),
+            logged("--system-prompt", "--", "--model", "opus", "--", "fix"),
+        )
     }
 
     // 2.1.287 removes --client-data-url: the old signed URL still fails closed as an unlisted value,

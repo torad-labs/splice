@@ -25,7 +25,12 @@ export class ReplayRun implements Disposable {
   static claim(path: string): ReplayRun | null {
     const db = new Database(path);
     try {
-      db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS daemon (pid INTEGER, birth TEXT); COMMIT");
+      // One statement per call: exec goes on past a failed statement and reports only the last error, so a lock refused at
+      // BEGIN and freed a moment later came out as "cannot commit - no transaction is active".
+      db.exec("PRAGMA locking_mode = EXCLUSIVE");
+      db.exec("BEGIN EXCLUSIVE");
+      db.exec("CREATE TABLE IF NOT EXISTS daemon (pid INTEGER, birth TEXT)");
+      db.exec("COMMIT");
       return new ReplayRun(db);
     } catch (err) {
       db.close();

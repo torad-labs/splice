@@ -29,7 +29,7 @@ internal class JdkAddHttp(private val client: HttpClient = HttpClients().jdk()) 
     // method the JDK rejects) is the probe's normal negative, and each caller turns the null into its own
     // printed check row.
     override fun invoke(method: String, url: String, headers: Map<String, String>, body: String?): AddHttpReply? = try {
-        val builder = HttpRequest.newBuilder(URI(url))
+        val builder = HttpRequest.newBuilder(URI.create(url))
             .timeout(Duration.ofSeconds(PROBE_TIMEOUT_S))
             .header("Content-Type", "application/json")
             .method(method, body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody())

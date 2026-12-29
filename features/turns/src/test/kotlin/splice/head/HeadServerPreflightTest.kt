@@ -10,9 +10,11 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -57,10 +59,14 @@ private class PreflightAuth : RefreshableAuthProvider {
     override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
 }
 
+private const val ROWS_WITHIN_MS = 5_000L
+private const val ROW_POLL_MS = 20L
+private const val GPT_6 = "gpt-6-sol"
+
 /** The calibrated rows this test's models read (core's bundled table, growth p95 and generation p99). */
 private val CALIBRATED = mapOf(
     "gpt-5.6-sol" to CompactionReserve(7_830, 19_781),
-    "gpt-6-sol" to CompactionReserve(1_290, 11_602),
+    GPT_6 to CompactionReserve(1_290, 11_602),
 )
 
 /** The system prompt and model one preflight request names, and the request body they make. */
@@ -180,11 +186,53 @@ class HeadServerPreflightTest {
     }
 
     private suspend fun awaitRows(stats: PerfStats, count: Int) {
-        withTimeout(5_000) {
-            while (stats.tailNumeric(count).size < count) {
-                check(AsyncFileIo.drain())
-                yield()
+        // The rows land on a real file lane, which runTest's virtual clock says nothing of, so the bound runs on a real
+        // dispatcher: on the test's own, a missing row would poll forever at one virtual instant.
+        withContext(Dispatchers.IO) {
+            withTimeout(ROWS_WITHIN_MS) {
+                while (stats.tailNumeric(count).size < count) {
+                    check(AsyncFileIo.drain())
+                    delay(ROW_POLL_MS)
+                }
             }
+        }
+    }
+
+    /** A gpt-6-sol head of 872,000 tokens that has served its first prompt, "seed", and what a test asks it next. */
+    private inner class SeededSol(
+        val upstream: MockChatGptUpstream,
+        private val client: HttpClient,
+        private val port: Int,
+        private val stats: PerfStats,
+    ) {
+        suspend fun ask(previous: String, content: String): HttpResponse =
+            send(client, port, previous, content, PreflightPrompt(model = GPT_6))
+
+        /** Once [rows] turns are on record, the conversation's last request is measured at [tokens]. */
+        suspend fun measuredAt(tokens: Long, rows: Int) {
+            awaitRows(stats, rows)
+            measured(stats, upstream, "seed", tokens, model = GPT_6)
+        }
+    }
+
+    /** Runs [exercise] on a [SeededSol] of its own, over [root], whose first prompt is measured at [tokens]. */
+    private fun seededSol(root: Path, tokens: Long, exercise: suspend SeededSol.() -> Unit) = runTest {
+        val upstream = MockChatGptUpstream()
+        val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
+        val stats = PerfStats(root.resolve("perf-preflight.jsonl"))
+        val server = head(root, upstream, window = 872_000, stats = stats, model = GPT_6)
+        try {
+            server.start()
+            val sol = SeededSol(upstream, client, server.port, stats)
+            val seed = sol.ask("", "seed")
+            assertEquals(200, seed.status.value)
+            seed.bodyAsText()
+            sol.measuredAt(tokens, rows = 1)
+            sol.exercise()
+        } finally {
+            server.stop()
+            client.close()
+            upstream.stop()
         }
     }
 
@@ -314,103 +362,45 @@ class HeadServerPreflightTest {
     }
 
     @Test
-    fun `a measured compact can use less than empirical generation p99`(@TempDir root: Path) = runTest {
-        val upstream = MockChatGptUpstream()
-        val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val stats = PerfStats(root.resolve("perf-preflight.jsonl"))
-        val server = head(root, upstream, window = 872_000, stats = stats, model = "gpt-6-sol")
-        try {
-            server.start()
-            val seed = send(client, server.port, "", "seed", PreflightPrompt(model = "gpt-6-sol"))
-            assertEquals(200, seed.status.value)
-            seed.bodyAsText()
-            awaitRows(stats, 1)
-            measured(stats, upstream, "seed", tokens = 865_000, model = "gpt-6-sol")
+    fun `a measured compact can use less than empirical generation p99`(@TempDir root: Path) =
+        seededSol(root, tokens = 865_000) {
             val history = """{"role":"user","content":"seed"},{"role":"assistant","content":"earlier"},"""
-            val compact = send(
-                client,
-                server.port,
-                history,
-                "tasked with summarizing conversations",
-                prompt = PreflightPrompt(model = "gpt-6-sol"),
-            )
+            val compact = ask(history, "tasked with summarizing conversations")
             assertEquals(200, compact.status.value, "p99 output is not a required output minimum")
             compact.bodyAsText()
             assertEquals(2, upstream.upstreamBodies.size)
-        } finally {
-            server.stop()
-            client.close()
-            upstream.stop()
         }
-    }
 
     @Test
-    fun `large text growth requests compaction without refusing a fitting compact`(@TempDir root: Path) = runTest {
-        val upstream = MockChatGptUpstream()
-        val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val stats = PerfStats(root.resolve("perf-preflight.jsonl"))
-        val server = head(root, upstream, window = 872_000, stats = stats, model = "gpt-6-sol")
-        try {
-            server.start()
-            val seed = send(client, server.port, "", "seed", PreflightPrompt(model = "gpt-6-sol"))
-            assertEquals(200, seed.status.value)
-            seed.bodyAsText()
-            awaitRows(stats, 1)
-            measured(stats, upstream, "seed", tokens = 800_000, model = "gpt-6-sol")
+    fun `large text growth requests compaction without refusing a fitting compact`(@TempDir root: Path) =
+        seededSol(root, tokens = 800_000) {
             val history = """{"role":"user","content":"seed"},{"role":"assistant","content":"earlier"},"""
             val addedText = "x".repeat(70_000)
-            val ordinary = send(client, server.port, history, addedText, PreflightPrompt(model = "gpt-6-sol"))
+            val ordinary = ask(history, addedText)
             assertEquals(400, ordinary.status.value, "upper text bound should request compaction")
             assertTrue("prompt is too long" in ordinary.bodyAsText())
-            val compact = send(
-                client,
-                server.port,
-                history,
-                addedText + " tasked with summarizing conversations",
-                prompt = PreflightPrompt(model = "gpt-6-sol"),
-            )
+            val compact = ask(history, addedText + " tasked with summarizing conversations")
             assertEquals(200, compact.status.value, "measured lower bound leaves room for compact")
             assertTrue("event: message_stop" in compact.bodyAsText())
             assertEquals(2, upstream.upstreamBodies.size)
-        } finally {
-            server.stop()
-            client.close()
-            upstream.stop()
         }
-    }
 
     @Test
-    fun `a measured first exchange uses the lower bound when text bytes overcount`(@TempDir root: Path) = runTest {
-        val upstream = MockChatGptUpstream()
-        val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val stats = PerfStats(root.resolve("perf-preflight.jsonl"))
-        val server = head(root, upstream, window = 872_000, stats = stats, model = "gpt-6-sol")
-        try {
-            server.start()
-            val seed = send(client, server.port, "", "seed", PreflightPrompt(model = "gpt-6-sol"))
-            assertEquals(200, seed.status.value)
-            seed.bodyAsText()
-            awaitRows(stats, 1)
-            measured(stats, upstream, "seed", tokens = 800_000, model = "gpt-6-sol")
+    fun `a measured first exchange uses the lower bound when text bytes overcount`(@TempDir root: Path) =
+        seededSol(root, tokens = 800_000) {
             val previous = """{"role":"user","content":"seed"},"""
-            val response = send(client, server.port, previous, "x".repeat(90_000), PreflightPrompt(model = "gpt-6-sol"))
+            val response = ask(previous, "x".repeat(90_000))
             assertEquals(200, response.status.value, "the first exchange has no compaction to fall back on")
             response.bodyAsText()
-            awaitRows(stats, 2)
-            measured(stats, upstream, "seed", tokens = 873_000, model = "gpt-6-sol")
+            measuredAt(873_000, rows = 2)
             val grown = previous + """{"role":"user","content":"${"x".repeat(90_000)}"},"""
-            val oversized = send(client, server.port, grown, "continue", PreflightPrompt(model = "gpt-6-sol"))
+            val oversized = ask(grown, "continue")
             assertEquals(400, oversized.status.value, "measured input alone exceeds W")
             val firstRefusal = oversized.bodyAsText()
             assertTooLong(firstRefusal, "This first message is too long for claudex.", "872,000")
             assertEquals(2, upstream.upstreamBodies.size)
             assertTrue("compaction-preflight-first-exchange" in recorded(root))
-        } finally {
-            server.stop()
-            client.close()
-            upstream.stop()
         }
-    }
 
     @Test
     fun `measured text prefix with a large image passes through without a byte refusal`(@TempDir root: Path) = runTest {
@@ -458,8 +448,6 @@ class HeadServerOverflowStatusTest {
      *  line say "prompt is too long", which a first message's line leaves out (failure-handling slice 2). */
     private val earlier = """{"role":"assistant","content":"earlier"},"""
 
-    private fun head(root: Path, upstream: MockChatGptUpstream): HeadServer = fixture.head(root, upstream)
-
     private suspend fun send(
         client: HttpClient,
         port: Int,
@@ -468,22 +456,19 @@ class HeadServerOverflowStatusTest {
         system: String,
     ): HttpResponse = fixture.send(client, port, previous, content, PreflightPrompt(system))
 
-    private fun recorded(root: Path): String = fixture.recorded(root)
-
     @Test
     fun `upstream overflow before client content is HTTP 400 before SSE`(@TempDir root: Path) = runTest {
         val upstream = MockChatGptUpstream()
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val server = head(root, upstream)
+        val server = fixture.head(root, upstream)
         try {
             server.start()
-            val previous = """{"role":"assistant","content":"earlier"},"""
-            val overflow = send(client, server.port, previous, "go", "SCENARIO:overflow_sse")
+            val overflow = send(client, server.port, earlier, "go", "SCENARIO:overflow_sse")
             assertEquals(400, overflow.status.value, "size error precedes HTTP 200 and SSE")
             val body = overflow.bodyAsText()
             assertTrue("invalid_request_error" in body && "prompt is too long" in body, body)
             assertEquals("false", overflow.headers["x-should-retry"])
-            val trace = recorded(root)
+            val trace = fixture.recorded(root)
             assertTrue("\"answer\":{\"status\":400" in trace, trace)
             assertTrue("\"first_frame\"" !in trace, "an undelivered opener cannot mark the first frame: $trace")
             assertEquals(1, upstream.upstreamBodies.size)
@@ -498,7 +483,7 @@ class HeadServerOverflowStatusTest {
     fun `zero event context rejection before SSE is HTTP 400`(@TempDir root: Path) = runTest {
         val upstream = MockChatGptUpstream()
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val server = head(root, upstream)
+        val server = fixture.head(root, upstream)
         try {
             server.start()
             val response = send(client, server.port, earlier, "go", "SCENARIO:zero_event_overflow")
@@ -516,7 +501,7 @@ class HeadServerOverflowStatusTest {
     fun `upstream HTTP context rejection is a downstream HTTP 400`(@TempDir root: Path) = runTest {
         val upstream = MockChatGptUpstream()
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val server = head(root, upstream)
+        val server = fixture.head(root, upstream)
         try {
             server.start()
             val response = send(client, server.port, earlier, "go", "SCENARIO:overflow_http")
@@ -535,7 +520,7 @@ class HeadServerOverflowStatusTest {
     fun `overflow after model content stays inside committed SSE`(@TempDir root: Path) = runTest {
         val upstream = MockChatGptUpstream()
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val server = head(root, upstream)
+        val server = fixture.head(root, upstream)
         try {
             server.start()
             val response = send(client, server.port, earlier, "go", "SCENARIO:overflow_after_content")
@@ -554,7 +539,7 @@ class HeadServerOverflowStatusTest {
     fun `a different upstream error keeps the in-band SSE contract`(@TempDir root: Path) = runTest {
         val upstream = MockChatGptUpstream()
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-        val server = head(root, upstream)
+        val server = fixture.head(root, upstream)
         try {
             server.start()
             val failure = send(client, server.port, "", "go", "SCENARIO:failed")

@@ -91,10 +91,14 @@ public class PeerTargets(private val registry: SessionSource) {
         }
     }
 
-    private fun matches(all: List<SessionRecord>, query: String): List<SessionRecord> {
-        val byId = all.filter { it.sessionId == query }
-        val byName = all.filter { it.name == query }
-        val byPrefix = all.filter { query.length >= MIN_PREFIX_CHARS && it.sessionId?.startsWith(query) == true }
-        return listOf(byId, byName, byPrefix).firstOrNull { it.isNotEmpty() }.orEmpty()
-    }
+    private fun matches(all: List<SessionRecord>, query: String): List<SessionRecord> =
+        all.filter { it.sessionId == query }
+            .ifEmpty { all.filter { it.name == query } }
+            .ifEmpty {
+                if (query.length < MIN_PREFIX_CHARS) {
+                    emptyList()
+                } else {
+                    all.filter { it.sessionId?.startsWith(query) == true }
+                }
+            }
 }

@@ -172,8 +172,14 @@ public class TurnTrace internal constructor(
                 putJsonObject(RESPONSE) {
                     put("status", status)
                     headersOf(this, attempt.response.headers)
-                    put(RAW_TEXT, HeaderRedaction.redactText(attempt.response.errorText ?: responseText))
-                    put(TRUNCATED, attempt.response.errorText == null && responseTruncated)
+                    val refused = attempt.response.errorText
+                    val (text, truncated) = if (refused == null) {
+                        HeaderRedaction.redactText(responseText) to responseTruncated
+                    } else {
+                        store.bounded(HeaderRedaction.redactText(refused))
+                    }
+                    put(RAW_TEXT, text)
+                    put(TRUNCATED, truncated)
                 }
             }
             attempt.failure?.let { put("failure", HeaderRedaction.redactText(it)) }

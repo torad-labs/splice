@@ -151,7 +151,8 @@ class PacedBurstTest {
         val counters = perf.snapshot().counters
         assertEquals(2L, counters[PerfKeys.ARRIVAL_BURSTS])
         assertEquals(2_000L, counters[PerfKeys.ARRIVAL_SILENCE_MAX_MS])
-        assertEquals(DeltaShape.ARRIVING, DeltaPacer().shapeOf(native), "a native key order is visible to the pacer")
+        val shape = DeltaPacer().factsOf(native).shape
+        assertEquals(DeltaShape.ARRIVING, shape, "a native key order is visible to the pacer")
     }
 
     @Test
@@ -161,8 +162,8 @@ class PacedBurstTest {
             "\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n"
         val jsonBesideTextType = head + "\"opaque\":{\"type\":\"text_delta\"}," +
             "\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n"
-        assertEquals(DeltaShape.ARRIVING, DeltaPacer().shapeOf(textBesideEmptyField), "its own text counts")
-        assertEquals(DeltaShape.HIDDEN, DeltaPacer().shapeOf(jsonBesideTextType), "a JSON delta is not visible")
+        assertEquals(DeltaShape.ARRIVING, DeltaPacer().factsOf(textBesideEmptyField).shape, "its own text counts")
+        assertEquals(DeltaShape.HIDDEN, DeltaPacer().factsOf(jsonBesideTextType).shape, "a JSON delta is not visible")
     }
 
     private fun freshChannel(sink: MutableList<String>) = ClientChannel(

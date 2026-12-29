@@ -29,11 +29,11 @@ internal class CommandAccess(private val people: ServerPeople, private val teams
     /** Why [person] may not use [command], naming it, or null when they may: their own grant where the operator
      *  set one, else their team's, else every command. */
     fun refusal(person: String, command: ServedCommand): String? {
-        val own = people.of(person).commands
-        val team = people.team(person, teams)
-        val grant = own ?: team?.let { people.ofTeam(it).commands }?.let { CommandGrant(names = it) } ?: return null
+        val standing = people.standing(person, teams)
+        val own = standing.commands
+        val grant = own ?: standing.teamCommands?.let { CommandGrant(names = it) } ?: return null
         if (grant.allows(command)) return null
-        val whose = if (own != null) "their own" else "team ${LogSafe.str(team.orEmpty())}'s"
+        val whose = if (own != null) "their own" else "team ${LogSafe.str(standing.team.orEmpty())}'s"
         return "$person may not use ${command.name} on this server: the commands they may use are ${grant.said} " +
             "($whose setting); ask the server's operator if they need it"
     }

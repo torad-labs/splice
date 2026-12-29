@@ -105,13 +105,14 @@ internal class SessionsRelaunchCommand(
                 )
             }
         }
+        val unread = read.values.count { it.unread != null }
         val planted = read.filterValues { it == SessionKeys.Held.YES }.keys.toList()
-        if (planted.isEmpty()) return nothingToDo()
+        if (planted.isEmpty() && unread == 0) return nothingToDo()
         val own = ancestors.pids()
         val (mine, others) = planted.partition { pidOf(it) in own }
         mine.forEach(::ownSession)
         val relaunched = relaunchAll(key, others, whenIdle)
-        return summary(relaunched, left = planted.size - relaunched)
+        return summary(relaunched, left = planted.size - relaunched, unread)
     }
 
     private fun nothingToDo(): Int {
@@ -121,15 +122,16 @@ internal class SessionsRelaunchCommand(
         return 0
     }
 
-    /** The run's last line. It fails while any session is left, so it is run again until it passes. */
-    private fun summary(relaunched: Int, left: Int): Int {
-        val rest = if (left == 0) {
-            "no running session holds one of splice's keys any more"
-        } else {
+    /** The run's last line. It fails while any session is left, or could not be read, so it is run again until it
+     *  passes. */
+    private fun summary(relaunched: Int, left: Int, unread: Int): Int {
+        val rest = listOfNotNull(
             "left $left unresolved. Use `$VERB --when-idle` to wait for active clients without stopping them"
-        }
-        out.line("$VERB: relaunched $relaunched; $rest.")
-        return if (left == 0) 0 else 1
+                .takeIf { left > 0 },
+            "could not read $unread, named above, which may still hold one of splice's keys".takeIf { unread > 0 },
+        ).ifEmpty { listOf("no running session holds one of splice's keys any more") }
+        out.line("$VERB: relaunched $relaunched; ${rest.joinToString("; ")}.")
+        return if (left + unread == 0) 0 else 1
     }
 
     /** A running session splice launched on a head or on a door (door-sessions), which a relaunch starts again. */

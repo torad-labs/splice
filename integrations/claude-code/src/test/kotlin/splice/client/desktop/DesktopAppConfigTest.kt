@@ -1,19 +1,25 @@
 // Verifies Claude Desktop 3P library, beside() discovery, and managed-policy path resolution across Linux and macOS.
 package splice.client.desktop
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
 
-class DesktopAppConfigTest {
-    private fun envOf(vararg entries: Pair<String, String>): EnvReader {
-        val map = entries.toMap()
-        return EnvReader { map[it] }
-    }
+internal fun envOf(vararg entries: Pair<String, String>): EnvReader {
+    val map = entries.toMap()
+    return EnvReader { map[it] }
+}
 
+class DesktopAppConfigTest {
     @Test
     fun `explicit XDG_CONFIG_HOME overrides linux only and is ignored on macos`(@TempDir tmp: Path) {
         val home = tmp.resolve("home")
@@ -75,13 +81,37 @@ class DesktopAppConfigTest {
     }
 
     @Test
-    fun `beside returns empty when config home does not exist`(@TempDir tmp: Path) {
+    fun `a config home that does not exist has none beside it, and its configurations are read as Desktop reads them`(
+        @TempDir tmp: Path,
+    ) {
         val missingHome = tmp.resolve("missing-home")
 
         assertEquals(
             emptyList<DesktopAppConfig>(),
             DesktopAppConfig(envOf(HOME_KEY to missingHome.toString()), osName = MAC_OS).beside(),
         )
+
+        val config = DesktopAppConfig(envOf(HOME_KEY to missingHome.toString()), osName = MAC_OS)
+        assertNull(DesktopConfigId.safeFile(config, "a\u0000b"), "an id no path can spell names no file")
+
+        val other = """{"id":"other","name":"theirs"}"""
+        val mine = """{"id":"$SPLICE_ID","name":"mine"}"""
+        val twice = json("""{"entries":[$mine,$other,{"id":"$SPLICE_ID","name":"again"}]}""")
+        assertEquals(
+            json("""{"appliedId":"$SPLICE_ID","entries":[$mine,$other]}"""),
+            config.withSplice(twice, SPLICE_ID),
+            "listed once, under the name it had first",
+        )
+
+        fun markets(url: String, repo: String) =
+            """{"source":"url","url":"$url"},{"source":"github","repo":"$repo"}"""
+        val filled = config.withPolicy(
+            json("""{"allowedPluginMarketplaces":[${markets("https://h.example/Team", repo = "Acme/Tools")}]}"""),
+            json("""{"allowedPluginMarketplaces":[${markets("https://h.example/team", repo = "acme/tools")}]}"""),
+        )
+        val urls = filled.getValue("allowedPluginMarketplaces").jsonArray
+            .map { it.jsonObject["url"]?.jsonPrimitive?.content }
+        assertEquals(listOf("https://h.example/Team", null, "https://h.example/team"), urls)
     }
 
     @Test
@@ -103,6 +133,9 @@ class DesktopAppConfigTest {
     }
 }
 
+private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+private const val SPLICE_ID = "0c55b4b2-2dc7-4f0a-9d5e-6b1f0f6f7a10"
 private const val HOME_KEY = "HOME"
 private const val XDG_KEY = "XDG_CONFIG_HOME"
 private const val LINUX_OS = "Linux"

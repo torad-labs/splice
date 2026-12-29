@@ -5,6 +5,7 @@
 package splice.sessions.peer.journal
 
 import splice.core.util.HandledFailures
+import splice.storage.io.TopologyFileLock
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -18,23 +19,35 @@ internal class JournalCursors(dir: Path, private val files: PeerJournalFiles) {
     private val webhookFile: Path = dir.resolve(PEER_WEBHOOK_CURSOR_FILE)
     private val codexFile: Path = dir.resolve(PEER_CODEX_CURSOR_FILE)
 
-    /** The seq of the last message a codex peer finished handing to its thread, or 0 before the first. */
-    fun codex(): Long = numberIn(codexFile) ?: 0L
+    /** The seq of the last message a codex peer finished handing to its thread; null when the file is not there or
+     *  holds no number, and the journal's hand-over records then say how far it got. */
+    fun codex(): Long? = numberIn(codexFile)
 
     fun advanceCodex(to: Long) {
         files.writeNumber(codexFile, to)
     }
 
-    /** A new Codex consumer inherits acknowledged mail once; later acknowledgments cannot skip its pending work. */
+    /** A Codex consumer with no place of its own inherits acknowledged mail once; later acknowledgments cannot skip its
+     *  pending work. */
     fun inheritReadForCodex() {
-        if (Files.notExists(codexFile)) advanceCodex(read())
+        if (codex() == null) advanceCodex(read())
     }
 
     /** The last seq the reader acknowledged, or 0. */
     fun read(): Long = numberIn(readFile) ?: 0L
 
-    fun advanceRead(to: Long) {
-        files.writeNumber(readFile, to)
+    /** Moves the read cursor up to [to], and never back; the cursor as it then stands. Two requests can acknowledge at
+     *  once, and so can two daemons while one hands over to the next, so the read, the compare and the write are one
+     *  step under a lock they all take. */
+    fun advanceRead(to: Long): Long {
+        val before = read()
+        if (to <= before) return before
+        files.prepare()
+        return TopologyFileLock.held(readFile) {
+            val held = read()
+            if (to > held) files.writeNumber(readFile, to)
+            maxOf(held, to)
+        }
     }
 
     /** The last seq the webhook finished, or null when it never pushed or its cursor was reset. */

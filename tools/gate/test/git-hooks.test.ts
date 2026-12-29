@@ -4,14 +4,12 @@
 // module, and a node_modules symlink to the real one, so the pinned ast-grep is the one the gate runs. No test copies
 // the shared checkout. Gradle is a fake, `compiler`, that judges the scratch worktree's bytes. The probes that need the real
 // gradle wrapper check gradle, not the hooks, and live in gradle-inputs.test.ts.
-import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
   checksFor,
   commitGate,
-  fallbackGate,
   type GateRunner,
   type HookDeps,
   failureLines,
@@ -26,8 +24,10 @@ import {
   prePush,
   printableRemote,
   rerunTasks,
+  LINTS_AT_PUSH,
   SHIM_BEGIN,
   scanMirror,
+  sharedGate,
   shimText,
 } from "../src/commands/hook.ts";
 import type { LintVerdict } from "../src/lib/lint-staged.ts";
@@ -36,6 +36,7 @@ import { parseProfile, type PushTiming } from "../src/lib/prepush-timing.ts";
 import { preparePrePushTree } from "../src/lib/prepush-tree.ts";
 import { type LaneOptions, ownerOf } from "../src/lib/push-lane.ts";
 import { type Layout, layout } from "../src/lib/repo.ts";
+import { commit, git, IDENTITY, MODULE_SETTINGS, scratchRepos, writeFile } from "./scratch-repo.ts";
 
 const { repoRoot } = layout();
 
@@ -45,7 +46,6 @@ const TARGET = "core/src/main/kotlin/splice/core/Probe.kt";
 const SOURCE_FILE = "core/src/main/kotlin/splice/core/Widget.kt";
 const VIOLATION = 'class Probe {\n    fun endTurn(out: Writer) {\n        out.write("message_stop")\n    }\n}\n';
 const CLEAN = "class Probe {\n    fun endTurn(out: Writer) {\n        out.close()\n    }\n}\n";
-const MODULE_SETTINGS = 'rootProject.name = "scratch"\ninclude(":core")\nproject(":core").projectDir = file("core")\n';
 
 // Real gradle output, copied from runs on this checkout. The app test task died reading its own results: once
 // gradle's EOF, once a results file a parallel run had removed. Gradle prints no path for EOF without --stacktrace.
@@ -68,42 +68,7 @@ const RESULTS_TRACE = [
 const LOCK_TRACE = "Timeout waiting to lock file hash cache (~/.gradle/caches/9.7.1). It is currently in use by another Gradle instance.\n";
 const COMPILE_RED = "> Task :core:compileKotlin FAILED\ne: file:///work/repo/core/src/A.kt:12:5 Unresolved reference 'x'\n";
 
-const scratch: string[] = [];
-const dir = (prefix: string): string => {
-  const path = mkdtempSync(join(tmpdir(), prefix));
-  scratch.push(path);
-  return path;
-};
-
-// Fixtures read no ambient git config: not the operator's global hooks, filters or identity, and not the system's.
-// Git's own switches point at an empty file and no system config for this run, and are put back after it.
-const ambientGit = { GIT_CONFIG_GLOBAL: Bun.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: Bun.env.GIT_CONFIG_NOSYSTEM };
-const EMPTY_GIT_CONFIG = join(dir("splice-hook-config-"), "gitconfig");
-writeFileSync(EMPTY_GIT_CONFIG, "");
-Bun.env.GIT_CONFIG_GLOBAL = EMPTY_GIT_CONFIG;
-Bun.env.GIT_CONFIG_NOSYSTEM = "1";
-
-afterAll(() => {
-  for (const path of scratch) rmSync(path, { recursive: true, force: true });
-  for (const [key, value] of Object.entries(ambientGit)) {
-    if (value === undefined) delete Bun.env[key];
-    else Bun.env[key] = value;
-  }
-});
-
-function git(cwd: string, args: readonly string[]): void {
-  const proc = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
-}
-
-/** The fixture's own identity and no signing, for every git command that writes a commit: the fixtures read no ambient git
- *  config, and a runner with no identity of its own (CI) cannot auto-detect one. */
-const IDENTITY = ["-c", "user.name=test", "-c", "user.email=test@test", "-c", "commit.gpgsign=false"] as const;
-
-/** A commit with the fixture's own identity and no signing. It runs the hooks the fixture has, and no others. */
-function commit(root: string, subject: string): void {
-  git(root, [...IDENTITY, "commit", "-q", "-m", subject]);
-}
+const { dir, wallsRepo } = scratchRepos("splice-hook");
 
 /** A rebase onto [onto] with the fixture's own identity: a rebase rewrites commits, and needs a committer like a commit does. */
 function rebase(root: string, onto: string): void {
@@ -113,31 +78,6 @@ function rebase(root: string, onto: string): void {
 function head(root: string): string {
   const proc = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root, stdout: "pipe" });
   return proc.stdout.toString().trim();
-}
-
-/** A scratch repository with the walls, one gradle module (`:core`), and the real ast-grep. Its scaffold is one base
- *  commit, and the symlinks and gradle's output are excluded, so every dirty path a test sees is one the test wrote. */
-function wallsRepo(): string {
-  const root = dir("splice-hook-git-");
-  git(root, ["init", "-q"]);
-  writeFileSync(join(root, ".git", "info", "exclude"), "node_modules\ngradlew\ngradle\n.gradle\nbuild\n");
-  cpSync(join(repoRoot, "sgconfig.yml"), join(root, "sgconfig.yml"));
-  cpSync(join(repoRoot, "quality", "rules"), join(root, "quality", "rules"), { recursive: true });
-  symlinkSync(join(repoRoot, "node_modules"), join(root, "node_modules"));
-  writeFileSync(join(root, "settings.gradle.kts"), MODULE_SETTINGS);
-  mkdirSync(join(root, "gradle"), { recursive: true });
-  writeFileSync(join(root, "gradle", "module-law.txt"), ":core ->\n");
-  git(root, ["add", "--", "sgconfig.yml", "quality", "settings.gradle.kts"]);
-  git(root, ["add", "-f", "--", "gradle/module-law.txt"]);
-  commit(root, "chore(test): scratch scaffold");
-  // The scaffold is what origin/main is in this repository, so a new branch's base is the scaffold.
-  git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-  return root;
-}
-
-function writeFile(root: string, path: string, content: string): void {
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), content);
 }
 
 function lay(root: string): Layout {
@@ -797,7 +737,7 @@ describe("the legs that read no code run and pass before gradle starts", () => {
     const judged = head(root);
     const calls: string[][] = [];
     // The leg moves the pushed branch back to the scaffold, as a peer's command in the shared checkout can while the legs run.
-    const move = `GIT_CONFIG_GLOBAL=${JSON.stringify(EMPTY_GIT_CONFIG)} GIT_CONFIG_NOSYSTEM=1 git -C ${JSON.stringify(root)} update-ref ${branchRef(root)} refs/remotes/origin/main`;
+    const move = `GIT_CONFIG_GLOBAL=${JSON.stringify(Bun.env.GIT_CONFIG_GLOBAL)} GIT_CONFIG_NOSYSTEM=1 git -C ${JSON.stringify(root)} update-ref ${branchRef(root)} refs/remotes/origin/main`;
     const legs: Leg[] = [{ task: "attribution", command: ["bash", "-c", move], inputs: ["**/*.kt"] }];
     const { result, text } = await captured(() => prePush(lay(root), pushOf(root, judged), { gate: compiler(root, calls), openRun: () => null, legs }));
     expect(result).toBe(1);
@@ -1236,6 +1176,55 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     expect(blocked.lines[0]?.verdict).toBe("fail:attribution");
     change(root, ".github/secret-scan-allow.toml", "# changed");
     expect((await judge(root, pushOf(root, head(root)), ssh, { legs: [allowlist] })).result).toBe(1);
+  });
+
+  /** Runs [work] on a machine whose checkout at [root] names a runner and a checks group; both answer with [answer], a shell body. */
+  const withRunner = async <T,>(root: string, answer: string, work: () => Promise<T>): Promise<T> => {
+    const bin = dir("splice-lint-runner-");
+    writeFileSync(join(bin, "job-runner"), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
+    const names = ["splice.gradleRunnerPortable", "splice.checksGroup"];
+    for (const name of names) git(root, ["config", "--local", name, "job-runner"]);
+    const before = { PATH: Bun.env.PATH, CI: Bun.env.CI, SPLICE_GRADLE_HERE: Bun.env.SPLICE_GRADLE_HERE, SPLICE_PLACED: Bun.env.SPLICE_PLACED };
+    try {
+      Bun.env.PATH = `${bin}:${before.PATH ?? ""}`;
+      delete Bun.env.CI;
+      delete Bun.env.SPLICE_GRADLE_HERE;
+      delete Bun.env.SPLICE_PLACED;
+      return await work();
+    } finally {
+      for (const name of names) git(root, ["config", "--local", "--unset", name]);
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete Bun.env[key];
+        else Bun.env[key] = value;
+      }
+    }
+  };
+
+  test("where a runner is named, a commit starts no linter and the push runs them over its changed Kotlin in the checks group", async () => {
+    const { root } = moneyPush();
+    change(root, "tools/gate/index.ts", "");
+    const tip = head(root);
+    writeFile(root, MONEY, "package splice.core\n\nclass Money(val cents: Long)\n");
+    git(root, ["add", MONEY]);
+    // This scratch checkout holds no version catalog, so linters started by the commit could not judge, and would refuse it.
+    const committed = await withRunner(root, "exit 1", () => captured(() => commitGate(lay(root), { legs: NO_LEGS })));
+    expect(committed.text).toContain("they judge the push");
+    expect(committed.result).toBe(0);
+    expect((await captured(() => commitGate(lay(root), { legs: NO_LEGS }))).result).toBe(1);
+
+    const list = join(dir("splice-lint-list-"), "files.json");
+    const pushed = (runner: string) => withRunner(root, runner, () => judge(root, pushOf(root, tip), ssh));
+    const finding = "ktlint  core/src/main/kotlin/splice/core/Money.kt:3:10: Missing spacing";
+    const red = await pushed(`for last; do :; done; cp "$last" "${list}"; echo '${finding}'; exit 1`);
+    expect(red.result).toBe(1);
+    expect(red.text).toContain(finding);
+    expect(red.lines[0]?.verdict).toBe("fail:ktlint, detekt");
+    expect(JSON.parse(readFileSync(list, "utf8"))).toEqual([MONEY]);
+    expect((await pushed("exit 0")).result).toBe(0);
+    // A group that starts what it is given runs the linters themselves, and a tree they cannot judge does not pass.
+    const real = await pushed('exec "$@"');
+    expect(real.result).toBe(1);
+    expect(real.text).toContain("ktlint/detekt could not judge");
   });
 
   test("a changed class filters each checked module's test task to the classes that reach it, and the mode line names them", async () => {
@@ -1823,14 +1812,38 @@ describe("hook install", () => {
     expect(ran(shimText(bun, "/main/tools/gate/index.ts", "pre-push"), dir("splice-bare-"))).toBe("/main/tools/gate/index.ts hook pre-push");
   });
 
-  test("install falls back to the main checkout's gate, even when it runs in a worktree", () => {
+  test("in a checkout that names a runner, only a tree whose gate would lint each commit is judged by the shared gate", () => {
+    const tree = dir("splice-tree-");
+    git(tree, ["init", "-q"]);
+    writeFile(tree, "tools/gate/index.ts", "");
+    git(tree, ["config", "--local", "splice.gradleRunnerPortable", "job-runner --"]);
+    const shim = shimText(sayer(), "/shared/tools/gate/index.ts", "pre-commit");
+    expect(ran(shim, tree)).toBe("/shared/tools/gate/index.ts hook pre-commit");
+    // The gate under test carries the file the shim looks for, so a tree that holds this gate is judged by it.
+    writeFile(tree, LINTS_AT_PUSH, readFileSync(join(repoRoot, LINTS_AT_PUSH), "utf8"));
+    const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: tree, stdout: "pipe" }).stdout.toString().trim();
+    expect(ran(shim, tree)).toBe(`${join(top, "tools", "gate", "index.ts")} hook pre-commit`);
+  });
+
+  test("install checks the shared gate out beside the repository, from a worktree too, and moves it to the commit it runs from", () => {
     const main = dir("splice-main-");
     git(main, ["init", "-q"]);
-    git(main, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    const gateAt = (text: string) => {
+      mkdirSync(join(main, "tools", "gate"), { recursive: true });
+      writeFileSync(join(main, "tools", "gate", "index.ts"), text);
+      git(main, ["add", "-A"]);
+      git(main, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", text]);
+    };
+    gateAt("old");
     const worktree = join(dir("splice-wt-"), "wt");
     git(main, ["worktree", "add", "-q", worktree]);
     const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], { cwd: main, stdout: "pipe" }).stdout.toString().trim();
-    expect(fallbackGate(worktree)).toBe(join(top, "tools", "gate", "index.ts"));
-    expect(fallbackGate(main)).toBe(join(top, "tools", "gate", "index.ts"));
+    const shared = join(top, ".git", "splice-gate", "tools", "gate", "index.ts");
+    expect(sharedGate(worktree)).toBe(shared);
+    expect(readFileSync(shared, "utf8")).toBe("old");
+    gateAt("new");
+    expect(readFileSync(shared, "utf8")).toBe("old");
+    expect(sharedGate(main)).toBe(shared);
+    expect(readFileSync(shared, "utf8")).toBe("new");
   });
 });

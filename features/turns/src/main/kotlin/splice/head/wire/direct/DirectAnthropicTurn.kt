@@ -120,17 +120,9 @@ public class DirectAnthropicTurn(
         drive: DirectTurnDrive,
     ) {
         val response = SseResponse { out ->
-            coroutineScope {
-                // A quiet ACP prompt has no next write on which to discover a lost reader.
-                val disconnect = launch {
-                    ClientConnectionClose.await(call)
-                    this@coroutineScope.cancel("Desktop client disconnected")
-                }
-                try {
-                    writeStream(out, model, usagePayload, GatewayTurns.clientPingMs(call), told, drive)
-                } finally {
-                    disconnect.cancel()
-                }
+            // A quiet ACP prompt has no next write on which to discover a lost reader.
+            whileConnected(call) {
+                writeStream(out, model, usagePayload, GatewayTurns.clientPingMs(call), told, drive)
             }
         }
         call.respond(response)
@@ -184,20 +176,25 @@ public class DirectAnthropicTurn(
         drive: DirectTurnDrive,
     ) {
         val terminal = CollectingTerminal(model, usagePayload, voice = told)
+        // A collected turn writes nothing until it ends, so only the connection says its reader left.
+        whileConnected(call) { finish(terminal, drive(terminal)) }
+        val status = HttpStatusCode.fromValue(terminal.httpStatus())
+        JsonReply(status, JsonWire.string(terminal.responseBody())).send(call)
+    }
+
+    /** Runs [answer], cancelling it when [call]'s client closes its connection. */
+    private suspend inline fun whileConnected(call: ApplicationCall, crossinline answer: suspend () -> Unit) {
         coroutineScope {
-            // A collected turn writes nothing until it ends, so only the connection says its reader left.
             val disconnect = launch {
                 ClientConnectionClose.await(call)
                 this@coroutineScope.cancel("Desktop client disconnected")
             }
             try {
-                finish(terminal, drive(terminal))
+                answer()
             } finally {
                 disconnect.cancel()
             }
         }
-        val status = HttpStatusCode.fromValue(terminal.httpStatus())
-        JsonReply(status, JsonWire.string(terminal.responseBody())).send(call)
     }
 
     private suspend fun finish(terminal: TurnTerminal, outcome: DirectTurnOutcome) {

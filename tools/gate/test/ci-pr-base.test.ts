@@ -176,3 +176,29 @@ test("the PR platform command and Gradle planner keep laws, unfiltered suites an
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a module whose settings and build script use Gradle's other spellings is checked, and so is what depends on it", () => {
+  const root = mkdtempSync("/tmp/splice-ci-spelling-");
+  try {
+    git(root, "init", "-b", "main");
+    write(root, "tools/gate/config/ladder.json", '{ "legs": [] }\n');
+    write(root, "gradle/module-law.txt", ":core ->\n");
+    // :core keeps the folder Gradle derives, :base:text a nested one, and :app is moved by a spaced mapping.
+    write(root, "settings.gradle.kts", 'include(":core", ":base:text")\ninclude( ":app" )\nproject( ":app" ).projectDir = file( "daemon/app/" )\n');
+    write(root, "core/build.gradle.kts", "");
+    write(root, "base/text/build.gradle.kts", "");
+    write(root, "daemon/app/build.gradle.kts", 'dependencies {\n  implementation(project( ":core" ))\n  runtimeOnly(project( path = ":base:text" ))\n}\n');
+    snapshot(root, "base");
+    const checked = (path: string): readonly string[] => {
+      write(root, path, "class Changed\n");
+      snapshot(root, path);
+      const { changed } = ciChanges(root, git(root, "rev-parse", "HEAD~1"));
+      return ciSelection(root, changed).gradle.filter((task) => task.endsWith(":check")).sort();
+    };
+    expect(checked(source)).toEqual([":app:check", ":core:check"]);
+    expect(checked("base/text/src/main/kotlin/Text.kt")).toEqual([":app:check", ":base:text:check"]);
+    expect(checked("daemon/app/src/main/kotlin/App.kt")).toEqual([":app:check"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

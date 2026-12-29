@@ -26,11 +26,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
 import splice.app.control.peer.PeersMount
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -43,8 +40,6 @@ import splice.desktop.steer.RecoveredReceiptFactory
 import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.desktop.steer.SteerDelivery
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerOutbox
@@ -71,7 +66,6 @@ import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -713,18 +707,7 @@ class DesktopProjectDiscoveryTest {
         val delivery = DesktopProjectDelivery { peer, _, _, text, _ -> delivered += peer to text }
         val parts = PeerParts(store, registry, outbox, PeerServiceSource { services }, log, desktopDelivery = delivery)
         val key = MgmtKey(StatePaths(baseOverride = root.resolve("control")))
-        val guard = ControlGuard(
-            key,
-            ControlAudit(log),
-            log,
-            HeapIngress(
-                JvmHeap.budget,
-                { Knob.MAX_REQUEST_BYTES.count().toInt() },
-                AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-                readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-            ),
-            peers = store,
-        )
+        val guard = peerGuardFor(key, log, store)
         val discovery = DesktopProjectChatDiscovery(
             EnvReader { k -> if (k == "XDG_CONFIG_HOME") xdg.toString() else null },
             log,

@@ -283,6 +283,26 @@ class LimitResetRoutesTest {
         }
 
     @Test
+    fun `asking again after a restart sends the request whose answer was lost`() {
+        spendAnswer = null
+        testApplication {
+            routes()
+            assertEquals(HttpStatusCode.Conflict, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
+        }
+
+        spendAnswer = """{"result":"reset","resets_left":1}"""
+        testApplication {
+            routes()
+            assertEquals(HttpStatusCode.OK, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
+            assertEquals(HttpStatusCode.OK, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
+        }
+
+        val ids = spends.map { text(it, "request_id") }
+        assertEquals(ids[0], ids[1], "the lost request, sent again")
+        assertEquals(2, ids.distinct().size, "a reset asked for after the first was confirmed is a new one: $ids")
+    }
+
+    @Test
     fun `a command with no Claude login says it has no resets`() = testApplication {
         routes(claudeLogins = false)
 

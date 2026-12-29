@@ -51,7 +51,7 @@ class DoctorFixIdTest {
     fun `every prerequisite fix reaches the report as written, links included`() {
         val rows = binaries.map { DoctorCheck(it.name, CheckStatus.FAIL, it.missingDetail, it.fix) }
         val fixes = checks(rows, env = emptyMap()).map { it.getValue("fix").jsonPrimitive.content }
-        binaries.zip(fixes).forEach { (spec, fix) -> assertEquals(spec.fix, fix, spec.name) }
+        assertEquals(binaries.map { it.fix }, fixes)
     }
 
     @Test

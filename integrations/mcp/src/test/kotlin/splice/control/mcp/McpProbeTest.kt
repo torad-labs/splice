@@ -54,9 +54,13 @@ class McpProbeTest {
 
     @Test
     fun `a handshake the child never finishes is given up on, by kind`() = runBlocking {
-        val result = answer(hostWith(McpHostConfig(initializeTimeout = { Duration.ZERO })).probe.test("fake").json())
+        val tested = hostWith(McpHostConfig(initializeTimeout = { Duration.ZERO }))
+        val result = answer(tested.probe.test("fake").json())
         assertEquals("false", result.getValue("ok").jsonPrimitive.content, "$result")
         assertEquals("timeout", result.getValue("kind").jsonPrimitive.content, "$result")
+        assertEquals("true", result.getValue("started").jsonPrimitive.content, "its process did run: $result")
+        val absent = answer(tested.probe.test("absent").json())
+        assertEquals("false", absent.getValue("started").jsonPrimitive.content, "nothing was started: $absent")
     }
 
     @Test

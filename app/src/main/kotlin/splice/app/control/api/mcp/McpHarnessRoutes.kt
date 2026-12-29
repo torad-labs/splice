@@ -3,23 +3,19 @@
 // Never returns credential values, headers, env maps, or raw URLs.
 package splice.app.control.api.mcp
 
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
-import io.ktor.server.response.respondText
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.control.NoStoreReply
 import splice.core.json.SpliceJson
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
@@ -45,8 +41,6 @@ private data class McpHarnessSyncRequest(
     val import: Boolean = false,
 )
 
-private data class HarnessHttpReply(val status: HttpStatusCode, val body: JsonObject)
-
 private const val HARNESS_PERMS_ERROR = "MCP state requires owner-only filesystem permissions"
 
 /** Serves Console reads, user MCP imports, and multi-harness syncs behind [ControlGuard]. */
@@ -64,7 +58,7 @@ internal class McpHarnessRoutes(
 
     suspend fun status(call: ApplicationCall) {
         val state = withContext(io) { ops.snapshotJson() }
-        reply(call, state, HttpStatusCode.OK)
+        NoStoreReply(HttpStatusCode.OK, state).send(call)
     }
 
     suspend fun importServers(call: ApplicationCall) {
@@ -72,10 +66,14 @@ internal class McpHarnessRoutes(
         val sources = ops.parseSources(req.sources)
             ?: return replyError(call, HttpStatusCode.BadRequest, "unknown MCP import source")
         val selectedNames = req.servers.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // No list means every new server; a list of blanks named none, and is not that.
+        if (req.servers.isNotEmpty() && selectedNames.isEmpty()) {
+            return replyError(call, HttpStatusCode.BadRequest, "servers names no server; leave it out to import all")
+        }
         val outcome = mutation.withLock {
             withContext(io) { runImportReply(sources, selectedNames) }
         }
-        reply(call, outcome.body, outcome.status)
+        outcome.send(call)
     }
 
     suspend fun syncHarnesses(call: ApplicationCall) {
@@ -85,10 +83,10 @@ internal class McpHarnessRoutes(
         val outcome = mutation.withLock {
             withContext(io) { runSyncReply(explicit, req.import) }
         }
-        reply(call, outcome.body, outcome.status)
+        outcome.send(call)
     }
 
-    private fun runImportReply(sources: List<McpImportSource>, filter: Set<String>): HarnessHttpReply = try {
+    private fun runImportReply(sources: List<McpImportSource>, filter: Set<String>): NoStoreReply = try {
         val imported = ops.performImport(sources, filter)
         val body = buildJsonObject {
             put("ok", true)
@@ -96,7 +94,7 @@ internal class McpHarnessRoutes(
             put("names", buildJsonArray { imported.forEach { add(JsonPrimitive(it)) } })
             put("state", ops.snapshotJson())
         }
-        HarnessHttpReply(HttpStatusCode.OK, body)
+        NoStoreReply(HttpStatusCode.OK, body)
     } catch (failure: IOException) {
         errorReply(
             HttpStatusCode.InternalServerError,
@@ -107,13 +105,13 @@ internal class McpHarnessRoutes(
         errorReply(HttpStatusCode.InternalServerError, HARNESS_PERMS_ERROR)
     }
 
-    private suspend fun runSyncReply(explicit: Set<McpHarness>, importFirst: Boolean): HarnessHttpReply = try {
+    private suspend fun runSyncReply(explicit: Set<McpHarness>, importFirst: Boolean): NoStoreReply = try {
         val report = ops.performSync(explicit, importFirst)
         if (report == null) {
             errorReply(HttpStatusCode.BadRequest, "no target harnesses detected")
         } else {
             val code = if (report.allOk) HttpStatusCode.OK else HttpStatusCode.InternalServerError
-            HarnessHttpReply(code, ops.buildSyncBody(report))
+            NoStoreReply(code, ops.buildSyncBody(report))
         }
     } catch (failure: IOException) {
         errorReply(
@@ -127,24 +125,15 @@ internal class McpHarnessRoutes(
 
     private suspend inline fun <reified T> decodeBody(call: ApplicationCall): T? = try {
         json.decodeFromString<T>(call.receiveText().ifBlank { "{}" })
-    } catch (failure: SerializationException) {
-        HandledFailures.record("control.mcp_harness.decode_body", failure, log)
-        replyError(call, HttpStatusCode.BadRequest, "expected a JSON object")
-        null
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("control.mcp_harness.decode_body", failure, log)
         replyError(call, HttpStatusCode.BadRequest, "expected a JSON object")
         null
     }
 
-    private fun errorReply(status: HttpStatusCode, message: String): HarnessHttpReply =
-        HarnessHttpReply(status, buildJsonObject { put("error", message) })
+    private fun errorReply(status: HttpStatusCode, message: String): NoStoreReply =
+        NoStoreReply(status, buildJsonObject { put("error", message) })
 
     private suspend fun replyError(call: ApplicationCall, status: HttpStatusCode, message: String) =
-        reply(call, buildJsonObject { put("error", message) }, status)
-
-    private suspend fun reply(call: ApplicationCall, body: JsonObject, status: HttpStatusCode) {
-        call.response.headers.append("Cache-Control", "no-store")
-        call.respondText(body.toString(), ContentType.Application.Json, status)
-    }
+        errorReply(status, message).send(call)
 }

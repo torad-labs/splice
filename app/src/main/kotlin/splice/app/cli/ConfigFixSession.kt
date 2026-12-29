@@ -243,7 +243,6 @@ internal class ConfigFixSession(
      *  edit one of them had prepared from the older bytes is refused at its own re-read instead. The file keeps the
      *  line ends it was written with, `\r\n` or `\n`. */
     private inline fun rewrite(change: (List<String>) -> List<String>) {
-        backupOnce()
         TopologyFileLock.held(file) {
             val now = Files.readString(file)
             if (now != checked) {

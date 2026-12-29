@@ -210,6 +210,7 @@ public class UpstreamClient(
         // whose renewal failed is asked of the engine as a refused login, and a lookup that threw an I/O failure (a
         // credential lock or file this machine could not use) is that login's local read failure, never a throw the
         // turn would report as the upstream resetting the connection (audit, Nov 9, 2026).
+        state.onLogin(ctx)
         val looked = Cancellables.runCatchingCancellable { ctx.requireAuth() }
             .getOrElse { LoginAnswer.Unrenewed(RefreshOutcome.ReadFailed(it)) }
         return when (val answer = looked) {

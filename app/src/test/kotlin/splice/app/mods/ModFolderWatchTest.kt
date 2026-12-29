@@ -219,7 +219,7 @@ class ModFolderWatchTest {
         try {
             // Sessions are recovered only once a mod is installed, so this job never completes.
             rig.runner.start(recoveredSessions = Job())
-            rig.eventually { true.takeIf { Files.notExists(left) } }
+            rig.eventually { Unit.takeIf { Files.notExists(left) } }
         } finally {
             rig.runner.stop()
         }

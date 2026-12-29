@@ -15,7 +15,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
 
 class RateLimitReadDuringFlushTest {
 
@@ -43,7 +42,7 @@ class RateLimitReadDuringFlushTest {
                     reading.countDown()
                 }
             }
-            thread(block = reader::run)
+            Thread(reader).start()
             val wasReading = try {
                 reading.await(5, TimeUnit.SECONDS).also { store.flushNow() }
             } finally {

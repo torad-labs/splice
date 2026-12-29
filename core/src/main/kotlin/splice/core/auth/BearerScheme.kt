@@ -2,8 +2,6 @@
 // (HeadServer.authorize) must accept identical Authorization bytes; each carried its own copy of
 // this regex and they drifted once already — the control plane rejected lowercase `bearer` until
 // 2026-07-22 because only the inference copy was case-insensitive.
-// Named object since the 2026-08-16 style migration (HD-M8): the parser reads a raw header String
-// and there is no splice type to hang it on. Same name, same regex, same trimming.
 package splice.core.auth
 
 // FILE SCOPE ON PURPOSE: one compiled Regex for the process, as it was before the migration — a

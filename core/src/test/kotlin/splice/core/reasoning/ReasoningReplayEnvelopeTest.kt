@@ -24,8 +24,19 @@ class ReasoningReplayEnvelopeTest {
             "summary":[{"type":"summary_text","text":"model summary"}],
             "content":[{"type":"reasoning_text","text":"model readable content"}]}""",
         ).jsonObject
-        val encoded = ReasoningReplay.encodeReasoningEnvelope(item)
+        val encoded = checkNotNull(ReasoningReplay.encodeReasoningEnvelope(item))
         assertEquals(item, ReasoningReplay.decodeReasoningEnvelope(encoded))
+
+        // Transcripts hold v1 envelopes, so what is written stays v1 and one written long ago still reads.
+        val written = Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8)
+        assertEquals("""{"tag":"splice-reasoning","v":1,"item":{""", written.substringBefore("\"id\""), written)
+        val kept = """{"tag":"splice-reasoning","v":1,"item":{"id":"rs_1","encrypted_content":"ciphertext"}}"""
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"type":"reasoning","id":"rs_1","encrypted_content":"ciphertext","summary":[]}""",
+            ),
+            ReasoningReplay.decodeReasoningEnvelope(Base64.getEncoder().encodeToString(kept.toByteArray())),
+        )
     }
 
     @Test

@@ -1,8 +1,5 @@
 // NEW: V4-124 — the composition WALL for the three system-prompt layers.
 //
-// WALLS FIRST (the row's own rule): this file is written against the API before the API exists, so
-// it is RED on the tree it was authored on and stays the definition of done until it is green.
-//
 // WHAT IT PINS, and why each pin is here rather than in an integration test:
 //   · ALL EIGHT append/replace combinations over the three layers. The rule is not "compose three
 //     texts" — it is that a REPLACE at any layer replaces the client's field AND EVERY EARLIER
@@ -17,10 +14,12 @@
 // is exactly the single head layer, which is byte-for-byte what the tree sends today.
 package splice.core.prompt
 
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.Executable
 import splice.core.topology.ProjectConfig
 import splice.core.topology.ProjectHeadPrompt
 import java.nio.file.Paths
@@ -54,43 +53,30 @@ class SystemPromptLayersTest {
 
     private fun texts(resolved: List<EffectiveSystemPrompt>): List<String> = resolved.map { it.text }
 
-    private fun modes(resolved: List<EffectiveSystemPrompt>): List<SystemPromptMode> = resolved.map { it.mode }
-
     // ── the truth table: eight combinations, and the fold is a fold ──────────────────────────────
 
     @Test
-    fun `a replace at the head layer keeps every later append after it`() {
-        val resolved = layers(SystemPromptMode.REPLACE, SystemPromptMode.APPEND, SystemPromptMode.APPEND)
-
-        assertEquals(listOf("N", "P", "H"), texts(resolved))
-        assertEquals(
-            listOf(SystemPromptMode.REPLACE, SystemPromptMode.APPEND, SystemPromptMode.APPEND),
-            modes(resolved),
+    fun `a replace drops every layer before it and keeps every append after it, in all eight combinations`() {
+        val append = SystemPromptMode.APPEND
+        val replace = SystemPromptMode.REPLACE
+        // The modes of the head, project and project-head layers, whose texts are N, P and H; then what is left.
+        val table = listOf(
+            listOf(append, append, append) to listOf("N" to append, "P" to append, "H" to append),
+            listOf(replace, append, append) to listOf("N" to replace, "P" to append, "H" to append),
+            listOf(append, replace, append) to listOf("P" to replace, "H" to append),
+            listOf(append, append, replace) to listOf("H" to replace),
+            listOf(replace, replace, append) to listOf("P" to replace, "H" to append),
+            listOf(replace, append, replace) to listOf("H" to replace),
+            listOf(append, replace, replace) to listOf("H" to replace),
+            listOf(replace, replace, replace) to listOf("H" to replace),
         )
-    }
-
-    @Test
-    fun `a replace at the project layer drops the head layer and keeps the project-head append`() {
-        val resolved = layers(SystemPromptMode.APPEND, SystemPromptMode.REPLACE, SystemPromptMode.APPEND)
-
-        assertEquals(listOf("P", "H"), texts(resolved))
-        assertEquals(listOf(SystemPromptMode.REPLACE, SystemPromptMode.APPEND), modes(resolved))
-    }
-
-    @Test
-    fun `a replace at the project-head layer drops both earlier layers`() {
-        val resolved = layers(SystemPromptMode.APPEND, SystemPromptMode.APPEND, SystemPromptMode.REPLACE)
-
-        assertEquals(listOf("H"), texts(resolved))
-        assertEquals(listOf(SystemPromptMode.REPLACE), modes(resolved))
-    }
-
-    @Test
-    fun `two replaces - head and project-head - leave only the deepest replace`() {
-        val resolved = layers(SystemPromptMode.REPLACE, SystemPromptMode.APPEND, SystemPromptMode.REPLACE)
-
-        assertEquals(listOf("H"), texts(resolved))
-        assertEquals(listOf(SystemPromptMode.REPLACE), modes(resolved))
+        assertAll(
+            table.map { (modes, left) ->
+                Executable {
+                    assertEquals(left, layers(modes[0], modes[1], modes[2]).map { it.text to it.mode }, "$modes")
+                }
+            },
+        )
     }
 
     // ── deepest root wins ────────────────────────────────────────────────────────────────────────

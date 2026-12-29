@@ -20,21 +20,8 @@
 //
 // The rule that replaced them: a reader may only touch bytes its segment DECLARES it owns and that
 // are actually present, every multi-byte read is unsigned into a Long, and a number that is not a
-// possible image is UNKNOWN rather than small.
-//
-// That sentence used to end "applied to PNG, JPEG and RIFF alike", and the RIFF third of it was
-// FALSE when written: the rule reached every chunk and not the container holding them, so a RIFF
-// declaring it ended after its form word still had a VP8X read out of the bytes past that end.
-// Both reviewers found it independently by replaying the rule against every reader rather
-// than against the ones this note named — which is the argument for stating a claim narrowly
-// enough to be checked. The container bound now lives in WebpChunks.read, and the rule is applied
-// where it says it is.
-//
-// PACKAGE (arch law, caught by the gate): splice.core.wire is for SERIALIZABLE wire DTOs and the
-// arch test enforces that every class there carries @Serializable. This is behaviour, not a wire
-// type — nothing here ever crosses a wire — so it lives in splice.core.media beside the policy that
-// consumes it. The reader, the signatures and the RIFF walk are siblings in this package
-// (ImageBytes.kt, ImageMagics.kt, WebpChunks.kt); the concentration wall split them out of here.
+// possible image is UNKNOWN rather than small. A container's declared end bounds the segments in it
+// the same way (WebpChunks.read).
 package splice.core.media
 
 import splice.core.util.HandledFailures
@@ -86,9 +73,9 @@ public class ImageHeaderProbe {
     }
 
     /**
-     * The same, from base64 text. Only the HEADER WINDOW is read — a screenshot is megabytes and
-     * every format here is settled inside the first few dozen bytes, so touching the whole payload
-     * to reach two integers is exactly the waste this seam exists to avoid.
+     * The same, from base64 text. Only the HEADER WINDOW is read: a screenshot is megabytes, and
+     * touching all of it to reach two integers is exactly the waste this seam exists to avoid. A
+     * JPEG or WebP whose dimensions sit past the window reads as unknown.
      *
      * [data] is a CharSequence and the scan STOPS at the window, both deliberately: the first
      * version filtered whitespace across the entire string before taking 128 chars, so the law was

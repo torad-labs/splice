@@ -47,6 +47,12 @@ private val DECLINES: List<Decline> = listOf(
     Decline.NoSharedLogin,
     Decline.Unfit(weight = 212_992L, limit = 131_072L),
     Decline.SpliceKeyAsLogin(listOf("ANTHROPIC_AUTH_TOKEN")),
+    Decline.UpstreamsFull("team-provider", each = 4),
+    Decline.NotLaunched,
+    Decline.UnknownFields(listOf("future_field"), table = null),
+    Decline.CapabilityRefused("checker", reason = "Not allowed"),
+    Decline.CapabilityFailed("checker", why = "its worker ended"),
+    Decline.ModeRefused("review", reason = "Not allowed"),
 ) + PreflightKind.entries.map { Decline.Preflight(it, windowTokens = 262_144L) } +
     RequestFeature.entries.map(Decline::Untranslatable)
 
@@ -112,7 +118,7 @@ private object Section11 {
     fun of(cause: FailureCause): Fam? = when (cause) {
         is FailureCause.Provider -> provider(cause)
         // custom-provider (cp-tls): a certificate no root trusts meets the same refusal on every re-send.
-        is FailureCause.Path -> permanent(cause.permanent)
+        is FailureCause.Path -> permanent((cause as? FailureCause.Path.Unreachable)?.why == Unreach.UNTRUSTED)
         is FailureCause.Splice -> splice(cause)
     }
 
@@ -394,8 +400,8 @@ class ClientWireRecordTest {
         resent: Boolean?,
         told: String,
     ): String? = when {
-        answer.status != HttpStatus.TOO_MANY_REQUESTS || answer.shouldRetry == false ->
-            "L is not a 429 the client retries: $told"
+        answer.status != HttpStatus.TOO_MANY_REQUESTS || answer.shouldRetry != null ->
+            "L is not a 429 without x-should-retry: $told"
         resent != true -> "L not re-asked: $told"
         answer.resetsAt != cause.nextReset -> "L names another reset: $told"
         answer.recheck != otherLogin -> "L rechecks where no other login serves: $told"
@@ -413,13 +419,22 @@ class ClientWireRecordTest {
     }
 }
 
+/** Whether a login cause still answers with a status at [at]: an open stream carries none. Splice's [door] refuses at
+ *  admission, and asked about a stream that is about to open it answers in band. */
+private fun takesStatus(at: Position, door: Boolean): Boolean = when (at.moment) {
+    Moment.ADMISSION, Moment.NON_STREAM -> true
+    Moment.BEFORE_COMMIT -> !door
+    Moment.COMMITTED, Moment.MID_CONTENT -> false
+}
+
 /** A login cause answers with a status while the status is splice's to choose: 401 for the client's own forwarded
  *  login and for the credential it sent splice itself, 403 for a login splice holds, each with a case in the record.
  *  x-should-retry false stops the client on the first two kinds; splice's door sends no such header, so the client
  *  re-reads its key helper on the 401 and a rotated key strands no session (http-401). */
 private fun loginMiss(case: Answered): String? {
-    val status = case.answer.status ?: return null
+    val status = case.answer.status
     val door = case.cause is FailureCause.Splice.Declined
+    if (!takesStatus(case.at, door)) return status?.let { "login status on an open stream: $case" }
     val client = (case.cause as? FailureCause.Provider.AuthRejected)?.owner == LoginOwner.CLIENT
     val expected = if (client || door) HttpStatus.UNAUTHORIZED else HttpStatus.FORBIDDEN
     val held = httpCase(case.answer, case.at)?.let(ReactionRecord::case) != null

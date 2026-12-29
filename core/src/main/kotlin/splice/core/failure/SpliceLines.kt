@@ -121,9 +121,9 @@ public enum class SessionNote { NEW_LOGIN, RESET, RETRY, FREED }
  *  happened and what happens next. Times read through [time], in the machine's zone with its abbreviation. */
 internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
     private val spoken = Spoken(time)
-    private val providers = ProviderSentences(spoken)
-    private val splices = SpliceSentences(spoken)
     private val holds = HoldSentences(spoken)
+    private val providers = ProviderSentences(spoken, holds)
+    private val splices = SpliceSentences(spoken)
 
     /** The line a failed turn ends with. [answer] is what the client is told (ClientWire.answer): a line says Claude
      *  Code sends the turn again only when [WireAnswer.clientResends] says it does, and otherwise says what to do. */
@@ -165,20 +165,18 @@ internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
     /** The line that opens a recovery episode: what the turn met, and what it does about it. It quotes no provider,
      *  but for a spent account's hold, whose line names what the person settles (section 10). */
     fun waiting(wait: WaitLine, facts: LineFacts): SpliceLine {
-        val hold = wait.next as? Recovery.Hold
-        if (hold != null) {
-            val said = holds.holding(wait.cause, hold, facts)
-            return fit(said.what, said.quote, (said.next as? Next.Then)?.text)
-        }
-        val resumes = wait.next == Recovery.Resume
-        val at = Position(if (resumes) Moment.MID_CONTENT else Moment.BEFORE_COMMIT, streamBegan = resumes)
         val next = when (val then = wait.next) {
             is Recovery.RetryIn -> spoken.retry(then.waitMs, facts.now)
             Recovery.Resume -> "This turn continues from where it stopped."
             Recovery.AskAgain -> "This turn asks again."
             Recovery.OtherLogin -> "Another ${facts.head} login is free, so this turn continues there."
-            is Recovery.Hold -> null
+            is Recovery.Hold -> {
+                val said = holds.holding(wait.cause, then, facts)
+                return fit(said.what, said.quote, (said.next as? Next.Then)?.text)
+            }
         }
+        val resumes = wait.next == Recovery.Resume
+        val at = Position(if (resumes) Moment.MID_CONTENT else Moment.BEFORE_COMMIT, streamBegan = resumes)
         return fit(said(wait.cause, at, facts, ongoing = true).what, null, next)
     }
 

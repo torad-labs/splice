@@ -37,7 +37,7 @@ internal class CodeModeHistorySweeper(private val dir: Path, private val log: Lo
         if (stayed > 0) {
             log("[code-mode] history sweep left $stayed file(s) it could not remove; the next sweep retries")
         }
-        return swept
+        return swept.copy(stayed = stayed)
     }
 
     private fun journals(files: List<Path>, beforeMs: Long): CodeModeHistorySwept {
@@ -86,14 +86,12 @@ internal class CodeModeHistorySweeper(private val dir: Path, private val log: Lo
     /** The conversation digest a history file is named by, or null for a name no conversation writes. */
     private fun conversation(file: Path): String? {
         val name = file.fileName.toString()
-        val digest = name.substringBefore('.')
-        val hex = digest.length == CONVERSATION_DIGEST_CHARS && digest.all { it in '0'..'9' || it in 'a'..'f' }
-        return digest.takeIf { hex && name.length > CONVERSATION_DIGEST_CHARS }
+        return name.substringBefore('.').takeIf { HISTORY_FILE.matches(name) }
     }
 }
 
 // What [CodeModeHistorySweeper] reads as a file it left: newer than the cut, or already gone.
 private const val NOT_REMOVED = -1L
 
-// A history file is named by the SHA-256 hex digest of its conversation key.
-private const val CONVERSATION_DIGEST_CHARS = 64
+// The names [CodeModeHistoryPaths] writes: a journal or its older copy, their staging files, and the locks beside them.
+private val HISTORY_FILE = Regex("[0-9a-f]{64}\\.jsonl?(\\.checkpoint|\\.migrating)?(\\.lock)?")

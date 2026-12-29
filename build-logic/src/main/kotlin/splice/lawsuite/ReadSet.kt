@@ -30,8 +30,8 @@ object ReadSet {
      *  deleted root would otherwise shrink the set in silence. */
     fun git(repo: File, roots: List<String>): List<String> {
         val perRoot = roots.associateWith { root ->
-            val present = listed(repo, root, "--cached", "--others", "--exclude-standard")
-            present - listed(repo, root, "--deleted").toSet()
+            val present = listed(repo, listOf(root), "--cached", "--others", "--exclude-standard")
+            present - listed(repo, listOf(root), "--deleted").toSet()
         }
         perRoot.forEach { (root, files) ->
             check(files.isNotEmpty()) { "the read-set root '$root' contributes no file to the set in $repo" }
@@ -40,11 +40,7 @@ object ReadSet {
         set.zipWithNext().firstOrNull { (a, b) -> a == b }?.let { (name) ->
             error("the read set names '$name' twice: two roots overlap, or git listed it twice in $repo")
         }
-        set.forEach { path ->
-            check(repo.resolve(path).isFile) {
-                "the read set lists '$path', which is not a file in $repo and which git does not call deleted"
-            }
-        }
+        requireFiles(repo, set, "the read set")
         return set
     }
 
@@ -72,11 +68,7 @@ object ReadSet {
         val present = listed(repo, specs, "--cached", "--others", "--exclude-standard")
         val set = (present - listed(repo, specs, "--deleted").toSet()).sorted()
         check(set.isNotEmpty()) { "no file in $repo matches any of the leg's globs $globs" }
-        set.forEach { path ->
-            check(repo.resolve(path).isFile) {
-                "the leg's set lists '$path', which is not a file in $repo and which git does not call deleted"
-            }
-        }
+        requireFiles(repo, set, "the leg's set")
         return set
     }
 
@@ -99,8 +91,14 @@ object ReadSet {
         return set.joinToString("") { "$it\u0000" }
     }
 
-    private fun listed(repo: File, root: String, vararg modes: String): List<String> =
-        listed(repo, listOf(root), *modes)
+    /** Every path of [set] must be a regular file in [repo]; one that is not throws by name, as listed by [owner]. */
+    private fun requireFiles(repo: File, set: List<String>, owner: String) {
+        set.forEach { path ->
+            check(repo.resolve(path).isFile) {
+                "$owner lists '$path', which is not a file in $repo and which git does not call deleted"
+            }
+        }
+    }
 
     private fun listed(repo: File, roots: List<String>, vararg modes: String): List<String> {
         val command = listOf("git", "ls-files") + modes + listOf("-z", "--") + roots
@@ -144,14 +142,11 @@ object ReadSet {
     /** Every file git TRACKS, repo-relative and sorted, minus git's own deleted answer, strict UTF-8; each must be a regular file.
      *  The set a law that reads "every tracked text file" starts from, before its rules filter it. */
     fun tracked(repo: File): List<String> {
-        val set = (listed(repo, ".", "--cached") - listed(repo, ".", "--deleted").toSet()).sorted()
+        val root = listOf(".")
+        val set = (listed(repo, root, "--cached") - listed(repo, root, "--deleted").toSet()).sorted()
         check(set.isNotEmpty()) { "git tracks no file in $repo" }
         set.zipWithNext().firstOrNull { (a, b) -> a == b }?.let { (name) -> error("git listed '$name' twice in $repo") }
-        set.forEach { path ->
-            check(repo.resolve(path).isFile) {
-                "the tracked set lists '$path', which is not a file in $repo and which git does not call deleted"
-            }
-        }
+        requireFiles(repo, set, "the tracked set")
         return set
     }
 

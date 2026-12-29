@@ -17,6 +17,14 @@ class LadderTableTest {
         assertEquals(listOf("bun", "x"), leg.command)
         assertEquals(emptyList<String>(), leg.dependsOn)
         assertEquals(emptyList<String>(), leg.files.inputs)
+        assertEquals(false, leg.fresh)
+    }
+
+    @Test
+    fun `fresh is read from a boolean and refused as anything else`() {
+        assertEquals(true, LadderTable.parse(row("fresh" to true)).fresh)
+        val failure = assertThrows(IllegalStateException::class.java) { LadderTable.parse(row("fresh" to "true")) }
+        assertTrue(failure.message.orEmpty().contains("leg: `fresh` is not true or false"), failure.message)
     }
 
     @Test

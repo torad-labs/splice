@@ -15,6 +15,7 @@ class McpChildLinesTest {
         val answers = listOf(
             """{"jsonrpc":"2.0","id":7,"result":{"text":"$large","id":9}}""",
             """{"id": 7, "result": {"text": "$large"}, "jsonrpc": "2.0"}""",
+            """{"id":7,"jsonrpc":"2.0","result":{"text":"$large","id":9}}""",
             """{"jsonrpc":"2.0","result":{"id":9,"text":"$large"},"id":7}""",
             """{"result":{"id":9,"text":"$large"},"jsonrpc":"2.0","id":7}""",
             """{"error":{"code":1,"message":"$large"},"id":7,"jsonrpc":"2.0"}""",

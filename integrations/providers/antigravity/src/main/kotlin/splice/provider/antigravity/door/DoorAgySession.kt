@@ -135,8 +135,9 @@ internal class DoorAgySession(
         if (!fresh) journal.acknowledged()
         journal.open(ask)
         journal.finish(ask.trailingToolResults)
-        val wire = opener.forWire(journal.replay(ask))
-        pages.bind(wire.transcript)
+        val replayed = journal.replay(ask)
+        pages.bind(replayed.transcript)
+        val wire = opener.prepareWire(replayed, fresh)
         if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire)
         val prepared = pages.prepare(wire, fresh, opener.canPage())
         if (pages.indexed) resume.usedRecords()
@@ -336,6 +337,7 @@ private class DoorSessionOpener(
     val throttle = child.throttle
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
+    private var resumed = false
 
     fun offer(tools: List<AnthropicToolDef>) {
         bridge.setTools(tools + pages.tool)
@@ -343,8 +345,26 @@ private class DoorSessionOpener(
 
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
-    fun forWire(ask: DoorAgyAsk): DoorAgyAsk =
-        if (append) ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null)) else ask
+    fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
+        if (!fresh || !append) return ask
+        val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeUnless { resumed }
+        val history = historyForHook(ask)
+        bridge.armOpeningContext(system, history)
+        return ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null, history = null))
+    }
+
+    private fun historyForHook(ask: DoorAgyAsk): String? {
+        val raw = ask.transcript.history ?: return null
+        val withoutSystem = ask.copy(transcript = ask.transcript.copy(systemOnlyPrefix = null))
+        val chosen = if (canPage() && DoorPromptSize().overflow(withoutSystem, fresh = true) != null) {
+            pages.indexHistory(withoutSystem.transcript).also {
+                if (pages.indexed) resume.usedRecords()
+            }.history
+        } else {
+            raw
+        }
+        return chosen?.removePrefix(DOOR_HISTORY_PREFIX)?.takeIf { it.isNotBlank() }
+    }
 
     suspend fun ensureOpen(ask: DoorAgyAsk): DoorStep<AgySession> {
         state.snapshot().session?.let { return DoorStep.Ready(it) }
@@ -423,7 +443,6 @@ private class DoorSessionOpener(
         if (hello == null) return unusable(refusal ?: AGY_SIGN_IN)
         append = hello.append
         offer(initialTools)
-        val system = ask.transcript.systemOnlyPrefix?.substringAfter('\n')?.takeIf { append }
         val opener = AgyOpener(connection, cwd, OPEN_TIMEOUT_MS)
         val bridged = initialTools.isNotEmpty() || append || hello.httpTools
         val previous = resume.claim(ask)
@@ -434,7 +453,7 @@ private class DoorSessionOpener(
             serverNames = if (bridged) listOf(CHAT_MCP_SERVER) else emptyList(),
             log = log,
         )
-        bridge.armSystemInstructions(system?.takeUnless { opened.resumed })
+        resumed = opened.resumed
         return published(opened, ask, previous)
     }
 

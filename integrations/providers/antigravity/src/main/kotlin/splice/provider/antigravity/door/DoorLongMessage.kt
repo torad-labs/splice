@@ -66,7 +66,7 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     fun prepare(ask: DoorAgyAsk, fresh: Boolean, canPage: Boolean = true): DoorAgyAsk {
-        val chosen = if (fresh && canPage) withRecords(ask.transcript) else ask.transcript
+        val chosen = if (fresh && canPage) indexHistory(ask.transcript) else ask.transcript
         val wire = ask.copy(transcript = chosen)
         if (indexed && DoorPromptSize().overflow(wire, fresh = true) == null) return wire
         // Even if the spoken turns alone need several pages, never put indexed results back into those pages.
@@ -83,9 +83,10 @@ internal class DoorLongMessage(names: Set<String>) {
         return ask.copy(latestUserContent = prompt, transcript = sent)
     }
 
-    private fun withRecords(transcript: DoorAgyTranscript): DoorAgyTranscript {
+    fun indexHistory(transcript: DoorAgyTranscript): DoorAgyTranscript {
+        val current = transcript.history ?: return transcript
         val history = records?.value?.history ?: return transcript
-        if (history.length >= transcript.history.orEmpty().length) return transcript
+        if (history.length >= current.length) return transcript
         indexed = true
         return transcript.copy(history = history)
     }
@@ -135,19 +136,53 @@ internal class DoorLongMessage(names: Set<String>) {
 }
 
 internal class DoorPageSlices {
-    fun split(text: String, direct: Boolean = false): List<String> = buildList {
+    fun split(text: String, direct: Boolean = false): List<String> =
+        if (direct) splitChars(text, DIRECT_CHARS) else splitUtf8(text, PAGE_UTF8_BYTES)
+
+    private fun splitChars(text: String, limit: Int): List<String> = buildList {
         var from = 0
         while (from < text.length) {
-            var end = minOf(from + (if (direct) DIRECT_CHARS else PAGE_CHARS), text.length)
+            var end = minOf(from + limit, text.length)
             if (end < text.length && text[end - 1].isHighSurrogate()) end--
             add(text.substring(from, end))
             from = end
         }
     }
+
+    fun splitUtf8(text: String, maxBytes: Int): List<String> = buildList {
+        var start = 0
+        var index = 0
+        var used = 0
+        while (index < text.length) {
+            val codePoint = Character.codePointAt(text, index)
+            val width = Character.charCount(codePoint)
+            val bytes = utf8Bytes(codePoint)
+            if (used > 0 && used + bytes > maxBytes) {
+                add(text.substring(start, index))
+                start = index
+                used = 0
+            }
+            index += width
+            used += bytes
+        }
+        if (start < text.length) add(text.substring(start))
+    }
+
+    private fun utf8Bytes(codePoint: Int): Int = when {
+        codePoint <= ASCII_MAX -> 1
+        codePoint <= TWO_BYTE_MAX -> 2
+        codePoint <= THREE_BYTE_MAX -> THREE_BYTES
+        else -> FOUR_BYTES
+    }
 }
 
-// why: a page fits within 24 KiB even for three-byte UTF-8 characters.
-private const val PAGE_CHARS = 8_192
+// why: keeps each MCP page within 32 KiB UTF-8 (well under agy's ~49 KB clip) while cutting round trips 4x.
+private const val PAGE_UTF8_BYTES = 32_768
 
 // why: even three-byte UTF-8 text fits with room for agy's wrapper and the part header.
 private const val DIRECT_CHARS = 50_000
+private const val ASCII_MAX = 0x7F
+private const val TWO_BYTE_MAX = 0x7FF
+private const val THREE_BYTE_MAX = 0xFFFF
+private const val THREE_BYTES = 3
+private const val FOUR_BYTES = 4

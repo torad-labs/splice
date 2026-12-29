@@ -32,11 +32,8 @@ public class CodeModeRankedSearch(
 
     private fun resolve(candidate: CodeModeManual.NestedTool): CodeModeManual.NestedTool? =
         definitions[candidate.codeModeName]?.takeIf {
-            it.name == candidate.name && namespace(it) == namespace(candidate)
+            it.name == candidate.name && it.namespace == candidate.namespace
         }
-
-    private fun namespace(tool: CodeModeManual.NestedTool): String =
-        tool.metadata.namespace?.takeIf { it.isNotEmpty() } ?: "functions"
 
     /** What [arguments] search for. */
     public fun query(arguments: JsonObject): String {

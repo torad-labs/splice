@@ -3,15 +3,16 @@
 // one of those lets the edit through green. Each case below is a changed path against the real ladder.
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
-import { gradleModules, moduleOf, readModuleGraph } from "../src/commands/hook.ts";
+import { join } from "node:path";
+import { gradleModules, moduleOf, readLadder, readModuleGraph } from "../src/commands/hook.ts";
+import { LADDER } from "../src/leg-inputs.ts";
 import { withBuildDeps } from "../src/lib/project-deps.ts";
 import { type Leg, prePushScope } from "../src/lib/prepush-scope.ts";
 import { layout } from "../src/lib/repo.ts";
 import { matchesAny } from "../src/lib/scope.ts";
 
 const { repoRoot } = layout();
-const { legs } = JSON.parse(readFileSync(`${repoRoot}/tools/gate/config/ladder.json`, "utf8")) as { legs: Leg[] };
+const legs = readLadder(repoRoot);
 const found = gradleModules(repoRoot);
 const graph = withBuildDeps(found, readModuleGraph(repoRoot), (module) => {
   const file = `${repoRoot}/${module.dir}/build.gradle.kts`;
@@ -21,7 +22,7 @@ const selects = (path: string, task: string): boolean =>
   prePushScope({ legs, modules: found.map((m) => m.path), moduleOf: (p) => moduleOf(found, p), changed: [path], graph })
     .decisions.find((decision) => decision.kind === "check" && decision.name === task)?.selected === true;
 
-const ENV = "envE2eMatrix", FULL = "e2eFullMatrix", ACCOUNTS = "accountJourneys", MOD = "modClientJourney", OWNER = "launchOwnerPackagedProof", RENEWAL = "loginRenewalPackaged", HARNESS = "e2eHarnessTests";
+const ENV = "envE2eMatrix", FULL = "e2eFullMatrix", ACCOUNTS = "accountJourneys", OWNER = "launchOwnerPackagedProof", RENEWAL = "loginRenewalPackaged", HARNESS = "e2eHarnessTests";
 
 describe("a change to what a journey judges selects that journey", () => {
   test("the platform owners select the install and matrix rows, and the hub's gate the matrix that runs the hub", () => {
@@ -64,6 +65,7 @@ describe("a change to what a journey judges selects that journey", () => {
       "app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt",
       "app/src/main/kotlin/splice/app/control/RosterAccountNames.kt",
       "app/src/main/kotlin/splice/app/control/gateway/GatewayProviderSnapshots.kt",
+      "app/src/main/resources/console/api.js",
       "app/src/main/resources/console/deck-accounts.js",
     ]) expect(selects(path, ACCOUNTS), `${path} ${ACCOUNTS}`).toBe(true);
     for (const path of [
@@ -98,34 +100,14 @@ describe("every hermetic arm of the journeys is in a row that a change to it sel
   });
 });
 
-// A row's verdict is a function of every local file its tests import. The inputs are hand-written globs, and each of
-// them has been short of the real closure at least once: the owner proof read tools/release/src/lib/shim.ts and the
-// sign-in row read the sandbox, with neither named, so an edit to them ran neither row.
-describe("a journey row's inputs cover every local file its entry points import", () => {
-  const entries: Record<string, string[]> = { [ACCOUNTS]: ["tools/e2e/src/commands/signin.ts"] };
-  const imported = (file: string): string[] =>
-    [...readFileSync(file, "utf8").matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["'](\.[^"']+)["']/g)].flatMap(([, spec]) => {
-      const base = resolve(dirname(file), spec!);
-      return [base, `${base}.ts`, `${base}/index.ts`].filter((candidate) => candidate.endsWith(".ts") && existsSync(candidate)).slice(0, 1);
-    });
-  const closure = (roots: string[]): string[] => {
-    const seen = new Set<string>();
-    const todo = roots.map((root) => resolve(repoRoot, root));
-    for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
-      if (seen.has(file) || !existsSync(file)) continue;
-      seen.add(file);
-      todo.push(...imported(file));
-    }
-    return [...seen].map((file) => relative(repoRoot, file));
-  };
-
-  for (const task of [ENV, FULL, ACCOUNTS, MOD, OWNER, RENEWAL, HARNESS]) {
-    test(task, () => {
-      const row = legs.find((leg) => leg.task === task)!;
-      const roots = [...(entries[task] ?? []), ...row.command.filter((arg) => arg.endsWith(".test.ts"))];
-      expect(roots.length, `${task} names no entry point`).toBeGreaterThan(0);
-      const outside = closure(roots).filter((file) => !matchesAny(row.inputs ?? [], file));
-      expect(outside, `${task} imports files its inputs do not name`).toEqual([]);
-    });
-  }
+// On Dec 29, 2026 one pull request made an import and another added a test that reached it; each passed alone and main went
+// red, because the row's list was kept by hand. An import now selects the row with nothing to list.
+test("a file a row's tests import, at any depth, selects that row without being listed", () => {
+  const listed = (JSON.parse(readFileSync(join(repoRoot, LADDER), "utf8")) as { legs: Leg[] }).legs;
+  const imported = "tools/desktop-sandbox/lib/paths.ts";
+  expect(matchesAny(listed.find((leg) => leg.task === FULL)!.inputs!, imported)).toBe(false);
+  expect(selects(imported, FULL)).toBe(true);
+  expect(selects("tools/gate/src/lib/repo.ts", ACCOUNTS)).toBe(true);
+  expect(selects("tools/release/src/lib/shim.ts", OWNER)).toBe(true);
+  expect(selects("tools/console-own/home.ts", HARNESS)).toBe(true);
 });

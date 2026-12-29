@@ -19,6 +19,7 @@ import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { recordHandledError } from "./handled-error.ts";
 import { utf8Env } from "./locale.ts";
+import { isGitCheckout } from "./repo.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
 
 export const BUILD_HERE = "SPLICE_GRADLE_HERE";
@@ -110,15 +111,21 @@ export function parseRunnerCommand(raw: string): string[] {
   return tokens;
 }
 
-/** The command this checkout names under [key]; only the repository's own config counts, never a global one. */
+/** The command this checkout names under [key]; only the repository's own config counts, never a global one. Git answers 1 for a
+ *  key that is not there. Any other failure says nothing about the key, so it is never read as "no runner is named". A copy of the
+ *  tree without git has no config, and so names nothing. */
 function configured(buildRoot: string, env: GradleRun["env"], key: string): string | undefined {
+  if (!isGitCheckout(buildRoot)) return undefined;
   const read = Bun.spawnSync(["git", "config", "--local", "--get", key], {
     cwd: buildRoot,
     env: { PATH: env.PATH ?? "", HOME: env.HOME ?? "" },
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
-  const name = read.exitCode === 0 ? read.stdout.toString().trim() : "";
+  if (read.exitCode !== 0 && read.exitCode !== 1) {
+    throw new Error(`gate: git config could not read ${key} in ${buildRoot} (exit ${read.exitCode}): ${read.stderr.toString().trim()}`);
+  }
+  const name = read.stdout.toString().trim();
   return name === "" ? undefined : name;
 }
 
@@ -136,9 +143,9 @@ function resolveRunner(raw: string | undefined, path: { PATH: string }): Resolve
   return { bin, prefix, display };
 }
 
-/** Undefined means Gradle runs here. A runner that is named but not on PATH is missing, never a reason to run here. */
+/** Undefined means Gradle runs here, as in a source archive, which has no git config to name a runner in. A runner that is named but not on PATH is missing, never a reason to run here. */
 function runnersFor({ buildRoot, env }: Location) {
-  if (env.CI || env[BUILD_HERE] || !existsSync(join(buildRoot, "tools", "gate", "index.ts"))) return undefined;
+  if (env.CI || env[BUILD_HERE] || !existsSync(join(buildRoot, "tools", "gate", "index.ts")) || !existsSync(join(buildRoot, ".git"))) return undefined;
   const namedMatching = configured(buildRoot, env, SYSTEM_RUNNER);
   const namedOther = configured(buildRoot, env, OTHER_RUNNER);
   const namedPortable = configured(buildRoot, env, PORTABLE_RUNNER);
@@ -388,7 +395,7 @@ process.stdout.write("\\n${LEGS_MARK}" + Buffer.from(JSON.stringify(results)).to
 
 /** Runs ladder legs (each an argv, from the tree's root) through the portable runner this checkout names, in ONE job, so a
  *  push sends one snapshot however many legs it has. Undefined runners mean the legs run here (`here`). */
-export async function legsElsewhere(run: Location, commands: readonly (readonly string[])[], native = false): Promise<LegsElsewhere> {
+export async function legsElsewhere(run: Location, commands: readonly (readonly string[])[], native = false, cancel?: AbortSignal): Promise<LegsElsewhere> {
   const runners = runnersFor(run);
   if (runners === undefined) return { kind: "here" };
   const runner = native ? runners.matching : (runners.short ?? runners.portable ?? runners.matching ?? runners.other);
@@ -404,7 +411,7 @@ export async function legsElsewhere(run: Location, commands: readonly (readonly 
   const { status } = await runRemote(
     { buildRoot: run.buildRoot, env: run.env, label, args: [] },
     argv,
-    { stdout: (text) => void (stdout += text), log: (text) => void (stderr += text) },
+    { cancel, stdout: (text) => void (stdout += text), log: (text) => void (stderr += text) },
   );
   const line = stdout.split("\n").findLast((text) => text.startsWith(LEGS_MARK));
   const rest = [stdout.split("\n").filter((text) => !text.startsWith(LEGS_MARK)).join("\n").trim(), stderr.trim()].filter((text) => text !== "").join("\n");
@@ -496,13 +503,8 @@ async function writeBase64Artifact(stream: ReadableStream<Uint8Array>, file: str
       if (slice.includes("=")) sawPadding = true;
       await out.writeFile(Buffer.from(slice, "base64"));
     }
-    const tail = (carry + decoder.decode()).replace(/\s+/g, "");
-    if (tail.length > 0) {
-      if (tail.length % 4 !== 0 || sawPadding || !BASE64_CHUNK.test(tail)) {
-        throw new Error("runner returned truncated or invalid base64 artifact data");
-      }
-      await out.writeFile(Buffer.from(tail, "base64"));
-    }
+    // Every whole group of four was written above, so what is left is a group cut short.
+    if (carry + decoder.decode() !== "") throw new Error("runner returned truncated base64 artifact data");
   } finally {
     await out.close();
   }

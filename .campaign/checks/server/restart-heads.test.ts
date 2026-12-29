@@ -5,8 +5,9 @@
 // those and no other, answers the heads it held, and refuses a key splice does not have.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { Splice, freePort, mockHead, until } from "./lib/harness.ts";
-import { Upstream } from "./lib/upstream.ts";
+import { Splice, until } from "./lib/harness.ts";
+import { restartPair } from "./lib/restart-pair.ts";
+import type { Upstream } from "./lib/upstream.ts";
 import { ask, launch, type Launched } from "../speed/lib/session.ts";
 
 setDefaultTimeout(120_000);
@@ -18,19 +19,10 @@ let mock: Launched;
 let pinned: Launched;
 
 beforeAll(async () => {
-  open = new Upstream("open", "open-model").start();
-  pinnedUp = new Upstream("pinned", "pinned-model").start();
-  s = await Splice.boot(
-    mockHead({ key: "open", command: "claude-open", port: await freePort(), url: open.url, model: "open-model" }) +
-      mockHead({
-        key: "pinned",
-        command: "claude-pinned",
-        port: await freePort(),
-        url: pinnedUp.url,
-        model: "pinned-model",
-        provider: "quirks = { slot_affinity = true }",
-      }),
-  );
+  const pair = await restartPair();
+  open = pair.open;
+  pinnedUp = pair.pinned;
+  s = await Splice.boot(pair.toml);
   mock = await launch(s, "claude-open");
   pinned = await launch(s, "claude-pinned");
 }, 900_000);

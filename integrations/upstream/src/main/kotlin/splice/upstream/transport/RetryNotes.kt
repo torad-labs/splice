@@ -25,17 +25,18 @@ internal object RetryNotes {
         val snippet = HeaderRedaction.redactText(failed.evidence.body.orEmpty()).take(ERR_SNIPPET)
         val stale = (failed.cause as? FailureCause.Provider.Rejected)?.staleReasoning == true
         val status = failed.evidence.status
+        val instead = insteadOfRetry(step)
         val line = when {
-            step is RetryStep.Again ->
-                "upstream $status attempt ${state.ledger.attempts}/$MAX_ATTEMPTS_OUTSIDE_HOLDS: $snippet"
+            instead == null -> "upstream $status attempt ${state.ledger.attempts}/$MAX_ATTEMPTS_OUTSIDE_HOLDS: $snippet"
             stale -> "upstream rejected this turn's stale reasoning, an encrypted_content error (no retry): $snippet"
-            else -> "upstream $status ${failed.cause} (no retry: ${stepWords(step)}): $snippet"
+            else -> "upstream $status ${failed.cause} (no retry: $instead): $snippet"
         }
         ctx.onRetry(line)
     }
 
-    private fun stepWords(step: RetryStep): String = when (step) {
-        is RetryStep.Again -> "sent again"
+    /** What the turn does instead of sending the request again, or null when it is sent again. */
+    private fun insteadOfRetry(step: RetryStep): String? = when (step) {
+        is RetryStep.Again -> null
         RetryStep.SwitchLogin -> "moved to another login"
         is RetryStep.Hold -> if (step.probes == Probes.RETRY_AFTER) {
             "Retry-After: one shared probe per login every ${MAX_RATE_LIMIT_COOLDOWN_MS}ms"

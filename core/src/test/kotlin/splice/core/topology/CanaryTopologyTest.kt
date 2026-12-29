@@ -6,6 +6,7 @@ package splice.core.topology
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.model.ExtraWindow
@@ -118,9 +119,15 @@ class CanaryTopologyTest {
         assertNull(sanitized.providers.getValue("demo").systemPromptFile)
         assertNull(sanitized.providers.getValue("demo").systemPromptMode)
         assertNull(sanitized.providers.getValue("demo").systemPromptStrip)
+        assertNull(sanitized.providers.getValue("demo").systemPromptStripFile)
         assertNull(sanitized.heads.getValue("demo").systemPrompt)
         assertNull(sanitized.heads.getValue("demo").systemPromptFile)
+        assertNull(sanitized.heads.getValue("demo").systemPromptMode)
+        assertNull(sanitized.heads.getValue("demo").systemPromptStrip)
+        assertNull(sanitized.heads.getValue("demo").systemPromptStripFile)
         assertEquals(ClaudeWrapperConfig(), sanitized.heads.getValue("demo").claude)
+        // A head with no scratch port of its own would listen on the live one.
+        assertThrows(NoSuchElementException::class.java) { CanaryTopology(topology).sanitized(41000, emptyMap()) }
         assertEquals(ShareConfig(), sanitized.share)
         assertEquals(ServerConfig(), sanitized.server)
         assertTrue(sanitized.remote.isEmpty())

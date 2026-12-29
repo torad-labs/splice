@@ -13,6 +13,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 trap finish EXIT
 
 TRANSCRIPT="$OUT/transcript.txt"
+# The model the provider added in step 2 serves, as the gateway names it.
+SELECTOR=claude-codex--gpt-5-codex
 : > "$TRANSCRIPT"
 # shown CMD...  — print "$ CMD", run it, show its output exactly as printed, keep the exit status.
 shown() {
@@ -78,24 +80,24 @@ add_codex() {
   cat "$out" >> "$TRANSCRIPT"; printf '[exit %s]\n\n' "$rc" >> "$TRANSCRIPT"
   since "$m"
   [ $rc -eq 0 ] || return 1
-  [ -x "$HOME/.local/bin/claudex" ] || { echo "claudex was not linked"; return 1; }
+  since "$m" | strip_ansi | grep -q "/model $SELECTOR" || { echo "the output never says which model to pick"; return 1; }
 }
-step "2. splice add codex signs in, writes the head and links claudex" add_codex
+step "2. splice add codex signs in, writes the provider and names its model" add_codex
 
-# 3. claudex lands in Claude Code and answers a turn (print mode, the same Claude Code process an interactive start execs)
+# 3. claude-splice lands in Claude Code and answers a turn (print mode, the same Claude Code process an interactive start execs)
 one_turn() {
   local m; m=$(mark)
-  shown claudex -p "say hi" </dev/null || return 1
+  shown claude-splice --model "$SELECTOR" -p "say hi" </dev/null || return 1
   since "$m" | grep -q 'ok after auth' || { echo "the turn's answer never arrived"; return 1; }
 }
-step "3. claudex starts the daemon, lands in Claude Code and answers a turn" one_turn
+step "3. claude-splice starts the daemon, lands in Claude Code and answers a turn" one_turn
 
 # 4. four sessions at once
 four_at_once() {
   local m i; m=$(mark)
-  printf '$ claudex -p "session N: say hi"   # x4, started in the same second\n' >> "$TRANSCRIPT"
+  printf '$ claude-splice --model %s -p "session N: say hi"   # x4, started in the same second\n' "$SELECTOR" >> "$TRANSCRIPT"
   for i in 1 2 3 4; do
-    (claudex -p "session $i: say hi" </dev/null > "$OUT/session-$i.out" 2>&1; echo $? > "$OUT/session-$i.rc") &
+    (claude-splice --model "$SELECTOR" -p "session $i: say hi" </dev/null > "$OUT/session-$i.out" 2>&1; echo $? > "$OUT/session-$i.rc") &
   done
   wait
   local bad=0
@@ -129,13 +131,13 @@ no_curl() {
     [ -x "$f" ] && [ "$(basename "$f")" != curl ] && ln -sf "$f" "$bare/$(basename "$f")" 2>/dev/null
   done
   local m; m=$(mark)
-  printf '$ PATH=<every tool but curl> claudex\n' >> "$TRANSCRIPT"
+  printf '$ PATH=<every tool but curl> claude-splice\n' >> "$TRANSCRIPT"
   local out rc
-  out="$(PATH="$bare:/usr/local/bin" claudex </dev/null 2>&1)"; rc=$?
+  out="$(PATH="$bare:/usr/local/bin" claude-splice </dev/null 2>&1)"; rc=$?
   printf '%s\n[exit %s]\n\n' "$out" "$rc" | tee -a "$TRANSCRIPT"
-  [ $rc -ne 0 ] || { echo "claudex ran without curl"; return 1; }
+  [ $rc -ne 0 ] || { echo "claude-splice ran without curl"; return 1; }
   grep -qi 'curl' <<<"$out" || { echo "the message never names curl"; return 1; }
 }
-step "6. with curl off PATH, claudex says what to install" no_curl
+step "6. with curl off PATH, claude-splice says what to install" no_curl
 
 cp "$TRANSCRIPT" "$OUT/transcript.final.txt"

@@ -1,10 +1,16 @@
 import { expect, test } from 'bun:test';
-import { gradleModules } from '../src/commands/hook.ts';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { commitLegs } from '../src/lib/prepush-scope.ts';
 import { ciSelection } from '../src/lib/ci-selection.ts';
 import { joinReceipts, partitionGraph, verifyReceipts, type Receipt, type TaskNode } from '../src/ci/plan.ts';
 import { layout } from '../src/lib/repo.ts';
 const root=layout().repoRoot;
+/** Every module, read here and not by the gate's own reader: the ones settings.gradle.kts names, and each mode's folder. */
+const declared=[
+  ...[...readFileSync(join(root,'settings.gradle.kts'),'utf8').matchAll(/^include\(([^)]*)\)/gm)].flatMap(([,names])=>[...names!.matchAll(/"(:[^"]+)"/g)].map(([,path])=>path!)),
+  ...[...new Bun.Glob('modes/*/mode.toml').scanSync(root)].map(file=>`:modes-${dirname(file).slice('modes/'.length)}`),
+];
 test('a TypeScript edit gets the full type census and source checks in CI, not at commit', () => {
   const changed = ['tools/gate/src/commands/hook/pre-push.ts'];
   const direct = ciSelection(root, changed).direct;
@@ -30,11 +36,12 @@ test('fixture changes select their test-only consumers',()=>{
 });
 test('changing the CI execution adapter exercises all module checks',()=>{
  const scope=ciSelection(root,['tools/gate/ci.init.gradle']);
- for(const module of gradleModules(root))expect(scope.gradle).toContain(`${module.path}:check`);
+ expect(scope.gradle).toEqual(expect.arrayContaining(declared.map(module=>`${module}:check`)));
 });
 test('all declared modules participate in a full-scope change',()=>{
  const scope=ciSelection(root,['settings.gradle.kts']);
- for(const module of gradleModules(root))expect(scope.gradle).toContain(`${module.path}:check`);
+ expect(declared).toEqual(expect.arrayContaining([':core',':app',':modes-api']));
+ expect(scope.gradle).toEqual(expect.arrayContaining(declared.map(module=>`${module}:check`)));
 });
 test('a file a module reads from outside its folder selects that module',()=>{
  // :app packages the plugin, and SplicePluginTest asserts on it

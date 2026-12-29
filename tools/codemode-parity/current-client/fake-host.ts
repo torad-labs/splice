@@ -19,6 +19,10 @@ const reply = (callback:any,value:any) => callback(null,value);
 const write = (call:any,method:string,value:any) => { trace("sent",method,value);call.write(value); };
 const content = [{text:{text:"scripted peer outcome"}}];
 const outcome = (cell:string,kind="completed") => ({cell_id:cell,content_items:content,code_mode_host_duration_ns:"0",[kind]:{}});
+const finishLast = () => {
+  write(last.call,"Execute",{outcome:outcome(last.cell)});last.call.end();
+  write(lease,"OpenSession",{cell_closed:{execution_id:last.request.execution_id,cell_id:last.cell,final_tool_call_sequence:"1"}});
+};
 
 server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
   openSession(call:any) {
@@ -101,8 +105,8 @@ server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
       if(mode === "callback-cancel-before-invoke") write(lease,"OpenSession",{tool_call_cancelled:{invocation_id:invocation}});
       setTimeout(()=>{
         write(subscription,"SubscribeToToolCalls",tool);
-        // The first call must be running: sent together, whether it starts before the session fails is up to the scheduler.
-        if(mode === "callback-repeated-id") setTimeout(()=>write(subscription,"SubscribeToToolCalls",tool),10);
+        // The first call must be running, which the case holds it to for 200 ms: the repeat comes halfway.
+        if(mode === "callback-repeated-id") setTimeout(()=>write(subscription,"SubscribeToToolCalls",tool),100);
       },5);
     }
     if(mode.startsWith("notification-") || mode === "wait-missing-completed-notification") {
@@ -112,7 +116,9 @@ server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
       if(mode === "notification-duplicate-id") write(lease,"OpenSession",{notification:{notification_id,execution_id:execution,cell_id:cell,call_id:request.tool_call_id,text:"scripted notification"}});
       if(mode === "notification-cancelled-event") write(lease,"OpenSession",{notification_cancelled:{notification_id}});
     }
-    if(mode === "callback-completion-boundary" || mode.startsWith("callback-invalid-utf8-") || mode === "callback-repeated-after-completion" || mode === "callback-cancel-during-completion") return;
+    // A cell that called a tool ends once the answer is in, however slow the client is to send it. A callback the client
+    // refuses ends the session from its side. Only a call cancelled before it began gets neither.
+    if(mode.startsWith("callback-") && mode !== "callback-cancel-before-invoke") return;
     setTimeout(()=>{
       write(call,"Execute",{outcome:outcome(cell,mode.startsWith("wait-") ? "yielded" : "completed")});call.end();
       if(!mode.startsWith("wait-") && mode !== "closed-before-start") write(lease,"OpenSession",{cell_closed:{execution_id:execution,cell_id:cell,final_tool_call_sequence:"1"}});
@@ -155,18 +161,15 @@ server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
   },
   completeToolCall(call:any,callback:any) {
     trace("received","CompleteToolCall",call.request);
-    if(mode === "callback-complete-not-found"){callback({code:grpc.status.NOT_FOUND,details:"scripted uncancelled invocation missing"});return;}
+    if(mode === "callback-complete-not-found"){callback({code:grpc.status.NOT_FOUND,details:"scripted uncancelled invocation missing"});setTimeout(finishLast,25);return;}
     if(mode === "callback-cancel-during-completion"){
       call.on("cancelled",()=>trace("cancelled","CompleteToolCall",{}));
       write(lease,"OpenSession",{tool_call_cancelled:{invocation_id:call.request.invocation_id}});
-      setTimeout(()=>{write(last.call,"Execute",{outcome:outcome(last.cell)});last.call.end();write(lease,"OpenSession",{cell_closed:{execution_id:last.request.execution_id,cell_id:last.cell,final_tool_call_sequence:"1"}});},10);return;
+      setTimeout(finishLast,10);return;
     }
     reply(callback,{});
     if(mode === "callback-repeated-after-completion") write(subscription,"SubscribeToToolCalls",lateDuplicate);
-    if(mode === "callback-completion-boundary" || mode.startsWith("callback-invalid-utf8-")){
-      write(last.call,"Execute",{outcome:outcome(last.cell)});last.call.end();
-      write(lease,"OpenSession",{cell_closed:{execution_id:last.request.execution_id,cell_id:last.cell,final_tool_call_sequence:"1"}});
-    }
+    else finishLast();
   },
   acknowledgeNotification(call:any,callback:any) {trace("received","AcknowledgeNotification",call.request);if(mode === "notification-ack-unavailable"){callback({code:grpc.status.UNAVAILABLE,details:"scripted irrelevant acknowledgement failure"});return;}reply(callback,{});},
   cancelWait(call:any,callback:any) {trace("received","CancelWait",call.request);if(mode === "wait-slot-cancel-delay"){setTimeout(()=>{trace("sent","CancelWait",{});reply(callback,{});},180);return;}reply(callback,{});},

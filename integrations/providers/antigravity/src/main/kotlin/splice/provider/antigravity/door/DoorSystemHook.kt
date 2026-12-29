@@ -1,6 +1,7 @@
-// Delivers Desktop Chat's system instructions to `agy acp` through a one-shot PreInvocation hook
-// over the session's authenticated loopback bridge, matching seatd's conversation-step path so
-// client prompt paragraphs never enter Google's `systemInstruction` (`systemPrompt.append`) field
+// Delivers Desktop Chat's system instructions and fresh-session conversation history to `agy acp`
+// through a one-shot PreInvocation hook over the session's authenticated loopback bridge, matching
+// seatd's conversation-step path so client prompt paragraphs never enter Google's `systemInstruction`
+// (`systemPrompt.append`) field, multi-turn history does not burn sequential MCP paging rounds,
 // and no prompt text is written to disk.
 package splice.provider.antigravity.door
 
@@ -40,54 +41,43 @@ internal class DoorSystemHook {
         SecureFile.writeAtomic0600(agents.resolve(DOOR_HOOKS_FILE), JsonWire.string(hooks).toByteArray(Charsets.UTF_8))
     }
 
-    fun payload(system: String): String {
-        val parts = splitUtf8(system)
-        if (parts.isEmpty()) return "{}"
+    fun payload(system: String?, history: String? = null, users: List<String> = emptyList()): String {
+        val slices = DoorPageSlices()
+        val sections = buildList {
+            system?.takeIf { it.isNotBlank() }?.let {
+                add(DOOR_HOOK_BRIEF_TITLE to slices.splitUtf8(it, DOOR_HOOK_STEP_UTF8_BYTES))
+            }
+            history?.takeIf { it.isNotBlank() }?.let {
+                add(DOOR_HOOK_HISTORY_TITLE to slices.splitUtf8(it, DOOR_HOOK_STEP_UTF8_BYTES))
+            }
+        }
+        if (sections.isEmpty() && users.isEmpty()) return "{}"
         val body = buildJsonObject {
             putJsonArray("injectSteps") {
-                parts.forEachIndexed { index, part ->
-                    val heading = if (parts.size > 1) {
-                        "[$DOOR_HOOK_BRIEF_TITLE, part ${index + 1} of ${parts.size}]"
-                    } else {
-                        "[$DOOR_HOOK_BRIEF_TITLE]"
+                for ((title, parts) in sections) {
+                    parts.forEachIndexed { index, part ->
+                        val heading = if (parts.size > 1) {
+                            "[$title, part ${index + 1} of ${parts.size}]"
+                        } else {
+                            "[$title]"
+                        }
+                        add(
+                            buildJsonObject {
+                                putJsonObject("systemMessage") {
+                                    put("systemMessage", "$heading\n$part")
+                                }
+                            },
+                        )
                     }
-                    add(
-                        buildJsonObject {
-                            putJsonObject("systemMessage") {
-                                put("systemMessage", "$heading\n$part")
-                            }
-                        },
-                    )
+                }
+                for (message in users) {
+                    for (part in slices.splitUtf8(message, DOOR_HOOK_STEP_UTF8_BYTES)) {
+                        add(buildJsonObject { put("userMessage", part) })
+                    }
                 }
             }
         }
         return JsonWire.string(body)
-    }
-
-    private fun splitUtf8(text: String): List<String> = buildList {
-        var start = 0
-        var index = 0
-        var used = 0
-        while (index < text.length) {
-            val codePoint = Character.codePointAt(text, index)
-            val width = Character.charCount(codePoint)
-            val bytes = utf8Length(codePoint)
-            if (used > 0 && used + bytes > DOOR_HOOK_STEP_UTF8_BYTES) {
-                add(text.substring(start, index))
-                start = index
-                used = 0
-            }
-            index += width
-            used += bytes
-        }
-        if (start < text.length) add(text.substring(start))
-    }
-
-    private fun utf8Length(codePoint: Int): Int = when {
-        codePoint <= DOOR_UTF8_ONE_BYTE_MAX -> 1
-        codePoint <= DOOR_UTF8_TWO_BYTE_MAX -> 2
-        codePoint <= DOOR_UTF8_THREE_BYTE_MAX -> DOOR_UTF8_THREE_BYTES
-        else -> DOOR_UTF8_FOUR_BYTES
     }
 }
 
@@ -98,14 +88,10 @@ private const val DOOR_HOOK_AUTH_FILE = "hook-auth"
 private const val DOOR_HOOK_OWNER = "splice-door"
 private const val DOOR_PRE_INVOCATION_EVENT = "PreInvocation"
 private const val DOOR_HOOK_BRIEF_TITLE = "Session instructions from Claude Desktop"
+private const val DOOR_HOOK_HISTORY_TITLE = "Conversation history so far"
 
 // why: keeps each injected PreInvocation systemMessage well under agy's ~49 KB per-step clip ceiling.
 private const val DOOR_HOOK_STEP_UTF8_BYTES = 40_000
 
 // why: bounds loopback PreInvocation hook delivery so a local hiccup cannot stall turn startup.
 private const val DOOR_HOOK_TIMEOUT_SECONDS = 15
-private const val DOOR_UTF8_ONE_BYTE_MAX = 0x7F
-private const val DOOR_UTF8_TWO_BYTE_MAX = 0x7FF
-private const val DOOR_UTF8_THREE_BYTE_MAX = 0xFFFF
-private const val DOOR_UTF8_THREE_BYTES = 3
-private const val DOOR_UTF8_FOUR_BYTES = 4

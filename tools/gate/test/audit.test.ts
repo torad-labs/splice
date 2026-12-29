@@ -83,46 +83,65 @@ describe("gate audit", () => {
   // then misses an attempt the runner did make (gate of record on fdd2dd39, 2026-09-23: 2 of 3
   // recorded; a 1ms timer records none). That each attempt HUNG is proved by time instead — only the
   // kill timer ends a child that never exits, so every attempt waited it out.
+  //
+  // Neither may a child talk its way out of the timeout: one that answers SIGTERM with exit 0 has not passed,
+  // and one that ignores it must still end.
   test("a hung attempt is killed and counts as a failure", async () => {
-    const fake = fakeAudit("setInterval(() => {}, 60_000);\n");
-    const log = captured();
-    const timeoutMs = 250;
-    const started = Date.now();
-    try {
-      expect(await runAudit({ cwd: repoRoot, command: fake.command, backoffStepMs: 1, timeoutMs })).toBe(1);
-    } finally {
-      log.restore();
+    for (const onTerm of ["", 'process.on("SIGTERM", () => process.exit(0));\n', 'process.on("SIGTERM", () => {});\n']) {
+      const fake = fakeAudit(`${onTerm}setInterval(() => {}, 60_000);\n`);
+      const log = captured();
+      const timeoutMs = 500;
+      const started = Date.now();
+      try {
+        expect(await runAudit({ cwd: repoRoot, command: fake.command, backoffStepMs: 1, timeoutMs })).toBe(1);
+      } finally {
+        log.restore();
+      }
+      const elapsed = Date.now() - started;
+      expect(elapsed).toBeGreaterThanOrEqual(ATTEMPTS * timeoutMs);
+      expect(elapsed).toBeLessThan(10_000);
+      expect(log.lines.filter((line) => line.includes("retrying")).length).toBe(ATTEMPTS - 1);
+      expect(log.lines.at(-1)).toBe("bun audit failed on three attempts");
     }
-    const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(ATTEMPTS * timeoutMs);
-    expect(elapsed).toBeLessThan(10_000);
-    expect(log.lines.filter((line) => line.includes("retrying")).length).toBe(ATTEMPTS - 1);
-    expect(log.lines.at(-1)).toBe("bun audit failed on three attempts");
-  });
+  }, 30_000);
+
+  const cli = join(repoRoot, "tools", "gate", "index.ts");
+  const auditCli = (command: string) =>
+    Bun.spawnSync([process.execPath, cli, "audit"], {
+      cwd: repoRoot,
+      env: { ...Bun.env, GATE_AUDIT_COMMAND: command, GATE_AUDIT_BACKOFF_MS: "1" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
 
   test("through the CLI: the verb takes no arguments, and reports the fake registry's verdict", () => {
-    const cli = join(repoRoot, "tools", "gate", "index.ts");
     const clean = fakeAudit("process.exit(0);\n");
-    const green = Bun.spawnSync([process.execPath, cli, "audit"], {
-      cwd: repoRoot,
-      env: { ...Bun.env, GATE_AUDIT_COMMAND: clean.command[0]!, GATE_AUDIT_BACKOFF_MS: "1" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(green.exitCode).toBe(0);
+    expect(auditCli(clean.command[0]!).exitCode).toBe(0);
+    expect(attemptsMade(clean.counter)).toEqual(["audit --audit-level=critical"]);
 
     const advisory = fakeAudit("process.exit(1);\n");
-    const red = Bun.spawnSync([process.execPath, cli, "audit"], {
-      cwd: repoRoot,
-      env: { ...Bun.env, GATE_AUDIT_COMMAND: advisory.command[0]!, GATE_AUDIT_BACKOFF_MS: "1" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const red = auditCli(advisory.command[0]!);
     expect(red.exitCode).toBe(1);
     expect(red.stderr.toString()).toContain("bun audit failed on three attempts");
 
     const refused = Bun.spawnSync([process.execPath, cli, "audit", "--fix"], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
     expect(refused.exitCode).toBe(2);
     expect(refused.stderr.toString()).toContain("takes no arguments");
+  });
+
+  test("through the CLI: with no override the first retry waits the documented 20 seconds", async () => {
+    const child = Bun.spawn([process.execPath, cli, "audit"], {
+      cwd: repoRoot,
+      env: { ...Bun.env, GATE_AUDIT_COMMAND: fakeAudit("process.exit(1);\n").command[0], GATE_AUDIT_BACKOFF_MS: undefined },
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    let printed = "";
+    for await (const chunk of child.stderr) {
+      printed += new TextDecoder().decode(chunk);
+      if (printed.includes("\n")) break;
+    }
+    child.kill();
+    expect(printed).toContain("bun audit attempt 1 failed — retrying in 20s");
   });
 });

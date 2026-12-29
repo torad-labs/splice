@@ -40,11 +40,11 @@ internal class UpstreamTimingBridge : Interceptor, EventListener.Factory {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val token = request.header(UPSTREAM_TIMING_HEADER)
-        val marks = token?.let(pending::remove) ?: return chain.proceed(request)
-        val marked = request.newBuilder().removeHeader(UPSTREAM_TIMING_HEADER)
-            .tag<AttemptMarks>(marks).build()
-        return chain.proceed(marked)
+        val token = request.header(UPSTREAM_TIMING_HEADER) ?: return chain.proceed(request)
+        // The header is splice's own, so it is removed even where no attempt registered what it carries.
+        val builder = request.newBuilder().removeHeader(UPSTREAM_TIMING_HEADER)
+        pending.remove(token)?.let { builder.tag<AttemptMarks>(it) }
+        return chain.proceed(builder.build())
     }
 }
 

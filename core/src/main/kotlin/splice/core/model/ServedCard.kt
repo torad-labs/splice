@@ -15,15 +15,15 @@ internal object ServedCard {
     fun of(row: Map<String, Long>, standard: ModelRates?): ModelRates? {
         val speed = SpeedCounters.served(row)?.takeUnless { it == Speed.STANDARD }
         if (standard == null || speed == null) return standard
-        val long = standard.longContext?.let { requestPast(row, it.overInputTokens) } ?: false
+        val long = standard.longContext?.let { requestPast(row, it) } ?: false
         return standard.atSpeed(speed)?.takeUnless { long }
     }
 
-    /** Whether a request of [row] was past [over] input tokens: its final one, or its absorbed ones at their mean. */
-    private fun requestPast(row: Map<String, Long>, over: Long): Boolean {
+    /** Whether a request of [row] was past [tier]'s threshold: its final one, or its absorbed ones at their mean. */
+    private fun requestPast(row: Map<String, Long>, tier: LongContextRates): Boolean {
         val final = TurnBill.last(row).requestInput
         val rounds = TurnBill.absorbed(row).rounds
         val earlier = TurnBill.total(row).requestInput - final
-        return final > over || (rounds > 0 && earlier > over * rounds)
+        return tier.isPassedBy(final) || (rounds > 0 && tier.isPassedBy(earlier, rounds))
     }
 }

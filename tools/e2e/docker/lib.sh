@@ -170,6 +170,15 @@ client_version_receipt() {
   }
 }
 
+# pane_shows <tmux session> <text> [seconds]: 0 once the pane holds the text, 1 with the pane printed after 60 s.
+pane_shows() {
+  local deadline=$(( $(date +%s) + ${3:-60} ))
+  until tmux capture-pane -p -t "$1" | grep -qF "$2"; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "the pane never showed: $2"; tmux capture-pane -p -t "$1"; return 1; }
+    sleep 0.5
+  done
+}
+
 # ── the mock upstreams (loopback only) ───────────────────────────────────────────────────────────
 # step() runs its command in a command substitution (a subshell), so the mocks report through
 # files — pid + the one JSON line each prints — and the MAIN shell reads the ports back.

@@ -18,10 +18,7 @@ import javax.net.ssl.X509TrustManager
 // timer — `ss -tnpo` showed none, while a standalone probe armed through a SocketFactory showed
 // `timer:(keepalive,...)`. Without keepalive a half-open connection (LB reaped it, the FIN never
 // reached us) reads as HEALTHY to every layer above: the SSE hold V4-125 landed then has no bound but
-// the whole-turn cap. OkHttp is the engine that takes a SocketFactory, and this is the factory. It lives in THIS file
-// rather than its own because the concentration ratchet's denominator is a per-package median: a
-// 60-line sibling in splice.spi moved app/codemode/CodeModeWire.kt into band HIGH without a line of
-// it changing (measured 2026-09-20), which is the ratchet's documented property, not a defect here.
+// the whole-turn cap. OkHttp is the engine that takes a SocketFactory, and this is the factory.
 //
 // ARMED ON THE RAW SOCKET, BEFORE CONNECT. OkHttp asks for `createSocket()` (unconnected), connects it
 // itself, and layers TLS over it with `SSLSocketFactory.createSocket(raw, host, port, autoClose)`;

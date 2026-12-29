@@ -31,7 +31,9 @@ internal interface RetakePermitOps {
 internal class InflightSlotState(clock: ElapsedClock) {
     val ownership = Any()
     var owners = 1
-    var readers = 0
+
+    /** How many readers each session still has on this permit; a session with none is not listed. */
+    val readers = HashMap<String, Int>()
     var continuation = false
     private var permitState = PermitState.ACTIVE
     private var reacquire: CompletableDeferred<Unit>? = null
@@ -49,6 +51,10 @@ internal class InflightSlotState(clock: ElapsedClock) {
     @Volatile var compact: Boolean = false
 
     @Volatile var streaming: Boolean = false
+
+    /** Caller holds [ownership]. Ends one reader of [session]; true when that session has none left on this permit. */
+    fun endReader(session: String): Boolean =
+        readers.computeIfPresent(session) { _, count -> (count - 1).takeIf { it > 0 } } == null
 
     /** Caller holds [ownership]. Moves an active permit to yielded; returns false if already yielded or finalized. */
     fun markYielded(): Boolean {

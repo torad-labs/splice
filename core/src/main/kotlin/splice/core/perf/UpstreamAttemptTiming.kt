@@ -87,7 +87,8 @@ public class UpstreamAttemptTiming(private val perf: TurnPerf) {
 
     /** Every positive read completion, before event decoding. The first also closes the write/read pair. */
     public fun firstByte(bytes: Long = 0L) {
-        val at = perf.arrivalElapsedMs()
+        val returnedAt = perf.elapsedMs()
+        val at = perf.fromArrival(returnedAt)
         synchronized(lock) {
             if (bytes > 0L) {
                 observations?.observe(
@@ -95,7 +96,6 @@ public class UpstreamAttemptTiming(private val perf: TurnPerf) {
                     mapOf("upstream_bytes" to bytes.toDouble()),
                 )
             }
-            val returnedAt = perf.elapsedMs()
             readCallAt?.let { perf.intervals.record(PerfKeys.UP_READ_WAIT_MAX_MS, it, returnedAt, attempt = attempt) }
             readReturnedAt?.let {
                 perf.intervals.record(PerfKeys.UP_WIRE_GAP_MAX_MS, it, returnedAt, attempt = attempt)

@@ -29,9 +29,6 @@ public fun interface TimedWork<T> {
     public suspend operator fun invoke(): T
 }
 
-// PerfKeys lives in PerfKeys.kt; PerfSnapshot + TurnPerfTiming live in
-// PerfSnapshot.kt (concentration, 2026-08-19).
-
 /** [ElapsedClock] owns durations; [WallClock] anchors their epoch starts once per turn.
  *  Later wall-clock changes cannot move a retained interval or alter its duration.
  *  Production always passes the head's monotonic clock explicitly — `TurnPerf(clock = clock)` at
@@ -89,10 +86,10 @@ public class TurnPerf(
     public val clockOriginMs: Long get() = startedAt
 
     /** Arrival-relative clock for transport milestones; legacy stage marks retain their origin. */
-    public fun arrivalElapsedMs(): Long {
-        val at = elapsedMs()
-        return synchronized(lock) { at + arrivalOffsetMs }
-    }
+    public fun arrivalElapsedMs(): Long = fromArrival(elapsedMs())
+
+    /** An [elapsed] reading of this clock, counted from the request's arrival instead. */
+    internal fun fromArrival(elapsed: Long): Long = synchronized(lock) { elapsed + arrivalOffsetMs }
 
     /** Record [stage] completion at now. Re-marking overwrites (retry loops: last attempt wins). */
     public fun mark(stage: String): Long {

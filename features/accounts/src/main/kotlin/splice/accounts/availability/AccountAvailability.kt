@@ -48,7 +48,7 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
     ): ProviderAvailability {
         val openAccounts = accounts.filter(AccountStatusView::available)
         val counts = AccountCounts(open = openAccounts.size, total = accounts.size)
-        val allUnauth = accounts.isEmpty() || accounts.all { it.status == AvailabilityStatus.UNAUTHENTICATED }
+        val allUnauth = accounts.all { it.status == AvailabilityStatus.UNAUTHENTICATED }
         val modelAvailability = aggregateModels(accounts, openAccounts, candidateModels, nowSeconds)
         val status = resolveProviderStatus(allUnauth, openAccounts, candidateModels, modelAvailability)
         val earliestReset = computeEarliestReset(status, accounts, modelAvailability.heldModels, nowSeconds)

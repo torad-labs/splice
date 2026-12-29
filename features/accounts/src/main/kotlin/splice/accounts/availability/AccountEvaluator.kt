@@ -154,12 +154,11 @@ internal class AccountEvaluator(private val times: LocalTimeText = LocalTimeText
     }
 
     private fun isCredentialRefusal(
-        refusal: String?,
+        refusal: String,
         row: JsonObject,
         poolEntry: JsonObject?,
         nowSeconds: Long,
     ): Boolean {
-        if (refusal == null) return false
         val lower = refusal.lowercase(Locale.ROOT)
         val mentionsLimit = "subscription limit" in lower || "plan limit" in lower || "quota" in lower
         val poolBlocked = JsonScalars.long(poolEntry, "blocked_until_epoch_seconds")?.let { it > nowSeconds } == true

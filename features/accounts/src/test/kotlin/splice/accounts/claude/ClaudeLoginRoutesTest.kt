@@ -47,8 +47,6 @@ private class TestNativePlaces : ClaudeLoginPlaces {
 
     override fun poll(id: String): LoginStatus? = status.takeIf { it.id == id }
     override suspend fun submit(id: String, code: String): Boolean = id == status.id && code == "synthetic-code"
-    override fun carrying(head: String): ClaudeLoginPlaceId? =
-        ClaudeLoginPlaceId.NATIVE.takeIf { head == "claude-splice" }
 }
 
 class ClaudeLoginRoutesTest {

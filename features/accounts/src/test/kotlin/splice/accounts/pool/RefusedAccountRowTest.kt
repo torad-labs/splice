@@ -5,22 +5,15 @@
 package splice.accounts.pool
 
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.accounts.AccountHead
-import splice.accounts.signin.HeadRestart
 import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
 
 class RefusedAccountRowTest {
-    private val json = Json { ignoreUnknownKeys = true }
     private val sentence = "'linked' is a symbolic link, and splice does not load a linked credential; " +
         "remove the link and sign in again, or sign in under a different label"
 
@@ -51,25 +44,11 @@ class RefusedAccountRowTest {
     }
 
     /** Each account with the refusal its own description carries, if any. */
-    private suspend fun rows(vararg accounts: Pair<HeadAccountView, String?>): Map<String, JsonObject> {
-        val views = accounts.map { it.first }
-        val pool = HeadAccountPoolView(selectedLabel = "primary", accounts = views, lastSwitch = null)
-        val head = AccountHead(
-            key = "claudex",
-            auth = object : AuthProvider {
-                override suspend fun credentials() = null
-                override suspend fun describe() = AuthDescription(true, "chatgpt-oauth", emptyMap())
-            },
-            restart = HeadRestart {},
-            pool = HeadAccountPoolSource { pool },
-            accountAuth = HeadAccountAuthSource {
-                accounts.associate { (view, refusal) -> view.label to described(view.label, refusal) }
-            },
-        )
-        val body = json.parseToJsonElement(AccountsRoute(mapOf(head.key to head)).accountsJson(NOW)).jsonObject
-        return body["accounts"]!!.jsonArray.map { it.jsonObject }
-            .associateBy { it["label"]!!.jsonPrimitive.content }
-    }
+    private suspend fun rows(vararg accounts: Pair<HeadAccountView, String?>): Map<String, JsonObject> = poolRows(
+        accounts.map { it.first },
+        accounts.associate { (view, refusal) -> view.label to described(view.label, refusal) },
+        NOW,
+    )
 
     private fun described(label: String, refusal: String?) = AuthDescription(
         present = refusal == null,

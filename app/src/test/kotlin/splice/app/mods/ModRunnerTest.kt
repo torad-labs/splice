@@ -1,5 +1,10 @@
 package splice.app.mods
 
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +30,7 @@ import splice.mods.testing.installBunPath
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.MgmtKey
 import splice.upstream.Waiter
 import java.nio.file.Files
 import java.nio.file.Path
@@ -257,6 +263,28 @@ class ModRunnerTest {
         } finally {
             rig.runner.stop()
         }
+    }
+
+    @Test
+    fun `a roster repaired after a refused install is read again`() = testApplication {
+        val before = RunnerTestRig(root)
+        before.mods.install(ModInstall(before.fixture("healthy", "export function register() {}"), true, null))
+        val modsFile = root.resolve("state/mods/mods.json")
+        val repaired = Files.readString(modsFile)
+        Files.writeString(modsFile, "{damaged")
+        val rig = RunnerTestRig(root)
+        application { routing { rig.mount.register(this) } }
+        assertEquals(emptyList<String>(), rig.rows(client).map { it.field("name") })
+
+        val broken = Files.createDirectory(root.resolve("broken"))
+        val refused = client.post("/api/mods") {
+            bearerAuth(MgmtKey(rig.paths, LogSink {}).get())
+            setBody("""{"source":"$broken","link":true}""")
+        }
+        assertFalse(refused.status.isSuccess(), refused.bodyAsText())
+        Files.writeString(modsFile, repaired)
+
+        assertEquals(listOf("healthy"), rig.rows(client).map { it.field("name") })
     }
 
     private fun JsonObject.field(key: String): String =

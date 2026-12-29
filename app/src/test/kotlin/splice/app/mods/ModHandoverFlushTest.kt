@@ -123,6 +123,20 @@ class ModHandoverFlushTest {
     }
 
     @Test
+    fun `handover rejects an uncertain receipt that could not have been sent`() = runBlocking {
+        ModHandoverTestRig(root).use { rig ->
+            rig.installRecorder()
+            HttpClient(CIO).use { client ->
+                for ((ordinal, count) in listOf(0 to -1, 0 to 65, -1 to 1)) {
+                    val body = """{"events":[],"dropped":1,"uncertain":{"ordinal":$ordinal,"count":$count}}"""
+                    val status = client.relay(rig.oldHandoverUrl, rig.key.get(), body)
+                    assertEquals(HttpStatusCode.BadRequest, status, body)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a retried receipt does not tell the mod twice`() = runBlocking {
         ModHandoverTestRig(root).use { rig ->
             rig.installRecorder()

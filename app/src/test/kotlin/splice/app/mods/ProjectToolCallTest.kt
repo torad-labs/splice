@@ -145,6 +145,27 @@ class ProjectToolCallTest {
     }
 
     @Test
+    fun `a project let go for newer ones stops its mod`() {
+        val others = List(FOLDER_LIMIT) {
+            Files.createDirectories(temp.resolve("other-$it/.splice/mods")).parent.parent.toRealPath()
+        }
+        trust(true, others)
+        served { daemon ->
+            daemon.ping()
+            for (other in others.dropLast(1)) {
+                verified = VerifiedProject(other, "folder")
+                daemon.offered()
+            }
+
+            now.addAndGet(IDLE_MS)
+            verified = VerifiedProject(others.last(), "folder")
+            daemon.offered()
+
+            daemon.rig.eventually { true.takeIf { daemon.withdrawn() } }
+        }
+    }
+
+    @Test
     fun `the first request after a folder's trust came back is offered its tools`() = served { daemon ->
         daemon.ping()
         trust(false)
@@ -249,9 +270,10 @@ class ProjectToolCallTest {
         }
     }
 
-    private fun trust(trusted: Boolean) {
+    private fun trust(trusted: Boolean, others: List<Path> = emptyList()) {
         val file = home.resolve(".claude.json")
-        Files.writeString(file, """{"projects":{"$project":{"hasTrustDialogAccepted":$trusted}}}""")
+        val granted = (others + project).joinToString(",") { """"$it":{"hasTrustDialogAccepted":$trusted}""" }
+        Files.writeString(file, """{"projects":{$granted}}""")
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
     }
 }
@@ -259,5 +281,6 @@ class ProjectToolCallTest {
 private const val PING = "mcp__project_toolkit__ping"
 private const val IDLE_MS = 31 * 60 * 1_000L
 private const val STEPS = 20
+private const val FOLDER_LIMIT = 64 // why: a daemon watches this many projects at once (ModProjectFolders)
 private const val FOLDER_LOOK_MS = 750L // why: a served folder is looked at this often (ModFolderWatch)
 private val PONG = AgentToolAnswer("pong", false)

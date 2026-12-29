@@ -166,9 +166,11 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
             val head = responses(replies = HeadReplies.muse)
 
             val first = head.client.open(launched())
-            eventually { first.soFar().notices.isNotEmpty() }
+            awaitParkedFor(15.seconds)
             val second = head.client.open(launched())
             eventually { second.soFar().notices.isNotEmpty() }
+            // The second turn's arrival makes the first drop its wait and park again for the same probe.
+            eventually { time.parksFor(15.seconds) == 2 }
             runClock(500.milliseconds, atMost = 1.minutes) { provider.requests.size == 3 }
             // The served probe wakes the other turn in real time, and its second counts from the clock it then reads.
             eventually { time.nextDue(pacing = false) == time.passed() + 1.seconds }

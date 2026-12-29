@@ -90,7 +90,7 @@ class PerfExportHistoryTest {
         }
 
         private fun checkpoint() {
-            // As the live producer does: the last checkpoint gives the phase back a moment after its file is there.
+            // As the live producer does: the exporter's own five-second sample may hold the phase.
             runBlocking { PerfWorkPhase.checkpoint() }.use { collection.checkpoint(it) }
             AsyncFileIo.awaitFile(paths.perfAggregatesDir.resolve("checkpoint.json"))
         }

@@ -102,17 +102,15 @@ internal class HostedReplacementPlan(
         ownership.track(plan, next)
     }
 
+    /** Gives up on a closed candidate, whose tuple stays taken until its process is proved gone. */
     fun discard(next: HostedServer) {
         synchronized(store.lock) {
+            store.retiring += next
             if (store.candidates[next.identity] === next) store.candidates.remove(next.identity)
             if (!store.servers.containsKey(next.identity)) {
                 store.admissions.remove(next.identity)
             }
         }
-    }
-
-    fun retire(server: HostedServer) {
-        synchronized(store.lock) { store.retiring += server }
     }
 
     /** Publishes atomically while the incumbent's quiet fence excludes late reverse work. */
@@ -132,17 +130,12 @@ internal class HostedReplacementPlan(
         }
     }
 
-    private fun publishable(plan: PreparedReplacement, next: HostedServer, configured: List<McpServerInput>): Boolean {
-        val names = store.bindings.filterValues { it == plan.old.identity }.keys.toSet()
-        val checks = listOf(
-            ownership.owns(plan),
-            ownership.candidateIsReady(next),
-            names == plan.names.toSet(),
-            aliasesMatch(plan.names, configured, next.identity),
-            ownership.stillOwned(plan.old, next),
-        )
-        return checks.all { it }
-    }
+    private fun publishable(plan: PreparedReplacement, next: HostedServer, configured: List<McpServerInput>): Boolean =
+        ownership.owns(plan) &&
+            ownership.candidateIsReady(next) &&
+            store.namesOf(plan.old.identity).toSet() == plan.names.toSet() &&
+            aliasesMatch(plan.names, configured, next.identity) &&
+            ownership.stillOwned(plan.old, next)
 
     private fun publish(plan: PreparedReplacement, next: HostedServer) {
         val old = plan.old
@@ -152,6 +145,7 @@ internal class HostedReplacementPlan(
         store.admissions.remove(old.identity)
         store.admissions[next.identity] = old.admission
         store.servers.remove(old.identity)
+        store.retiring += old
         store.servers[next.identity] = next
         plan.names.forEach { store.bindings[it] = next.identity }
     }

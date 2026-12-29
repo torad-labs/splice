@@ -5,11 +5,15 @@
 package splice.provider.grok
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
+import splice.core.auth.RefreshOutcome
+import splice.upstream.credentials.CredentialText
+import splice.upstream.credentials.RefreshExchange
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -21,7 +25,9 @@ import java.nio.file.Path
 class GrokTornReadCacheTest {
 
     @Test
-    fun `a same-mtime rewrite is not served from the cache`(@TempDir dir: Path) = runTest {
+    fun `a peer's rewrite is never hidden by the cache, at the same mtime or during an adoption`(
+        @TempDir dir: Path,
+    ) = runTest {
         val now = 5_000_000_000L
         val file = dir.resolve(".grok").resolve("auth.json")
         Files.createDirectories(file.parent)
@@ -56,5 +62,26 @@ class GrokTornReadCacheTest {
             (auth.credentials() as Credentials.Bearer).token,
             "a same-mtime rewrite of a DIFFERENT size must miss the cache, not serve the dead token",
         )
+
+        // The peer rotates once more between the read that found token-B and whatever follows the read.
+        val authJson = GrokAuthJson(
+            authPath = file,
+            json = Json,
+            log = {},
+            nowIso = { "iso-now" },
+            clock = { now },
+            synthesizeExpiry = { mtime, _ -> mtime },
+            text = CredentialText {
+                Files.readString(file).also { if ("token-B" in it) write("token-C", "keep-me") }
+            },
+        )
+        val exchange = RefreshExchange<GrokRefreshedTokens>(
+            call = { error("a peer's pair is adopted, not renewed") },
+            grantedAccess = { it.accessToken },
+            read = { authJson.renewalPair { _, _, _ -> error("nothing was granted") } },
+        )
+        val adopted = exchange.renew("token-A") as RefreshOutcome.Refreshed
+        assertEquals("token-B", (adopted.credentials as Credentials.Bearer).token)
+        assertEquals("token-C", authJson.readSnapshot(600_000)?.access, "the pair on file, not the one it replaced")
     }
 }

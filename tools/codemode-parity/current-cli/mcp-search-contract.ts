@@ -54,7 +54,7 @@ function canonicalTools(selected: ObjectValue[], probe: McpSearchProbe, declarat
   for (const tool of selected) {
     assert.equal(typeof tool.name, "string"); const name = tool.name as string;
     assert.ok(scores.has(name) && !seen.has(name), "Search selected an unranked or duplicate tool"); seen.add(name);
-    assert.deepEqual(tool, declarations.get(name), "Search declaration differs from the actual reference declaration");
+    assert.equal(JSON.stringify(tool), JSON.stringify(declarations.get(name)), "Search declaration differs from the actual reference declaration");
     const score = scores.get(name)!;
     assert.ok(score <= prior, "Search results are not in descending score order"); prior = score;
     assert.ok(score >= ranked[count - 1]!, "Search selected below the exact score cutoff");

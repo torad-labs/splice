@@ -26,31 +26,10 @@
   --three: 3;
   --dim-a: 0.55;
   --wire-out: 1.87rem;
-  /* deterministic project/repo accent palette derived from Night Deck kit pigments (matches Sessions) */
-  --proj-0: var(--prussian);
-  --proj-1: var(--verdigris);
-  --proj-2: var(--p-claude);
-  --proj-3: var(--p-grok);
-  --proj-4: var(--p-muse);
-  --proj-5: var(--p-chatgpt);
-  --proj-6: var(--p-deepseek);
-  --proj-7: var(--ormolu);
-  --proj-text-mix: 86%;
-  --proj-bg-mix: 14%;
-  --proj-border-mix: 34%;
-  --proj-rail-mix: 65%;
-  --proj-bar-w: 0.22rem;
-  --proj-dot-s: 0.5rem;
   --sg-cols: 3;
   --sg-cols-wide: 6;
   --sg-gap: 1.6rem;
   --sg-chip-h: 1.75rem;
-}
-:root[data-theme="day"] {
-  --proj-text-mix: 48%;
-  --proj-bg-mix: 12%;
-  --proj-border-mix: 38%;
-  --proj-rail-mix: 72%;
 }
 
 /* the frame: a wide screen draws the same page larger */
@@ -64,7 +43,6 @@
 }
 
 /* a pressable part: content on the field, with a resting fill, an open mark and a lift on hover */
-.pt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-2); min-width: 0; padding: var(--pt-pad); border: 0; border-radius: var(--r-inner); background: var(--pt-rest); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow: hidden; transition: background var(--dur-fast), transform var(--dur) var(--spring), box-shadow var(--dur) var(--ease); }
 .pt:hover > .pt-go, .pt[aria-expanded="true"] > .pt-go { opacity: 1; transform: translate(var(--hair), calc(-1 * var(--hair))); }
 .pt-name { display: flex; align-items: center; gap: var(--sp-2); padding-right: var(--go-s); font-family: var(--font-data); font-size: var(--fs-micro); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink-faint); white-space: nowrap; overflow: hidden; }
 .pt-cap { font-size: var(--fs-small); color: var(--ink-quiet); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

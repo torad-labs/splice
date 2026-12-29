@@ -56,8 +56,7 @@ public class QuotaProbes(
             "grok-oauth" -> GrokQuotaProbe(client, auth, clock)
             "muse-oauth" -> usageFields?.let { MuseMintProbe(it, MuseQuotaParser(), clock) }
             // A Claude head's own accounts: Anthropic's subscription usage endpoint, one probe per account. The
-            // caller's forwarded sign-in gets one too and answers null from it, because splice holds no token of
-            // its own to ask with (ClaudeUsageProbe).
+            // caller's forwarded sign-in gets one too, which says it cannot be read (ClaudeUsageProbe).
             "client" -> userAgent?.let { ClaudeUsageProbe(client, auth, it, clock, url = claudeUsageUrl) }
             else -> null
         }

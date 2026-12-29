@@ -44,7 +44,9 @@ function verify(proof: Artifact, limit: number): void {
   assert.equal(total, proof.bytes); assert.equal(hash.digest("hex"), proof.sha256);
 }
 function checked(proof: Artifact, limit: number): Buffer {
-  verify(proof, limit); return bounded(proof.path, limit);
+  assert.equal(resolve(proof.path), proof.path, "Freeform tool evidence must use an absolute path");
+  const bytes = bounded(proof.path, limit);
+  assert.equal(bytes.length, proof.bytes); assert.equal(digest(bytes), proof.sha256); return bytes;
 }
 
 /** The fixture executable must come from the same audited, locked source build as the CLI. */
@@ -84,9 +86,9 @@ export function sourceFreeformTranscript(source: CliRun): FreeformTranscript {
   const manuals = first.filter(item => item.type === "additional_tools").flatMap(item => (item.tools as ObjectValue[])
     .flatMap(tool => tool.type === "namespace" ? tool.tools as ObjectValue[] : [tool]));
   const manual = manuals.find(tool => tool.name === "exec"); assert.ok(manual && typeof manual.description === "string", "Source omitted the actual tool catalog");
-  const start = manual.description.indexOf("### `apply_patch`\n"), end = manual.description.indexOf("### `", start + 5);
-  assert.ok(start >= 0 && end > start, "Source did not advertise the freeform builtin");
-  const description = manual.description.slice(start, end).trim();
+  const start = manual.description.indexOf("### `apply_patch`\n"), next = manual.description.indexOf("### `", start + 5);
+  assert.ok(start >= 0, "Source did not advertise the freeform builtin");
+  const description = manual.description.slice(start, next < 0 ? undefined : next).trim();
   assert.ok(description.includes("This is a FREEFORM tool") && description.includes("apply_patch(input: string): Promise<unknown>"), "Source changed the freeform input contract");
   const workspace = resolve(source.directory, "workspace"), path = resolve(workspace, freeformFile);
   assert.equal(realpathSync(path), resolve(realpathSync(workspace), freeformFile), "Freeform source file escaped the disposable workspace");

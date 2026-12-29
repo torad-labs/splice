@@ -17,51 +17,33 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.ServerConfig
-import splice.server.relay.ChatServer
-import splice.server.relay.HeadUpstreams
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal class ServerOpenAiKeepaliveTest {
     @TempDir lateinit var state: Path
 
-    private val clock = SteppedClock()
-    private val box = ScriptedBox("box")
-    private val workers = Executors.newCachedThreadPool()
-    private var opened: OpenAiRig? = null
+    private val fixture = SteppedBoxFixture()
+    private val clock = fixture.clock
+    private val box = fixture.box
+    private val workers = fixture.workers
 
     /** The server holds every completion, saying nothing, until the test lets it go on. */
     private val goOn = CountDownLatch(1).also { box.prefill = it }
 
-    /** A provider that is the one server [box]. */
-    private val alone = object : HeadUpstreams {
-        override fun chat(head: String): ChatServer? = BoxServer(box.base).takeIf { head == "team" }
-    }
-
-    /** Server mode over `claude-team` with `[server] keepalive_seconds` as given, its provider what [upstreams] says,
+    /** Server mode over `claude-team` with `[server] keepalive_seconds` as given, its provider the one server [box],
      *  its silences waited out on [waiter], and the key of one person. */
-    private fun serve(
-        keepaliveSeconds: Int,
-        upstreams: HeadUpstreams = alone,
-        waiter: Waiter = clock,
-    ): Pair<OpenAiRig, String> {
-        val kept: (ServerConfig) -> ServerConfig = { it.copy(keepaliveSeconds = keepaliveSeconds) }
-        val rig = OpenAiRig(state, upstreams, waiter = waiter, configured = kept).also { opened = it }
-        return rig to rig.keyFor("ola@example.com")
-    }
+    private fun serve(keepaliveSeconds: Int, waiter: Waiter = clock): Pair<OpenAiRig, String> =
+        fixture.serve(state, waiter) { it.copy(keepaliveSeconds = keepaliveSeconds) }
 
     @AfterEach
     fun stop() {
-        opened?.close()
-        box.stop()
-        workers.shutdownNow()
+        fixture.stop()
     }
 
     /** A streamed completion whose stream was opened while the server said nothing: the relay's first second has

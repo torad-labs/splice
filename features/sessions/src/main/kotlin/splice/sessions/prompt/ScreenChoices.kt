@@ -124,13 +124,14 @@ public data class ScreenOffer(
  *  parameter type. */
 public class ScreenChoices {
     /** The keys a menu's options are named by, 1 to 9 in reading order. */
-    private val choiceKeys = (1..MENU_KEYS).map { SessionKey.valueOf(CHOICE + it) }
+    internal val choiceKeys = (1..MENU_KEYS).map { SessionKey.valueOf(CHOICE + it) }
 
     /** What [screen] is offering. A screen splice cannot read a choice on offers nothing. */
     public fun on(screen: String): ScreenOffer {
         val lines = screen.lines()
-        val block = lastBlock(lines).takeUnless { it.isEmpty() || inputBoxFollows(lines, it.last().line) }
-            ?: return pointerMenu(lines) ?: ScreenOffer("", emptyList(), draft = draft(lines))
+        val block = lastBlock(lines).takeUnless {
+            it.isEmpty() || inputBoxFollows(lines, it.last().line) || pointerMenuFollows(lines, it.last())
+        } ?: return pointerMenu(lines) ?: ScreenOffer("", emptyList(), draft = draft(lines))
         val first = block.first().line
         return ScreenOffer(asked(lines, first), block.map { it.choice }, panel(lines, first))
     }
@@ -156,12 +157,22 @@ public class ScreenChoices {
     /** The option above [under] in the same menu, past the description lines and the rule the client may draw between
      *  the two, or null when [under] is the menu's first. A description is indented past the options' numbers. */
     private fun above(lines: List<String>, under: Drawn): Drawn? {
-        val described = { line: String -> line.isNotBlank() && line.indexOfFirst { !it.isWhitespace() } > under.column }
-        val at = lines.subList(0, under.line).indexOfLast {
-            CHOICE_LINE.matches(it) || !(described(it) || PANEL_RULE.matches(it))
-        }
+        val at = lines.subList(0, under.line).indexOfLast { CHOICE_LINE.matches(it) || !inMenu(it, under) }
         return at.takeIf { it >= 0 }?.let { drawn(lines, it) }
             ?.takeIf { it.choice.key.ordinal == under.choice.key.ordinal - 1 }
+    }
+
+    /** Whether [line] is one the client draws between two options of [option]'s menu: a description, or the rule. */
+    private fun inMenu(line: String, option: Drawn): Boolean =
+        PANEL_RULE.matches(line) || (line.isNotBlank() && line.indexOfFirst { !it.isWhitespace() } > option.column)
+
+    /** Whether a menu drawn without numbers sits below the numbered run that ends at [last], which is then a list in
+     *  what came before it. An indented pointer with only the run's own lines above it is still on that menu: its tenth
+     *  option, which no digit names. */
+    private fun pointerMenuFollows(lines: List<String>, last: Drawn): Boolean {
+        val under = lines.drop(last.line + 1)
+        val pointer = under.indexOfLast { POINTER_LINE.matches(it) }
+        return pointer >= 0 && !under.take(pointer).all { inMenu(it, last) }
     }
 
     /**
@@ -228,8 +239,7 @@ public class ScreenChoices {
 
     /** The question above the choices: the last run of non-empty lines before the first one, which is how
      *  the client separates a prompt from the output it interrupted. Empty when there is nothing above it. */
-    private fun asked(lines: List<String>, firstChoice: Int?): String {
-        if (firstChoice == null) return ""
+    private fun asked(lines: List<String>, firstChoice: Int): String {
         val above = lines.take(firstChoice).dropLastWhile { it.isBlank() }
         return above.takeLastWhile { it.isNotBlank() }.joinToString("\n") { it.trim() }.trim()
     }

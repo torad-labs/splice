@@ -85,6 +85,8 @@ public data class Turn(
     val userAgent: String = INTERACTIVE_AGENT,
     val agent: String? = null,
     val tools: Boolean = true,
+    /** The client's own tools, where it sends any. */
+    val toolNames: List<String> = listOf("Read"),
     val model: String = "claude-astra--astra-large",
     val system: String? = null,
     val stream: Boolean = true,
@@ -255,7 +257,8 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
     }
 
     private fun body(turn: Turn): String {
-        val tools = if (turn.tools) """"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" else ""
+        val own = turn.toolNames.joinToString(",") { """{"name":"$it","input_schema":{"type":"object"}}""" }
+        val tools = if (turn.tools) """"tools":[$own],""" else ""
         val system = turn.system?.let { """"system":${Json.encodeToString(it)},""" }.orEmpty()
         return """{"model":"${turn.model}","stream":${turn.stream},"max_tokens":64,$tools$system""" +
             """"messages":${turn.messages}}"""

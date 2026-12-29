@@ -225,10 +225,6 @@ class SeatdCliTest {
         return path
     }
 
-    private fun fixedLocator(path: Path?): SeatdLocator = object : SeatdLocator {
-        override fun find(): Path? = path
-    }
-
     private fun envOf(vararg entries: Pair<String, String>): EnvReader {
         val map = entries.toMap()
         return EnvReader { key -> map[key] }

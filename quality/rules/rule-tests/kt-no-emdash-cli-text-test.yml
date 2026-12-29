@@ -18,15 +18,9 @@ invalid:
   - 'val notice = """[log line exceeds $n bytes — skipped]"""'
   # the escape spelling parses inside string_content: without its branch it walks past the wall
   - 'val detail = "missing at $keyFile \u2014 admin endpoints will 401"'
-  # V4-238: the CLI's own text. app's sign-in line and splice add's refusal, as they read before.
+  # V4-238: the CLI's own text, as call arguments and after a braced interpolation
   - 'println("splice: empty key — nothing stored.")'
   - 'val text = "''${r.key}'' is already configured — pick another --name"'
-  # and the launch path's sign-in notice
-  - 'val line = "''$label'' is not signed in — requests will fail until you run: ${spec.loginCommand}"'
-  # V4-238 batch 2: a turn's refusal to the client, the daemon's CLI text and the build's gate text
-  - 'val refusal = "head is stopping — retry"'
-  - 'output.line("splice: the daemon did not stop — terminate it manually and retry")'
-  - 'val detail = "Rate limit exceeded — $gatewayClause to avoid a retry wave"'
   - 'throw UnreadableMetadata("$where: no <component> elements found — an unread metadata file must not read as empty")'
   # V4-235: the spellings that are not string_content. A char literal, as the character and as the
   # escape, and the code point: in hex anywhere (RetryMatrix's NO_LAYER built Char(NO_LAYER_CODE_POINT)

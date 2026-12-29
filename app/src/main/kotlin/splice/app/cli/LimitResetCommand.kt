@@ -45,12 +45,13 @@ internal class LimitResetCommand(private val output: TerminalOutput, private val
     private fun list(base: String, key: String, login: String?): Boolean {
         val url = "$base/resets" + login?.let { "?label=${ask.encoded(it)}" }.orEmpty()
         val reply = ControlPlaneClient.send(url, "GET", key, LIMIT_RESET_TIMEOUT_MS)
-        val body = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.let { ask.parsed(it.body) }
-        if (body == null) {
+        val logins = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.let { ask.parsed(it.body) }
+            ?.get("logins") as? JsonArray
+        if (logins == null) {
             errors.line("splice: " + ask.refusal(reply?.body, "the daemon gave no limit resets to list"))
             return false
         }
-        objects(body["logins"]).forEach(::printLogin)
+        objects(logins).forEach(::printLogin)
         return true
     }
 

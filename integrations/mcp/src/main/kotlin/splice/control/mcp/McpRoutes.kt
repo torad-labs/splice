@@ -6,9 +6,10 @@
 package splice.control.mcp
 
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
+import io.ktor.http.Headers
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.acceptItems
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
@@ -71,31 +72,40 @@ public class McpRoutes(
 ) {
     private val codec = JsonRpcCodec()
 
-    public suspend fun post(call: ApplicationCall) {
+    /** What one POST says: the server it names, its message, and what its headers say of the client. */
+    private class Posted(val name: String, val entry: McpEntryNames, val body: String, headers: Headers) {
+        val session: String? = headers[UPSTREAM_SESSION_HEADER]
+        val protocol: String? = headers[PROTOCOL_HEADER]
+    }
+
+    /** [call] read, or null once a body that is no UTF-8 was refused; [tag] names the route in that failure. */
+    private suspend fun posted(call: ApplicationCall, tag: String): Posted? {
         val name = call.parameters["name"].orEmpty()
         val headers = call.request.headers
         val policy = policyResolver?.forRequest(headers, server = name)
         val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER], policy)
-        val body = try {
-            document(call, name, entry)
+        return try {
+            Posted(name, entry, document(call, name, entry), headers)
         } catch (failure: CharacterCodingException) {
-            HandledFailures.record("mcp.routes.decode_utf8_body", failure)
+            HandledFailures.record(tag, failure)
             call.respondText(
                 """{"jsonrpc":"2.0","id":0,"error":{"code":-32600,"message":"the body is not valid UTF-8 JSON"}}""",
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
-            return
+            null
         }
-        val ask = McpAsk {
-            host.post(name, headers[UPSTREAM_SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry)
-        }
-        if (takesStream(call) && callsTool(body)) answerWhileWaiting(call, ask) else answer(call, ask())
     }
 
-    private fun takesStream(call: ApplicationCall): Boolean =
-        call.request.headers[HttpHeaders.Accept].orEmpty()
-            .contains(ContentType.Text.EventStream.toString(), ignoreCase = true)
+    public suspend fun post(call: ApplicationCall) {
+        val posted = posted(call, "mcp.routes.decode_utf8_body") ?: return
+        val ask = McpAsk { host.post(posted.name, posted.session, posted.body, posted.protocol, posted.entry) }
+        if (takesStream(call) && callsTool(posted.body)) answerWhileWaiting(call, ask) else answer(call, ask())
+    }
+
+    private fun takesStream(call: ApplicationCall): Boolean = call.request.acceptItems().any {
+        it.quality > 0 && it.value.equals(ContentType.Text.EventStream.toString(), ignoreCase = true)
+    }
 
     private fun callsTool(body: String): Boolean {
         val message = codec.parse(body) ?: return false
@@ -222,27 +232,12 @@ public class McpRoutes(
 
     /** Always-on budgeted projection POST (`/mcp/compact/{name}`). */
     public suspend fun compactPost(call: ApplicationCall) {
-        val name = call.parameters["name"].orEmpty()
-        val headers = call.request.headers
-        val policy = policyResolver?.forRequest(headers, server = name)
-        val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER], policy)
-        val body = try {
-            document(call, name, entry)
-        } catch (failure: CharacterCodingException) {
-            HandledFailures.record("mcp.routes.compact_decode_utf8_body", failure)
-            call.respondText(
-                """{"jsonrpc":"2.0","id":0,"error":{"code":-32600,"message":"the body is not valid UTF-8 JSON"}}""",
-                ContentType.Application.Json,
-                HttpStatusCode.BadRequest,
-            )
-            return
-        }
-        val session = headers[UPSTREAM_SESSION_HEADER]
-        val reply = host.compact.post(name, session, body, headers[PROTOCOL_HEADER], entry)
+        val posted = posted(call, "mcp.routes.compact_decode_utf8_body") ?: return
+        val reply = host.compact.post(posted.name, posted.session, posted.body, posted.protocol, posted.entry)
         // Only initialize assigns a client ID. A parallel request can have no header yet and get a
         // private upstream session. Advertising that ID would change the client's transport mid-flight.
-        val assigning = session == null && reply.sessionId != null
-        val handshake = assigning && codec.parse(body)?.let(codec::method) == "initialize"
+        val assigning = posted.session == null && reply.sessionId != null
+        val handshake = assigning && codec.parse(posted.body)?.let(codec::method) == "initialize"
         answer(call, if (handshake) reply else reply.copy(sessionId = null))
     }
 

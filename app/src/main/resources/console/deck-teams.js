@@ -16,10 +16,11 @@
   const { $, $$, h, px, why } = Deck, SP = window.SPLICE;
   const tm = $('#tm'), ins = Deck.inspector(tm);
   const enc = encodeURIComponent;
-  const READ_MS = 5000, DAY = 86400000, WEEK_MS = 7 * DAY, CO_ACTIVE_MS = 30 * 60000;
+  const READ_MS = 5000, WEEK_MS = 7 * 86400000, CO_ACTIVE_MS = 30 * 60000;
   const DISMISSED_KEY = 'splice.teams.dismissed-suggestions';
   const projAccent = key => (SP.projectAccent ? SP.projectAccent(key) : null);
-  const normPath = p => String(p || '').trim().replace(/\/+$/, '').toLowerCase();
+  // the case is kept: /src/Foo and /src/foo are two folders on Linux
+  const normPath = p => String(p || '').trim().replace(/\/+$/, '');
   const baseName = p => { const s = String(p || '').trim().replace(/\/+$/, ''); return s ? (s.split('/').filter(Boolean).pop() || s) : ''; };
   const parentDir = p => { const s = String(p || '').trim().replace(/\/+$/, ''); const i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : ''; };
   const epoch = v => (typeof v === 'number' ? v : Date.parse(v || '')) || 0;
@@ -53,17 +54,16 @@
   const ago = ms => (ms < 60000 ? 'now' : Deck.ago(ms));
   const ROLES = ['Lead', 'Builder', 'Reviewer', 'Cases', 'Coordinator'];
   const LAMP = { working: 'working', needs: 'needs', idle: 'idle', stalled: 'stalled', stopped: 'ended', starting: 'next' };
-  const GO = '<svg class="ico" viewBox="0 0 24 24"><path d="M8 16L16 8M10 8h6v6"/></svg>';
   const MSG = '<svg class="ico" viewBox="0 0 24 24"><path d="M5 8h14M15 3.5L19.5 8 15 12.5M19 16H5M9 11.5L4.5 16 9 20.5"/></svg>';
   const leadOf = t => t.members.find(m => m.lead) || t.members[0];
   const sum = (t, f) => t.members.some(m => f(m) == null) && t.members.every(m => f(m) == null) ? null : t.members.reduce((n, m) => n + (f(m) || 0), 0);
   const loginUsers = lg => T.teams.reduce((n, t) => n + t.members.filter(m => m.login?.row === lg.row && m.state !== 'stopped').length, 0);
-  const goMark = () => { const g = h('span', 'pt-go'); g.innerHTML = GO; return g; };
-  const clockNow = () => Deck.clock();
+  const goMark = () => { const g = h('span', 'pt-go'); g.innerHTML = Deck.ICON.open; return g; };
 
   /* ---------- the live read, in the page's shape ---------- */
   let T = { teams: [], loose: [], ended: [], repos: [], projects: [], suggestions: [] }, rows = [], sessions = new Map(), accounts = [], providerPools = {}, projects = [], readOk = null, readAt = 0;
-  const today = () => { const f = new Date(); f.setHours(0, 0, 0, 0); return [+f, +f + DAY]; };
+  /** this browser's day, midnight to midnight: 23 or 25 hours long when the clocks change */
+  const today = () => { const f = new Date(), to = new Date(f.setHours(0, 0, 0, 0)); to.setDate(to.getDate() + 1); return [+f, +to]; };
   function login(row, label) {
     return { label, row, name: row?.display_name || row?.email || label,
       weekPct: row?.seven_day_used_percent == null ? null : Math.round(row.seven_day_used_percent) };
@@ -186,7 +186,7 @@
     // the lamp is made again only when its state changes: made on every read, it was always just coming alive
     if (st._state !== state) { st._state = state; st.replaceChildren(Deck.lamp(state), h('span'), h('span', 'faint', '·'), h('span')); }
     say(st.children[1], readOk === false ? 'Not answering' : `${working} working`);
-    say(st.lastElementChild, clockNow());
+    say(st.lastElementChild, Deck.clock());
   }
   function draw() {
     const needs = T.teams.flatMap(t => t.members.filter(m => m.state === 'needs').map(m => [t, m]));
@@ -357,7 +357,7 @@
       if (existingRepos.has(e.key)) continue;
       const liveN = e.liveFree.length;
       const treeN = e.liveTrees.size;
-      if (liveN < 2 && treeN < 2) continue;
+      if (liveN < 2) continue;
       const workingN = e.liveFree.filter(isWorking).length;
       const weekN = e.weekSessions.length;
       const nm = existingNames.has(e.name.toLowerCase()) ? `${e.name}-team` : e.name;
@@ -504,7 +504,7 @@
     const sig = JSON.stringify({ d: dismissedCount, v: visible.map(x => [x.key, x.name, x.project, x.reason, x.members]) });
     if (sig === drawnSuggestSig) return false;
     drawnSuggestSig = sig;
-    if (!visible.length) {
+    if (!visible.length && !dismissedCount) {
       sec.hidden = true;
       sec.replaceChildren();
       return true;
@@ -512,7 +512,7 @@
     sec.hidden = false;
     const head = h('div', 'sg-head');
     const headL = h('div', 'sg-head-l');
-    headL.append(h('span', 'eyebrow', 'Suggested teams'), h('span', 'sg-sub', `${Deck.count(visible.length, 'suggestion')} from active sessions and projects`));
+    headL.append(h('span', 'eyebrow', 'Suggested teams'), h('span', 'sg-sub', visible.length ? `${Deck.count(visible.length, 'suggestion')} from active sessions and projects` : 'All dismissed'));
     head.append(headL);
     if (dismissedCount > 0) {
       head.append(btn('btn quiet', `Show ${dismissedCount} dismissed`, () => {
@@ -570,7 +570,7 @@
       card.append(hdr, whyEl, membersEl, acts);
       grid.append(card);
     }
-    sec.replaceChildren(head, grid);
+    sec.replaceChildren(head, ...(visible.length ? [grid] : []));
     return true;
   }
 
@@ -726,23 +726,24 @@
       const roles = ROLES.includes(m.role) ? ROLES : [...ROLES, m.role];
       ctl.append(Deck.choice(roles.map(v => ({ v, label: v })), m.role, v => commit(sv, () => {
         // the lead is one slot: naming another the lead hands it over
-        const slots = { [m.id]: { role: v, lead: v === 'Lead' || (m.lead && v !== 'Lead' ? false : m.lead) } };
+        const slots = { [m.id]: { role: v, lead: v === 'Lead' } };
         if (v === 'Lead') t.members.filter(x => x.lead && x !== m).forEach(x => { slots[x.id] = { lead: false, role: x.role === 'Lead' ? 'Builder' : x.role }; });
         return putTeam(t, { slots });
       })));
       body.append(r); }
-    // A future start can change without changing the band. Refresh this glass from the saved slot
-    // before another edit or a Start can use the old provider or pin.
-    const saveNext = async (sv, change) => {
+    // What the slot keeps can change without changing the band. Refresh this glass from the saved slot
+    // before another edit or a Start can use the old provider, pin or instructions.
+    const saveSlot = async (sv, run) => {
       body.inert = true;
       try {
         return await commit(sv, async () => {
-          const res = await putTeam(t, { slots: { [m.id]: change } });
+          const res = await run();
           if (res.ok) redrawn = true;
           return res;
         }, 'Saved');
       } finally { body.inert = false; }
     };
+    const saveNext = (sv, change) => saveSlot(sv, () => putTeam(t, { slots: { [m.id]: change } }));
     { const { r, sv, ctl } = row('Model', 'For future starts only');
       ctl.append(modelPicker(m.slot, next => saveNext(sv, { ...next, account: pinOn(m.slot, next, m.slot.account) })));
       body.append(r); }
@@ -763,15 +764,27 @@
     { const { r, sv, ctl } = row('Instructions', 'Sent with every request it starts');
       const ta = h('textarea', 'lr-in'); ta.value = m.instructions || ''; ta.rows = 3;
       ta.addEventListener('keydown', e => e.stopPropagation());
-      const save = btn('btn quiet', 'Save', () => { if (ta.value === m.instructions) return; commit(sv, () => API.put(slotPath(t, m, 'instructions'), { instructions: ta.value.trim() || null }), 'Saved'); });
+      const save = btn('btn quiet', 'Save', () => { if (ta.value === m.instructions) return; saveSlot(sv, () => API.put(slotPath(t, m, 'instructions'), { instructions: ta.value.trim() || null })); });
       ctl.append(ta, save); body.append(r); }
     if (m.session && m.state !== 'stopped') {
       const { r, sv, ctl } = row('Message', `To ${m.name}`);
       const i = h('input', 'lr-in'); i.placeholder = 'Message'; i.spellcheck = true;
       if (failed && failed.words) i.value = failed.words;
-      const send = () => { const v = i.value.trim(); if (!v) return; commit(sv, async () => { const res = await API.post('/api/sessions/' + enc(m.session) + '/say', { text: v }); if (res.ok) { i.value = ''; unanswered = null; } return res; }, 'Sent'); };
+      const go = btn('btn', 'Send', () => send());
+      const send = () => {
+        const v = i.value.trim();
+        if (!v || go.disabled) return; // one message at a time: the second Enter of two is the same one
+        go.disabled = true;
+        commit(sv, async () => {
+          const res = await API.post('/api/sessions/' + enc(m.session) + '/say', { text: v });
+          go.disabled = false;
+          // what he typed since is the next message
+          if (res.ok) { if (i.value.trim() === v) i.value = ''; unanswered = null; }
+          return res;
+        }, 'Sent');
+      };
       i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } e.stopPropagation(); });
-      ctl.append(i, btn('btn', 'Send', send)); body.append(r);
+      ctl.append(i, go); body.append(r);
     }
     { const r = h('div', 'lr'), acts = h('div', 'lr-ctl'), sv = Deck.saveState({ rest: () => '' });
       if (m.session) { const link = h('a', 'btn quiet press', 'Open in Sessions'); link.href = `sessions.html#${enc(m.session)}`; acts.append(link); }
@@ -828,9 +841,17 @@
   function teamLens(body, { t }) {
     const text = (name, key, ph) => {
       const { r, sv, ctl } = row(name);
-      const i = h('input', 'lr-in'); i.value = t[key] || ''; i.placeholder = ph;
-      const go = () => { const v = i.value.trim(); if (!v || v === t[key]) return; i.blur(); commit(sv, () => putTeam(t, { [key]: v })); };
-      i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } e.stopPropagation(); }); i.addEventListener('change', go);
+      const i = h('input', 'lr-in'); i.value = t[key]; i.placeholder = ph;
+      let kept = t[key]; // the words splice has, or is being sent: leaving the field after Enter sends them once
+      const go = async () => {
+        const v = i.value.trim();
+        if (!v && key === 'name') { i.value = kept; return; }
+        if (v === kept) return;
+        kept = v;
+        const res = await commit(sv, () => putTeam(t, { [key]: v }));
+        if (!res.ok) kept = t[key]; // so the same words can be sent again
+      };
+      i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); i.blur(); go(); } e.stopPropagation(); }); i.addEventListener('change', go);
       ctl.append(i); body.append(r);
     };
     text('Name', 'name', 'Team name'); text('Goal', 'goal', 'What the team is building');
@@ -983,7 +1004,7 @@
   });
 
   /* ---------- the reads on their own clock ---------- */
-  setInterval(() => { const st = $('#tmStatus span:last-child'); if (st) st.textContent = clockNow(); }, 30000);
+  setInterval(() => { const st = $('#tmStatus span:last-child'); if (st) st.textContent = Deck.clock(); }, 30000);
   let reading = false;
   const readNow = async () => {
     if (reading || document.hidden || document.body.classList.contains('locked') || busy()) return;

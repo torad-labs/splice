@@ -5,7 +5,7 @@ package splice.sessions.peer.store
 import kotlinx.serialization.Serializable
 
 // why: peer.json's layout version (spec 2.1); a reader meeting a later one knows the file is not its shape.
-private const val PEER_FILE_VERSION = 1
+internal const val PEER_FILE_VERSION = 1
 
 /** Durable lifecycle state of a peer's credential inside peer.json. */
 @Serializable

@@ -28,7 +28,10 @@
  *      tool_use_blocks (including input_json_delta reassembly), perf_rows, the argument parser,
  *      and receipt rendering (key order and indent).
  *
- *    NOT COVERED — transcribed only, each needing the live rig to falsify:
+ *    COVERED by a stand-in runtime and a stand-in `java` (tools/e2e/test/local-models.test.ts): the whole Ollama
+ *      run, its state folder, a refused warm-up and a daemon that dies before it is up.
+ *
+ *    NOT COVERED — each needing the live rig to falsify, for what the real runtime and the real daemon answer:
  *      ollama_facts / lmstudio_facts (two vendors' response shapes), the Daemon lifecycle (spawn,
  *      the "[daemon] up" wait, the process-GROUP SIGTERM/SIGKILL escalation), check_boot's refusal
  *      line reading, check_cancellation's journal evidence, and check_doctor's Java invocation.
@@ -61,10 +64,12 @@
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { isErrno } from "../../gate/src/lib/handled-error.ts";
 import { dumps, dumpsIndent, loads, obj, isPyNum, isPyObj, type PyValue } from "../src/compat/python-json.ts";
+import { hashKey, pyReprPlain, truthy, typeName as pyTypeName } from "../src/compat/python-values.ts";
+import { daemonEnv } from "../src/daemon-env.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..", "..");
 const STREAM_PROBE = resolve(ROOT, "tools", "e2e", "probes", "stream_probe.ts");
@@ -112,14 +117,6 @@ function pyNe(a: PyValue, b: PyValue): boolean {
   return a !== b;
 }
 
-function pyTypeName(v: PyValue): string {
-  if (v === null) return "NoneType";
-  if (typeof v === "boolean") return "bool";
-  if (typeof v === "string") return "str";
-  if (Array.isArray(v)) return "list";
-  if (isPyNum(v)) return v.isFloat ? "float" : "int";
-  return "dict";
-}
 /** `v[key]` — KeyError when absent, TypeError when v is not a mapping. THE POINT OF THIS HELPER:
  *  the original indexes these payloads directly, so a malformed frame CRASHES the harness rather
  *  than quietly yielding a default. A port that returned null instead would turn a loud failure
@@ -144,24 +141,6 @@ class KeyError extends Error {
     this.name = "KeyError";
   }
 }
-/** Python hash/equality for the keys of `blocks`: bools alias 1/0 and equal-valued ints/floats
- *  collapse, so a block opened at `1` is found by a delta at `1.0`. A list or dict is unhashable. */
-function hashKey(v: PyValue): string {
-  if (typeof v === "boolean") return "n:" + (v ? "1" : "0");
-  if (isPyNum(v)) return "n:" + String(Number(v.__pyNum));
-  if (typeof v === "string") return "s:" + v;
-  if (v === null) return "z:";
-  throw new TypeError(`unhashable type: '${pyTypeName(v)}'`);
-}
-/** Python truthiness — `0`, `0.0`, `""`, `{}` and `[]` are falsy. */
-function truthy(v: PyValue): boolean {
-  if (v === null || v === false) return false;
-  if (isPyNum(v)) return Number(v.__pyNum) !== 0;
-  if (typeof v === "string") return v.length > 0;
-  if (Array.isArray(v)) return v.length > 0;
-  if (isPyObj(v)) return v.__pyObj.length > 0;
-  return true;
-}
 const num = (x: number): PyValue =>
   Number.isInteger(x) ? { __pyNum: String(x), isFloat: false } : { __pyNum: x.toString(), isFloat: true };
 const round1 = (x: number): number => Math.round(x * 10) / 10;
@@ -174,19 +153,7 @@ function pyRepr(v: PyValue): string {
   if (v === true) return "True";
   if (v === false) return "False";
   if (isPyNum(v)) return v.__pyNum;
-  if (typeof v === "string") {
-    const q = v.includes("'") && !v.includes('"') ? '"' : "'";
-    let body = "";
-    for (const ch of v) {
-      if (ch === "\\") body += "\\\\";
-      else if (ch === q) body += "\\" + q;
-      else if (ch === "\n") body += "\\n";
-      else if (ch === "\r") body += "\\r";
-      else if (ch === "\t") body += "\\t";
-      else body += ch;
-    }
-    return q + body + q;
-  }
+  if (typeof v === "string") return pyReprPlain(v);
   if (Array.isArray(v)) return "[" + v.map(pyRepr).join(", ") + "]";
   return "{" + (v as { __pyObj: Mapping }).__pyObj.map(([k, x]) => `${pyRepr(k)}: ${pyRepr(x)}`).join(", ") + "}";
 }
@@ -257,7 +224,9 @@ async function runtimeJson(base: string, path: string, body: PyValue = null, tim
     init.body = dumps(body);
   }
   const resp = await fetch(base + path, init);
-  return loads(await resp.text());
+  const text = await resp.text();
+  if (!resp.ok) throw new Failed(`the runtime answered ${path} with HTTP ${resp.status}: ${text.slice(0, 300)}`);
+  return loads(text);
 }
 
 /** `subprocess.run([...], capture_output=True)` with the FileNotFoundError/Timeout arm the original
@@ -345,6 +314,17 @@ async function ollamaFacts(base: string, model: string): Promise<Mapping> {
 
 // ---------------------------------------------------------------------------------------------
 
+/** Whether a child has ended, by its own exit or by a signal: a signalled child keeps a null exitCode. */
+const ended = (proc: ChildProcess): boolean => proc.exitCode !== null || proc.signalCode !== null;
+
+/** Where the daemon keeps its state: [daemon].state_dir read as TopologyStatePaths reads it (`~` is the isolated home, a
+ *  relative path is under the daemon's working directory), else a folder of the isolated home that envFor names. */
+function stateDir(declared: unknown, home: string): string {
+  if (typeof declared !== "string" || declared.trim() === "") return join(home, ".splice", "state");
+  if (declared === "~") return home;
+  return declared.startsWith("~/") ? join(home, declared.slice(2)) : resolve(home, declared);
+}
+
 class Daemon {
   readonly jar: string;
   readonly config: string;
@@ -360,8 +340,8 @@ class Daemon {
     this.home = home;
     this.port = controlPort;
     this.log = resolve(home, "daemon.log");
-    const doc = Bun.TOML.parse(readFileSync(config, "utf8")) as Record<string, unknown>;
-    this.state = String(get(fromJs(doc["daemon"]), "state_dir"));
+    const doc = Bun.TOML.parse(readFileSync(config, "utf8")) as { daemon?: { state_dir?: unknown } };
+    this.state = stateDir(doc.daemon?.state_dir, home);
   }
 
   env(): Record<string, string> {
@@ -370,33 +350,35 @@ class Daemon {
 
   /** The environment of a splice command reading [config]: the daemon's own, or the full config with the bad heads in. */
   envFor(config: string): Record<string, string> {
-    return {
-      ...(process.env as Record<string, string>),
+    return daemonEnv({
       SPLICE_CONFIG: config,
+      SPLICE_STATE_DIR: this.state,
       OLLAMA_API_KEY: "ollama",
       LMSTUDIO_API_KEY: "lmstudio",
       HOME: this.home,
-    };
+    });
   }
 
   async start(): Promise<void> {
     mkdirSync(this.home, { recursive: true });
-    const lock = resolve(this.state, "daemon.lock");
-    if (existsSync(lock)) unlinkSync(lock);
     const fd = openSync(this.log, "w");
     // start_new_session=True -> detached: the child leads its own process GROUP, which is what makes
     // stop()'s killpg reach java's whole tree rather than just the JVM.
     // -Dsplice.noSystemBrowser: the wall against opening the operator's browser (LoginIo.kt) is set
     // only on the Gradle TEST JVM, and this daemon is a different JVM that inherits none of it.
-    this.proc = spawn("java", ["-Dsplice.noSystemBrowser=1", `-Duser.home=${this.home}`, "-jar", this.jar, "daemon"], {
-      cwd: this.home,
-      env: this.env(),
-      stdio: ["ignore", fd, fd],
-      detached: true,
-    });
+    try {
+      this.proc = spawn("java", ["-Dsplice.noSystemBrowser=1", `-Duser.home=${this.home}`, "-jar", this.jar, "daemon"], {
+        cwd: this.home,
+        env: this.env(),
+        stdio: ["ignore", fd, fd],
+        detached: true,
+      });
+    } finally {
+      closeSync(fd);
+    }
     for (let i = 0; i < 240; i++) {
-      if (this.proc.exitCode !== null) {
-        throw new Failed(`daemon exited ${this.proc.exitCode}:\n${tail(readFileSync(this.log, "utf8"), 2000)}`);
+      if (ended(this.proc)) {
+        throw new Failed(`daemon exited ${this.proc.exitCode ?? this.proc.signalCode}:\n${tail(readFileSync(this.log, "utf8"), 2000)}`);
       }
       if (readFileSync(this.log, "utf8").includes("[daemon] up")) return;
       await Bun.sleep(500);
@@ -405,7 +387,7 @@ class Daemon {
   }
 
   async stop(): Promise<void> {
-    if (!this.proc || this.proc.exitCode !== null) return;
+    if (!this.proc || ended(this.proc)) return;
     const pid = this.proc.pid;
     const killpg = (sig: NodeJS.Signals): void => {
       if (pid === undefined) return;
@@ -420,8 +402,6 @@ class Daemon {
       killpg("SIGKILL");
       await waitFor(this.proc, 5_000);
     }
-    const lock = resolve(this.state, "daemon.lock");
-    if (existsSync(lock)) unlinkSync(lock);
   }
 
   mgmtKey(): string {
@@ -438,7 +418,7 @@ class Daemon {
 }
 
 function waitFor(proc: ChildProcess, ms: number): Promise<boolean> {
-  if (proc.exitCode !== null) return Promise.resolve(true);
+  if (ended(proc)) return Promise.resolve(true);
   return new Promise((res) => {
     const t = setTimeout(() => res(false), ms);
     proc.once("exit", () => {
@@ -476,8 +456,8 @@ export async function sse(
   const decoder = new TextDecoder("utf-8", { fatal: false });
   for (;;) {
     const { done, value } = await reader.read();
+    buf += decoder.decode(value, { stream: !done });
     if (done) break;
-    buf += decoder.decode(value);
     while (buf.includes("\n\n")) {
       const idx = buf.indexOf("\n\n");
       const frame = buf.slice(0, idx);
@@ -707,6 +687,7 @@ async function checkCancellation(
     ["model", model], ["max_tokens", num(64)],
     ["messages", [obj([["role", "user"], ["content", "Reply with the single word OK."]])]],
   ]));
+  const nextTurnS = round1((performance.now() - t0) / 1000);
   if (!after.some(([n]) => n === "message_stop")) {
     throw new Failed("the turn after the cancel did not finish with message_stop");
   }
@@ -725,7 +706,7 @@ async function checkCancellation(
   await Bun.sleep(2000);
   return [
     ["deltas_before_cancel", num(events.filter(([n]) => n === "content_block_delta").length)],
-    ["next_turn_s", num(round1((performance.now() - t0) / 1000))],
+    ["next_turn_s", num(nextTurnS)],
     ["next_turn_text", textOf(after).slice(0, 80)],
     ["head_outcome", goneRows],
     ["runtime_evidence", runtime === "ollama"
@@ -778,13 +759,38 @@ async function checkToolContinuity(port: number, bearer: string, model: string):
   ];
 }
 
-/** `bad` is UNUSED HERE IN THE ORIGINAL TOO — check_doctor takes it and reads only bad_rows. Kept so
- *  the signature still matches the caller and a future diff of the two files does not read as a
- *  porting omission. */
+/** The row a head pins, as the daemon resolves it: the provider its `provider` names, the model it pins (or the first it
+ *  may serve), without a picker suffix such as `[64k]`, and the window in force for it. */
+interface EffectiveRow {
+  readonly provider: string;
+  readonly model: string;
+  readonly window: PyValue;
+}
+
+const bareModel = (id: string): string => id.replace(/\[\d+[km]\]$/i, "");
+
+function effectiveRow(topo: PyValue, key: string): EffectiveRow {
+  const head = get(get(topo, "heads"), key);
+  const provider = get(head, "provider");
+  const table = typeof provider === "string" ? get(get(topo, "providers"), provider) : null;
+  if (typeof provider !== "string" || table === null) throw new Failed(`the config has no provider for head ${key}`);
+  const rows = (get(table, "models") ?? []) as PyValue[];
+  const pinned = get(head, "pinned_model");
+  const allowed = (get(head, "models") ?? rows) as PyValue[];
+  const id = typeof pinned === "string" && pinned !== "" && pinned !== "@first" ? pinned : get(allowed[0] ?? null, "id");
+  if (typeof id !== "string") throw new Failed(`head ${key} names no model`);
+  const model = bareModel(id);
+  const row = rows.find((r) => bareModel(String(get(r, "id"))) === model) ?? null;
+  const window = [
+    get(get(head, "overrides"), "contextWindowOverride"), get(get(table, "overrides"), "contextWindowOverride"),
+    get(head, "context_window"), get(row, "context_window"),
+  ].map((v) => Number(isPyNum(v) ? v.__pyNum : v)).find((v) => v > 0);
+  return { provider, model, window: window === undefined ? null : num(window) };
+}
+
 async function checkDoctor(
-  d: Daemon, good: string, bad: string[], model: string, badRows: Mapping, label: string, fullConfig: string,
+  d: Daemon, good: EffectiveRow, badRows: EffectiveRow[], label: string, fullConfig: string,
 ): Promise<Mapping> {
-  void bad;
   // Same browser wall as the daemon spawn above: a separate JVM inherits no Gradle test property. Doctor reads the FULL
   // config, the bad heads included, since the daemon booted from a copy without them and only doctor can fail their rows.
   const proc = spawnSync("java", ["-Dsplice.noSystemBrowser=1", `-Duser.home=${d.home}`, "-jar", d.jar, "doctor", "--json"], {
@@ -802,9 +808,9 @@ async function checkDoctor(
     const id = String(get(c, "id") ?? "");
     if (id.includes("/local:")) local[id.split("/").slice(1).join("/")] = c;
   }
-  const wantOk = [`local:${good}`, `local:${good}/${model}`];
-  // `f"local:{b}/{row}"` — an f-string of a str, so NO quotes around the model id.
-  const wantFail = badRows.map(([b, row]) => `local:${b}/${String(row)}`);
+  // Doctor names a row by its PROVIDER and the model's bare id (DoctorLocalRuntime.kt), whatever the head is called.
+  const wantOk = [`local:${good.provider}`, `local:${good.provider}/${good.model}`];
+  const wantFail = badRows.map((row) => `local:${row.provider}/${row.model}`);
   for (const name of wantOk) {
     if (name in local && get(local[name]!, "status") === "ok") continue;
     throw new Failed(`doctor ${name}: ${pyStr(local[name] ?? null)}`);
@@ -815,7 +821,7 @@ async function checkDoctor(
   }
   // The original's second clause — `"local" not in f"local:{good}"` — is a constantly-false
   // expression, so the runtime label is the whole condition. Carried as the original behaves.
-  const summary = get(local[`local:${good}`]!, "detail");
+  const summary = get(local[`local:${good.provider}`]!, "detail");
   if (typeof summary !== "string" || !summary.includes(label)) {
     throw new Failed(`doctor summary does not name the runtime: ${pyStr(summary)}`);
   }
@@ -854,7 +860,7 @@ export function parseArgs(argv: string[]): Args | null {
       case "--bad-heads": out.bad_heads = v; break;
       case "--runtime-url": out.runtime_url = v; break;
       case "--runtime":
-        if (!(v in RUNTIME_LABEL)) return null;
+        if (!Object.hasOwn(RUNTIME_LABEL, v)) return null;
         out.runtime = v;
         break;
       case "--control-port": out.control_port = Number(v); break;
@@ -868,25 +874,23 @@ export function parseArgs(argv: string[]): Args | null {
 export async function main(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   if (args === null) {
-    process.stderr.write("e2e.ts: --jar, --config, --home and --out are required\n");
+    process.stderr.write("e2e.ts: --jar, --config, --home and --out are required; --runtime is ollama or lmstudio\n");
     return 2;
   }
   const runtimeUrl = args.runtime_url ?? RUNTIME_URL[args.runtime]!;
   const bad = args.bad_heads.split(",").filter((b) => b !== "");
   const topo = fromJs(Bun.TOML.parse(readFileSync(args.config, "utf8")));
-  const providers = jsMap(get(topo, "providers"));
-  // topo["providers"][head]["models"][0]
-  const firstModel = (key: string): PyValue => ((jsMap(providers[key] ?? null)["models"] ?? []) as PyValue[])[0] ?? null;
-  const goodRow = firstModel(args.good_head);
-  const goodModel = get(goodRow, "id");
-  const badRows: Mapping = bad.map((b) => [b, get(firstModel(b), "id")]);
 
   // The daemon boots from a copy of the config with the bad heads dropped, since a config that carries one is refused at
   // boot (checkRefusal); check-config and doctor read the full one.
   const fullConfig = resolve(args.config);
   const bootConfig = resolve(args.home, "splice-boot.toml");
   mkdirSync(resolve(args.home), { recursive: true });
+  let goodRow: EffectiveRow;
+  let badRows: EffectiveRow[];
   try {
+    goodRow = effectiveRow(topo, args.good_head);
+    badRows = bad.map((b) => effectiveRow(topo, b));
     writeFileSync(bootConfig, withoutBadHeads(readFileSync(fullConfig, "utf8"), bad), "utf8");
   } catch (e) {
     if (!(e instanceof Failed)) throw e;
@@ -902,9 +906,9 @@ export async function main(argv: string[]): Promise<number> {
   ];
   const label = RUNTIME_LABEL[args.runtime]!;
   try {
-    const runtime = await runtimeFacts(args.runtime, runtimeUrl, String(goodModel));
+    const runtime = await runtimeFacts(args.runtime, runtimeUrl, goodRow.model);
     receipt.push(["runtime", obj(runtime)]);
-    const declared = get(goodRow, "context_window");
+    const declared = goodRow.window;
     const served = get(obj(runtime), "served_context_length");
     if (pyNe(declared, served)) {
       throw new Failed(`config declares ${pyStr(declared)} for the good row; ${label} serves ${pyStr(served)} — align the config`);
@@ -941,7 +945,7 @@ export async function main(argv: string[]): Promise<number> {
     const continuity = await checkToolContinuity(port, bearer, model);
     receipt.push(["tool_continuity", obj(continuity)]);
     process.stdout.write(`tool continuity: ${pyStr(obj(continuity))}\n`);
-    const doctor = await checkDoctor(d, args.good_head, bad, String(goodModel), badRows, label, fullConfig);
+    const doctor = await checkDoctor(d, goodRow, badRows, label, fullConfig);
     receipt.push(["doctor", obj(doctor)]);
     process.stdout.write(`doctor: ${dumpsIndent(obj(doctor), 1)}\n`);
   } catch (e) {

@@ -347,8 +347,11 @@ test("the shared shell checks refuse a missing key, listener, provider, prerequi
 
 test("a single-login limit must name its head, its window and the native reset", sandbox(async (dir) => {
   const reset = Math.floor(Date.now() / 1000) + 7200;
-  const clock = new Date(reset * 1000).toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-    .replaceAll("\u202f", " ") + " UTC";
+  // Day and time apart: a system's own way of joining them differs ("Dec 29, 1:34 PM" on Linux, "Dec 29 at 1:34 PM" on macOS).
+  const at = new Date(reset * 1000);
+  const day = at.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  const time = at.toLocaleTimeString("en-US", { timeZone: "UTC", hour: "numeric", minute: "2-digit" }).replaceAll("\u202f", " ");
+  const clock = `${day}, ${time} UTC`;
   const body = (message: string) => JSON.stringify({ type: "error", error: { type: "rate_limit_error", message } });
   const native = { "anthropic-ratelimit-unified-reset": String(reset), "anthropic-ratelimit-unified-5h-reset": String(reset) };
   const probe = async (line: string, told = reset, claim: Record<string, string> = { "anthropic-ratelimit-unified-representative-claim": "five_hour" }) => {

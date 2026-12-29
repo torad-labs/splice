@@ -2,9 +2,9 @@
 // limit the same command moves to the next in the order Accounts sets). A passthrough head with three synthetic logins
 // in a pool, over a local upstream that refuses a login with a native 429 naming its spent plan window. The turn that
 // meets the 429 moves the same request to the next free login before the client hears any refusal. Later turns stay
-// on the serving login. With every login held and armed, admission answers the pool's own "earliest reset" refusal
-// locally.
-// No login is retried within a request, and splice adds no retry words.
+// on the serving login. A request asks each login once, with two exceptions: a login refused with a 401 is renewed and
+// asked again, and with every login held the turn returns to the one with the earliest reset and hands a reset too far
+// away to the client.
 //
 // Nov 17, 2026: a login whose token is refused while every other one is held for the turn's model hands the turn on,
 // and where another model has room the client is told to send it again at once and it goes on under that model. It used
@@ -39,11 +39,8 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
 import splice.core.auth.ClientAuthProvider
-import splice.core.auth.CredentialKey
 import splice.core.auth.CredentialVerdict
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.model.ModelCatalog
@@ -63,6 +60,7 @@ import splice.head.headDeps
 import splice.head.headStores
 import splice.head.perf.PerfStats
 import splice.head.quotaFor
+import splice.head.syntheticSuccessWire
 import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -210,12 +208,7 @@ class PoolFailoverTurnTest {
         try {
             val random = Random(SEED)
             val refused = (1..CASES).mapNotNull { case ->
-                val credential = generatedCredential(random)
-                val carrier = if (random.nextBoolean()) {
-                    "Authorization" to "Bearer $credential"
-                } else {
-                    "x-api-key" to credential
-                }
+                val carrier = generatedCarrier(random)
                 val proof = when (random.nextInt(3)) {
                     0 -> emptyMap()
                     1 -> mapOf(LAUNCH_PROOF_HEADER to generatedCredential(random))
@@ -405,17 +398,6 @@ class PoolFailoverTurnTest {
 private fun refusal(login: String): String =
     """{"type":"error","error":{"type":"rate_limit_error","message":"five_hour window rejected for $login"}}"""
 
-/** A synthetic subscription login: its own bearer, answered in Anthropic's unified plan family, which the head's own
- *  reader reads (AnthropicReplies, since failure-handling slice 3). */
-private class SyntheticLogin(private val token: String) : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer(token)
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "synthetic")
-
-    // As a native login does: the key of the credential its file holds, read without a refresh.
-    override fun observedCredentialKey(): String? = CredentialKey.fromCredentials(Credentials.Bearer(token))
-}
-
 /** A credential no login holds: letters, digits and the punctuation a header value carries, or splice's own word. */
 private fun generatedCredential(random: Random): String {
     if (random.nextInt(8) == 0) return SHARE_NODE_TOKEN
@@ -500,7 +482,7 @@ private class FailoverRig(
                 unauthorized != null ->
                     """{"type":"error","error":{"type":"authentication_error","message":"synthetic unauthorized"}}"""
                 resetIn != null -> refusal(login)
-                else -> SUCCESS_WIRE
+                else -> syntheticSuccessWire()
             }
             val type = if (unauthorized != null || resetIn != null) "application/json" else "text/event-stream"
             request.responseHeaders.add("Content-Type", type)
@@ -585,6 +567,10 @@ private class FailoverRig(
 
     suspend fun start() = head.start()
 
+    private fun turnBody(stream: Boolean): String =
+        """{"model":"synthetic--model","stream":$stream,"max_tokens":16,""" +
+            """"messages":[{"role":"user","content":"go"}]}"""
+
     suspend fun turn(stream: Boolean = true): Pair<HttpStatusCode, String> {
         val response = response(stream)
         return response.status to response.bodyAsText()
@@ -595,10 +581,7 @@ private class FailoverRig(
         client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
             header("x-claude-code-session-id", SESSION)
-            setBody(
-                """{"model":"synthetic--model","stream":$stream,"max_tokens":16,""" +
-                    """"messages":[{"role":"user","content":"go"}]}""",
-            )
+            setBody(turnBody(stream))
         }
 
     /** One streamed turn carrying exactly [headers]: no bearer and no proof but theirs. */
@@ -607,10 +590,7 @@ private class FailoverRig(
             headers.forEach { (name, value) -> header(name, value) }
             header("Content-Type", "application/json")
             header("x-claude-code-session-id", SESSION)
-            setBody(
-                """{"model":"synthetic--model","stream":true,"max_tokens":16,""" +
-                    """"messages":[{"role":"user","content":"go"}]}""",
-            )
+            setBody(turnBody(stream = true))
         }
 
     /** The head holding no login of its own, as [fallBack] leaves it. */
@@ -627,10 +607,7 @@ private class FailoverRig(
      *  ([atNextRead]). Answers the response's status, after reading the answer to the close, so that no read of this
      *  turn's reaches the next one. */
     suspend fun postSplit(headers: Map<String, String>, between: () -> Unit): Int = withContext(Dispatchers.IO) {
-        val body = (
-            """{"model":"synthetic--model","stream":true,"max_tokens":16,""" +
-                """"messages":[{"role":"user","content":"go"}]}"""
-            ).toByteArray(Charsets.UTF_8)
+        val body = turnBody(stream = true).toByteArray(Charsets.UTF_8)
         val lines = mapOf(
             "Host" to "127.0.0.1:${head.port}",
             "Content-Type" to "application/json",
@@ -699,17 +676,4 @@ private class FailoverRig(
         providerClient.close()
         server.stop(0)
     }
-}
-
-private val SUCCESS_WIRE = listOf(
-    """{"type":"message_start","message":{"id":"msg_synthetic","type":"message",""" +
-        """"role":"assistant","model":"model","usage":{"input_tokens":1,"output_tokens":0}}}""",
-    """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
-    """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"synthetic success"}}""",
-    """{"type":"content_block_stop","index":0}""",
-    """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
-    """{"type":"message_stop"}""",
-).joinToString("\n\n", postfix = "\n\n") { event ->
-    val kind = event.substringAfter("\"type\":\"").substringBefore('"')
-    "event: $kind\ndata: $event"
 }

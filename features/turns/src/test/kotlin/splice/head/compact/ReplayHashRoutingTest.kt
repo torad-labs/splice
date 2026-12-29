@@ -9,9 +9,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
@@ -20,6 +17,7 @@ import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.AnthropicBodyParse
+import splice.head.TestLoginAuth
 import splice.head.headDeps
 import splice.head.turn.ProviderTurnBuild
 import splice.upstream.BuiltTurn
@@ -29,12 +27,6 @@ import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
-
-private class RoutingTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
 
 class ReplayHashRoutingTest {
 
@@ -100,7 +92,7 @@ class ReplayHashRoutingTest {
                 defaultContextWindow = 200_000,
             ),
             pinnedModel = MODEL,
-            auth = RoutingTestAuth(),
+            auth = TestLoginAuth(),
             locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
         ),

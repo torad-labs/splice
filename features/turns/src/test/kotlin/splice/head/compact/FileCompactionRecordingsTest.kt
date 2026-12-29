@@ -104,11 +104,7 @@ class FileCompactionRecordingsTest(@TempDir tempDir: Path) {
         val owner = wholeAnswer()
         replay.begin(key, owner)
         replay.finish(key, owner, keep = true)
-        repeat(8) { index ->
-            val other = wholeAnswer()
-            replay.begin("other-$index", other)
-            replay.finish("other-$index", other, keep = true)
-        }
+        repeat(8) { index -> kept(replay, "other-$index") }
         assertEquals(frames, store().load(key)?.frames, "the owner's file is live while both caches have forgotten it")
 
         replay.consumed(key, owner)

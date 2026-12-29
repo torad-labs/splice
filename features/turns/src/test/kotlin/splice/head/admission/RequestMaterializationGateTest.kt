@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -47,21 +48,8 @@ class RequestMaterializationGateTest {
     @Test
     fun `a small heap reserves half for resident memory`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(256 * MIB))
-        val release = CompletableDeferred<Unit>()
-        var entered = 0
-        val requests = List(10) {
-            async {
-                gate.withLease(2 * MIB) {
-                    entered++
-                    release.await()
-                }
-            }
-        }
-        try {
-            assertEquals(9, entered, "128 MiB admits nine 13 MiB materializations")
-        } finally {
-            release.complete(Unit)
-            requests.forEach { it.await() }
+        val entered = everydayBodies(gate, 10) {
+            assertEquals(9, it, "128 MiB admits nine 13 MiB materializations")
         }
         assertEquals(10, entered)
     }
@@ -77,21 +65,8 @@ class RequestMaterializationGateTest {
     @Test
     fun `fifty everyday bodies can materialize together`() = runTest(UnconfinedTestDispatcher()) {
         val gate = RequestMaterializationGate(heap = HeapBudget(DAEMON_HEAP))
-        val release = CompletableDeferred<Unit>()
-        var entered = 0
-        val requests = List(50) {
-            async {
-                gate.withLease(2 * MIB) {
-                    entered++
-                    release.await()
-                }
-            }
-        }
-        try {
-            assertEquals(50, entered, "small requests must not inherit the full-body count cap")
-        } finally {
-            release.complete(Unit)
-            requests.forEach { it.await() }
+        val _ = everydayBodies(gate, 50) {
+            assertEquals(50, it, "small requests must not inherit the full-body count cap")
         }
     }
 
@@ -173,14 +148,7 @@ class RequestMaterializationGateTest {
             assertNull(gate.tryWithLease(2) { "prepared request still live" })
             requireNotNull(end).ended()
             requireNotNull(end).ended()
-            val release = CompletableDeferred<Unit>()
-            val first = async { gate.withLease(2) { release.await() } }
-            try {
-                assertNull(gate.tryWithLease(1) { "a double refund would admit" })
-            } finally {
-                release.complete(Unit)
-                first.await()
-            }
+            assertRefundedOnce(gate, "a double refund would admit")
         }
 
     @Test
@@ -196,14 +164,7 @@ class RequestMaterializationGateTest {
             }
             assertEquals("free before refusal", gate.tryWithLease(2) { "free before refusal" })
             requireNotNull(end).ended()
-            val release = CompletableDeferred<Unit>()
-            val holder = async { gate.withLease(2) { release.await() } }
-            try {
-                assertNull(gate.tryWithLease(1) { "a later owner callback must not double refund" })
-            } finally {
-                release.complete(Unit)
-                holder.await()
-            }
+            assertRefundedOnce(gate, "a later owner callback must not double refund")
         }
 
     @Test
@@ -258,6 +219,45 @@ class RequestMaterializationGateTest {
             assertEquals(budget, gate.limitBytes(), "the gate's ceiling followed the knob, on the gate already built")
             assertEquals(512 * MIB, gate.heap.available.value, "the admitted body's charge was refunded")
         }
+
+    /** Asks for [count] 2 MiB bodies at once, holds each that enters open, hands [whileHeld] how many did, then lets
+     *  them all go. Answers how many entered in the end. */
+    private suspend fun TestScope.everydayBodies(
+        gate: RequestMaterializationGate,
+        count: Int,
+        whileHeld: (entered: Int) -> Unit,
+    ): Int {
+        val release = CompletableDeferred<Unit>()
+        var entered = 0
+        val requests = List(count) {
+            async {
+                gate.withLease(2 * MIB) {
+                    entered++
+                    release.await()
+                }
+            }
+        }
+        try {
+            whileHeld(entered)
+        } finally {
+            release.complete(Unit)
+            requests.forEach { it.await() }
+        }
+        return entered
+    }
+
+    /** A two-byte body fills the thirteen-byte [gate] again: had its earlier loan been returned twice, one more body
+     *  would fit beside it. */
+    private suspend fun TestScope.assertRefundedOnce(gate: RequestMaterializationGate, admitted: String) {
+        val release = CompletableDeferred<Unit>()
+        val holder = async { gate.withLease(2) { release.await() } }
+        try {
+            assertNull(gate.tryWithLease(1) { admitted })
+        } finally {
+            release.complete(Unit)
+            holder.await()
+        }
+    }
 
     private fun largestFittingBody(limit: Long, maximum: Long): Long {
         var lower = 0L

@@ -51,7 +51,7 @@ class TearLineTest {
         )
         assertEquals(
             "failed to reach wss://[::1]:8443",
-            TransportFaultLine.tear(IOException("failed to reach wss://sam:plumcat9@[::1]:8443/codex?token=plumcat9")),
+            TransportFaultLine.tear(IOException("failed to reach wss://sam:plumcat@[::1]:8443/codex?token=plumcat")),
         )
     }
 }

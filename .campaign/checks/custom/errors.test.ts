@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort, type Turn } from "../server/lib/harness.ts";
 import { ask, session, toDoor } from "../door/lib/claude.ts";
-import { Gateway, MODEL, TeamCli, errorOf } from "./lib/team.ts";
+import { Gateway, MODEL, TeamCli, errorOf, keyProvider } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
@@ -21,27 +21,6 @@ let whole: Gateway;
 let filtered: Gateway;
 let s: Splice;
 
-function provider(key: string, url: string, port: number, extra = ""): string {
-  return `
-[providers.${key}]
-dialect = "openai-chat"
-base_url = "${url}"
-auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
-local = false
-${extra}
-
-[[providers.${key}.models]]
-id = "${MODEL}"
-context_window = 65536
-
-[heads.${key}]
-provider = "${key}"
-port = ${port}
-discovery_prefix = "claude-${key}--"
-pinned_model = "${MODEL}"
-`;
-}
-
 async function turn(key: string, marker: string): Promise<Turn> {
   return ask(await session(s), { model: `claude-${key}--${MODEL}`, content: marker });
 }
@@ -53,7 +32,8 @@ beforeAll(async () => {
   filtered = new Gateway(cli).start();
   filtered.open = true;
   s = await Splice.boot(
-    provider("acme", whole.url, await freePort(), 'error_messages = "whole"') + provider("plain", filtered.url, await freePort()),
+    keyProvider({ key: "acme", url: whole.url, port: await freePort(), provider: 'error_messages = "whole"' }) +
+      keyProvider({ key: "plain", url: filtered.url, port: await freePort() }),
   );
   toDoor(s);
 }, 300_000);
@@ -98,6 +78,9 @@ describe("cp-errors", () => {
     filtered.next.push({ status: 426, message: OUTDATED });
     const t = await turn("plain", `cp-errors-426-plain-${crypto.randomUUID()}`);
     expect(t.status).toBeGreaterThanOrEqual(400);
-    expect(errorOf(t)?.message ?? "").not.toContain("https://wiki.acme.example");
+    expect(t.status).toBeLessThan(500);
+    const said = errorOf(t)?.message ?? "";
+    expect(said).toContain("Your acme-ai CLI 1.2.0 is out of date");
+    expect(said).not.toContain("https://wiki.acme.example");
   });
 });

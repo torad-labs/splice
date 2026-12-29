@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { recipe } from "../desktop/lib/desktop.ts";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { session, toDoor } from "../door/lib/claude.ts";
-import { Gateway, MODEL, TeamCli, doorRaw } from "./lib/team.ts";
+import { Gateway, MODEL, TeamCli, doorRaw, keyProvider } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
@@ -19,27 +19,6 @@ let cli: TeamCli;
 let told: Gateway;
 let quiet: Gateway;
 let s: Splice;
-
-function provider(key: string, gw: Gateway, port: number, extra = ""): string {
-  return `
-[providers.${key}]
-dialect = "openai-chat"
-base_url = "${gw.url}"
-auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
-local = false
-${extra}
-
-[[providers.${key}.models]]
-id = "${MODEL}"
-context_window = 65536
-
-[heads.${key}]
-provider = "${key}"
-port = ${port}
-discovery_prefix = "claude-${key}--"
-pinned_model = "${MODEL}"
-`;
-}
 
 async function seen(key: string, gw: Gateway, headers: Record<string, string>): Promise<Record<string, string>> {
   const marker = `cp-identity-${crypto.randomUUID()}`;
@@ -60,7 +39,9 @@ beforeAll(async () => {
   quiet = new Gateway(cli).start();
   told.open = true;
   quiet.open = true;
-  s = await Splice.boot(provider("acme", told, await freePort(), "send_version = true") + provider("quiet", quiet, await freePort()));
+  s = await Splice.boot(
+    keyProvider({ key: "acme", url: told.url, port: await freePort(), provider: "send_version = true" }) + keyProvider({ key: "quiet", url: quiet.url, port: await freePort() }),
+  );
   toDoor(s);
 }, 300_000);
 
@@ -96,7 +77,9 @@ describe("cp-identity", () => {
     const r = await recipe(s, "claude");
     expect(r.unset).not.toContain("ANTHROPIC_CUSTOM_HEADERS");
     const lines = (r.env.ANTHROPIC_CUSTOM_HEADERS ?? "").split("\n").filter(Boolean);
-    const own = /^x-splice-(client-wall-ms|client-window|launch-proof|client):/;
+    // the client wall is always there (docs/specs/door-default.md, decision 2)
+    expect(lines.map((line) => line.toLowerCase().split(":")[0])).toContain("x-splice-client-wall-ms");
+    const own = /^x-splice-(client-wall-ms|client-window|launch-proof|launch-owner|client):/;
     for (const line of lines) expect(line.toLowerCase()).toMatch(own);
   });
 });

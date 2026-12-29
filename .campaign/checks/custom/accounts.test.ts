@@ -19,6 +19,14 @@ let s: Splice;
 let browser: Browser;
 let page: Page;
 
+/** The accounts page of `on`. */
+async function accounts(on: Splice): Promise<Page> {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await p.addInitScript((k) => localStorage.setItem("splice-console-access-key", k), on.mgmtKey());
+  await p.goto(`http://127.0.0.1:${on.controlPort}/accounts.html`);
+  return p;
+}
+
 /** The innermost part of the page that names the account and holds a control of it. */
 function account(p: Page): Locator {
   return p
@@ -33,10 +41,7 @@ beforeAll(async () => {
   gw = new Gateway(cli).start();
   s = await Splice.boot(acme({ url: gw.url, port: await freePort(), cli }), withCli(cli));
   browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox"] });
-  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  const key = s.mgmtKey();
-  await page.addInitScript((k) => localStorage.setItem("splice-console-access-key", k), key);
-  await page.goto(`http://127.0.0.1:${s.controlPort}/accounts.html`);
+  page = await accounts(s);
 }, 300_000);
 
 afterAll(async () => {
@@ -65,19 +70,24 @@ describe("cp-accounts", () => {
   });
 
   test("a failed sign-in says so on the account, and leaves it signed out", async () => {
-    cli.signOut();
-    cli.loginTakes(0);
-    cli.loginFails(true);
+    // a key splice holds from before is forgotten only when the provider refuses it, so this is a splice that never
+    // signed in
+    const fresh = new TeamCli();
+    fresh.loginFails(true);
+    const own = await Splice.boot(acme({ url: gw.url, port: await freePort(), cli: fresh }), withCli(fresh));
     try {
-      await page.reload();
-      // a key splice holds from before is forgotten only when the provider refuses it; sign out on the page is not asked
-      // for here, so the check reads the failure, not the state
-      const button = account(page).getByRole("button", { name: /sign in/i });
+      const p = await accounts(own);
+      const button = account(p).getByRole("button", { name: /sign in/i });
       await expect(button).toBeVisible({ timeout: 30_000 });
       await button.click();
-      await expect(account(page)).toContainText(/fail|did not|not completed|exit/i, { timeout: 30_000 });
+      await expect(account(p)).toContainText(/fail|did not|not completed|exit/i, { timeout: 30_000 });
+      await p.reload();
+      await expect(account(p)).toContainText(/signed out|not signed in/i, { timeout: 30_000 });
+      const auth = (await (await own.api("/api/auth")).json()) as Record<string, { present: boolean }>;
+      bunExpect(auth.acme?.present).toBe(false);
     } finally {
-      cli.loginFails(false);
+      await own.dispose();
+      fresh.dispose();
     }
   });
 });

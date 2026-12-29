@@ -6,6 +6,7 @@
 package splice.diagnostics.doctor
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.topology.TopologyLoader
@@ -38,6 +39,7 @@ class DoctorWireTapCheckTest {
 
         assertEquals(CheckStatus.FAIL, row.status)
         assertTrue(row.detail.contains("not a number"), row.detail)
+        assertFalse(row.detail.contains("lots"), "what was typed there may be anything: ${row.detail}")
     }
 
     private fun wireRows(toml: String) = DoctorTestPorts.configChecks()

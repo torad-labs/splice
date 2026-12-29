@@ -25,7 +25,7 @@ test("only PRs narrow or parallelize platform work", () => {
   // Main has no filter: whatever a pull request skipped runs there.
   expect(docker.on.push).toEqual({ branches: ["main"] });
   const lanes = new Function("github", "fromJSON", `return ${/^\$\{\{(.*)\}\}$/.exec(docker.jobs["docker-e2e"]!.strategy!.matrix.lane)![1]}`);
-  expect(lanes({ event_name: "pull_request" }, JSON.parse)).toEqual(["fresh", "upgrade"]);
+  expect(lanes({ event_name: "pull_request" }, JSON.parse)).toEqual(["fresh", "upgrade", "sessions"]);
   for (const event_name of ["push", "workflow_dispatch"]) expect(lanes({ event_name }, JSON.parse)).toEqual(["all"]);
 });
 

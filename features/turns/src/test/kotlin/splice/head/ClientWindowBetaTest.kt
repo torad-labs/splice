@@ -63,7 +63,10 @@ class ClientWindowBetaTest {
     fun setUp(@TempDir tmp: Path) = runBlocking {
         val catalog = ModelCatalog(
             discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry("gpt-6-sol", "Sol", contextWindow = ROW_WINDOW)),
+            models = listOf(
+                ModelEntry("gpt-6-sol", "Sol", contextWindow = ROW_WINDOW),
+                ModelEntry("named", "Named", contextWindow = ROW_WINDOW, clientModel = "claude-sonnet-4-6"),
+            ),
             defaultContextWindow = ROW_WINDOW,
             pinnedModel = "gpt-6-sol",
         )
@@ -92,16 +95,21 @@ class ClientWindowBetaTest {
         mock.stop()
     }
 
-    /** The `input_tokens` the client is told for one non-streaming turn on the bare id, given [betas], from a process
-     *  whose launch named [launchWindow]. */
-    private fun reportedInput(betas: String, session: String? = null, launchWindow: Long? = null): Long = runBlocking {
+    /** The `input_tokens` the client is told for one non-streaming turn on the bare id [model], given [betas], from a
+     *  process whose launch named [launchWindow]. */
+    private fun reportedInput(
+        betas: String,
+        session: String? = null,
+        launchWindow: Long? = null,
+        model: String = "gpt-6-sol",
+    ): Long = runBlocking {
         val reply = client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
             header("anthropic-beta", betas)
             session?.let { header("x-claude-code-session-id", it) }
             launchWindow?.let { header(CLIENT_WINDOW_HEADER, it.toString()) }
             setBody(
-                """{"model":"gpt-6-sol","stream":false,"max_tokens":1000,"system":"SCENARIO:multipart",""" +
+                """{"model":"$model","stream":false,"max_tokens":1000,"system":"SCENARIO:multipart",""" +
                     """"messages":[{"role":"user","content":"go"}]}""",
             )
         }
@@ -135,5 +143,15 @@ class ClientWindowBetaTest {
             UPSTREAM_INPUT_TOKENS * 2,
             reportedInput(ONE_MILLION_BETA, session = "resumed", launchWindow = ROW_WINDOW),
         )
+    }
+
+    // Dec 29, 2026: Claude Code 2.1.323 posts 1,000,000 for a gateway selector while its launch has it compact at the
+    // row's own window, so counts scaled to the post had a row with a `client_model` compact at a quarter of it.
+    @Test
+    fun `a row that names a client_model is counted against its launch's window, not the one its session posted`() {
+        windows.record("named", 1_000_000L)
+
+        val counted = reportedInput(OTHER_BETAS, session = "named", launchWindow = ROW_WINDOW, model = "named")
+        assertEquals(UPSTREAM_INPUT_TOKENS, counted)
     }
 }

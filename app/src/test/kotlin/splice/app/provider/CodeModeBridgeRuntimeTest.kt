@@ -308,7 +308,7 @@ class CodeModeBridgeRuntimeTest {
         disableParallel: Boolean,
     ) {
         var upstream = ""
-        val completed = bridge.interceptor(turn().copy(toolResults = results), disableParallel)
+        val completed = bridge.interceptor(turn().copy(toolResults = results), disableParallel = disableParallel)
             .interceptOutcome(requestWithResults(results), RecordingToolSink()) {
                 upstream = it
                 TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))

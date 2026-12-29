@@ -95,13 +95,13 @@ class GitMetadataListingTest {
     @Test
     fun `a token in the query or the fragment of an origin is not in the listing`() = testApplication {
         serve()
-        session(1, checkout("one", "https://example.invalid/torad/splice.git?token=private"))
-        session(2, checkout("two", "https://work@example.invalid/torad/console.git#private"))
+        session(1, checkout("one", "https://example.invalid/torad/splice.git?token=s3cret"))
+        session(2, checkout("two", "https://work@example.invalid/torad/console.git#s3cret"))
 
         val body = listing()
 
         assertEquals(mapOf("s-1" to "splice", "s-2" to "console"), projects(body))
-        assertFalse("private" in body, body)
+        assertFalse("s3cret" in body, body)
     }
 
     @Test

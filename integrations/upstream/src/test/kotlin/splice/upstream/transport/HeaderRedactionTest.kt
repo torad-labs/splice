@@ -70,6 +70,18 @@ class HeaderRedactionTest {
                 "nesting $nesting: $redacted",
             )
             assertTrue("$KEPT$quote:${quote}$KEPT_VALUE" in redacted, "nesting $nesting drops a kept value")
+
+            // Authorization and Cookie are headers of one word, so no '-' tells them from a JSON field.
+            val fields = "${quote}prompt_cache_key$quote:${quote}kept$quote,${quote}input_tokens$quote:12"
+            val masked = "$quote${HeaderRedaction.REDACTED}$quote"
+            assertEquals(
+                "{${quote}Authorization$quote:$masked,${quote}cookie$quote:$masked,$fields}",
+                HeaderRedaction.redactText(
+                    "{${quote}Authorization$quote:${quote}Bearer $TOKEN$quote," +
+                        "${quote}cookie$quote:${quote}sid=$TOKEN$quote,$fields}",
+                ),
+                "nesting $nesting",
+            )
         }
     }
 
@@ -84,6 +96,9 @@ class HeaderRedactionTest {
             HeaderRedaction.redactText("""$prefix"a\"b\\c"$kept$array,$cut"""),
         )
         assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText("""$prefix["a", "b""""))
+        val brackets = """"x-api-key":["a]b","plum\"]cat"],"$KEPT":["a]b"]"""
+        assertEquals(""""x-api-key":"[redacted]","$KEPT":["a]b"]""", HeaderRedaction.redactText(brackets))
+        assertEquals(""""x-api-key":"[redacted]"""", HeaderRedaction.redactText(""""x-api-key":["a]b","plumcat"""))
         val danglingEscape = prefix + "\"cut\\"
         assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText(danglingEscape))
         val diagnostic = "\"$KEPT\":\"cut\\"

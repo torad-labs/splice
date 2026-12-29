@@ -74,27 +74,28 @@ class PlaygroundPooledLoginTest {
             respond(content = "{}", status = HttpStatusCode.OK)
         }
 
-        val outcome = engine.use {
+        engine.use {
             HttpClient(engine).use { client ->
-                UpstreamPlaygroundProbe(registry, client).run(PlaygroundHead("claudex", one), "hi", null)
+                val probe = UpstreamPlaygroundProbe(registry, client)
+                val outcome = probe.run(PlaygroundHead("claudex", one), "hi", null)
+
+                val request = requireNotNull(sent)
+                assertEquals("Bearer two-token", request.headers["Authorization"], "the next turn's login")
+                val provider = requireNotNull(registry["claudex"])
+                provider.extraHeaders(two.credentials()).forEach { (name, value) ->
+                    assertEquals(value, request.headers[name], "the provider's own header $name for that login")
+                }
+                assertEquals("two", request.headers["x-synthetic-login"], "the login's own headers ride on top")
+                val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
+                assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
+
+                // With every login out a turn would wait: the send says so and never goes as the default login.
+                sent = null
+                pool.members.forEach { it.cooldown.markUnavailable(60_000L) }
+                val closed = PlaygroundFixture.failure(probe.run(PlaygroundHead("claudex", one), "hi", null))
+                assertTrue("no login of 'claudex' can serve" in closed.message, closed.message)
+                assertNull(sent, "nothing was sent")
             }
         }
-
-        val request = requireNotNull(sent)
-        assertEquals("Bearer two-token", request.headers["Authorization"], "the next turn's login, not the default")
-        val provider = requireNotNull(registry["claudex"])
-        provider.extraHeaders(two.credentials()).forEach { (name, value) ->
-            assertEquals(value, request.headers[name], "the provider's own header $name for that login")
-        }
-        assertEquals("two", request.headers["x-synthetic-login"], "the login's own headers ride on top")
-        val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
-        assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
-
-        // With every login of the pool out, a turn would wait: the send says so and never goes as the default login.
-        sent = null
-        pool.members.forEach { it.cooldown.arm(60_000L) }
-        val closed = PlaygroundFixture.failure(probe.run(PlaygroundHead("claudex", one), "hi", null))
-        assertTrue("no login of 'claudex' can serve" in closed.message, closed.message)
-        assertNull(sent, "nothing was sent")
     }
 }

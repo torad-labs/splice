@@ -20,8 +20,8 @@ import java.util.UUID
 import kotlin.io.path.isSymbolicLink
 
 /** Test seam invoked immediately before atomic isolation of an owned wrapper symlink during uninstall. */
-internal fun interface UninstallPreIsolate {
-    operator fun invoke(command: String, link: Path)
+public fun interface UninstallPreIsolate {
+    public operator fun invoke(command: String, link: Path)
 }
 
 internal object NoOpUninstallPreIsolate : UninstallPreIsolate {

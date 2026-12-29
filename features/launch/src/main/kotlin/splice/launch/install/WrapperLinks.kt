@@ -20,12 +20,17 @@ public fun interface WrapperBinSource {
 /** A command's wrapper link in the bin dir, removed only when it is splice's own link there. `claude` never is: it is
  *  Claude Code's own link, which only the wrap and its undo move, and a wrapped `claude` whose head is gone runs Claude
  *  Code directly (the launch shim's direct path). */
-public class WrapperLinks(private val wrapperBin: WrapperBinSource, private val log: LogSink) {
+public class WrapperLinks(
+    private val wrapperBin: WrapperBinSource,
+    private val log: LogSink,
+    private val preIsolate: UninstallPreIsolate = NoOpUninstallPreIsolate,
+) {
     /** A link that is not splice's own, or that will not go, stays; the second is said in the log. */
     public fun unlink(command: String) {
         val bin = wrapperBin() ?: InstallPaths().binDir
         val link = bin.resolve(command)
         if (!isOwnLink(bin, link, command)) return
+        preIsolate(command, link)
         if (Cancellables.runCatchingCancellable { Files.delete(link) }.isFailure) {
             log(
                 "[models] the ${LogSafe.str(

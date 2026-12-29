@@ -38,7 +38,7 @@ internal class JdkWebSocketConnector {
         // instead of degrading in ten seconds. [connectTimeoutMs] was always the right budget; it
         // was going to the wrong builder.
         val callbacks = SocketCallbacks()
-        val builder = HttpClients().jdk(Duration.ofMillis(connectTimeoutMs), callbacks)
+        val builder = HttpClients().jdk(Duration.ofMillis(connectTimeoutMs), executor = callbacks)
             .newWebSocketBuilder()
             .connectTimeout(Duration.ofMillis(connectTimeoutMs))
         headers.forEach { (k, v) -> builder.header(k, v) }

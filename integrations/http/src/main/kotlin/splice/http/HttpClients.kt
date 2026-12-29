@@ -19,13 +19,15 @@ private const val DEFAULT_CLIENT_TIMEOUT_MS = 10_000L
 
 /** Constructs bounded JDK and Ktor Java HTTP clients with explicit redirect and timeout defaults. */
 public class HttpClients {
-    /** Builds a JDK [HttpClient] with the given [redirects] policy and optional [connectTimeout]. */
+    /** Builds a JDK [HttpClient] with the given [redirects] policy and optional [connectTimeout]. An [executor] runs the
+     *  client's work and callbacks; without one the JDK makes its own. */
     public fun jdk(
         connectTimeout: Duration? = null,
         redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
         proxy: ProxySelector? = null,
         sslContext: SSLContext? = null,
-    ): HttpClient = jdk(null, connectTimeout, redirects, proxy, sslContext)
+        executor: Executor? = null,
+    ): HttpClient = jdk(null, connectTimeout, redirects, proxy, sslContext, executor)
 
     /** A null version retains the JDK's negotiated protocol. */
     public fun jdk(
@@ -34,19 +36,16 @@ public class HttpClients {
         redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
         proxy: ProxySelector? = null,
         sslContext: SSLContext? = null,
+        executor: Executor? = null,
     ): HttpClient {
         val builder = HttpClient.newBuilder().followRedirects(redirects)
         if (version != null) builder.version(version)
         if (connectTimeout != null) builder.connectTimeout(connectTimeout)
         if (proxy != null) builder.proxy(proxy)
         if (sslContext != null) builder.sslContext(sslContext)
+        if (executor != null) builder.executor(executor)
         return builder.build()
     }
-
-    /** For a caller that decides which thread runs the client's work and callbacks. */
-    public fun jdk(connectTimeout: Duration, executor: Executor): HttpClient =
-        HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(connectTimeout)
-            .executor(executor).build()
 
     /** Builds a Ktor Java-engine client bounded by connect, request, and socket timeouts. */
     public fun ktorJava(

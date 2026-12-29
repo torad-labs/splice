@@ -13,6 +13,7 @@ import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.respondText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import splice.core.util.HandledFailures
 import splice.daemonclient.ControlPlaneClient
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
@@ -22,6 +23,7 @@ import splice.sessions.peerhost.PeerMcpPost
 import splice.sessions.peerhost.PeerStdioPlace
 import splice.sessions.peerhost.StdioMgmtKey
 import splice.upstream.codemode.ProcessDispatchers
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,7 +43,8 @@ public class PeerMcpRelay(
 ) {
     private val bridges = ConcurrentHashMap<NativeProcess, PeerMcpBridge>()
 
-    /** 200 with the JSON-RPC reply, 202 for a line that has none, 409 when the form names no live relay. */
+    /** 200 with the JSON-RPC reply, 202 for a line that has none, 409 when the form names no live relay, 400 when its
+     *  cwd is no path. */
     public suspend fun answer(call: ApplicationCall) {
         val form = call.receiveParameters()
         val handle = form["pid"]?.toLongOrNull()?.let { ProcessHandle.of(it).orElse(null) }?.takeIf(::isRelay)
@@ -51,6 +54,11 @@ public class PeerMcpRelay(
             PeerReplies.refuse(HttpStatusCode.Conflict, "no live `splice peer mcp` relay sent this").send(call)
             return
         }
+        val cwd = path(form["cwd"].orEmpty())
+        if (cwd == null) {
+            PeerReplies.refuse(HttpStatusCode.BadRequest, "cwd is not a path").send(call)
+            return
+        }
         val (caller, identity) = relay
         if (!bridges.containsKey(identity)) bridges.keys.removeIf { !processes.live(it) }
         val bridge = bridges.computeIfAbsent(identity) {
@@ -58,7 +66,7 @@ public class PeerMcpRelay(
                 settings = settings,
                 controlBase = "http://127.0.0.1:${call.request.local.localPort}",
                 mgmtKey = mgmtKey,
-                cwd = Path.of(form["cwd"].orEmpty()),
+                cwd = cwd,
                 codexThread = form["thread"]?.takeIf(String::isNotEmpty),
             )
             PeerMcpBridge(
@@ -73,6 +81,13 @@ public class PeerMcpRelay(
         } else {
             call.respondText(reply, ContentType.Application.Json)
         }
+    }
+
+    private fun path(text: String): Path? = try {
+        Path.of(text)
+    } catch (malformed: InvalidPathException) {
+        HandledFailures.record("peer_mcp_relay.cwd", malformed)
+        null
     }
 
     private fun isRelay(handle: ProcessHandle): Boolean =

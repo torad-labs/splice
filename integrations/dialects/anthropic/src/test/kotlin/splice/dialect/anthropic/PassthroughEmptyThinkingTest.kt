@@ -13,10 +13,9 @@
 // used to require the signature to be EMPTY before it would drop a blank thinking block, so exactly
 // this shape — blank AND signed — was judged content-bearing and rode upstream verbatim.
 //
-// BOTH HEADS, because the signature has two possible authors and the rule must not care which:
-// a REAL upstream signature (the claude head, neutral quirks, which is what 400d) and splice's own
-// `splice-synth-v1` (the kimi profile, whose `synthesizeSignatures` stamps an unsigned thinking
-// block at close). Neither is a reason to send a block with no thinking in it.
+// The signature has two possible authors and the rule must not care which: a REAL upstream signature
+// (what 400d), and splice's own `splice-synth-v1`, which older builds stamped on empty blocks too. Splice
+// no longer mints that shape, but a stored transcript still replays it.
 //
 // TWO CLASSES, ONE PER SIDE OF THE WIRE. [PassthroughEmptyThinkingTest] is the REQUEST side — the
 // filter that closes the live defect, since it catches the shape whoever authored it.
@@ -37,9 +36,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.index.WireBlockIndex
 import splice.core.parse.AnthropicParse
-import splice.upstream.sse.WireSink
 
 class PassthroughEmptyThinkingTest {
 
@@ -47,15 +44,13 @@ class PassthroughEmptyThinkingTest {
      *  operator was on when the 400 landed, so the drop cannot be an allowlist side effect. */
     private val claude = PassthroughQuirks(providerTag = "claude-splice")
 
-    private val kimi = KimiProfileFixture().kimi("kimi")
-
     // A real Anthropic thinking signature is a long opaque base64 blob; its LENGTH is irrelevant and
     // its non-emptiness is the whole point, so the prefix is enough to be recognisably one.
     private val upstreamSignature = "ErUBCkYIBRgCIkDq0mSPLICEv4157"
 
     @Test
     fun `the incident shape never reaches the built request`() {
-        val types = blockTypes(
+        val request = build(
             claude,
             """{"role":"assistant","content":[
                 {"type":"thinking","thinking":"","signature":"$upstreamSignature"},
@@ -63,7 +58,8 @@ class PassthroughEmptyThinkingTest {
             ]}""",
         )
 
-        assertEquals(listOf("text"), types, "the signed empty thinking block is what Anthropic 400s on")
+        assertEquals(listOf("text"), typesIn(request), "the signed empty thinking block is what Anthropic 400s on")
+        assertFalse(request.toString().contains(upstreamSignature), "nor may its signature ride anywhere else")
     }
 
     /** Anthropic's own rule is "must CONTAIN thinking", and whitespace contains none — which is why
@@ -115,11 +111,16 @@ class PassthroughEmptyThinkingTest {
         ).req
 
     private fun blocks(quirks: PassthroughQuirks, message: String): List<JsonObject> =
-        build(quirks, message)["messages"]!!.jsonArray.single().jsonObject["content"]!!
-            .jsonArray.map { it.jsonObject }
+        blocksIn(build(quirks, message))
+
+    private fun blocksIn(request: JsonObject): List<JsonObject> =
+        request["messages"]!!.jsonArray.single().jsonObject["content"]!!.jsonArray.map { it.jsonObject }
+
+    private fun typesIn(request: JsonObject): List<String?> =
+        blocksIn(request).map { it["type"]?.jsonPrimitive?.content }
 
     private fun blockTypes(quirks: PassthroughQuirks, message: String): List<String?> =
-        blocks(quirks, message).map { it["type"]?.jsonPrimitive?.content }
+        typesIn(build(quirks, message))
 }
 
 /**
@@ -184,30 +185,12 @@ class PassthroughEmptyThinkingMintTest {
     }
 
     private suspend fun drive(vararg events: String): List<String> {
-        val sink = Recorder()
+        val sink = Rec()
         PassthroughStreamTranslator(
             PassthroughTurnContext({ false }, { null }, IDLE_CAP_MS, TOTAL_CAP_MS),
             kimi,
         ).driveTurn(events.map { Json.parseToJsonElement(it).jsonObject }.asFlow(), sink)
         return sink.calls
-    }
-
-    /** The transcript recorder the translator tests use, trimmed to the verbs a thinking block can
-     *  drive — anything else arriving here would be a test that wandered off its subject. */
-    private class Recorder : WireSink {
-        val calls = mutableListOf<String>()
-        private var n = 0
-        override suspend fun openText() = WireBlockIndex(n++).also { calls.add("openText") }
-        override suspend fun openThinking() = WireBlockIndex(n++).also { calls.add("openThinking") }
-        override suspend fun openTool(id: String, name: String) = WireBlockIndex(n++).also { calls.add("openTool") }
-        override suspend fun textDelta(index: WireBlockIndex, text: String) { calls.add("text:$text") }
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) { calls.add("think:$thinking") }
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) { calls.add("json") }
-        override suspend fun signatureDelta(index: WireBlockIndex, signature: String) { calls.add("sig:$signature") }
-        override suspend fun closeBlock(index: WireBlockIndex) { calls.add("close") }
-        override suspend fun closeAll() { calls.add("closeAll") }
-        override suspend fun addTextBlock(text: String) { calls.add("addText") }
-        override suspend fun addRedactedThinking(data: String) { calls.add("redacted") }
     }
 }
 

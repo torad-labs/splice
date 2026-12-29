@@ -56,7 +56,8 @@ public class UsageStore(
     private val writeLock = UsageWriteLock()
     private val ringFile = UsageRingFile(usageFile, writeLock, log, seedUsageFile)
     private val ring = UsageRing(ringFile, clock() - FIVE_HOURS_MS)
-    private val rateLimitStore = RateLimitStore(RateLimitFile(ratelimitFile), RateLimitHeaders(clock), writeLock)
+    private val rateLimitStore =
+        RateLimitStore(RateLimitFile(ratelimitFile, log), RateLimitHeaders(clock), writeLock, log)
     private val writeScheduled = AtomicBoolean(false)
 
     // Guards [frozen] together with the append it admits (2026-12-29): a turn that had read `frozen` before the

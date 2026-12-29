@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import splice.core.storage.StateFile
 import splice.core.util.HandledFailures
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
@@ -19,10 +20,11 @@ public class FileStateFile<T>(override val path: Path, private val serializer: K
     }
 
     override fun read(): T? {
-        if (!Files.exists(path)) return null
+        if (Files.notExists(path, NOFOLLOW_LINKS)) return null
         val text = try {
             Files.readString(path)
         } catch (failure: NoSuchFileException) {
+            if (Files.isSymbolicLink(path)) throw failure // a link to nothing is not a file that was never written
             HandledFailures.record("state_file.read_absent", failure)
             return null
         }

@@ -21,7 +21,6 @@ import splice.storage.io.SecureFile
 import splice.storage.io.TopologyFileLock
 import splice.storage.io.TopologyFileTarget
 import splice.topology.toml.TomlPatch
-import splice.topology.toml.TomlTextPatch
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -91,8 +90,8 @@ public class TopologyWriter(
         // An edit is refused for what it brings: a finding the file already carries (a head whose roster the endpoint
         // did not list at start) is not the doing of removing another command, or of changing a window.
         val findings by lazy {
-            val standing = TopologyChecks(stored, discovered, backups, withRosters = true).findings().toSet()
-            TopologyChecks(asked, discovered, backups, withRosters = true).findings().filterNot { it in standing }
+            val standing = checks(stored).findings().toSet()
+            checks(asked).findings().filterNot { it in standing }
         }
         return when {
             held != basedOn -> refused(CHANGED_SINCE_READ)
@@ -103,6 +102,15 @@ public class TopologyWriter(
             else -> land(existing, TomlPatch(parts.removed(replaced), wanted).compose(held), wanted)
         }
     }
+
+    /** A file a setting names is looked for where a start looks for it: beside splice.toml. */
+    private fun checks(topology: Topology) = TopologyChecks(
+        topology,
+        discovered,
+        backups,
+        withRosters = true,
+        configDir = path.toAbsolutePath().parent,
+    )
 
     /** splice.toml without the lines of [parts], each a setting splice does not know or has retired: they set nothing,
      *  so nothing splice does changes. A setting splice reads is refused, since taking its line out would change it. */
@@ -118,12 +126,18 @@ public class TopologyWriter(
         return land(existing, changed, tree(parse(existing)))
     }
 
-    /** splice.toml as [patch] makes it from the file as it is now, under the same lock and backup as [write]: a table
-     *  read apart from the schema (`[modes.<name>]`, ModeTableWrite) is written this way, every other line kept. */
-    internal fun patched(patch: TomlTextPatch): TopologyWriteResult {
+    /** splice.toml with its `[modes.<name>]` tables as [patch] makes them from the file as it is now, under the same
+     *  lock and backup as [write]. They are read apart from the schema, so the text is read back here as well: one that
+     *  does not say what was asked, or changed anything else, is not written. */
+    internal fun patched(patch: ModeTablesPatch): TopologyWriteResult {
         val existing = Files.readString(path)
-        val composed = patch.of(existing)
-        return if (composed == existing) TopologyWriteResult.Written(null) else commit(existing, composed)
+        val edit = patch.of(existing)
+        val drift = edit.driftFrom(existing)
+        return when {
+            drift != null -> TopologyWriteResult.Refused(listOf(TopologyFinding(drift, UNEXPRESSIBLE)))
+            edit.text == existing -> TopologyWriteResult.Written(null)
+            else -> commit(existing, edit.text)
+        }
     }
 
     private fun land(existing: String, composed: String, wanted: JsonObject): TopologyWriteResult {

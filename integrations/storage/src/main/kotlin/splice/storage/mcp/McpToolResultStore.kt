@@ -119,7 +119,7 @@ public class McpToolResultStore(
                     Capture.Refused("the callback already has a different raw MCP result")
                 } else {
                     if (previous == null) files.publish(path, bytes.toString(Charsets.UTF_8), receipt.capturedAtMs)
-                    files.prune(clock())
+                    files.prune(clock(), incoming = path)
                     Capture.Stored
                 }
             }

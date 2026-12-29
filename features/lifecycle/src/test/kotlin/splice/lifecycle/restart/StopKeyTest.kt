@@ -8,20 +8,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.lifecycle.DeniedFolder
 import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 
 class StopKeyTest {
-
-    private fun <T> withDenied(dir: Path, block: () -> T): T = try {
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"))
-        block()
-    } finally {
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-    }
 
     private val lines = mutableListOf<String>()
 
@@ -52,7 +45,7 @@ class StopKeyTest {
         val server = runningDaemon()
         val port = server.address.port
         val stopped = try {
-            withDenied(stateDir) { restart(stateDir).stopIfRunning(port, emptyList()) }
+            DeniedFolder.within(stateDir) { restart(stateDir).stopIfRunning(port, emptyList()) }
         } finally {
             server.stop(0)
         }

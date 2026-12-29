@@ -77,7 +77,6 @@ interface Request {
   method: string;
   path: string;
   headers: Record<string, string>;
-  body: string;
 }
 
 const STATUS_TEXT: Record<number, string> = { 200: "OK", 404: "Not Found" };
@@ -133,6 +132,7 @@ function handle(loop: Loop, plane: string, req: Request): string | null {
     return json(404, { error: "not found" });
   }
 
+  if (req.method !== "POST") return json(404, { error: "not found" });
   if (plane === "head" && req.path === "/v1/messages") {
     const duplicateStop = loop.duplicateStopFile !== null && existsSync(loop.duplicateStopFile);
     return response(200, "text/event-stream", sse(duplicateStop));
@@ -181,7 +181,7 @@ function serve(loopRef: () => Loop, plane: string): Listener {
         buffers.set(socket, body.slice(want));
         const path = (target ?? "/").split("?")[0] ?? "/";
         const loop = loopRef();
-        const out = handle(loop, plane, { method, path, headers, body: body.slice(0, want) });
+        const out = handle(loop, plane, { method, path, headers });
         if (out === null) {
           socket.end();
           return;

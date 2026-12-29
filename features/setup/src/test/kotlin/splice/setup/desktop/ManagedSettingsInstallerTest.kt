@@ -13,29 +13,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.ManagedSettings
-import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
-import splice.core.util.EnvReader
-import splice.desktop.setup.DesktopPrograms
 import java.nio.file.Files
 import java.nio.file.Path
 
-class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
-    private val home = tmp.resolve("home")
-    private val state = tmp.resolve("state")
-    private val platformDir = tmp.resolve("etc/claude-code")
-    private val managedFile = platformDir.resolve("managed-settings.json")
-    private val launch = DesktopPrograms(state).launch
-    private val env = EnvReader { key ->
-        when (key) {
-            "HOME" -> home.toString()
-            "SPLICE_STATE_DIR" -> state.toString()
-            else -> null
-        }
-    }
-
+class ManagedSettingsInstallerTest(@TempDir tmp: Path) : ManagedPlaces(tmp) {
     @Test
     fun `fresh install creates managed-settings json with processWrapper and merge policy`() {
         val installer = installer(directWritable = true)
@@ -147,37 +130,14 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `desktop wrapper --install exits 0 on install and 1 on failure`() {
-        val out = mutableListOf<String>()
-        val err = mutableListOf<String>()
-        val settings = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
-        val okCode = UserHome.within(home) {
-            DesktopWrapper(
-                env,
-                TerminalOutput { out += it },
-                TerminalOutput { err += it },
-                osName = "Linux",
-                managed = settings,
-                installer = installer(directWritable = true),
-            ).run(listOf("--install"))
-        }
-        assertEquals(0, okCode, out.toString() + err.toString())
-        assertTrue(out.any { "installed managed settings" in it }, out.toString())
+        val done = wrapper("--install", installer(directWritable = true))
+        assertEquals(0, done.exit, done.toString())
+        assertTrue(done.out.any { "installed managed settings" in it }, done.toString())
 
-        val failOut = mutableListOf<String>()
-        val failErr = mutableListOf<String>()
         Files.deleteIfExists(managedFile)
-        val failCode = UserHome.within(home) {
-            DesktopWrapper(
-                env,
-                TerminalOutput { failOut += it },
-                TerminalOutput { failErr += it },
-                osName = "Linux",
-                managed = settings,
-                installer = installer(directWritable = false, runner = PrivilegeRunner { PrivilegeExit(1, "denied") }),
-            ).run(listOf("--install"))
-        }
-        assertEquals(1, failCode)
-        assertTrue(failErr.any { "failed to install managed settings" in it }, failErr.toString())
+        val refused = wrapper("--install", installer(directWritable = false, runner = denied))
+        assertEquals(1, refused.exit)
+        assertTrue(refused.err.any { "failed to install managed settings" in it }, refused.toString())
     }
 
     @Test
@@ -294,66 +254,40 @@ class ManagedSettingsInstallerTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `desktop wrapper --uninstall exits 0 on remove or not-installed and 1 on failure`() {
-        val settings = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
-        val emptyOut = mutableListOf<String>()
-        val emptyErr = mutableListOf<String>()
-        val noneCode = UserHome.within(home) {
-            DesktopWrapper(
-                env,
-                TerminalOutput { emptyOut += it },
-                TerminalOutput { emptyErr += it },
-                osName = "Linux",
-                managed = settings,
-                installer = installer(directWritable = true),
-            ).run(listOf("--uninstall"))
-        }
-        assertEquals(0, noneCode)
-        assertTrue(emptyOut.any { "no Splice managed settings wrapper found" in it }, emptyOut.toString())
+        val nothing = wrapper("--uninstall", installer(directWritable = true))
+        assertEquals(0, nothing.exit)
+        assertTrue(nothing.out.any { "no Splice managed settings wrapper found" in it }, nothing.toString())
 
         assertTrue(installer(directWritable = true).install(launch) is ManagedInstallResult.Installed)
-        val okOut = mutableListOf<String>()
-        val okErr = mutableListOf<String>()
-        val okCode = UserHome.within(home) {
-            DesktopWrapper(
-                env,
-                TerminalOutput { okOut += it },
-                TerminalOutput { okErr += it },
-                osName = "Linux",
-                managed = settings,
-                installer = installer(directWritable = true),
-            ).run(listOf("--uninstall"))
-        }
-        assertEquals(0, okCode, okOut.toString() + okErr.toString())
-        assertTrue(okOut.any { "removed managed settings" in it }, okOut.toString())
+        val done = wrapper("--uninstall", installer(directWritable = true))
+        assertEquals(0, done.exit, done.toString())
+        assertTrue(done.out.any { "removed managed settings" in it }, done.toString())
         assertFalse(Files.exists(managedFile))
 
         assertTrue(installer(directWritable = true).install(launch) is ManagedInstallResult.Installed)
-        val failOut = mutableListOf<String>()
-        val failErr = mutableListOf<String>()
-        val failCode = UserHome.within(home) {
-            DesktopWrapper(
-                env,
-                TerminalOutput { failOut += it },
-                TerminalOutput { failErr += it },
-                osName = "Linux",
-                managed = settings,
-                installer = installer(directWritable = false, runner = PrivilegeRunner { PrivilegeExit(1, "denied") }),
-            ).run(listOf("--uninstall"))
-        }
-        assertEquals(1, failCode)
-        assertTrue(failErr.any { "failed to revert managed settings" in it }, failErr.toString())
+        val refused = wrapper("--uninstall", installer(directWritable = false, runner = denied))
+        assertEquals(1, refused.exit)
+        assertTrue(refused.err.any { "failed to revert managed settings" in it }, refused.toString())
     }
 
-    private fun installer(
-        directWritable: Boolean,
-        runner: PrivilegeRunner = PrivilegeRunner { error("unexpected sudo call: $it") },
-    ): ManagedSettingsInstaller = ManagedSettingsInstaller(
-        env = env,
-        osName = "Linux",
-        managed = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux")),
-        runner = runner,
-        timestamp = BackupTimestamp { "20261129-050000" },
-        directWritable = DirectWritableProbe { directWritable },
-        stateDir = state,
-    )
+    private val denied = PrivilegeRunner { PrivilegeExit(1, "denied") }
+
+    /** What `splice desktop wrapper` printed, and its exit code. */
+    private data class WrapperRun(val exit: Int, val out: List<String>, val err: List<String>)
+
+    private fun wrapper(flag: String, installer: ManagedSettingsInstaller): WrapperRun {
+        val out = mutableListOf<String>()
+        val err = mutableListOf<String>()
+        val exit = UserHome.within(home) {
+            DesktopWrapper(
+                env,
+                TerminalOutput { out += it },
+                TerminalOutput { err += it },
+                osName = "Linux",
+                managed = settings(),
+                installer = installer,
+            ).run(listOf(flag))
+        }
+        return WrapperRun(exit, out, err)
+    }
 }

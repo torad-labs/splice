@@ -1,9 +1,5 @@
 package splice.codemode
 
-import io.opentelemetry.sdk.common.CompletableResultCode
-import io.opentelemetry.sdk.trace.data.SpanData
-import io.opentelemetry.sdk.trace.export.SpanExporter
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -80,17 +76,5 @@ class NativeCallbackCancellationTest {
             val done = cell.advance(listOf(answer)) as CodeModeStep.Completed
             assertEquals("good", done.output)
         }
-    }
-
-    private class ExecutionFinished : SpanExporter {
-        val ready = CompletableDeferred<Unit>()
-
-        override fun export(spans: Collection<SpanData>): CompletableResultCode {
-            if (spans.any { it.name == "code_mode.grpc.execute" }) ready.complete(Unit)
-            return CompletableResultCode.ofSuccess()
-        }
-
-        override fun flush(): CompletableResultCode = CompletableResultCode.ofSuccess()
-        override fun shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
     }
 }

@@ -167,7 +167,6 @@ internal class SharedWorkerChannel(
             return answer.await().payload
         } catch (error: IOException) {
             fail(error)
-            close()
             throw error
         } finally {
             // The generation-authenticated address recognizes late replies without retaining their callers.

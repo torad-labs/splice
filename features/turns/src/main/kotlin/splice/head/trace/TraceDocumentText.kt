@@ -3,6 +3,7 @@ package splice.head.trace
 import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.io.Reader
+import java.util.HexFormat
 import kotlin.coroutines.CoroutineContext
 
 // why: bounds parser refill storage and the scalar builder that uses the same limit.
@@ -14,8 +15,6 @@ private const val DOCUMENT_MAX_DEPTH = 256
 // why: JSON Unicode escapes contain exactly four hexadecimal digits in the JSON escape sequence `\\u`.
 private const val DOCUMENT_UNICODE_DIGITS = 4
 
-// why: decodes those four escape digits using hexadecimal notation.
-private const val DOCUMENT_HEX_BASE = 16
 private val DOCUMENT_ESCAPES = mapOf(
     '"' to '"',
     '\\' to '\\',
@@ -63,8 +62,10 @@ internal class TraceDocumentText(private val reader: Reader, private val context
         val char = take()
         return if (char == 'u') {
             val digits = buildString { repeat(DOCUMENT_UNICODE_DIGITS) { append(take()) } }
-            digits.toIntOrNull(DOCUMENT_HEX_BASE)?.toChar()
-                ?: throw IOException("invalid request document Unicode escape")
+            if (!digits.all { HexFormat.isHexDigit(it.code) }) {
+                throw IOException("invalid request document Unicode escape")
+            }
+            HexFormat.fromHexDigits(digits).toChar()
         } else {
             DOCUMENT_ESCAPES[char] ?: throw IOException("invalid request document escape")
         }

@@ -75,6 +75,12 @@ class AsyncFileIoTest {
         assertTrue(ownedRan.await(5, TimeUnit.SECONDS), "the delayed owned task runs once its delay passes")
         assertTrue(AsyncFileIo.drain())
         assertEquals(AsyncFileIo.PendingWrites(0, emptyList()), AsyncFileIo.pendingUnder(root))
+        val folder = tracked.parent
+        assertTrue(AsyncFileIo.awaitDirectory(folder))
+        assertTrue(AsyncFileIo.submitFor(tracked) { error("synthetic write failure") })
+        assertTrue(AsyncFileIo.submitFor(tracked) {})
+        assertTrue(!AsyncFileIo.awaitDirectory(folder), "a later write does not bring the lost one back")
+        assertTrue(!AsyncFileIo.awaitDirectory(folder), "nor does having waited for it")
     }
 
     private fun saturateThenDrain(heldByOthers: Int, onDrained: (rejected: Int) -> Unit = {}) {
@@ -188,7 +194,9 @@ class AsyncFileIoTest {
     private fun assertRejectedFileRow() {
         val file = Path.of("perf-admission-rejection.jsonl")
         assertTrue(!AsyncFileIo.submitFor(file) {}, "a saturated lane must refuse the file row")
-        assertTrue(!AsyncFileIo.awaitFile(file), "a rejected row must not read as settled")
+        val settle = AsyncFileIo.settleFile(file, timeoutMs = 0)
+        assertTrue(!settle.settled, "the rows accepted before the refused one are still to run")
+        assertTrue(settle.lostAtMs != null, "the refused row is lost")
         assertEquals(
             listOf(file.toAbsolutePath().normalize()),
             AsyncFileIo.pendingUnder(Path.of(".")).paths,

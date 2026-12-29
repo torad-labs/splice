@@ -24,5 +24,13 @@ class FileIdentityTest {
         Files.writeString(replacement, "other\n")
         Files.move(replacement, file, StandardCopyOption.REPLACE_EXISTING)
         assertNotEquals(first, FileStat(file, "size").identity)
+
+        // Two spellings of one folder are one place, also where the way there goes through a link and back up.
+        val real = dir.toRealPath()
+        val there = Files.createDirectories(real.resolve("b/child"))
+        Files.createDirectories(real.resolve("a/child"))
+        Files.createSymbolicLink(real.resolve("a/link"), Files.createDirectory(real.resolve("b/sub")))
+        assertEquals(there, PathProbe.real(real.resolve("a/link/../child")))
+        assertEquals(there.resolve("new/file"), PathProbe.real(real.resolve("a/link/../child/new/./file")))
     }
 }

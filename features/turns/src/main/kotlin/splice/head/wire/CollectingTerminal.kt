@@ -80,7 +80,7 @@ internal class CollectingTerminal(
     /** The body of a drive that ended in neither verb: a failure splice cannot attribute, said in its own line. It
      *  is not this terminal's written line, because no ending wrote it. */
     private fun escaped(): JsonObject =
-        errorEnvelope(escapedAnswer.type.wireName, lineFor(ESCAPED_CAUSE).text)
+        ErrorEnvelope.of(escapedAnswer.type.wireName, lineFor(ESCAPED_CAUSE).text)
 
     public fun httpStatus(): Int = status
 
@@ -168,25 +168,16 @@ internal class CollectingTerminal(
         ended.set(true) // no body: responseBody() falls back to the honest api_error envelope
     }
 
-    // RG2-001: [usage] is null for every OTHER caller of this envelope (the responseBody()
-    // fallback has none to give) — only the malformed-tool-use path in emitTerminal has a real
-    // turn usage in scope, so it is the only caller that passes one.
-    // V4-102: the shape lives in core now (splice.core.wire.ErrorEnvelope), because :upstream
-    // cannot import :daemon-head and its own fail-fast body is the same envelope. Kept as a named
-    // delegate so the three call sites above read unchanged.
-    private fun errorEnvelope(type: String, message: String, usage: JsonObject? = null): JsonObject =
-        ErrorEnvelope.of(type, message, usage)
-
     /** Ends the collect as [cause]'s failure: its real status and type (ClientWire at NON_STREAM), and the line its
      *  voice composes from them. [streamBegan] is what this sink can see: true once it collected content, false
-     *  where it cannot tell. */
+     *  where it cannot tell. RG2-001: [usage] is null except from emitTerminal, which has a real turn usage in scope. */
     private fun fail(cause: FailureCause, usage: JsonObject?, streamBegan: Boolean = true) {
         val at = Position(Moment.NON_STREAM, streamBegan)
         val answer = voice.answer(cause, at)
         answered = answer
         val line = voice.ending(cause, at, answer)
         written = line
-        body = errorEnvelope(answer.type.wireName, line.text, usage)
+        body = ErrorEnvelope.of(answer.type.wireName, line.text, usage)
         status = answer.status ?: HttpStatus.BAD_GATEWAY
     }
 }

@@ -197,9 +197,7 @@ internal class ResponsesRequestAssembler(
         return if (lite && body.tools.isNotEmpty()) JsonPrimitive("auto") else null
     }
 
-    /** codex-rs parity: 5.6-family models get parallel_tool_calls=false whenever tools ride —
-     *  their own CLI forces it (responses-lite). Wins over the grok-style toolChoice negotiation;
-     *  null = omit the field (backend default). */
+    /** Null omits the field, which leaves the backend's default. */
     internal fun parallelToolCallsFor(
         emitToolChoice: Boolean,
         body: AnthropicRequest,

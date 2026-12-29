@@ -216,13 +216,17 @@ name too. A send from a shell with no peer bound and no `--as` arrives as `shell
   build-box with no `from`. The machine name must resolve to a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48):
   a name that resolves anywhere else is refused before anything is sent. A machine that does not answer is
   `unavailable` (503), and the reason says so when the message went out and may have arrived; its own
-  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them.
+  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them. An `--id` whose send may have
+  arrived is not sent again to a machine whose Splice is too old to tell a repeat from a new message, a Splice peer
+  there included: the answer (409) says what is known of the first send. Look it up with `splice peer status`, update
+  Splice there, or send under a new id.
 - **The receiving side.** The share listener answers `POST /peers/send` and `GET /peers` only to a caller on this
   machine's tailnet that `tailscale whois` names as an untagged node of the same Tailscale user as this machine.
   Another user's node shared into the tailnet, a tagged node, a LAN address, a browser page, or a machine where the
   `tailscale` CLI is missing or not logged in is refused with 403 and a sentence saying why. The message is then
   resolved and delivered exactly as a local send is, under the sender's rate (20 at once, 60 a minute per
-  `<from>@<machine>`), with the same text limit and the same `id` rules. It never goes through seatd.
+  `<from>@<machine>`), with the same text limit, the same `id` rules and the same `--pid` pin, met by the process
+  that runs there. It never goes through seatd.
 - **What another machine can read.** `GET /peers` gives each peer's and seat's `name`, `displayName`, `seat`, `alive`
   and `transport`, and each plain Claude Code session's `name`, `sessionId`, `alive`, `transport` and
   `"source": "session"` ([below](#sessions-on-your-other-machines)); nothing else: no socket, key, pid, path, working
@@ -299,7 +303,8 @@ Your message to walk-b was not delivered (dropped: the session ended before it t
 - **It cannot loop.** The line names no sender, so it arrives as from `shell@<machine>` and brings no receipt back. A
   line that is itself lost is only logged.
 - **When it cannot be sent.** A shell has no inbox, so nothing can be sent to it. A writer whose machine is offline at
-  that moment is not told later. Splice remembers the last 4,096 messages it carried this way, and forgets them when
+  that moment is not told later. A line its machine has no room for under its send rate is tried once a second for a
+  minute. Splice remembers the last 4,096 messages it carried this way, and forgets them when
   the daemon restarts. In each case the log of the receiving machine says that the writer could not be told, except
   after a restart, when the recipient's own log says that its receipt could not be sent.
 - **The stand-in stays.** While a session here holds a message, the stand-in of its writer keeps its socket, also when

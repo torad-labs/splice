@@ -1,6 +1,5 @@
 {
   "recorded": "2026-12-19",
-  "max_subsystems": 6,
   "law": "V4-93 ratchet. One entry per domain primary constructor already over the subsystem width on the recorded date, with the number MEASURED that day. Composition roots and wiring/mount roots are out of scope (ConstructorWidthLawTest). The gate fails when an unrecorded domain constructor spans more than 6 splice.* subsystems, or a recorded one gets WIDER than its entry; a shrink or a gone class passes. The entry is edited by hand and graded by ConstructorWidthLawTest; the diff is the record of what moved.",
   "offenders": {}
 }

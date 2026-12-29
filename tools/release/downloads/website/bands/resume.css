@@ -15,7 +15,7 @@
 
 /* ---------- type: the page's steps. t-1 the small words (kickers, chips, ages, reset times), t-2 what a row says (names, terminal
    lines, the percent), t-4 the one focal figure. A console part is set on its step through #resume, which outranks the console's rule. ---------- */
-#resume :is(.rs-board .windows :is(.label, .when, .used), .socket, .rs-k, .rs-tag, .rs-from, .rs-age, .rs-only, .rs-path) { font-size: var(--pg-t-1); }
+#resume :is(.rs-board .windows :is(.label, .when, .used), .socket, .rs-k, .rs-tag, .rs-age) { font-size: var(--pg-t-1); }
 #resume :is(.rs-board .windows .pct, .rs-board .card .name, .rs-board .provider > header h2) { font-size: var(--pg-t-2); }
 #resume .rs-board .windows > .pct.limit { font-size: var(--pg-t-4); }
 #resume .rs-board .windows > .pct.limit .used { font-size: var(--pg-t-1); }
@@ -92,17 +92,9 @@
 .rs-row.picked { color: var(--text); }
 .rs-row .rs-nm { min-width: 0; overflow-wrap: anywhere; }
 .rs-row .rs-age { color: var(--text-mute); font-weight: 400; white-space: nowrap; }
-.rs-row .rs-tagline { grid-column: 2 / -1; display: flex; }
 .rs-row .rs-pt { color: var(--text); }
-.rs-from { --c: var(--claude); gap: 0; font: 500 var(--pg-t-1)/1 var(--font-name); color: var(--text-body); padding: .3rem .55rem; }
 
 /* the terminal after the pick */
-.rs-path {
-  display: block; width: fit-content; max-width: 100%; box-sizing: border-box; margin: .333rem 0 .333rem 1.5rem; padding: .35rem .6rem;
-  font: 500 var(--pg-t-1)/1.25 var(--font-data); color: var(--text); background: var(--obj);
-  border: .1rem solid var(--track-line); border-radius: .3rem; overflow-wrap: normal;
-}
-.rs-only { margin: 0 0 .5rem 1.5rem; font: 500 var(--pg-t-1)/1.2 var(--font-name); color: var(--text-mute); }
 .rs-prompt { margin-bottom: .75rem; }
 .rs-status { margin-top: auto; padding-top: .667rem; border-top: 1px solid var(--hair); flex-wrap: wrap; }
 .rs-status > .rs-model { flex: none; white-space: nowrap; }
@@ -123,7 +115,6 @@
 .rs-chips { display: flex; flex-wrap: wrap; gap: .667rem; }
 .rs-tag { --c: var(--track-line); gap: .5rem; padding: .5rem .8rem; font: 500 var(--pg-t-1)/1 var(--font-name); color: var(--text); }
 .rs-tag svg { flex: none; width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--text-mute); }
-.rs-gone { box-shadow: none; outline: .12rem dashed var(--track-line); outline-offset: -.12rem; color: var(--text-mute); }
 
 /* ---------- reveal: once, the first time the band scrolls into view (page.js adds is-seen to .rs-live) ---------- */
 @keyframes rs-rise { from { opacity: 0; transform: translateY(1rem); } }
@@ -152,11 +143,8 @@
 }
 @container pg (max-width: 640px) {
   .rs-pw { padding: calc(2 * var(--u)); }
-  /* a phone's terminal takes the console card's own side padding (1.15rem), so the Studio card and both terminals keep the same
-     room to their border; the path has no indent. Where its chip cannot hold the path on one line it breaks before a slash (the
-     markup's <wbr>), at the same type and padding as everywhere, and its text stays inside the chip */
+  /* a phone's terminal takes the console card's side padding, so the Studio card and both terminals keep the same room to their border */
   .rs-term { padding-inline: 1.15rem; }
-  #resume .rs-path { margin-left: 0; }
 }
 
 /* Resume window spans the full 108rem width cleanly without an empty left sidebar. */

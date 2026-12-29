@@ -1,18 +1,9 @@
-// NEW: V4-156 — the doctor's project prompt layer rows (V4-124), moved verbatim out of
-// DoctorConfigChecks.kt. V4-124 added them there as a real feature and the file grew into
-// concentration band HIGH by its own growth; the section reads only the topology's [projects]
-// table, shares nothing with the other configuration checks but the REPLACE warning's fix text, and
-// so stands alone as its own collaborator. DoctorConfigChecks still orders it into the section.
-//
-// IN A SUBPACKAGE, not beside DoctorConfigChecks: splice.app.cli is the repo's most crowded package
-// and the concentration ratchet gates its file count, so a decomposition that dropped two more files
-// into it would have moved the crowding rather than reduced it. splice.app.cli.prompt was already
-// here, so the shape is the tree's own.
+// NEW: V4-124: the doctor's project prompt layer rows. They read only the topology's [projects] table;
+// DoctorConfigChecks orders them into its section.
 package splice.diagnostics.doctor
 
 import splice.core.config.UserHome
 import splice.core.prompt.SystemPromptMode
-import splice.core.topology.ProjectConfig
 import splice.core.topology.Topology
 import java.nio.file.Files
 import java.nio.file.Path
@@ -50,6 +41,7 @@ internal class DoctorProjectPromptChecks(private val replaceFix: String, private
                     project.systemPromptMode,
                     projectSource(project.systemPrompt, project.systemPromptFile),
                     project.systemPromptFile,
+                    inline = project.systemPrompt != null,
                 ),
             ) + project.heads.map { (head, prompt) ->
                 Layer(
@@ -57,6 +49,7 @@ internal class DoctorProjectPromptChecks(private val replaceFix: String, private
                     prompt.systemPromptMode,
                     projectSource(prompt.systemPrompt, prompt.systemPromptFile),
                     prompt.systemPromptFile,
+                    inline = prompt.systemPrompt != null,
                 )
             }
             val missing = if (Files.isDirectory(root)) {
@@ -72,27 +65,26 @@ internal class DoctorProjectPromptChecks(private val replaceFix: String, private
                 )
             }
             val rows = layers.mapNotNull { layer -> layer.source?.let { layerRow(layer, root) } }
-            missing + bothKeys(raw, project) + rows
+            missing + layers.filter { it.inline && it.file != null }.map(::bothKeys) + rows
         }
 
     /** A table that sets both system_prompt and system_prompt_file is a load error, never a silent precedence. */
-    private fun bothKeys(raw: String, project: ProjectConfig): List<DoctorCheck> {
-        val named = listOf("project:$raw" to project.systemPrompt) + project.heads.map { (head, p) ->
-            "project-head:$raw:$head" to p.systemPrompt
-        }
-        val files = listOf(project.systemPromptFile) + project.heads.values.map { it.systemPromptFile }
-        return named.zip(files).filter { (table, file) -> table.second != null && file != null }.map { (table) ->
-            DoctorCheck(
-                "project-prompt:${table.first}",
-                CheckStatus.FAIL,
-                "${table.first} sets both system_prompt and system_prompt_file, so the daemon refuses to load it",
-                "keep one of system_prompt or system_prompt_file in that table",
-            )
-        }
-    }
+    private fun bothKeys(layer: Layer): DoctorCheck = DoctorCheck(
+        "project-prompt:${layer.name}",
+        CheckStatus.FAIL,
+        "${layer.name} sets both system_prompt and system_prompt_file, so the daemon refuses to load it",
+        "keep one of system_prompt or system_prompt_file in that table",
+    )
 
-    /** One layer as the doctor reads it: its row name, mode, where its text comes from, and the file when it is one. */
-    private data class Layer(val name: String, val mode: SystemPromptMode?, val source: String?, val file: String?)
+    /** One layer as the doctor reads it: its row name, mode, where its text comes from, the file it names, and whether
+     *  it holds text [inline], empty or not. */
+    private data class Layer(
+        val name: String,
+        val mode: SystemPromptMode?,
+        val source: String?,
+        val file: String?,
+        val inline: Boolean,
+    )
 
     /** The layer's row. A prompt file the daemon cannot read is a load error, so it is a FAIL whatever the mode. */
     private fun layerRow(layer: Layer, root: Path): DoctorCheck {

@@ -137,9 +137,6 @@ internal class DoctorLocalRuntime(
         // The probe loaded the model: read the list again so the verdicts see the window the runtime
         // actually allocated, not the pre-load snapshot (review 2026-09-14).
         val current = if (probes.isEmpty()) listed else probe.models(runtime, null, inferred) ?: listed
-        // The type is bound on the SEAM, not on the mapped result: `map` yields DoctorChecks, and
-        // annotating that as List<LocalRowVerdict> was a compile error I hit and read. Binding the
-        // boundary type where it actually crosses is the same evidence with the types honest.
         val thinks = provider.quirks.reasoningEffort == true
         val verdicts: List<LocalRowVerdict> = probe.validate(rows, current, kind, thinks)
         val checks = verdicts.map { v ->

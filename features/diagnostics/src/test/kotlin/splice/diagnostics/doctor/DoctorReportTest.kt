@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -23,8 +24,6 @@ import splice.diagnostics.doctor.report.DoctorReportOptions
 import splice.diagnostics.doctor.report.DoctorRun
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -48,18 +47,11 @@ class DoctorReportTest {
 
     private val fixture by lazy { DoctorReportFixture(tmp) }
 
-    private val toml get() = fixture.toml
-
-    private fun plant() = fixture.plant()
-
-    private fun report(env: Map<String, String?>, withLogs: Boolean, run: DoctorRun? = null) =
-        fixture.report(env, withLogs, run)
-
     @Test
     fun `planted secrets and conversation text never reach the report, with or without logs`() {
-        val env = plant()
+        val env = fixture.plant()
         for (withLogs in listOf(false, true)) {
-            val text = report(env, withLogs).toString()
+            val text = fixture.report(env, withLogs).toString()
             secrets.forEach { assertFalse(text.contains(it), "$it leaked (withLogs=$withLogs): $text") }
             assertTrue(text.contains("chatgpt.example.invalid"), text)
         }
@@ -67,7 +59,7 @@ class DoctorReportTest {
 
     @Test
     fun `the topology shape, perf allowlist and log tail carry only named fields`() {
-        val out = report(plant(), withLogs = true)
+        val out = fixture.report(fixture.plant(), withLogs = true)
         assertEquals(1, out.getValue("schema_version").jsonPrimitive.content.toInt())
         val provider = out.getValue("topology").jsonObject.getValue("providers").jsonObject.getValue("codex").jsonObject
         assertEquals("chatgpt-oauth", provider.getValue("auth_kind").jsonPrimitive.content)
@@ -100,9 +92,9 @@ class DoctorReportTest {
 
     @Test
     fun `an injected failing check is represented and drives the exit verdict`() {
-        val env = plant()
+        val env = fixture.plant()
         val failing = DoctorRun(
-            TopologyLoader.parse(toml),
+            TopologyLoader.parse(fixture.toml),
             listOf(
                 "auth" to listOf(
                     DoctorCheck(
@@ -115,7 +107,7 @@ class DoctorReportTest {
                 ),
             ),
         )
-        val out = report(env, withLogs = false, run = failing)
+        val out = fixture.report(env, withLogs = false, run = failing)
         val check = out.getValue("checks").jsonArray.single().jsonObject
         val seven = setOf("id", "status", "detail", "fix", "fix_kind", "fix_id", "pending_restart")
         assertEquals(seven, check.keys, "schema 1: a check is exactly these seven; an added key is not breaking")
@@ -132,7 +124,8 @@ class DoctorReportTest {
             DoctorCheck("wrapper", CheckStatus.WARN, "left", fix, fixKind = FixKind.COMMAND)
         }
         val changed = failing.copy(sections = listOf("installation" to pasted))
-        val kinds = report(env, withLogs = false, run = changed).getValue("checks").jsonArray.map { it.jsonObject }
+        val kinds = fixture.report(env, withLogs = false, run = changed).getValue("checks").jsonArray
+            .map { it.jsonObject }
             .associate { it.getValue("fix").jsonPrimitive.content to it.getValue("fix_kind").jsonPrimitive.content }
         assertEquals(
             mapOf(
@@ -143,22 +136,22 @@ class DoctorReportTest {
             kinds,
             "a command the report had to change is only offered to paste when it still does the same",
         )
-        val quiet = captureStdout {
-            DoctorJsonReport(
-                envReader = { env[it] },
-                claudeVersion = { "x" },
-                statePaths = StatePaths(envReader = { env[it] }),
-            ).emit(failing, DoctorReportOptions(json = true, withLogs = false, out = null), TerminalOutput(::println))
-        }
-        assertFalse(quiet.first)
-        val emitted = Json.parseToJsonElement(quiet.second).jsonObject.getValue("checks").jsonArray.single().jsonObject
+        val printed = StringBuilder()
+        val output = TerminalOutput { printed.appendLine(it) }
+        val passed = DoctorJsonReport(
+            envReader = { env[it] },
+            claudeVersion = { "x" },
+            statePaths = StatePaths(envReader = { env[it] }),
+        ).emit(failing, DoctorReportOptions(json = true, withLogs = false, out = null), output)
+        assertFalse(passed)
+        val emitted = Json.parseToJsonElement("$printed").jsonObject.getValue("checks").jsonArray.single().jsonObject
         assertEquals("fail", emitted.getValue("status").jsonPrimitive.content)
     }
 
     @Test
     fun `the real doctor run emits parseable JSON under --json and writes --out after showing the logs`() {
-        val env = plant()
-        val (ok, printed) = captureStdout { DoctorTestPorts.doctor().doctor(listOf("--json")) { env[it] } }
+        val env = fixture.plant()
+        val (ok, printed) = DoctorTestPorts.run(env, listOf("--json"))
         val parsed = Json.parseToJsonElement(printed).jsonObject
         assertEquals(1, parsed.getValue("schema_version").jsonPrimitive.content.toInt())
         assertTrue(parsed.getValue("checks").jsonArray.isNotEmpty())
@@ -171,9 +164,7 @@ class DoctorReportTest {
         assertEquals(ok, !failed)
 
         val out = tmp.resolve("report.json")
-        val (_, shown) = captureStdout {
-            DoctorTestPorts.doctor().doctor(listOf("--json", "--with-logs", "--out", out.toString())) { env[it] }
-        }
+        val (_, shown) = DoctorTestPorts.run(env, listOf("--json", "--with-logs", "--out", out.toString()))
         assertTrue(shown.contains("leaving the machine"), shown)
         assertTrue(shown.contains("[codex] turn ERROR"), shown)
         val written = Json.parseToJsonElement(Files.readString(out)).jsonObject
@@ -196,8 +187,8 @@ class DoctorReportTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `the --json text carries no em dash, and a check's fix is a key of its own`() {
-        val env = plant()
-        val (_, printed) = captureStdout { DoctorTestPorts.doctor().doctor(listOf("--json")) { env[it] } }
+        val env = fixture.plant()
+        val (_, printed) = DoctorTestPorts.run(env, listOf("--json"))
         val checks = Json.parseToJsonElement(printed).jsonObject.getValue("checks").jsonArray.map { it.jsonObject }
         val dashed = checks.filter { it.toString().contains(emDash) }.map { it.getValue("id").jsonPrimitive.content }
         assertFalse(printed.contains(emDash) || printed.contains("\\u2014"), "U+2014 in the --json text, in $dashed")
@@ -208,7 +199,7 @@ class DoctorReportTest {
 
     @Test
     fun `the perf tail spans both generations, keeps numbers only and reports an unreadable file`() {
-        val env = plant()
+        val env = fixture.plant()
         val state = tmp.resolve("state")
         val rotated = (1..150).joinToString("\n") { """{"model":"m-old","outcome":"ok","total":$it}""" }
         Files.writeString(state.resolve("codex-perf.jsonl.1"), rotated + "\n")
@@ -217,7 +208,7 @@ class DoctorReportTest {
             """"session":"sess-identifier-1234","prompt":"PLANTEXT the user's secret plan"}""" + "\n" +
             "not json at all\n"
         Files.writeString(state.resolve("codex-perf.jsonl"), active)
-        val perf = report(env, withLogs = false).getValue("perf").jsonObject.getValue("codex").jsonObject
+        val perf = fixture.report(env, withLogs = false).getValue("perf").jsonObject.getValue("codex").jsonObject
         val rows = perf.getValue("rows").jsonArray.map { it.jsonObject }
         assertEquals(200, rows.size, "the last 200 across .1 then the active file")
         assertEquals("m-old", rows.first().getValue("model").jsonPrimitive.content, "the tail starts inside .1")
@@ -229,7 +220,7 @@ class DoctorReportTest {
 
         Files.delete(state.resolve("codex-perf.jsonl.1"))
         Files.createDirectory(state.resolve("codex-perf.jsonl.1"))
-        val broken = report(env, withLogs = false).getValue("perf").jsonObject.getValue("codex").jsonObject
+        val broken = fixture.report(env, withLogs = false).getValue("perf").jsonObject.getValue("codex").jsonObject
         assertEquals(121, broken.getValue("rows").jsonArray.size, "the readable generation still counts")
         val error = broken.getValue("read_error").jsonPrimitive.content
         assertTrue(error.startsWith("rotated:"), "a fixed generation label, never the head-derived file name: $error")
@@ -243,13 +234,13 @@ class DoctorReportTest {
     // arm would pass against an allowlist that had been widened into a pass-through.
     @Test
     fun `the perf tail keeps cache_write_tokens and still drops a key that is not on the allowlist`() {
-        val env = plant()
+        val env = fixture.plant()
         Files.writeString(
             tmp.resolve("state").resolve("codex-perf.jsonl"),
             """{"ts":9,"model":"gpt-6-astra","outcome":"ok","in_tokens":150000,"cached_tokens":50000,""" +
                 """"cache_write_tokens":100000,"out_tokens":11,"cache_write_cost_usd":0.375}""" + "\n",
         )
-        val rows = report(env, withLogs = false)
+        val rows = fixture.report(env, withLogs = false)
             .getValue("perf").jsonObject.getValue("codex").jsonObject
             .getValue("rows").jsonArray.map { it.jsonObject }
         assertEquals(1, rows.size)
@@ -264,18 +255,18 @@ class DoctorReportTest {
 
     @Test
     fun `the log tail spans both generations and reports an unreadable one`() {
-        val env = plant()
+        val env = fixture.plant()
         val logs = tmp.resolve("logs")
         val older = (1..600).joinToString("\n") { "[2026-09-12 10:00:00.000] [daemon] perf outcome=ok n=$it x" }
         Files.writeString(logs.resolve("daemon.log.1"), older + "\n")
-        val lines = report(env, withLogs = true).getValue("logs").jsonArray.map { it.jsonPrimitive.content }
+        val lines = fixture.report(env, withLogs = true).getValue("logs").jsonArray.map { it.jsonPrimitive.content }
         assertEquals(500, lines.size, "the last 500 lines of both generations, .1 first")
         assertTrue(lines.first().endsWith("perf outcome=ok n=106 x"), "605 lines, each as written: " + lines.first())
         assertTrue(lines.last().contains("[codex] launch claudex"), lines.last())
 
         Files.delete(logs.resolve("daemon.log.1"))
         Files.createDirectory(logs.resolve("daemon.log.1"))
-        val broken = report(env, withLogs = true)
+        val broken = fixture.report(env, withLogs = true)
         assertEquals(5, broken.getValue("logs").jsonArray.size, "the cap holds: the failure is typed metadata")
         val error = broken.getValue("logs_error").jsonPrimitive.content
         assertTrue(error.startsWith("rotated:"), "a fixed generation label: $error")
@@ -284,9 +275,10 @@ class DoctorReportTest {
 
     @Test
     fun `operator-authored topology values are token-shaped or omitted, unsafe keys become aliases`() {
-        val env = plant()
+        val env = fixture.plant()
         val evil = TopologyLoader.parse(
-            toml.replace("[daemon]", "[daemon]\nmcp_hosting_exclude = [\"PLANTEXT the user's plan\", \"safe-server\"]")
+            fixture.toml
+                .replace("[daemon]", "[daemon]\nmcp_hosting_exclude = [\"PLANTEXT the user's plan\", \"safe-server\"]")
                 .replace("discovery_prefix = \"claudex--\"", "discovery_prefix = \"the user's secret plan--\"")
                 .replace("[providers.codex]", "[providers.\"ops@example.com\"]")
                 .replace("[providers.codex.models]", "[providers.\"ops@example.com\".models]")
@@ -315,9 +307,8 @@ class DoctorReportTest {
         )
         val sections = listOf("configuration" to listOf(quoting, wrapper))
         val pools = mapOf("sk-live-abcdefghijklmnop" to prosePool())
-        val out = report(env, withLogs = false, run = DoctorRun(evil, sections, pools))
+        val out = fixture.report(env, withLogs = false, run = DoctorRun(evil, sections, pools))
         assertScrubbed(out)
-        val text = out.toString()
         val perf = out.getValue("perf").jsonObject
         assertEquals(setOf("<head-1>", "<provider-1>"), perf.keys, "the perf tail follows the aliases")
         val topology = out.getValue("topology").jsonObject
@@ -362,9 +353,9 @@ class DoctorReportTest {
 
     @Test
     fun `an alias never collides with a real name and logs tags follow the same aliases`() {
-        val env = plant()
+        val env = fixture.plant()
         val two = TopologyLoader.parse(
-            toml.replace("[heads.codex]", "[heads.head-1]") +
+            fixture.toml.replace("[heads.codex]", "[heads.head-1]") +
                 "\n[heads.\"sk-live-abcdefghijklmnop\"]\nprovider = \"codex\"\nport = 3997\n" +
                 "discovery_prefix = \"x--\"\npinned_model = \"gpt-6-astra\"\n",
         )
@@ -375,15 +366,18 @@ class DoctorReportTest {
                 "[2026-09-13 10:00:54.000] [daemon] turn ERROR PLANTEXT the user said " +
                 "name=Voldemort city=Paris total=7\n",
         )
-        val out = report(env, withLogs = true, run = DoctorRun(two, emptyList()))
+        val out = fixture.report(env, withLogs = true, run = DoctorRun(two, emptyList()))
         val heads = out.getValue("topology").jsonObject.getValue("heads").jsonObject.keys
         assertEquals(setOf("head-1", "<head-2>"), heads, "the real head-1 keeps its name; the unsafe one is aliased")
         assertFalse(out.toString().contains("sk-live-abcdefghijklmnop"))
+        val lines = out.getValue("logs").jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("[2026-09-13 10:00:52.000] [<head-2>] perf outcome=ok total=42" in lines, "$lines")
+        assertTrue(lines.any { it.startsWith("[2026-09-13 10:00:53.000] [head-1][quota] ") }, "$lines")
     }
 
     @Test
     fun `malformed doctor arguments are refused before anything runs or is written`() {
-        val env = plant()
+        val env = fixture.plant()
         val target = tmp.resolve("never.json")
         val refused = listOf(
             listOf("--jsn"),
@@ -397,26 +391,15 @@ class DoctorReportTest {
             listOf("--json", "--out", target.toString(), "extra"),
         )
         for (args in refused) {
-            val (ok, printed) = captureStdout { DoctorTestPorts.doctor().doctor(args) { env[it] } }
+            val (ok, printed) = DoctorTestPorts.run(env, args)
             assertFalse(ok, "refused: $args")
             assertEquals("", printed, "nothing printed for $args")
         }
         assertFalse(Files.exists(target))
-        assertFalse(Files.exists(tmp.resolve("--with-logs")), "a flag never becomes a file name")
         val options = DoctorReportOptions(json = false, withLogs = false, out = null)
+        assertNull(options.parse(listOf("--json", "--out", "--with-logs")), "a flag never becomes a file name")
         val full = listOf("--live", "--json", "--with-logs", "--out", target.toString())
         assertEquals(DoctorReportOptions(true, true, target, live = true), options.parse(full))
         assertEquals(DoctorReportOptions(false, false, null), options.parse(emptyList()))
-    }
-
-    private fun captureStdout(block: () -> Boolean): Pair<Boolean, String> {
-        val buf = ByteArrayOutputStream()
-        val original = System.out
-        System.setOut(PrintStream(buf, true))
-        return try {
-            block() to buf.toString()
-        } finally {
-            System.setOut(original)
-        }
     }
 }

@@ -5,8 +5,8 @@
 // A runner is any command (single binary or binary with arguments) that runs its trailing arguments on that platform
 // from a snapshot of the worktree and exits with the command's status. With none set, Gradle runs here.
 // Pre-push sends its CPU-heavy legs that need nothing of this machine through the same runner (legsElsewhere), and the
-// commands that take minutes of processor time (`rules`, the release rehearsal of `run`) go through it whoever starts them
-// (commandElsewhere). The checks of seconds (`typecheck`, `tests`, `dead-ends`, `no-python`, the push's lint) stay here, in the
+// commands that take minutes of processor time (the whole tree's `rules` and `tests`, the release rehearsal of `run`) go through it whoever starts them
+// (commandElsewhere). The checks of seconds (`typecheck`, `dead-ends`, `no-python`, a checkout's changed files, the push's lint) stay here, in the
 // checks group the checkout names (checksGroup), and so does everything told to run here. Both settings are opt-in and live
 // only in untracked config: with none set, everything runs here, as it always did.
 //

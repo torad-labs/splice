@@ -51,15 +51,14 @@ public class LocalRuntimeReach(
             key to ProbeTarget(provider.baseUrl.trimEnd('/'), headers)
         }
         if (targets.isEmpty()) return emptyMap()
-        val silent = Executors.newVirtualThreadPerTaskExecutor().use { executor ->
-            val replies = targets.map { it.second }.distinct().associateWith { target ->
-                CompletableFuture.supplyAsync({ answers(target) }, executor)
-                    .completeOnTimeout(false, waitMs, TimeUnit.MILLISECONDS)
-            }
-            val answered = replies.mapValues { it.value.join() }
-            executor.shutdownNow()
-            answered.filterValues { !it }.keys
+        val executor = Executors.newVirtualThreadPerTaskExecutor()
+        val replies = targets.map { it.second }.distinct().associateWith { target ->
+            CompletableFuture.supplyAsync({ answers(target) }, executor)
+                .completeOnTimeout(false, waitMs, TimeUnit.MILLISECONDS)
         }
+        val silent = replies.mapValues { it.value.join() }.filterValues { !it }.keys
+        // Cut and left behind, never waited for: a client deaf to the interrupt ends on its own timeout.
+        val _ = executor.shutdownNow()
         return targets.filter { it.second in silent }.associate { (key, target) -> key to endpoint(target.baseUrl) }
     }
 

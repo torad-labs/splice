@@ -1,4 +1,3 @@
-// NEW: the one assertion every ported law's red proof repeats (restructure PR 6, §4.3).
 package splice.quality
 
 import org.junit.jupiter.api.Assertions.assertTrue

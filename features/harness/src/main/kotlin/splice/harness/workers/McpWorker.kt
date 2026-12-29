@@ -51,6 +51,7 @@ internal class McpWorker(
         return try {
             conversed(entry, folder, McpCallOf(worker.tool, what, progress))
         } catch (failed: McpWireFailure) {
+            // SAFE-RENDER-EXEMPT[2026-12-29]: an McpWireFailure holds splice's own words, never a key.
             WorkerEnd.Failed(failed.message.orEmpty())
         } catch (failure: IOException) {
             HandledFailures.record("mcp_worker.start", failure)

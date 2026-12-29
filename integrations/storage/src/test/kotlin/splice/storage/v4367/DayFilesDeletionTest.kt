@@ -14,6 +14,7 @@ import splice.storage.DayInventory
 import splice.storage.DayPurge
 import splice.storage.io.AsyncFileIo
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -48,6 +49,16 @@ class DayFilesDeletionTest {
         assertEquals("outside bytes", Files.readString(outside))
         assertEquals("other store", Files.readString(other))
         assertEquals("unrelated", Files.readString(planted))
+
+        // One expired day that cannot go is said, after the days behind it went.
+        val days = (25..27).map { Files.writeString(dir.resolve("edges-2026-09-$it.jsonl"), "") }
+        val refusing = DayFiles(dir, "edges", removal = { file ->
+            if (file == days.first()) throw AccessDeniedException(file.toString())
+            Files.deleteIfExists(file)
+        })
+        val said = assertThrows(IOException::class.java) { refusing.deleteBefore(LocalDate.parse("2026-09-27")) }
+        assertTrue(days.first().toString() in said.message.orEmpty(), said.message)
+        assertEquals(listOf(true, false, true), days.map { Files.exists(it) })
     }
 
     @Test

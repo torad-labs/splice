@@ -25,8 +25,6 @@ import splice.daemonclient.HeadRuntime
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -221,17 +219,6 @@ class DoctorRuntimeSectionTest {
         assertTrue(!scrubbed.contains("SYNTHETIC-SECRET"), scrubbed)
     }
 
-    private fun runDoctor(env: Map<String, String?>): Pair<Boolean, String> {
-        val buf = ByteArrayOutputStream()
-        val original = System.out
-        System.setOut(PrintStream(buf, true))
-        return try {
-            DoctorTestPorts.doctor().doctor { name -> env[name] } to buf.toString()
-        } finally {
-            System.setOut(original)
-        }
-    }
-
     @Test
     fun `a clean head states it and offers no fix, so the WARN fix is not a constant`(@TempDir tmp: Path) {
         val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
@@ -264,7 +251,7 @@ class DoctorRuntimeSectionTest {
         val original = Files.getPosixFilePermissions(stateDir)
         Files.setPosixFilePermissions(stateDir, PosixFilePermissions.fromString("---------"))
         try {
-            val (_, out) = runDoctor(env)
+            val (_, out) = DoctorTestPorts.run(env)
             assertTrue(out.contains("unreadable at"), out)
             assertTrue(!out.contains("minted on first launch"), out)
         } finally {
@@ -302,7 +289,7 @@ class DoctorRuntimeSectionTest {
                 """{"ts":${now - 240_000},"outcome":"error:conn-reset"}""",
             )
             Files.writeString(perf, perfLines.joinToString("\n") + "\n")
-            val (_, out) = runDoctor(env)
+            val (_, out) = DoctorTestPorts.run(env)
             assertTrue(out.contains("codex: 7 errors at the provider and 1 inside splice since the restart"), out)
             assertTrue(out.contains("splice logs --provider codex --tail 50"), out)
             assertTrue(out.contains("1 of last 4 turn(s) failed"), out)
@@ -312,7 +299,7 @@ class DoctorRuntimeSectionTest {
                 """{"heads":[{"key":"codex","health":{"localOriginErrors":91,"providerErrors":57,
                     "provider_rate_limit_turns":4,"cooldown_held_turns":6}}]}""",
             )
-            val (_, rateOut) = runDoctor(env)
+            val (_, rateOut) = DoctorTestPorts.run(env)
             assertRateFindingOutput(rateOut)
         } finally {
             server.stop(0)
@@ -351,7 +338,7 @@ class DoctorRuntimeSectionTest {
         try {
             val env = baseEnv(tmp, server.address.port)
             Files.delete(tmp.resolve("state").resolve("mgmt-key"))
-            val (_, out) = runDoctor(env)
+            val (_, out) = DoctorTestPorts.run(env)
             assertTrue(out.contains("not minted yet"), "an unminted key must be named as such:\n$out")
             assertTrue(
                 !out.contains("mgmt-key unreadable"),
@@ -365,8 +352,10 @@ class DoctorRuntimeSectionTest {
     @Test
     fun `runtime section is INFO-skipped when the daemon is stopped`(@TempDir tmp: Path) {
         val freePort = TestPorts.reserve()
-        val (_, out) = runDoctor(baseEnv(tmp, freePort))
-        assertTrue(out.contains("skipped (daemon stopped)"), out)
+        val env = baseEnv(tmp, freePort)
+        val row = DoctorTestPorts.doctor().collect(EnvReader { env[it] }).sections.toMap().getValue("runtime").single()
+        assertEquals(CheckStatus.INFO, row.status)
+        assertEquals("skipped (daemon stopped)", row.detail)
     }
 
     // DR-173 (grok-splice source sweep): a LIVE daemon with zero heads crashed `splice doctor`
@@ -392,7 +381,7 @@ class DoctorRuntimeSectionTest {
         }
         server.start()
         try {
-            val (_, out) = runDoctor(baseEnv(tmp, server.address.port))
+            val (_, out) = DoctorTestPorts.run(baseEnv(tmp, server.address.port))
             // Reaching an assertion at all is half the arm — before DR-173 runDoctor threw.
             assertTrue(out.contains("runtime"), "the runtime section must still be rendered:\n$out")
             assertTrue(out.contains("nothing to report"), "an empty section must say so:\n$out")
@@ -424,7 +413,7 @@ class DoctorRuntimeSectionTest {
         }
         server.start()
         try {
-            val (_, out) = runDoctor(baseEnv(tmp, server.address.port))
+            val (_, out) = DoctorTestPorts.run(baseEnv(tmp, server.address.port))
             assertTrue(out.contains("/api/heads answered with a body doctor cannot read"), out)
             assertTrue(!out.contains("unreachable"), "a daemon that answered is not unreachable:\n$out")
         } finally {

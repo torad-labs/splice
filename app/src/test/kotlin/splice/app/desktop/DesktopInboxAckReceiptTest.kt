@@ -319,7 +319,8 @@ class DesktopInboxAckReceiptTest {
         Files.writeString(chat.resolve("journal.1.jsonl"), """{"seq":100,"at":$at,"kind":"webhook"}""" + "\n")
     }
 
-    // The socket sees a receipt before recovery records it on disk. Keep the test directory until both finish.
+    /** Waits until the writer's socket has [count] receipts and each one sent is recorded on disk, which comes just after:
+     *  a test that ended between the two would have its folder deleted while the record is written. */
     private suspend fun receiptsReach(count: Int) = withTimeout(5_000L) {
         while (receipts.size < count || mail.acknowledged(CHAT).any { !it.told }) yield()
     }

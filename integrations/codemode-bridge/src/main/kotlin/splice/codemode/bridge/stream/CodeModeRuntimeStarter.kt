@@ -75,6 +75,7 @@ internal class CodeModeRuntimeStarter(
                 // yields before the script is refused. A pool holding only executing or borrowed cells and this
                 // path's yielded engines refuses, and so does one whose choice of victim keeps moving to another key
                 // past the registry's bounded rechecks.
+                // SAFE-RENDER-EXEMPT[2026-12-29]: the text is splice's own account of its worker slots.
                 if (!registry.freeSlot(error.message.orEmpty())) {
                     registry.retainedCells.logRefusal()
                     throw error

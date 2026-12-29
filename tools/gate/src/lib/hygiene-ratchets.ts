@@ -216,8 +216,9 @@ function walkProdKotlin(root: string, dir: string, operation: string, out: strin
   }
 }
 
-/** Every production Kotlin source, sorted. A path that cannot be read is recorded under [operation]. */
-export function prodKotlinFiles(repoRoot: string, operation: string): string[] {
+/** Every production Kotlin source, sorted, or those of [changed] that are there. A path that cannot be read is recorded under [operation]. */
+export function prodKotlinFiles(repoRoot: string, operation: string, changed?: ReadonlySet<string>): string[] {
+  if (changed !== undefined) return [...changed].filter((file) => PROD_KOTLIN.test(file) && existsSync(join(repoRoot, file)));
   const files: string[] = [];
   walkProdKotlin(repoRoot, repoRoot, operation, files);
   return files.sort();
@@ -281,9 +282,9 @@ function loadPairBaseline(repoRoot: string, baselineRel: string): Set<string> | 
   return set;
 }
 
-function countPerFile(repoRoot: string, pattern: RegExp, exempt?: string): Map<string, number> {
+function countPerFile(repoRoot: string, pattern: RegExp, changed?: ReadonlySet<string>, exempt?: string): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const rel of prodKotlinFiles(repoRoot, STAT_OPERATION)) {
+  for (const rel of prodKotlinFiles(repoRoot, STAT_OPERATION, changed)) {
     if (rel === exempt) continue;
     const n = collectPatternLines(readFileSync(join(repoRoot, rel), "utf8"), pattern).length;
     if (n > 0) counts.set(rel, n);
@@ -291,12 +292,12 @@ function countPerFile(repoRoot: string, pattern: RegExp, exempt?: string): Map<s
   return counts;
 }
 
-export function scanJsonBuilderCounts(repoRoot: string): Map<string, number> {
-  return countPerFile(repoRoot, JSON_BUILDER_RE, CANONICAL_JSON_FILE);
+export function scanJsonBuilderCounts(repoRoot: string, changed?: ReadonlySet<string>): Map<string, number> {
+  return countPerFile(repoRoot, JSON_BUILDER_RE, changed, CANONICAL_JSON_FILE);
 }
 
-export function scanHttpClientCounts(repoRoot: string): Map<string, number> {
-  return countPerFile(repoRoot, HTTP_CLIENT_RE);
+export function scanHttpClientCounts(repoRoot: string, changed?: ReadonlySet<string>): Map<string, number> {
+  return countPerFile(repoRoot, HTTP_CLIENT_RE, changed);
 }
 
 export function scanDuplicateTypePairs(repoRoot: string): Map<string, { name: string; file: string; line: number }> {
@@ -327,6 +328,7 @@ function countRatchetProblems(
   ruleId: string,
   actual: Map<string, number>,
   guidance: string,
+  changed?: ReadonlySet<string>,
 ): string[] {
   const baseline = loadCountBaseline(repoRoot, baselineRel);
   if (baseline === null) {
@@ -342,6 +344,7 @@ function countRatchetProblems(
     }
   }
   for (const [file, allowed] of baseline) {
+    if (changed?.has(file) === false) continue;
     const current = actual.get(file) ?? 0;
     if (current < allowed) {
       problems.push(
@@ -352,15 +355,17 @@ function countRatchetProblems(
   return problems;
 }
 
-export function hygieneRatchetProblems(repoRoot: string): string[] {
+/** [changed] narrows the counts to those files. Two types with one name can sit in any two files, so that check always reads them all. */
+export function hygieneRatchetProblems(repoRoot: string, changed?: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   problems.push(
     ...countRatchetProblems(
       repoRoot,
       JSON_BUILDER_BASELINE,
       JSON_BUILDER_RULE,
-      scanJsonBuilderCounts(repoRoot),
+      scanJsonBuilderCounts(repoRoot, changed),
       `reuse shared codecs in ${CANONICAL_JSON_FILE}`,
+      changed,
     ),
   );
   problems.push(
@@ -368,8 +373,9 @@ export function hygieneRatchetProblems(repoRoot: string): string[] {
       repoRoot,
       HTTP_CLIENT_BASELINE,
       HTTP_CLIENT_RULE,
-      scanHttpClientCounts(repoRoot),
+      scanHttpClientCounts(repoRoot, changed),
       "inject or share an existing HttpClient factory instead of constructing a new pool",
+      changed,
     ),
   );
   const dupBaseline = loadPairBaseline(repoRoot, DUPLICATE_TYPE_BASELINE);

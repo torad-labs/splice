@@ -5,8 +5,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -84,14 +82,6 @@ class DoctorConfigErrorAdviceTest {
             "CLAUDEX_STATE_DIR" to Files.createDirectories(tmp.resolve("state")).toString(),
             "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
         )
-        val buffer = ByteArrayOutputStream()
-        val original = System.out
-        System.setOut(PrintStream(buffer, true, Charsets.UTF_8))
-        try {
-            DoctorTestPorts.doctor().doctor { env[it] }
-        } finally {
-            System.setOut(original)
-        }
-        return buffer.toString(Charsets.UTF_8)
+        return DoctorTestPorts.run(env).second
     }
 }

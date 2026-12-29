@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":integrations-http"))
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
+    testFixturesImplementation(testFixtures(project(":core")))
     testImplementation(libs.kotlinx.coroutines.test)
     // TestPorts: a port a test must know before anything binds it, reserved below the ephemeral range.
     testImplementation(testFixtures(project(":core")))

@@ -17,9 +17,10 @@ function unsafe(action) {
 if (modulePath === "link.sh") {
   const uri = ARGV.at(-1).replace("claude://claude.ai/", "app://localhost/");
   // A cold project link opens the list, not the requested thread.
+  if (screen.uri) (screen.drafts ??= {})[screen.uri] = screen.draft;
   screen.uri = uri.split("?")[0];
   screen.thread = uri;
-  screen.draft = "";
+  screen.draft = screen.drafts?.[uri] ?? "";
   save();
   process.exit(0);
 }
@@ -58,21 +59,52 @@ const wake = ARGV[5] === "wake" || ARGV[5] === "guarded";
 const paragraphs = wake || window ? screen.draft.split("\n").map(line => node("paragraph", line)) : [];
 const context = {
   get_n_actions: () => 1, get_action_name: () => "showContextMenu",
-  do_action() { page.children.push(paste); return true; },
+  do_action() {
+    const item = screen.reference ? (screen.selected ? copy : select) : paste;
+    page.children.push(item);
+    return true;
+  },
 };
 const document = { get_parent: () => context, get_role_name: () => "document web", grab_focus: () => true };
+const select = {
+  ...node("MENU_ITEM", "Select All"),
+  do_action() { screen.selected = true; page.children.pop(); return true; },
+};
+const copy = {
+  ...node("MENU_ITEM", "Copy"),
+  do_action() {
+    screen.clipboard = screen.reference;
+    screen.selected = false;
+    page.children.pop();
+    save();
+    return true;
+  },
+};
 const paste = {
   ...node("MENU_ITEM", "Paste"),
   do_action() {
     screen.draft += screen.clipboard;
-    paragraphs.splice(0, paragraphs.length, node("paragraph", screen.draft));
+    if (inThread && act?.card && screen.draft.endsWith("\nCard: " + act.card)) {
+      const address = (screen.parent ?? uri.split("?thread=")[1]) + "/" + act.card;
+      screen.reference = screen.draft.slice(0, -act.card.length) + "@" + address + " ";
+      screen.draft = screen.draft.slice(0, -act.card.length) + "\ufffc ";
+    }
+    paragraphs.splice(0, paragraphs.length, ...screen.draft.split("\n").map(line => node("paragraph", line)));
     save();
     if (screen.interrupt === "enter") send.do_action();
+    if (screen.interrupt === "guard") process.exit(75);
+    if (screen.interrupt === "next-draft") {
+      send.do_action();
+      screen.draft = "next draft";
+      save();
+      process.exit(75);
+    }
     return true;
   },
 };
 const entry = {
   ...node("entry", "", paragraphs, { class: "ProseMirror" }),
+  ...context,
   get_parent: () => document,
   grab_focus: () => window || unsafe("grab_focus"),
   get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "FOCUSED" && screen.focused) }),
@@ -89,11 +121,13 @@ const entry = {
     },
   },
 };
+const inThread = screen.thread?.includes("?thread=");
 const send = {
-  ...node("PUSH_BUTTON", "Send message"),
+  ...node("PUSH_BUTTON", inThread ? "Send" : "Send message"),
   get_state_set: () => ({ contains: flag => flag === "SHOWING" || (flag === "ENABLED" && !!screen.draft) }),
   do_action() {
-    screen.submitted = screen.draft;
+    screen.submitted = screen.reference ? screen.reference.replace("\nCard: @", "\nCard: ").trimEnd() : screen.draft;
+    delete screen.reference;
     (screen.messages ??= []).push(screen.submitted);
     screen.draft = "";
     paragraphs.length = 0;
@@ -127,7 +161,13 @@ const thread = {
   do_action() { screen.uri = uri = screen.thread; save(); changed({ source: app }); return true; },
 };
 const card = node("PANEL", "Choose", choices, { id: "decision-cmsg_1234" });
-const children = wake ? [entry, send] : act?.kind === "card" ? [thread, card] : [entry, send, question];
+// A project has two reply boxes under the same document. The first one belongs to the
+// main chat, even when the thread has focus. The thread has a separately named Send.
+const feed = { ...node("panel", "Thread messages"), get_parent: () => tab };
+const tab = node("scroll pane", "", [feed, entry, send], { "xml-roles": "tabpanel" });
+const project = [thread, node("entry", "", [], { class: "ProseMirror" }), node("PUSH_BUTTON", "Send"), tab];
+const children = act?.kind === "card" && !uri.includes("/cowork/") ? [thread, card] :
+  inThread ? project : wake ? [entry, send] : [entry, send, question];
 const page = { ...node("document web", "", children), children };
 const app = { ...node("application", "", [page]), get_process_id: () => Number(ARGV[0]) };
 const flags = new Proxy({}, { get: (_, property) => property });

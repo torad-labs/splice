@@ -110,6 +110,51 @@ for (const page of ["other", "target"]) {
   }
 }
 
+for (const option of [false, true]) {
+  linux(`a paused draft in this chat survives a phone ${option ? "choice" : "reply"} in its separate project thread`, async () => {
+    const rig = phone(true);
+    const uri = "app://localhost/cowork/" + target;
+    rig.view({ uri, focused: true, draft: "still typing", clipboard: "keep" });
+    rig.log(start("asking"), decision, finished);
+    const act = option ? card : { kind: "reply", card: card.card, text: words };
+    const receipt = await rig.run(act)();
+    expect(receipt).toMatchObject({ status: "delivered" });
+    expect(await rig.run(act)()).toEqual(receipt);
+    expect(rig.shown()).toMatchObject({ uri, focused: true, draft: "still typing", messages: [option ? "B" : words], clipboard: "keep" });
+    rig.untouched();
+  });
+}
+
+linux("a thread reference hides its ID; Copy proves the signed decision and its exact parent, not the visible title", async () => {
+  const rig = phone(true);
+  const uri = "app://localhost/cowork/" + target;
+  rig.view({ uri, focused: true, draft: "unfinished", clipboard: "keep" });
+  rig.log(start("asking"), decision, finished);
+  const body = "Decision: Which?\nAnswer: " + words + "\nCard: ";
+  const act = { kind: "reply", card: card.card, text: body + card.card };
+  const receipt = await rig.run(act)();
+  expect(receipt).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(await rig.run(act)()).toEqual(receipt);
+  const thread = "cmsg_space" + target.slice(6).replaceAll("-", "") + "000000000000";
+  expect(rig.shown()).toMatchObject({ uri, draft: "unfinished", messages: [body + thread + "/" + card.card], clipboard: "keep" });
+  rig.untouched();
+});
+
+linux("a displayed decision title with the wrong parent is never sent", async () => {
+  const rig = phone(true);
+  const uri = "app://localhost/cowork/" + target;
+  rig.view({ uri, focused: true, draft: "unfinished", parent: "cmsg_other" });
+  rig.log(start("asking"), decision, finished);
+  const text = "Decision: Which?\nAnswer: " + words + "\nCard: " + card.card;
+  const next = rig.run({ kind: "reply", card: card.card, text });
+  expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("reference") });
+  rig.log({ ...message, message: { content: text } }, start("reply"));
+  expect(await next()).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(rig.shown().messages).toBeUndefined();
+  expect(rig.shown()).toMatchObject({ uri, draft: "unfinished" });
+  rig.untouched();
+});
+
 linux("a running chat can finish while hidden; the original signed request wakes it without another send", async () => {
   const rig = phone(true);
   rig.log(start("busy"), decision);
@@ -118,6 +163,28 @@ linux("a running chat can finish while hidden; the original signed request wakes
   rig.log(finished);
   expect(await next()).toMatchObject({ status: "delivered" });
   expect(rig.shown().messages).toEqual(["B"]);
+  rig.untouched();
+});
+
+linux("an expiring keyboard loan after Paste submits the verified answer once, without leaving it in the box", async () => {
+  const rig = phone(true);
+  rig.view({ page: "other", focused: true, interrupt: "guard", clipboard: "saved" });
+  rig.log(start("asking"), decision, finished);
+  const act = { kind: "reply", card: card.card, text: words };
+  const receipt = await rig.run(act)();
+  expect(receipt).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(await rig.run(act)()).toEqual(receipt);
+  expect(rig.shown()).toMatchObject({ messages: [words], draft: "", clipboard: "saved" });
+  rig.untouched();
+});
+
+linux("Enter followed by a new draft as the loan expires never sends or clears the new draft", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", focused: true, interrupt: "next-draft", clipboard: "saved" });
+  const receipt = await rig.run()();
+  expect(receipt).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(await rig.run()()).toEqual(receipt);
+  expect(rig.shown()).toMatchObject({ messages: [words], draft: "next draft", clipboard: "saved" });
   rig.untouched();
 });
 

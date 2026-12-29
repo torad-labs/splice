@@ -778,7 +778,7 @@ no-entrance	features/sessions/src/test/kotlin/splice/sessions/registry/SessionRe
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/teams/DoorTeamRuleBindingTest.kt	1
 no-entrance	features/sessions/src/test/kotlin/splice/sessions/teams/TeamStoreTest.kt	12
 no-entrance	features/setup/src/test/kotlin/splice/setup/acp/DesktopPeerInboxTest.kt	3
-no-entrance	features/setup/src/test/kotlin/splice/setup/auth/ClaudeCliSignInTest.kt	7
+no-entrance	features/setup/src/test/kotlin/splice/setup/auth/ClaudeCliSignInTest.kt	5
 no-entrance	features/setup/src/test/kotlin/splice/setup/auth/CliAuthPresenceTest.kt	5
 no-entrance	features/setup/src/test/kotlin/splice/setup/auth/KeyCommandTest.kt	8
 no-entrance	features/setup/src/test/kotlin/splice/setup/auth/LoginCommandTest.kt	8

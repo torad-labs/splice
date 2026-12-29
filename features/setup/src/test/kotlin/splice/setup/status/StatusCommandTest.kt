@@ -18,8 +18,8 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
+import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
-import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.setup.TestHost
 import splice.setup.auth.CliSignIn
@@ -219,6 +219,12 @@ class StatusCommandTest {
             base_url = "http://127.0.0.1:8999/work"
             auth = { kind = "api-key", env = "WORK_KEY" }
             ca_file = "missing.pem"
+
+            [capabilities.ledger]
+            heads = ["work"]
+            call = "agent"
+            worker = { kind = "http", url = "http://127.0.0.1:8998/apply" }
+            tool = { name = "record", description = "Write an entry", input = { type = "object" } }
             """.trimIndent(),
         )
         val heads = HealthHeads(total = 0, ready = 0, failed = 0)
@@ -228,7 +234,7 @@ class StatusCommandTest {
             TestHost.err,
             TestHost.jar,
             healthProbe = { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = heads)) },
-            accountPools = AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed("""{"accounts":[]}""") },
+            accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Unread("the daemon did not answer", null) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, url, _ -> error("disabled endpoint: $url") }),
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },
         )
@@ -236,6 +242,9 @@ class StatusCommandTest {
         val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
 
         assertTrue(out.contains("missing.pem"), out)
+        assertTrue(out.contains("accounts  not readable: the daemon did not answer"), out)
+        assertTrue(out.contains("capability  ledger  on work"), out)
+        assertFalse(out.contains("\u001B"), "no colour was asked for: $out")
     }
 
     /** Nov 30, 2026: heads are not something a person sees. A splice.toml that still declares one prints its

@@ -5,14 +5,13 @@ import { layout } from "../lib/repo.ts";
 import { lintRule, matchesAny } from "../lib/scope.ts";
 import { pullRequestBase } from "./pr-base.ts";
 
-// Never skip macOS when the ladder assigned it a journey, even on a comment-only change.
-const journeyInputs = readLadder(layout().repoRoot).filter(({ task }) => task === "envE2eMatrix" || task === "e2eFullMatrix")
-  .flatMap(({ inputs }) => inputs ?? []);
-
 // The Gradle planner owns module/fixture consumers. These are the extra OS-specific
 // proofs. Narrow only known inputs; a new or shared build/runtime path runs both.
 export function platformLanes(changed?: readonly string[], comments: ReadonlySet<string> = new Set()) {
   if (!changed) return { macos: ["all"], docker: ["all"] };
+  // Never skip macOS when the ladder assigned it a journey, even on a comment-only change.
+  const journeyInputs = readLadder(layout().repoRoot).filter(({ task }) => task === "envE2eMatrix" || task === "e2eFullMatrix")
+    .flatMap(({ inputs }) => inputs ?? []);
   let portable = changed.length === 0, packaged = portable, docker = portable;
   for (const path of changed) {
     if ((lintRule(path) || comments.has(path)) && !matchesAny(journeyInputs, path)) continue;

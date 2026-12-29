@@ -47,8 +47,6 @@ private class TestNativePlaces : ClaudeLoginPlaces {
 
     override fun poll(id: String): LoginStatus? = status.takeIf { it.id == id }
     override suspend fun submit(id: String, code: String): Boolean = id == status.id && code == "synthetic-code"
-    override fun carrying(head: String): ClaudeLoginPlaceId? =
-        ClaudeLoginPlaceId.NATIVE.takeIf { head == "claude-splice" }
 }
 
 class ClaudeLoginRoutesTest {
@@ -85,6 +83,10 @@ class ClaudeLoginRoutesTest {
             // the page draws the field for the code from this, on every card that shows the link
             assertTrue(polled.bodyAsText().contains("\"paste_code\":true"), polled.bodyAsText())
             assertEquals(HttpStatusCode.NotFound, client.get("/api/auth/other/login/native-id").status)
+            for (invalid in listOf("""{"code":true}""", """{"code":7}""", "{}")) {
+                val refused = client.post("/api/auth/claude-splice/login/native-id/code") { setBody(invalid) }
+                assertEquals(HttpStatusCode.BadRequest, refused.status, invalid)
+            }
             val code = client.post("/api/auth/claude-splice/login/native-id/code") {
                 setBody("""{"code":"synthetic-code"}""")
             }

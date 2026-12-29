@@ -64,11 +64,6 @@
   /* ---------- the live read, in the page's shape ---------- */
   let T = { teams: [], loose: [], ended: [], repos: [], projects: [], suggestions: [] }, rows = [], sessions = new Map(), accounts = [], providerPools = {}, projects = [], readOk = null, readAt = 0;
   const today = () => { const f = new Date(); f.setHours(0, 0, 0, 0); return [+f, +f + DAY]; };
-  /** A joined login can have a different label on each head and gateway provider. */
-  function labelOn(r, head, p) {
-    if (head !== 'door') return r.heads?.includes(head) && (r.account_labels?.[head] || r.selector_key || r.label);
-    return p && (r.gateway_labels?.[p.key] || (r.provider === p.key && (r.selector_key || r.label)));
-  }
   function login(row, label) {
     return { label, row, name: row?.display_name || row?.email || label,
       weekPct: row?.seven_day_used_percent == null ? null : Math.round(row.seven_day_used_percent) };
@@ -76,7 +71,7 @@
   function loginOf(t, label) {
     if (!label) return null;
     const p = SP.sessionProvider(t);
-    return login(accounts.find(r => labelOn(r, t.head, p) === label), label);
+    return login(accounts.find(r => SP.loginLabel(r, t.head, p) === label), label);
   }
   function loginsFor(t) {
     const p = SP.sessionProvider(t);
@@ -85,7 +80,7 @@
       // A joined row can be pooled on one provider and single on another. Native places have real selectors.
       if (pool?.single_login ?? (r.single_login && !r.login_place)) return [];
       if (r.credential_present === false || (t.head !== 'door' && r.kind === 'api-key')) return [];
-      const label = labelOn(r, t.head, p);
+      const label = SP.loginLabel(r, t.head, p);
       return label ? [login(r, label)] : [];
     });
   }
@@ -94,8 +89,8 @@
     const p = SP.sessionProvider(from);
     if (p?.key !== SP.sessionProvider(to)?.key) return;
     if (from.head === to.head) return pin;
-    const row = accounts.find(r => labelOn(r, from.head, p) === pin);
-    return (row && labelOn(row, to.head, p)) || pin;
+    const row = accounts.find(r => SP.loginLabel(r, from.head, p) === pin);
+    return (row && SP.loginLabel(row, to.head, p)) || pin;
   }
   /** Keep an explicit pin, never turn the login that happened to serve the last request into one. */
   function capture(s) {

@@ -14,10 +14,7 @@ import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.diagnostics.CodeModeGatewayBridgeSink
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
 import splice.codemode.probes.current.CodeModeGatewayScenarioProbe
-import splice.core.turn.GatewayCustomCall
-import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 import splice.core.util.JsonWire
 import splice.upstream.RoundResult
 import splice.upstream.codemode.NativeCodeModeLifecycle
@@ -88,7 +85,7 @@ public object CodeModeGatewayNativeProbe {
             ) { body ->
                 val input = fixture.json.parseToJsonElement(body).jsonObject.getValue(CODE_MODE_FIELD_INPUT).jsonArray
                 posted += input
-                RoundResult.Outcome(response(plan.next(input)))
+                RoundResult.Outcome(CodeModeGatewayCalls.response(plan.next(input)))
             }
             return buildJsonObject {
                 put("schema", 1); put("caseId", id); put("nonce", nonce)
@@ -110,11 +107,4 @@ public object CodeModeGatewayNativeProbe {
             }
         } finally { manager.onProviderStop() }
     }
-
-    private fun response(call: GatewayCustomCall?): TurnOutcome.Success = TurnOutcome.Success(
-        false,
-        false,
-        noRequestUsage,
-        handoffs = RoundHandoffs(customCalls = listOfNotNull(call)),
-    )
 }

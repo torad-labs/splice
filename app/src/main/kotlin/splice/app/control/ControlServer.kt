@@ -247,7 +247,7 @@ internal class ControlServer(
     private val standalone = StandaloneMounts(ports, guard, config)
 
     // The order the rows register in: MCP last, and only when the daemon hosts MCP at all (null keeps the control
-    // plane exactly as before). The MCP host is the one bound resource: the server starts it after the bind.
+    // plane exactly as before). The MCP host is a bound resource: the server starts it after the bind.
     private val mcp: McpMount? = runtime.mcpHost?.let { host ->
         McpMount(
             host,

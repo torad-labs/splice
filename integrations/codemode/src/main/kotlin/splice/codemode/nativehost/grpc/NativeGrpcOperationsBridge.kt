@@ -5,13 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import splice.codemode.nativehost.NATIVE_RESOURCE_LIMITS_CAPABILITY
-import splice.codemode.nativehost.NATIVE_YIELD_CAPABILITY
 import splice.codemode.nativehost.NativeOperation
 import splice.codemode.nativehost.grpc.command.NativeGrpcCommandRunner
 import splice.core.util.JsonScalars
@@ -28,10 +24,10 @@ internal class NativeGrpcOperationsBridge(
     private val sink: NativeGrpcRunSink,
 ) {
     private val commands = NativeGrpcCommandRunner(scope, sink)
+    private val answers = NativeGrpcCellAnswers(sink)
 
     fun send(frame: JsonObject, operation: NativeOperation?): Job? {
         when (val type = JsonScalars.str(frame, "type")) {
-            "connection/hello" -> hello()
             "operation/request" -> operation(frame, operation)
             "delegate/response" -> return delegates.answer(frame)
             "operation/observe", "operation/cancel", "operation/yield", "operation/abandon" -> {
@@ -100,42 +96,11 @@ internal class NativeGrpcOperationsBridge(
         val response = NativeGrpcDeadlines.startup("termination") {
             channel.unary(NativeGrpcRequest("Terminate", message, session.route, timeoutMillis = null))
         }
-        val value = NativeGrpcResponses.wait(response)
-        val live = NativeGrpcFields.optional(response.message, "live_cell")
-        val outcome = live ?: NativeGrpcFields.message(response.message, "missing_cell")
-        val actual = NativeGrpcFields.identifier(outcome, "cell_id")
-        if (actual != cell) {
-            throw NativeGrpcProtocolException(
-                "gRPC code-mode host returned cell $actual instead of $cell",
-                invalidatesSession = true,
-            )
-        }
-        if (NativeGrpcFields.optional(outcome, "yielded") == null) {
-            sink.settle(session, cell, NativeGrpcFields.optional(outcome, "terminated") != null)
-        }
-        return value
+        return answers.settled(session, cell, response).value
     }
 
     private fun closed(alias: String): JsonObject = buildJsonObject {
         put("type", "session/closed")
         put("sessionId", alias)
-    }
-
-    private fun hello() {
-        // This is an internal adapter acknowledgement, not a synthetic native handshake.
-        // Native identity and the exact protobuf descriptor are verified before the process starts.
-        sink.emit(
-            buildJsonObject {
-                put("type", "connection/ready")
-                put("selectedVersion", 1)
-                put(
-                    "capabilities",
-                    buildJsonArray {
-                        add(JsonPrimitive(NATIVE_RESOURCE_LIMITS_CAPABILITY))
-                        add(JsonPrimitive(NATIVE_YIELD_CAPABILITY))
-                    },
-                )
-            },
-        )
     }
 }

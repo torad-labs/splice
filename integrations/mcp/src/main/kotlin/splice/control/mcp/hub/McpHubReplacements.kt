@@ -72,7 +72,7 @@ internal class McpHubReplacements(
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the holder exit names no socket")
         val generation = values.generation
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the holder exit names no generation")
-        return result(holders.exited(socket, generation))
+        return targets.settled(holders.exited(socket, generation))
     }
 
     private suspend fun started(replacement: CanonicalReplacement): McpHubReply = when (
@@ -116,16 +116,11 @@ internal class McpHubReplacements(
     private fun action(body: String, operation: ReplacementAction): McpHubReply {
         val values = parser.values(body)
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the replacement names an incomplete holder tuple")
-        return result(operation(values))
+        return targets.settled(operation(values))
     }
 
     private fun matches(replacement: CanonicalReplacement, values: ReplacementValues): Boolean =
         replacement.socket == values.candidateSocket &&
             replacement.tuple == values.candidateTuple &&
             holders.owns(values.candidateSocket, values.candidateTuple, values.candidateGeneration)
-
-    private fun result(value: McpResult<Unit>): McpHubReply = when (value) {
-        is McpResult.Served -> McpHubReply(HubResponses.NO_CONTENT, null)
-        is McpResult.Refused -> targets.error(HttpStatus.SERVICE_UNAVAILABLE, value.reason)
-    }
 }

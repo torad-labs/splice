@@ -14,7 +14,6 @@ import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
@@ -48,7 +47,7 @@ internal class CodeModeHistoryStorage(
 
     private fun load(key: String): Pair<CodeModeHistoryState?, CodeModeJournaled> =
         CodeModeHistoryValidation.guarded(CodeModeStorageOperation.RESTORE) {
-            val file = path(key)
+            val file = paths.journal(key)
             val loaded = when {
                 Files.exists(file) -> {
                     val replay = journal.read(file, key)
@@ -56,7 +55,7 @@ internal class CodeModeHistoryStorage(
                     state to CodeModeJournaled(state.revision, replay.committedBytes, replay.lastDigest)
                 }
                 Files.exists(paths.legacy(key)) -> migration.migrate(key)
-                else -> null to CodeModeJournaled(0L, 0L, null)
+                else -> return@guarded null to CodeModeJournaled(0L, 0L, null)
             }
             journaled[key] = loaded.second
             loaded
@@ -64,11 +63,16 @@ internal class CodeModeHistoryStorage(
 
     /** Keeps [prepared], the delta that made [state], and returns the state the ledger holds from now on: [state]
      *  itself, or its newest posts once the journal was rewritten. With journaling off nothing reaches the disk; the
-     *  first save after it comes back rewrites the journal from the memory. */
-    fun write(prepared: CodeModeHistoryPrepared, state: CodeModeHistoryState): CodeModeHistoryState =
+     *  first save after it comes back rewrites the journal from the memory. The setting can change at any moment, so
+     *  the answer says which of the two happened. */
+    fun write(prepared: CodeModeHistoryPrepared, state: CodeModeHistoryState): CodeModeHistoryWritten =
         CodeModeHistoryValidation.guarded(CodeModeStorageOperation.SAVE) {
             CodeModeHistoryDeltas.own(prepared, heap)
-            if (durableEnabled) append(prepared, state) else state
+            if (durableEnabled) {
+                CodeModeHistoryWritten(append(prepared, state), durable = true)
+            } else {
+                CodeModeHistoryWritten(state, durable = false)
+            }
         }
 
     /** Writes [state], which the ledger kept in memory while journaling was off, whole to its journal when the disk is
@@ -102,13 +106,13 @@ internal class CodeModeHistoryStorage(
     /** True when [key]'s durable history file predates [beforeMs], or always on a full clear. */
     fun shouldTrim(key: String, beforeMs: Long): Boolean {
         if (beforeMs == Long.MAX_VALUE) return true
-        val existing = listOf(path(key), paths.legacy(key)).filter { Files.exists(it) }
+        val existing = listOf(paths.journal(key), paths.legacy(key)).filter { Files.exists(it) }
         return existing.isNotEmpty() && existing.maxOf { Files.getLastModifiedTime(it).toMillis() } < beforeMs
     }
 
     /** Removes [key]'s history journal, legacy copy, and sibling locks, and forgets its journal cursor. */
     fun removeConversation(key: String) {
-        val targets = listOf(path(key), paths.legacy(key)).flatMap { listOf(it, paths.lock(it)) }
+        val targets = listOf(paths.journal(key), paths.legacy(key)).flatMap { listOf(it, paths.lock(it)) }
         targets.forEach { Files.deleteIfExists(it) }
         journaled.remove(key)
     }
@@ -149,7 +153,7 @@ internal class CodeModeHistoryStorage(
     /** False, with nothing written, when the append would cross the bound or the file lost what was committed. */
     private fun appended(delta: CodeModeHistoryDelta, committedBytes: Long): Boolean {
         val committed = try {
-            journal.append(path(delta.key), delta, committedBytes)
+            journal.append(paths.journal(delta.key), delta, committedBytes)
         } catch (failure: CodeModeStorageException.Limit) {
             HandledFailures.record("codex.history_storage.append_limit", failure)
             null
@@ -167,8 +171,8 @@ internal class CodeModeHistoryStorage(
         val key = state.key
         val selection = CodeModeHistoryCheckpoint.select(state, keep, maxBytes / CHECKPOINT_QUARTERS)
         val rebuilt = CodeModeHistoryCheckpoint.rebuild(key, state.nextId, selection.posts)
-        val file = path(key)
-        val staging = file.resolveSibling("${file.fileName}$CHECKPOINT_SUFFIX")
+        val file = paths.journal(key)
+        val staging = paths.checkpoint(file)
         var bytes = 0L
         var digest: String? = null
         var live = false
@@ -209,18 +213,16 @@ internal class CodeModeHistoryStorage(
             memoryBytes = rebuilt.sumOf { CodeModeHistoryDeltas.weight(it.delta) },
         )
     }
-
-    private fun path(key: String): Path = paths.journal(key)
 }
+
+/** The state a write left for the ledger to hold, and whether the disk has it. */
+internal data class CodeModeHistoryWritten(val state: CodeModeHistoryState, val durable: Boolean)
 
 // The journal is rewritten past three quarters of its bound, down to its newest posts within one quarter.
 private const val CHECKPOINT_QUARTERS = 4L
 
 // why: three of those quarters is the rewrite point, which leaves a quarter of the bound for the turns that follow it.
 private const val CHECKPOINT_AT = 3L
-
-// The staging name a checkpoint is forced to before it replaces the live journal.
-private const val CHECKPOINT_SUFFIX = ".checkpoint"
 
 // Limit diagnostic keys to a short non-content correlation prefix.
 private const val CHECKPOINT_LOG_KEY_CHARS = 8

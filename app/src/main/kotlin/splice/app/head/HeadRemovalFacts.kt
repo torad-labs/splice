@@ -32,11 +32,8 @@ internal class HeadRemovalFacts(
     /** The folder the command's sessions wrote under, which a retired record keeps readable. */
     fun transcriptRoot(key: String): Path? = roots[key]?.transcriptRoot
 
-    fun liveOn(key: String): List<SessionRecord> = sessions()?.read().orEmpty()
-        .filter { it.head == key && it.availability == SessionAvailability.LIVE }
-
-    /** head-catalog (gw-retire): every session whose process still runs on [key], heard from lately or not (a STALE
-     *  one is alive and quiet), which retiring the head's command refuses on. */
+    /** Every session whose process still runs on [key], heard from lately or not (a STALE one is alive and quiet),
+     *  which removing the head, and retiring its command (gw-retire), refuse on. */
     fun runningOn(key: String): List<SessionRecord> = sessions()?.read().orEmpty()
         .filter { it.head == key && it.availability != SessionAvailability.GONE }
 

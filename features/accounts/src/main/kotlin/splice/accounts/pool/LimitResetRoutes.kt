@@ -90,14 +90,14 @@ public class LimitResetRoutes(private val resolver: AccountHeadResolver) {
             return
         }
         val asked = call.request.queryParameters[AccountReplies.LABEL_FIELD]?.ifBlank { null }
-        val rows = (asked?.let(::listOf) ?: resets.resetLabels()).map { label -> label to resets.resets(label) }
-        if (asked != null && rows.single().second == null) {
+        val rows = (asked?.let(::listOf) ?: resets.resetLabels()).map { resets.resets(it) }
+        if (asked != null && rows.single() == null) {
             AccountReplies.respondError(call, "unknown account label '$asked'", HttpStatusCode.NotFound)
             return
         }
         val body = buildJsonObject {
             put("head", key)
-            putJsonArray("logins") { rows.mapNotNull { it.second }.forEach { add(loginJson(it)) } }
+            putJsonArray("logins") { rows.filterNotNull().forEach { add(loginJson(it)) } }
         }
         AccountReplies.respond(call, body.toString())
     }

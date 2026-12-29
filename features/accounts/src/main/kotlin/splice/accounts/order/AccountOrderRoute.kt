@@ -20,7 +20,7 @@ public class AccountOrderRoute(private val resolver: AccountHeadResolver) {
         val head = resolver.resolveOrRespond(call, call.parameters["head"].orEmpty()) ?: return
         val source = head.activePool as? HeadAccountOrderSource
         if (source != null) {
-            respond(call, Target(head.key, source))
+            respond(call, source)
             return
         }
         val signedIn = native.filter { it.head == head.key && it.credential.present }
@@ -39,10 +39,10 @@ public class AccountOrderRoute(private val resolver: AccountHeadResolver) {
     }
 
     public suspend fun set(call: ApplicationCall) {
-        val target = target(call) ?: return
+        val source = source(call) ?: return
         val labels = labels(call) ?: return
-        if (target.source.setOrder(labels)) {
-            respond(call, target)
+        if (source.setOrder(labels)) {
+            respond(call, source)
         } else {
             AccountReplies.respondError(
                 call,
@@ -52,14 +52,14 @@ public class AccountOrderRoute(private val resolver: AccountHeadResolver) {
         }
     }
 
-    private suspend fun target(call: ApplicationCall): Target? {
+    private suspend fun source(call: ApplicationCall): HeadAccountOrderSource? {
         val head = resolver.resolveOrRespond(call, call.parameters["head"].orEmpty()) ?: return null
         val source = head.activePool as? HeadAccountOrderSource
         if (source == null) {
             unavailable(call, head.key)
             return null
         }
-        return Target(head.key, source)
+        return source
     }
 
     private suspend fun unavailable(call: ApplicationCall, head: String) = AccountReplies.respondError(
@@ -84,15 +84,13 @@ public class AccountOrderRoute(private val resolver: AccountHeadResolver) {
         return null
     }
 
-    private suspend fun respond(call: ApplicationCall, target: Target) = AccountReplies.respond(
+    private suspend fun respond(call: ApplicationCall, source: HeadAccountOrderSource) = AccountReplies.respond(
         call,
         buildJsonObject {
-            putJsonArray("order") { target.source.order().forEach { add(JsonPrimitive(it)) } }
-            putJsonArray("effective_order") { target.source.effectiveOrder().forEach { add(JsonPrimitive(it)) } }
-            put("next_target", target.source.nextTarget())
-            put("following_target", target.source.followingTarget())
+            putJsonArray("order") { source.order().forEach { add(JsonPrimitive(it)) } }
+            putJsonArray("effective_order") { source.effectiveOrder().forEach { add(JsonPrimitive(it)) } }
+            put("next_target", source.nextTarget())
+            put("following_target", source.followingTarget())
         }.toString(),
     )
-
-    private data class Target(val head: String, val source: HeadAccountOrderSource)
 }

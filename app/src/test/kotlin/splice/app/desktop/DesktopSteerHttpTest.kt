@@ -612,6 +612,7 @@ internal abstract class DesktopSteerHttpFixture {
             library = DesktopAppLibrary(appDir, managedPaths = emptyList()),
             turnKey = turnKey,
             steerClock = clock,
+            projectOrigin = projectOrigin,
         )
         val rosters = ModelRosters(statePaths, log, EndpointModels(statePaths.envReader))
         daemon.open(

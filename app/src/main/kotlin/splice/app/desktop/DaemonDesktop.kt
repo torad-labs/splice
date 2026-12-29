@@ -70,8 +70,11 @@ import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.HelperGateway
+import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.head.HeadModels
@@ -110,6 +113,7 @@ internal class DaemonDesktop(
     private val offParts: DesktopOffParts = DesktopOffParts { topology.off },
     /** The time the steer mailbox reads for its records and polls. */
     private val steerClock: WallClock = WallClock(System::currentTimeMillis),
+    private val projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
 ) : DesktopPolicyTarget, HarnessTarget {
     fun off() = offParts()
 
@@ -253,6 +257,7 @@ internal class DaemonDesktop(
             lineups,
             sessionSpeeds = sessionSpeeds,
             desktop = topology.desktop,
+            helpers = steer.projects?.let { HelperGateway(it.coordinator, steerClock, projectOrigin) },
         )
         team.open(lineups, topology)
         network.open(doorway, NetworkCaller(lane, machine), lane, PickerRows(claude::rows), machine)

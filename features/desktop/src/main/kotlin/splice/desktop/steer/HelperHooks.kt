@@ -42,6 +42,12 @@ internal class HelperHooks(
 
     /** Reserve before returning an instruction. An ordinary turn is sufficient only for initial enrollment. */
     private fun begin(binding: ProjectBinding, event: ProjectHook): HelperDispatch? {
+        val bell = binding.bell
+        if (bell?.forwarded == true && event.notice == bell.destination?.target) {
+            // Desktop can retry a silent response inside this same turn. Keep the notice local until finish.
+            if (bell.turn == null) book.settle(bell, bell.copy(turn = event.turn))
+            return null
+        }
         val current = binding.worker
         if (current != null && !expected(binding, event)) return null
         val plan = successor(binding) ?: return null
@@ -90,14 +96,14 @@ internal class HelperHooks(
     /** The native main relays only an opaque wake. This is not a receipt for the signed words. */
     private fun forward(binding: ProjectBinding, event: ProjectHook): HelperDispatch? {
         val bell = binding.bell ?: return null
-        if (bell.turn != event.turn || bell.forwarded) return null
-        val destination = bell.destination
-        if (destination == null || destination == binding.main || chats.member(binding.main, destination) == null) {
+        if (bell.turn != event.turn) return null
+        val destination = bell.destination?.takeIf { it != binding.main && chats.member(binding.main, it) != null }
+        if (bell.forwarded || destination == null) {
             book.settle(bell, null)
             return null
         }
         return HelperDispatch(bell.token, destination.target).takeIf {
-            book.settle(bell, bell.copy(forwarded = true))
+            book.settle(bell, bell.copy(turn = null, forwarded = true))
         }
     }
 }

@@ -142,12 +142,7 @@ public class HelperGateway(
 
     private suspend fun delivery(match: Bound, cli: String, tool: LocalTool): LocalTool? {
         val bell = match.binding.bell ?: return null
-        if (bell.destination?.session != cli) {
-            // Consume only the one completion caused by the relay. Later ordinary turns in that thread
-            // must reach the main's provider just as they did before the phone wake.
-            if (bell.forwarded && book.settle(bell, null)) coordinator.changed()
-            return null
-        }
+        if (bell.destination?.session != cli) return null
         withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
         return tool
     }
@@ -179,15 +174,16 @@ public class HelperGateway(
     private fun shouldEnd(token: String): Boolean {
         val binding = current(token) ?: return true
         val worker = binding.worker ?: return true
-        if (worker.phase != HelperPhase.WORKING) return true
         val now = clock()
-        if (worker.allowance(now) != null) return false
-        if (now >= binding.renewAt) return true
         val bell = binding.bell
-        // Rearming races the main's finish hook. Don't replace a wake before it can forward its target.
-        if (bell != null && !bell.forwarded) return false
-        val pending = coordinator.dispatchable(binding)
-        return pending != null && pending.id != bell?.id
+        return when {
+            worker.phase != HelperPhase.WORKING -> true
+            worker.allowance(now) != null -> false
+            now >= binding.renewAt -> true
+            // Rearming races the main's finish hook. Don't replace a wake before it can forward its target.
+            bell != null && !bell.forwarded -> false
+            else -> coordinator.dispatchable(binding)?.let { it.id != bell?.id } == true
+        }
     }
 
     private fun ring(next: ProjectBinding, before: ProjectBinding): LocalTool? {

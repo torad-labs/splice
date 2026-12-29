@@ -66,7 +66,7 @@ public class ProjectCoordinator internal constructor(
             }
             else -> hooks.handle(poll, event)
         }
-        if (reply != null || event.event == "result" || event.event == "finish") changed()
+        if (reply != null || event.event in setOf("result", "finish")) changed()
         return reply
     }
 

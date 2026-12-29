@@ -181,7 +181,11 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 assertEquals("ToolSearch", step.getValue("content").jsonArray.single().jsonObject.str("name"))
                 assertEquals("msg_1", calls.turn(target, "actual words").str("id"))
                 val notice = NOTICE + target.target
+                val report = ProjectHook(main.session, "report", "start", notice = target.target)
+                assertEquals(HttpStatusCode.NoContent, calls.hook(report).status)
                 assertEquals("end_turn", calls.turn(main, notice).str("stop_reason"))
+                assertEquals("end_turn", calls.turn(main, notice).str("stop_reason"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(report.copy(event = "finish")).status)
                 assertEquals("msg_1", calls.turn(main, notice).str("id"))
             }
         }
@@ -225,7 +229,8 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 val wake = ProjectHook(main.session, "first", "start", notice = helper.target)
                 val token = calls.hook(wake).json().str("token")
                 val first = calls.poll(main, "first").json().str("id")
-                val missed = calls.post("/hooks/steer/receipt", """{"id":"$first","status":"missed"}""", daemon.turnToken)
+                val body = """{"id":"$first","status":"missed"}"""
+                val missed = calls.post("/hooks/steer/receipt", body, daemon.turnToken)
                 assertEquals(HttpStatusCode.OK, missed.status)
                 calls.hook(wake.copy(event = "finish"))
                 calls.turn(helper, "Phone inbox: $token")

@@ -36,6 +36,20 @@ Any other door failure that Claude Code answers by sending the turn again reache
 with the whole chat replayed. If the same request of the same session fails that way again within an
 hour, the turn ends as a failure Claude Code does not send again.
 
+After compaction, DoorConversation separates speakers from environment entries once. User blocks
+and tool results supply the input. An assistant prefix requests continuation. Only these speakers
+contribute to the dialogue identity. Notes before or after the current input go through the system
+hook, and only when changed. The same non-null input drives sizing, paging, recovery and delivery.
+A tool result still answers its pending call. If Desktop retains an older note in the middle of the
+chat, a cold start labels it as system history. Keeping or dropping that note on later turns does
+not change the conversation or tool receipt identity. The opt-in `bun tools/probes/gemini-live.ts --only project`
+checks both turns and the SSE ending on the installed gateway.
+
+During thinking, Desktop can pack the interrupted request, a separate interruption notice and
+the correction into one user record. Splice restores the two turns before selecting the owner.
+The existing session receives the notice and correction once. A fresh session receives the
+interrupted request as history. Tool payloads and text quoting a notice stay intact.
+
 ## Desktop identity and native agent boundaries
 
 Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
@@ -51,12 +65,14 @@ Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
   - **Code:** seatd owns the stream-JSON conversation, hooks and subagent events. It does not use
     the local ACP harness bridge.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** delivers Desktop's and the project's
-    `system` instructions once on a fresh session as conversation `<SYSTEM_MESSAGE>` steps through a private
-    `.agents/hooks.json` `PreInvocation` hook served in-memory over the session's authenticated loopback bridge
-    (`DoorSystemHook`), matching `seatd-pipe --agy` and never placing client instructions into
-    `_meta.antigravity.systemPrompt.append`. History and user text stay outside `systemPrompt.append`, and a resumed
-    session receives no second copy. Older agy versions without `_meta.antigravity` capabilities get the original
-    opening prefix. All built-in `agy`
+    `system` instructions and any fresh-session conversation history once as 40 KB-bounded conversation
+    `<SYSTEM_MESSAGE>` steps through a private `.agents/hooks.json` `PreInvocation` hook served in-memory over the
+    session's authenticated loopback bridge (`DoorSystemHook`), matching `seatd-pipe --agy` and never placing client
+    instructions into `_meta.antigravity.systemPrompt.append`. When raw history exceeds agy's prompt budget, prior
+    tool blocks stay indexed on demand via `DoorHistoryRecords` (`splice_read_message` with `record` and 32 KB `page`)
+    while spoken turns and record references ride in `PreInvocation`, leaving `session/prompt` to carry only the latest
+    user message. A resumed session receives no second copy. Older agy versions without `_meta.antigravity` capabilities
+    get the original opening prefix. All built-in `agy`
     shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
     Desktop Chat tools (`mcp_chat_<tool>`) on the session's virtual loopback MCP bridge are allowed.
 - **Peer messages:** Code's native session and managed peer tools handle delivery. They are not prompts
@@ -203,9 +219,11 @@ key (`DesktopCaller`). The project host may run Claude Code but is not the Code 
   complete historical text results and tool arguments. No system instructions are appended on resume.
 - **Prompt size and compaction**. agy clips a wrapped user request at 192,000 UTF-8 bytes.
   Before opening SSE, measure text blocks and separators with the session reserved. With the current ACP
-  capabilities, instructions go once on a fresh session as 40 KB-bounded `PreInvocation` `systemMessage` steps
-  over the authenticated loopback bridge rather than `systemPrompt.append`. Oversized text is available
-  in order through a message-scoped, read-only tool on the authenticated bridge. No files or shell access
+  capabilities, instructions and fresh-session history (with oversized prior tool outputs indexed via
+  `DoorHistoryRecords`) go once on a fresh session as 40 KB-bounded `PreInvocation` `systemMessage` steps
+  over the authenticated loopback bridge rather than `systemPrompt.append`, keeping `session/prompt` to the
+  latest user message. Oversized latest user text and indexed tool records are served in order through a
+  message-scoped, read-only tool on the authenticated bridge in 32 KB UTF-8 pages. No files or shell access
   are granted. When the required capabilities are unavailable, preserve the client's compaction signals.
   With MCP paging the entire history is available even without system append. Without either capability,
   legacy chats immediately after compaction may omit middle messages with an explicit note.
@@ -221,9 +239,9 @@ key (`DesktopCaller`). The project host may run Claude Code but is not the Code 
   the exact registered tool. The card title is not authority.
 - **Project mail and other door tools:** on eligible Desktop turns the gateway offers enabled door modes and runs
   their request hooks before ACP sees the tools. Client names stay client-owned. Desktop calls pause for Anthropic
-  `tool_use` / `tool_result`; mode answers complete the same MCP call inside the prompt. No second server or
-  synthetic user turn is involved. A changed mode description (such as a pending-mail notice) refreshes the
-  cached ACP catalog on the next new prompt.
+  `tool_use` / `tool_result`; mode answers complete the same MCP call silently inside the prompt without injecting
+  synthetic assistant text into the reply or transcript. No second server or synthetic user turn is involved. A
+  changed mode description (such as a pending-mail notice) refreshes the cached ACP catalog on the next new prompt.
 
 ### 5. A live session switches to Gemini and back (Nov 21, 2026)
 

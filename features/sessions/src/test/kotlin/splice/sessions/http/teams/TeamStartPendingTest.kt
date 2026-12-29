@@ -90,7 +90,7 @@ class TeamStartPendingTest {
 
         assertEquals(HttpStatusCode.GatewayTimeout, reply.status, reply.bodyAsText())
         assertNull(bound(), "the session never ran, so it holds nothing")
-        assertEquals(terminal.opened.map { panes.paneFor(it.session) }, listOf(null), "its terminal is let go")
+        assertEquals(listOf(null), terminal.opened.map { panes.paneFor(it.session) }, "its terminal is let go")
     }
 
     @Test

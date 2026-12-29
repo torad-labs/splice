@@ -3,6 +3,9 @@
 // refuses the turn; one that fails lets it go on unless its manifest says closed.
 package splice.harness
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,6 +37,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class ModeHooksTest(@param:TempDir private val tmp: Path) {
     private val rig = CapabilityRig(tmp)
@@ -122,6 +127,31 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
 
         assertTrue("mode guard refused this turn: it names a customer" in refused, refused)
         assertEquals(listOf("Fix the bug", "from the demo mode"), firstUserTexts(rig.provider.single()))
+    }
+
+    @Test
+    fun `a request that comes while the first turn's hooks run is not a first turn too`() = runBlocking {
+        val running = CompletableDeferred<Unit>()
+        val release = CompletableFuture<Unit>()
+        val hooks = port(HookMoment.SESSION_START) {
+            running.complete(Unit)
+            release.get(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            HookAnswer.AddContext("from the demo mode")
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+
+        val first = async(Dispatchers.IO) { rig.send(head, Turn("s1", opening("Fix the bug"))) }
+        running.await()
+        val second = async(Dispatchers.IO) { rig.send(head, Turn("s1", opening("Say hi"))) }
+        rig.awaitUntil("the second request goes on without the hooks") { rig.provider.isNotEmpty() }
+        release.complete(Unit)
+        first.await()
+        second.await()
+
+        assertEquals(
+            listOf(listOf("Say hi"), listOf("Fix the bug", "from the demo mode")),
+            rig.provider.map(::firstUserTexts),
+        )
     }
 
     @Test

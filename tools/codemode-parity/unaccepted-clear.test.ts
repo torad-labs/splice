@@ -11,8 +11,8 @@ function observation(): any {
     { type: "function_call", call_id: `toolu_splice_unaccepted-clear-${nonce}`, name: "Read", arguments: "{}" },
     { type: "function_call_output", call_id: `toolu_splice_unaccepted-clear-${nonce}`, output: "[Old tool result content cleared]" },
   ];
-  return structuredClone({ clientInput: packet, postedInput: packet, beforeRecords: [record], afterRecords: [{ ...record, updatedAt: 1007, revision: 18 }],
-    callbackId: `toolu_splice_unaccepted-clear-${nonce}`, oldRecordId: record.id, oldOuterCallId: record.outerCallId });
+  return { clientInput: packet, postedInput: structuredClone(packet), beforeRecords: [record], afterRecords: [{ ...record, updatedAt: 1007, revision: 18 }],
+    callbackId: `toolu_splice_unaccepted-clear-${nonce}`, oldRecordId: record.id, oldOuterCallId: record.outerCallId };
 }
 test("rejects missing observations and a clear pair replaced by the old canonical source", () => {
   expect(() => assertUnacceptedClear(undefined, nonce)).toThrow();
@@ -22,13 +22,17 @@ test("rejects missing observations and a clear pair replaced by the old canonica
   expect(() => assertUnacceptedClear(appended, nonce)).toThrow();
 });
 test("rejects changed callback identity, fabricated clear text or missing raw marker", () => {
-  for (const edit of [
-    (value: any) => value.callbackId = "different-callback",
-    (value: any) => value.clientInput[1].output = "cleared",
-    (value: any) => value.postedInput.splice(1, 1),
-  ]) {
+  const missing = "raw unaccepted callback call/result pair missing or duplicated";
+  const notForwarded = "unknown callback and actual clear marker must remain raw upstream";
+  for (const [edit, refusal] of [
+    [(value: any) => value.callbackId = "different-callback", undefined],
+    [(value: any) => value.clientInput.splice(1, 1), missing],
+    [(value: any) => value.clientInput[1].output = value.postedInput[1].output = "cleared", undefined],
+    [(value: any) => value.postedInput.splice(1, 1), notForwarded],
+    [(value: any) => value.postedInput[1].output = "cleared", notForwarded],
+  ] as const) {
     const value = observation(); edit(value);
-    expect(() => assertUnacceptedClear(value, nonce)).toThrow();
+    expect(() => assertUnacceptedClear(value, nonce)).toThrow(refusal);
   }
 });
 test("rejects destroying retained authority or claiming an owned callback was unaccepted", () => {

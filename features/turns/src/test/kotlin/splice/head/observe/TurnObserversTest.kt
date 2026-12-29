@@ -69,7 +69,9 @@ class TurnObserversTest(@param:TempDir private val root: Path) {
         val posted = CopyOnWriteArrayList<String>()
         withUpstream(posted = posted) { upstream ->
             val plain = turn(upstream, "native", NoTurnObservers)
+            assertEquals(1, posted.size, "the plain turn asked the provider once")
             val watched = turn(upstream, "native", observer)
+            assertEquals(2, posted.size, "and the observed turn asked it again")
             assertEquals(200, watched.first)
             assertEquals(plain.first, watched.first)
             // Only the proxy's fresh message id should be different.
@@ -296,7 +298,7 @@ class TurnObserversTest(@param:TempDir private val root: Path) {
         }
     }
 
-    private fun nativeToolResponse(): String = listOf(
+    private fun nativeToolResponse(): String = nativeSse(
         "message_start" to """{"message":{"usage":{"input_tokens":7,""" +
             """"cache_read_input_tokens":2,"cache_creation_input_tokens":1}}}""",
         "content_block_start" to """{"index":0,"content_block":""" +
@@ -306,10 +308,7 @@ class TurnObserversTest(@param:TempDir private val root: Path) {
         "content_block_stop" to """{"index":0}""",
         "message_delta" to """{"delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}""",
         "message_stop" to "{}",
-    ).joinToString("") { (type, fields) ->
-        val tail = if (fields == "{}") "}" else ",${fields.drop(1)}"
-        "event: $type\ndata: {\"type\":\"$type\"$tail\n\n"
-    }
+    )
 }
 
 private data class TurnRequest(

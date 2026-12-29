@@ -24,7 +24,6 @@ package splice.share.command
 import splice.core.server.RemoteAnswer
 import splice.core.server.ServerProfile
 import splice.core.server.ShareInfo
-import splice.core.server.ShareOffer
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.DOOR_SEGMENT
@@ -33,6 +32,7 @@ import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
 import splice.core.topology.RemoteConfig
 import splice.core.topology.Topology
+import splice.share.client.ShareAddress
 import splice.share.server.ServerLogins
 import splice.share.server.ServerProfiles
 import splice.share.server.ShareDirectory
@@ -76,12 +76,15 @@ internal class RemoteAdd(
     private val relays: FirstBuildRelays,
     private val names: RemoteNames,
 ) {
+    private val addresses = ShareAddress()
+    private val offers = RemoteOffers()
+
     /** [text] added, as [name] when given and as the server calls it otherwise; null, said, when nothing was. */
     suspend fun add(text: String, name: String?): RemoteAdded? {
         names.conflict(name)?.let { return names.refused(it) }
         val topology = file.loadedOrStarter() ?: return null
-        val address = names.address(text)
-        val server = names.serverOnly(address)
+        val address = addresses.address(text)
+        val server = addresses.serverOnly(address)
         val offered = if (server != null) every(server, name) else one(address, name)
         return offered?.let { kept(topology, it) }
     }
@@ -119,7 +122,7 @@ internal class RemoteAdd(
             }
         }
         // A door that is only starting is said, not mistaken for a machine with none.
-        return when (val read = door(names.onSharePort(server), name)) {
+        return when (val read = door(addresses.onSharePort(server), name)) {
             is RemoteAnswer.Had -> read.value
             is RemoteAnswer.Refused -> names.refused(read.why)
         }
@@ -178,10 +181,8 @@ internal class RemoteAdd(
     /** [remote] under [name], or the command's name on the server, once [info] shows it offers what [address] asks
      *  for. */
     private fun offered(info: ShareInfo, address: RemoteAddress, remote: RemoteConfig, name: String?): Offered? {
-        val offer = info.commands.firstOrNull { it.command == address.head }
-            ?: info.commands.firstOrNull { it.head == address.head }
-            ?: return names.refused(notOffered(info, address.head))
-        val why = lacking(info.machine, offer, address)
+        val offer = offers.named(info, address.head) ?: return names.refused(notOffered(info, address.head))
+        val why = offers.lacking(info.machine, offer, address)
         return if (why != null) names.refused(why) else Offered(info.machine, mapOf((name ?: offer.command) to remote))
     }
 
@@ -193,18 +194,5 @@ internal class RemoteAdd(
     private fun notOffered(info: ShareInfo, head: String): String {
         val offers = info.commands.joinToString(", ") { it.command }.ifEmpty { "nothing" }
         return "${info.machine} offers no command named '$head'; it offers $offers"
-    }
-
-    /** What [offer] on [machine] lacks that [address] asks for: the login `auth=` names, or a model `models=` lists. */
-    private fun lacking(machine: String, offer: ShareOffer, address: RemoteAddress): String? {
-        val login = address.auth?.takeIf { it !in offer.logins }
-        val model = address.models.firstOrNull { it !in offer.models }
-        val logins = offer.logins.joinToString(", ").ifEmpty { "one, which an address can't name" }
-        return when {
-            login != null -> "${offer.command} on $machine has no login named '$login'; it has $logins"
-            model != null ->
-                "${offer.command} on $machine has no model named '$model'; it has ${offer.models.joinToString(", ")}"
-            else -> null
-        }
     }
 }

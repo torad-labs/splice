@@ -1,7 +1,6 @@
 // NEW: the non-stream sink's content accumulator — WireSink ops plus the Anthropic
 // content-array fold. Split from CollectingTerminal.kt so that class owns only the
-// terminal envelope (concentration HIGH, 2026-08-19). Nested Blk is not billed as a
-// type. closeBlock/closeAll stay no-ops on the terminal (protocol: nothing streams).
+// terminal envelope (concentration HIGH, 2026-08-19). Nested Blk is not billed as a type.
 package splice.head.wire
 
 import kotlinx.serialization.json.Json

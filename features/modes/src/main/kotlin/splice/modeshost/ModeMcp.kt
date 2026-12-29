@@ -79,15 +79,18 @@ public class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServers 
         val asking = ModeSessions.caller(caller)
         val mode = held.catalog.modes.firstOrNull { servesMcp(it) && it.manifest.server == name }
             ?: return project(held, name, head, asking)
-        // a caller not known is answered for whichever caller the mode is on for: the name grants nothing either way
-        val callers = asking?.let(::listOf) ?: (listOf(null) + mode.manifest.offer.onFor)
-        val offered = callers.any { by ->
-            if (head == null) held.everyHead(mode, by).on else held.state(mode, head, by).on
-        }
-        return if (offered && !held.taken(mode)) ModeMcpServer(mode, held.store(mode.name), head, asking) else null
+        val offered = offered(held, mode, head, asking) && !held.taken(mode)
+        return if (offered) ModeMcpServer(mode, held.store(mode.name), head, asking) else null
     }
 
-    /** A served project's mcp archive at its own clean or repo-slugged address: its tools and `ui://` resources for
+    /** Whether [mode] is on for [asking] on [head]. A caller not known is answered for whichever caller the mode is on
+     *  for: the name grants nothing either way. */
+    private fun offered(held: DaemonModes, mode: FoundMode, head: String?, asking: ModeCaller?): Boolean {
+        val callers = asking?.let(::listOf) ?: (listOf(null) + mode.manifest.offer.onFor)
+        return callers.any { by -> held.state(mode, head, by).on }
+    }
+
+    /** A served project's mcp archive, on for the caller, at its own clean or repo-slugged address: its tools and `ui://` resources for
      *  an MCP Apps host. It is listed under its own address while served; the project's sessions also get its tools
      *  at their door. */
     private fun project(held: DaemonModes, name: String, head: String?, asking: ModeCaller?): InProcessMcpServer? {
@@ -95,6 +98,7 @@ public class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServers 
         val (root, mode) = jars.served().firstOrNull { (root, mode) ->
             servesMcp(mode) && jars.store(root, mode.manifest.server) == name
         } ?: return null
+        if (!offered(held, mode, head, asking)) return null
         return ModeMcpServer(mode, held.store(jars.store(root, mode)), head, asking)
     }
 

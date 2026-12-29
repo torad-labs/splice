@@ -47,13 +47,14 @@ public class ModeLifecycleSource(
     override fun observedHeaderPrefixes(): Set<String> {
         val modes = modesNow.held() ?: return emptySet()
         return modes.catalog.modes.flatMapTo(LinkedHashSet()) { mode ->
-            (mode.handler as? ModeTurnObserver)?.observedHeaderPrefixes.orEmpty()
+            val observer = mode.handler as? ModeTurnObserver ?: return@flatMapTo emptySet()
+            answered(mode) { observer.observedHeaderPrefixes }.orEmpty()
         }
     }
 
     override fun admit(start: TurnLifecycleStart): TurnLifecycleDecision {
         val modes = modesNow.held() ?: return TurnLifecycleDecision.NotApplicable
-        val caller = ModeCaller.entries.firstOrNull { it.wire == start.identity.caller }
+        val caller = ModeSessions.caller(start.identity.caller)
         val observed = observers(modes, start.identity.head, caller)
         if (observed.isEmpty()) return TurnLifecycleDecision.NotApplicable
         val listeners = mutableListOf<ModeListener>()
@@ -88,7 +89,7 @@ public class ModeLifecycleSource(
         caller: ModeCaller?,
     ): List<Pair<FoundMode, ModeTurnObserver>> = modes.catalog.modes.mapNotNull { mode ->
         val observer = mode.handler as? ModeTurnObserver ?: return@mapNotNull null
-        if (!on(modes, mode, head, caller)) return@mapNotNull null
+        if (!modes.state(mode, head, caller).on) return@mapNotNull null
         mode to observer
     }
 
@@ -107,28 +108,32 @@ public class ModeLifecycleSource(
             model = start.identity.model,
             kind = kind(start.kind),
         )
-        val prefixes = observer.observedHeaderPrefixes
         val request = ModeTurnRequest(
             identity = identity,
-            headers = start.headers.filterKeys { LocalLaunchHeaders.observedHeader(it, prefixes) },
+            headers = emptyMap(),
             native = start.native?.let { ModeNativePrincipal(it.keyId, it.person, it.command) },
             launch = start.identity.launchOwner?.let(launch::find),
             store = modes.store(mode.name),
         )
-        return when (val run = ModeFailure.run(mode.name) { observer.admit(request) }) {
+        return answered(mode) {
+            val prefixes = observer.observedHeaderPrefixes
+            val headers = start.headers.filterKeys { LocalLaunchHeaders.observedHeader(it, prefixes) }
+            observer.admit(request.copy(headers = headers))
+        } ?: ModeTurnDecision.NotApplicable
+    }
+
+    /** What [mode]'s own code answers, or null once the log says it threw. */
+    private fun <T> answered(mode: FoundMode, work: ModeWork<T>): T? =
+        when (val run = ModeFailure.run(mode.name, work)) {
             is ModeRun.Done -> run.value
             is ModeRun.Threw -> {
                 log("[modes] ${run.said}\n")
-                ModeTurnDecision.NotApplicable
+                null
             }
         }
-    }
 
     private fun kind(kind: TurnLifecycleKind): ModeTurnKind =
         if (kind == TurnLifecycleKind.NATIVE_CHAT) ModeTurnKind.NATIVE_CHAT else ModeTurnKind.MESSAGES
-
-    private fun on(modes: DaemonModes, mode: FoundMode, head: String?, caller: ModeCaller?): Boolean =
-        if (head != null) modes.state(mode, head, caller).on else modes.everyHead(mode, caller).on
 
     private data class ModeListener(val mode: String, val listener: ModeTurnListener)
 

@@ -19,9 +19,12 @@ import splice.core.util.LogSink
 import java.io.File
 import java.io.IOException
 import java.lang.management.ManagementFactory
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 // why: the log names sizes in MiB, the unit a person reads memory in; ps's KiB use BYTES_PER_KB (McpStatus.kt).
@@ -53,13 +56,23 @@ internal class PsResidentMemory : ResidentMemory {
             .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
-        val out = process.inputStream.bufferedReader().use { it.readText() }
+        // Read beside the wait: a ps that hangs never ends its output, and one nobody reads never exits.
+        val reading = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().use { it.readText() } }
         val exited = process.waitFor(PS_WAIT_MS, TimeUnit.MILLISECONDS)
         if (!exited) process.destroyForcibly()
+        val out = reading.get(PS_WAIT_MS, TimeUnit.MILLISECONDS)
         out.takeIf { exited && process.exitValue() == 0 }?.let(::parse)
     } catch (failure: IOException) {
+        unread(failure)
+    } catch (failure: ExecutionException) {
+        unread(failure)
+    } catch (failure: TimeoutException) {
+        unread(failure)
+    }
+
+    private fun unread(failure: Exception): Map<Long, Long>? {
         HandledFailures.record("mcp.darwin_bound.ps_resident_memory", failure)
-        null
+        return null
     }
 
     private fun parse(out: String): Map<Long, Long> = out.lineSequence()

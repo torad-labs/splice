@@ -102,10 +102,10 @@ internal class TraceCensus(
         val next = counts.mapNotNull { it.kept }.associateBy { it.first }
         HeapOwners.charge(next, heap, next.size * TRACE_CENSUS_ENTRY_BYTES)
         kept = next
-        val peak = heap.reserve(counts.sumOf { it.placed.size * TRACE_CENSUS_ENTRY_BYTES })
-            ?: throw HeapCapacityException()
+        val tallies = counts.flatMap { it.placed }
+        val peak = heap.reserve(tallies.sumOf { it.size * TRACE_CENSUS_ENTRY_BYTES }) ?: throw HeapCapacityException()
         peak.use {
-            val placed = counts.flatMapTo(HashSet()) { it.placed }
+            val placed = tallies.flatMapTo(HashSet()) { it }
             return Count(placed.size, counts.sumOf { it.skipped })
         }
     }
@@ -147,7 +147,7 @@ internal class TraceCensus(
         } else {
             Counted(settled, first, lastBefore(file, settled), whole.placed, whole.skipped)
         }
-        return FileCount(keep, whole.placed + torn.placed, whole.skipped + torn.skipped)
+        return FileCount(keep, listOf(whole.placed, torn.placed), whole.skipped + torn.skipped)
     }
 
     /** The bytes that end at [end], which is at least [KNOWN_BYTES]. */
@@ -169,8 +169,9 @@ internal class TraceCensus(
         val skipped: Int,
     )
 
-    /** One file's part of a count: what to keep of it, and every turn id it placed and line it skipped. */
-    private data class FileCount(val kept: Counted?, val placed: Set<String>, val skipped: Int)
+    /** One file's part of a count: what to keep of it, the turn ids its settled lines placed and the ones its torn end
+     *  did, each set as its tally charged it, and how many lines it skipped. */
+    private data class FileCount(val kept: Counted?, val placed: List<Set<String>>, val skipped: Int)
 
     /** Lines tallied from what [from] counted: the turn ids they placed and how many placed none. */
     private class Tally(private val stamps: TraceStamps, from: Counted?, heap: HeapReservations) : LineVisit {

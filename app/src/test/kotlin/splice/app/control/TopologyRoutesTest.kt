@@ -251,6 +251,36 @@ class TopologyRoutesTest {
     }
 
     @Test
+    fun `a change of prompt mode alone is refused when the same file cannot be read that way`() {
+        // Fine as text to append; as patterns to strip, it does not compile.
+        Files.writeString(tmp.resolve("rules.txt"), "(unclosed\n")
+        val stored = """
+            [providers.ex]
+            dialect = "openai-chat"
+            base_url = "https://api.example.com/v1"
+            auth = { kind = "api-key", env = "EX_KEY" }
+
+            [[providers.ex.models]]
+            id = "m1"
+            context_window = 128000
+
+            [heads.ex]
+            provider = "ex"
+            port = 8801
+            discovery_prefix = "ex/"
+            pinned_model = "m1"
+            system_prompt_file = "rules.txt"
+        """.trimIndent() + "\n"
+        Files.writeString(file, stored)
+        val kept = "\"system_prompt_file\":\"rules.txt\""
+        serve(wired = true, real = true) { call ->
+            val moded = put(call, edited(call) { it.replace(kept, "$kept,\"system_prompt_mode\":\"strip\"") })
+            assertEquals(listOf("heads.ex.system_prompt_file"), findings(moded), moded.toString())
+            assertEquals(stored, Files.readString(file))
+        }
+    }
+
+    @Test
     fun `an unwired writer and an unparseable file are named errors`() {
         serve(wired = false) { call ->
             val reply = call(HttpMethod.Get, null, true)

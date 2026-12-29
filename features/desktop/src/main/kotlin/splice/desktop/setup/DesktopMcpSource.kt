@@ -26,11 +26,12 @@ import java.nio.file.Path
 
 /** What Desktop should have: the servers it reaches through the bridge, by name ([bridged]), through the bridge
  *  [program] in splice's state folder (none when nothing is bridged and splice laid no bridge entries to take out),
- *  which asks the daemon on [port]. */
+ *  which asks the daemon on [port]; and the servers splice.toml keeps out of it ([excluded]). */
 public data class DesktopMcpWanted(
     public val bridged: List<String> = emptyList(),
     public val program: DesktopPrograms? = null,
     public val port: Int = Knob.CONTROL_PORT.count().toInt(),
+    public val excluded: Set<String> = emptySet(),
 )
 
 /** Where [DesktopProfileSync] learns which MCP servers Desktop should have. */
@@ -55,9 +56,10 @@ public class SpliceDesktopMcp(
         val inputs = McpGlobalRead(home, LogSink {}, services, McpUserRegistry(paths)).inputs()
         val theirs = inputs.map { it.name }.toSet()
         val modes = (own ?: DesktopOwnMcp(paths.stateDir)).names().filter { it !in theirs }
-        val excluded = DesktopLaunchToml(env).mcpExclude()
+        val excluded = DesktopLaunchToml(env).mcpExclude().toSet()
         val bridged = (inputs.filter(::bridgeable).map { it.name } + modes).filter { it !in excluded }
-        return DesktopMcpWanted(bridged, DesktopPrograms(paths.stateDir), state.controlPort(state.onDisk(), paths))
+        val port = state.controlPort(state.onDisk(), paths)
+        return DesktopMcpWanted(bridged, DesktopPrograms(paths.stateDir), port, excluded)
     }
 
     /** Whether the bridge can carry [server]: every kind but a WebSocket one, which it does not speak. */

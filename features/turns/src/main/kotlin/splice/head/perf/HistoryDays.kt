@@ -27,7 +27,6 @@
 // do, and one that cut them would delete more than the number that was on the screen.
 package splice.head.perf
 
-import splice.core.perf.PerfFiles
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfRowWire
 import splice.core.util.Cancellables
@@ -38,7 +37,6 @@ import java.io.InputStreamReader
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
@@ -88,6 +86,7 @@ public class HistoryDays(private val zone: ZoneId = ZoneId.systemDefault()) {
     // Guarded by [scanLock]: one instance serves every console request on the IO pool.
     private val cached = HashMap<String, MinuteTally>()
     private val record = RecordLine()
+    private val folder = RecordFolder()
 
     // why: a cold scan takes seconds, so a second request arriving meanwhile waits for the first
     // one's tally instead of mutating the cache beside it or scanning the same files again.
@@ -97,6 +96,11 @@ public class HistoryDays(private val zone: ZoneId = ZoneId.systemDefault()) {
     internal fun held(stateDir: Path, archiveDir: Path): HistoryHeld = synchronized(scanLock) {
         val failures = ArrayList<String>()
         val files = records(stateDir, failures) + records(archiveDir, failures)
+        // Only a listing that was whole says which files are gone.
+        if (failures.isEmpty()) {
+            val present = files.mapTo(HashSet()) { "$it" }
+            cached.keys.removeIf { seen -> seen.substringBefore('\u0000') !in present }
+        }
         val merged = MinuteBuilder()
         files.forEach { file -> tally(file, failures).into(merged) }
         val minutes = merged.build()
@@ -111,15 +115,8 @@ public class HistoryDays(private val zone: ZoneId = ZoneId.systemDefault()) {
     }
 
     private fun records(dir: Path, failures: MutableList<String>): List<Path> = Cancellables
-        .runCatchingCancellable {
-            if (Files.isSymbolicLink(dir)) throw IOException("the turn-statistics directory is a symlink")
-            Files.newDirectoryStream(dir).use { entries ->
-                entries.filter { PerfFiles.isRecord(it.fileName.toString()) }.toList()
-            }
-        }
-        .onFailure { failure ->
-            if (failure !is NoSuchFileException) failures += SafeFailureText.render(failure)
-        }
+        .runCatchingCancellable { folder.files(dir) }
+        .onFailure { failures += SafeFailureText.render(it) }
         .getOrDefault(emptyList())
 
     /** One file's minutes, scanned once per (path, size, modified) and kept against it. */

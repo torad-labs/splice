@@ -12,6 +12,7 @@ import splice.core.failure.AccountBlock
 import splice.core.failure.FailureCause
 import splice.core.failure.LoginOwner
 import splice.core.failure.OwnerStep
+import splice.core.failure.ProviderWordsFilter
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.SentKey
@@ -20,12 +21,16 @@ import kotlin.random.Random
 
 private const val RUNS = 2_000
 
-/** How xAI spells a token it no longer accepts (the grok-dead-head incident of 2026-07-18), each as a whole body. */
+/** How xAI spells a token it no longer accepts (the grok-dead-head incident of 2026-07-18), each as a whole body
+ *  with the words a line may quote of it: the message of an error object, or an error that is itself a string,
+ *  never the JSON around it. */
 private val EXPIRED = listOf(
-    """{"code":"unauthenticated","msg":"bad-credentials"}""",
-    """{"error":"The OAuth2 access token could not be validated"}""",
-    """{"error":{"message":"token is expired","code":"expired_token"}}""",
-    """{"error":{"message":"The access token could not be validated","type":"invalid_request_error"}}""",
+    """{"code":"unauthenticated","msg":"bad-credentials"}""" to null,
+    """{"error":"The OAuth2 access token could not be validated"}""" to
+        "The OAuth2 access token could not be validated",
+    """{"error":{"message":"token is expired","code":"expired_token"}}""" to "token is expired",
+    """{"error":{"message":"The access token could not be validated","type":"invalid_request_error"}}""" to
+        "The access token could not be validated",
 )
 
 /** xAI's other 403s and 402s, which the standard reads: the spending limit of Oct 20 included. */
@@ -62,15 +67,13 @@ class GrokRepliesPropertyTest {
     fun `a 403 in xAI's expiry words is a dead credential, read as the rejected login it is`() {
         val random = Random(341)
         repeat(RUNS) {
-            val body = EXPIRED.random(random)
+            val (body, words) = EXPIRED.random(random)
             val owner = LoginOwner.entries.random(random)
             val reply = reply(403, body, owner, answeredAt(random))
 
             assertTrue(GrokReplies.deadCredential(reply), body)
             assertEquals(
-                // xAI words it in the envelope it sends, which is what a line may quote: the message of an error
-                // object, or an error that is itself a string, never the JSON around it.
-                FailureCause.Provider.AuthRejected(owner, ErrorMessage.said(body)),
+                FailureCause.Provider.AuthRejected(owner, ProviderWordsFilter.of(words)),
                 GrokReplies.http(reply),
                 body,
             )
@@ -81,7 +84,7 @@ class GrokRepliesPropertyTest {
     fun `the same expiry words at any other status are left to the standard`() {
         val random = Random(342)
         repeat(RUNS) {
-            val body = EXPIRED.random(random)
+            val (body) = EXPIRED.random(random)
             val status = STATUSES.filter { it != 403 }.random(random)
             val reply = reply(status, body, LoginOwner.entries.random(random), answeredAt(random))
 

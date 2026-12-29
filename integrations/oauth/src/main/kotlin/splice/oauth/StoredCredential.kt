@@ -1,7 +1,7 @@
 // NEW: 2026-09-22 — WHERE an OAuth credential lives, WHAT shape reads it, and the access token
 // inside it, in one place.
 //
-// Two callers already derived the first two independently: AddChecks.oauthPath and
+// Two callers already derived the first two independently: AddChecks and
 // AddCredentialFile.shape. A third (`splice models`, which must present a bearer to ask a provider
 // for its model list) would have made three hand-authored copies of "where does this kind keep its
 // token" — the drift class this repo fails builds over. Both originals now delegate here.

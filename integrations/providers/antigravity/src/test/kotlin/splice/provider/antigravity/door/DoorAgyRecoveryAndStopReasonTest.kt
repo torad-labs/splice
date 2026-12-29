@@ -43,7 +43,7 @@ class DoorAgyRecoveryAndStopReasonTest {
     fun `fresh prompt after restart or eviction preserves trailing tool_results and interleaved text in order`() =
         runBlocking {
             val promptLog = tempDir.resolve("prompts.jsonl")
-            val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
+            val script = DoorTestFixtures.writeScript(tempDir, recordingAgyScript(promptLog, "end_turn"))
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
                 val resultOnly = toolFollowUpRequest(
                     system = "Be concise.",
@@ -95,7 +95,7 @@ class DoorAgyRecoveryAndStopReasonTest {
     fun `idle session eviction before tool_result follow-up re-seeds fresh session with trailing tool_result`() =
         runBlocking {
             val promptLog = tempDir.resolve("evicted-prompts.jsonl")
-            val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
+            val script = DoorTestFixtures.writeScript(tempDir, recordingAgyScript(promptLog, "end_turn"))
             val now = AtomicLong(1_000L)
             val engine = AntigravityDoorEngine(
                 scope = this,
@@ -137,7 +137,7 @@ class DoorAgyRecoveryAndStopReasonTest {
     @Test
     fun `a chat goes on in its own agy session only while the request matches what that session heard`() = runBlocking {
         val promptLog = tempDir.resolve("chats.jsonl")
-        val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
+        val script = DoorTestFixtures.writeScript(tempDir, recordingAgyScript(promptLog, "end_turn"))
         AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
             suspend fun ask(vararg said: String): List<String> {
                 val marker = "x-anthropic-billing-header: cc_version=2.1.284.${said.size}; cc_entrypoint=sdk-cli;"
@@ -173,7 +173,8 @@ class DoorAgyRecoveryAndStopReasonTest {
     fun `a chat whose agy ended between turns goes on in a fresh one, history included`() = runBlocking {
         val promptLog = tempDir.resolve("ended.jsonl")
         val paths = tempDir.resolve("workspaces")
-        val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn", afterTurn = "exit 0"))
+        val ending = recordingAgyScript(promptLog, "end_turn", afterTurn = "exit 0")
+        val script = DoorTestFixtures.writeScript(tempDir, ending)
         val agyOutputs = Job()
         val scope = CoroutineScope(agyOutputs)
         AntigravityDoorEngine(
@@ -259,7 +260,7 @@ class DoorAgyRecoveryAndStopReasonTest {
 
     private suspend fun checkIntermediateTruncation() = kotlinx.coroutines.coroutineScope {
         val log = tempDir.resolve("multipart.jsonl")
-        val script = writeFakeAgy(recordingAgyScript(log, "max_tokens"))
+        val script = DoorTestFixtures.writeScript(tempDir, recordingAgyScript(log, "max_tokens"))
         val request = buildJsonObject {
             putJsonArray("messages") {
                 add(
@@ -294,7 +295,7 @@ class DoorAgyRecoveryAndStopReasonTest {
 
     private suspend fun checkBrokenStream() = kotlinx.coroutines.coroutineScope {
         val log = tempDir.resolve("disconnected.jsonl")
-        val script = writeFakeAgy(recordingAgyScript(log, "end_turn"))
+        val script = DoorTestFixtures.writeScript(tempDir, recordingAgyScript(log, "end_turn"))
         val disconnected = object : DoorAgySink by NoopSink {
             override suspend fun onText(text: String) {
                 throw IOException("test stream closed")
@@ -320,7 +321,7 @@ class DoorAgyRecoveryAndStopReasonTest {
             """\"inputTokens\":10""",
             """\"inputTokens\":10,\"cachedReadTokens\":32,\"cachedWriteTokens\":0""",
         )
-        val script = writeFakeAgy(if (cache) withCache else plain)
+        val script = DoorTestFixtures.writeScript(tempDir, if (cache) withCache else plain)
         return kotlinx.coroutines.coroutineScope {
             AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
                 val req = buildJsonObject {
@@ -376,36 +377,16 @@ class DoorAgyRecoveryAndStopReasonTest {
     /** An agy that logs each prompt, answers it with "partial" and [stopReason], then runs [afterTurn]. */
     private fun recordingAgyScript(promptLog: Path, stopReason: String?, afterTurn: String = ":"): String {
         val stopField = if (stopReason == null) "" else """\"stopReason\":\"$stopReason\","""
-        return """
-            #!/usr/bin/env bash
-            set -euo pipefail
-            while IFS= read -r line; do
-              if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
-              elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-rec\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
-              elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
-                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{}}"
-              elif [[ "${'$'}line" == *'"method":"session/prompt"'* ]]; then
+        return DoorTestFixtures.agyScript(
+            session = "sess-rec",
+            onPrompt = """
                 pwd >> "$tempDir/workspaces"
                 echo "${'$'}line" >> "$promptLog"
-                id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-rec\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"partial\"}}}}"
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{$stopField\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
                 $afterTurn
-              fi
-            done
-        """.trimIndent()
-    }
-
-    private fun writeFakeAgy(script: String): Path {
-        val file = tempDir.resolve("fake-agy-${System.nanoTime()}.sh")
-        Files.writeString(file, script + "\n")
-        file.toFile().setExecutable(true)
-        return file
+            """.trimIndent(),
+        )
     }
 
     private object NoopSink : DoorAgySink {

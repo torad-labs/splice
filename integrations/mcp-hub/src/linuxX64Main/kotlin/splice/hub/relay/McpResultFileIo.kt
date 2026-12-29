@@ -64,16 +64,19 @@ internal class McpResultFileIo(private val directory: String) {
         val fd = open(temporary, O_WRONLY or O_CREAT or O_EXCL or O_NOFOLLOW, MCP_RESULT_OWNER_RW)
         check(fd >= 0) { "cannot create raw MCP receipt" }
         try {
+            flush(fd, bytes)
+            check(rename(temporary, path(name)) == 0) { "cannot publish raw MCP receipt" }
+        } finally {
+            unlink(temporary)
+        }
+    }
+
+    private fun flush(fd: Int, bytes: ByteArray) {
+        try {
             writeAll(fd, bytes)
             check(fsync(fd) == 0) { "cannot flush raw MCP receipt" }
         } finally {
             close(fd)
-        }
-        try {
-            check(rename(temporary, path(name)) == 0) { "cannot publish raw MCP receipt" }
-            syncDirectory()
-        } finally {
-            unlink(temporary)
         }
     }
 
@@ -117,7 +120,7 @@ internal class McpResultFileIo(private val directory: String) {
         }
     }
 
-    private fun syncDirectory() {
+    fun syncDirectory() {
         val fd = open(directory, O_RDONLY or O_DIRECTORY or O_NOFOLLOW)
         check(fd >= 0) { "cannot open raw MCP receipt directory" }
         try {

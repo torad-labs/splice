@@ -151,9 +151,12 @@ class ActivityLabelTest {
         assertFalse(samples.due("s-1"))
         now += 1
         assertTrue(samples.due("s-1"), "an interval after the last sample")
+        now += 10_000
         samples.sampled("s-1")
-        now += 29_999
+        now += 20_000
         assertFalse(samples.due("s-1"), "the client's own label restarted the interval")
+        now += 10_000
+        assertTrue(samples.due("s-1"), "an interval after the client's own label")
     }
 
     @Test

@@ -118,8 +118,8 @@ public class SplicePlugin(classLoader: ClassLoader? = null) {
             !files.pluginOwnedForWrite(pluginDir) -> PluginLayResult.SkippedUserOwned(pluginDir)
             else -> {
                 val laid = writeIfNeeded(pluginDir, resources.pluginFiles())
-                val cleaned = retired.removeAllUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR))
-                if (cleaned) PluginLayResult.Written(pluginDir) else laid
+                val cleaned = retired.dirsUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR)).count(retired::remove)
+                if (cleaned > 0) PluginLayResult.Written(pluginDir) else laid
             }
         }
     }.getOrElse { PluginLayResult.Failed(pluginDir, SafeFailureText.render(it)) }
@@ -141,13 +141,12 @@ public class SplicePlugin(classLoader: ClassLoader? = null) {
             val skillDir = agentsSkillsDir.resolve(name)
             Cancellables.runCatchingBestEffort {
                 when {
-                    files.skillUserOwned(skillDir) -> PluginLayResult.SkippedUserOwned(skillDir)
+                    files.skillUserOwned(skillDir, name) -> PluginLayResult.SkippedUserOwned(skillDir)
                     else -> writeIfNeeded(skillDir, resources.skillFiles(name))
                 }
             }.getOrElse { PluginLayResult.Failed(skillDir, SafeFailureText.render(it)) }
         }
-        Cancellables.runCatchingBestEffort { retired.removeAllUnder(agentsSkillsDir) }
-        return results
+        return results + unretired(agentsSkillsDir).map { (dir, why) -> PluginLayResult.Failed(dir, why) }
     }
 
     /** Retires all bundled standalone agent skills (and any retired managed skills) under [agentsSkillsDir]. */
@@ -159,13 +158,20 @@ public class SplicePlugin(classLoader: ClassLoader? = null) {
                 when {
                     Files.isSymbolicLink(skillDir) -> PluginRetireResult.SkippedUserOwned(skillDir)
                     !Files.exists(skillFile, LinkOption.NOFOLLOW_LINKS) -> PluginRetireResult.Absent(skillDir)
-                    files.skillUserOwned(skillDir) -> PluginRetireResult.SkippedUserOwned(skillDir)
+                    files.skillUserOwned(skillDir, name) -> PluginRetireResult.SkippedUserOwned(skillDir)
                     else -> files.removeManagedSkill(skillDir, name)
                 }
             }.getOrElse { PluginRetireResult.Failed(skillDir, SafeFailureText.render(it)) }
         }
-        Cancellables.runCatchingBestEffort { retired.removeAllUnder(agentsSkillsDir) }
-        return results
+        return results + unretired(agentsSkillsDir).map { (dir, why) -> PluginRetireResult.Failed(dir, why) }
+    }
+
+    /** Removes the retired skills under [skillsRoot]; answers each one that would not go, with the reason. */
+    private fun unretired(skillsRoot: Path): Map<Path, String> = buildMap {
+        retired.dirsUnder(skillsRoot).forEach { dir ->
+            Cancellables.runCatchingBestEffort { retired.remove(dir) }
+                .onFailure { put(dir, SafeFailureText.render(it)) }
+        }
     }
 
     private fun writeIfNeeded(targetDir: Path, expected: Map<String, String>): PluginLayResult {

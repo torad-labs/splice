@@ -88,8 +88,7 @@ public class GrokAuthProvider(
     /** Daemon log sink (Main.persistentLogger): writes BOTH stderr and daemon.log, which is what
      *  /mgmt/logs tails. A bare System.err.println reaches stderr ONLY, so its line never appears in
      *  the log endpoint — the failure you most want to read is the one you cannot (wall
-     *  kt-no-println, 2026-07-27). Defaults to a no-op so tests need not thread it; the daemon
-     *  always injects the real sink. */
+     *  kt-no-println, 2026-07-27). */
     private val log: LogSink = LogSink(DaemonLog::write),
 ) : RefreshableAuthProvider, AccountCredentialIdentitySource {
 
@@ -113,12 +112,10 @@ public class GrokAuthProvider(
         log,
         nowIso,
         clock,
-        GrokAuthJson.SynthesizeExpiry { mtimeMs, nowMs -> synthesizeExpiry(mtimeMs, nowMs) },
+        CredentialExpiry::synthesizedExpiryMs,
         renewal.text,
     )
 
-    private fun synthesizeExpiry(mtimeMs: Long, nowMs: Long): Long =
-        CredentialExpiry.synthesizedExpiryMs(mtimeMs, nowMs)
     private val authFile = GrokAuthDescribe(authPath, authJson, renewal)
 
     private val forbidden = GrokForbidden(authJson, clock, log)

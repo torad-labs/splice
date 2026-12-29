@@ -212,17 +212,14 @@ private class LiveDesktopPeerInbox(
                     context.log("[antigravity] peer inbox accept failed (${SafeFailureText.render(failure)})\n")
                     return@coroutineScope
                 }
-                launch {
-                    try {
-                        DesktopPeerConnection(channel, context, receipts).serve()
-                    } finally {
-                        HandledFailures.recordResult(
-                            Cancellables.runCatchingCleanup { channel.close() },
-                            "desktop.peer.close_connection",
-                            context.log,
-                        )
-                        slots.release()
-                    }
+                // On completion, not in the body: a body cancelled before it starts never runs.
+                launch { DesktopPeerConnection(channel, context, receipts).serve() }.invokeOnCompletion {
+                    HandledFailures.recordResult(
+                        Cancellables.runCatchingCleanup { channel.close() },
+                        "desktop.peer.close_connection",
+                        context.log,
+                    )
+                    slots.release()
                 }
             }
         }

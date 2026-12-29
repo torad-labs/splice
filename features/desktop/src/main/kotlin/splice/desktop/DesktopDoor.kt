@@ -151,9 +151,9 @@ public class DesktopDoor(
         val headers = call.request.headers
         if (ask.autoModeReview || !headers[AGENT_HEADER].isNullOrBlank()) return false
         val cli = projects.session(headers, ask.request) ?: return false
-        if (gateway.answer(call, ask, cli)) return true
-        gateway.routed(call, ask, cli, route)
-        return false
+        val answered = gateway.answer(call, ask, cli)
+        if (!answered) gateway.routed(call, ask, cli, route)
+        return answered
     }
 
     /** Desktop project Chat also uses Claude Code headers and tools. The Desktop key identifies the caller. */

@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.util.WallClock
 import splice.desktop.record.DesktopKey
 import splice.desktop.steer.ProjectAddress
 import splice.desktop.steer.ProjectControl
@@ -41,6 +42,7 @@ private const val CONTROL_CHAT_PREFIX = 8
 private const val PICK = "claude-codex--gpt-6.2-sol"
 
 internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
+    private var now = 0L
     private val state get() = tempDir.resolve("state")
     private val xdg get() = tempDir.resolve("xdg")
     private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
@@ -82,7 +84,7 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             val origin = ProjectOrigin { _, file, id ->
                 ProcessHandle.current().takeIf { owned && Files.readString(file).contains(id) }
             }
-            val daemon = steerRig(state, keys, xdg, projectOrigin = origin)
+            val daemon = steerRig(state, keys, xdg, clock = WallClock { now }, projectOrigin = origin)
             routing { daemon.routes.register(this) }
             Calls(client, daemon).run()
         }
@@ -181,6 +183,9 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             assertEquals("""{"stopTurn":"one"}""", current.await().bodyAsText())
             hook(child, "other", "abort")
             assertEquals("stopping", status(child).getValue("stop").jsonObject.str("status"))
+            now = 31_000L
+            assertEquals("unknown", control(stop).json().str("status"))
+            assertEquals("unknown", status(child).getValue("stop").jsonObject.str("status"))
             hook(child, "one", "abort")
             assertEquals("stopped", control(stop).json().str("status"))
             val next = async { poll("two") }

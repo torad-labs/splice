@@ -265,7 +265,7 @@ public class DesktopSteer(
         val session = request.chat.session
         val poll = synchronized(lock) { waiters[session]?.project }
         val result = inbox.controls.apply(request, poll, catalog)
-        if (result is ProjectControlStatus && result.status == "stopping") offerProject(session)
+        if (result is ProjectControlStatus && result.status == PROJECT_STOPPING) offerProject(session)
         return result
     }
 

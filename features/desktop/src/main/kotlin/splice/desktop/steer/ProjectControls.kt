@@ -4,6 +4,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
+import splice.core.util.WallClock
 import splice.desktop.DoorAsk
 import splice.desktop.DoorRoute
 import splice.desktop.catalog.DoorCatalog
@@ -20,6 +21,7 @@ internal class ProjectControls(
     directory: Path,
     private val paths: SignedSteerPaths,
     private val verifier: SignedSteerVerifier,
+    private val clock: WallClock,
 ) {
     private val chats = DesktopProjectChatLiveness()
     private val store = FileStateFile(
@@ -28,7 +30,12 @@ internal class ProjectControls(
     )
     private val pending = ConcurrentHashMap<String, FirstStep>()
 
-    private class FirstStep(val chat: ProjectAddress, val version: Long, val turn: String, val owner: ProcessHandle)
+    private data class FirstStep(
+        val chat: ProjectAddress,
+        val version: Long,
+        val turn: String,
+        val owner: ProcessHandle,
+    )
 
     private fun file(chat: ProjectAddress): Path? = paths.projectFile(chat.target)?.takeIf {
         chats.matchesProject(it, chat.space, chat.session)
@@ -44,15 +51,16 @@ internal class ProjectControls(
         val turn = poll?.takeIf { it.controls && it.owns(file, chat.session) }?.turn
         if (request.action == "status") {
             val row = store.read()?.singleOrNull { it.chat == chat } ?: ProjectControlState(chat)
-            return row.receipt(turn, "status")
+            return row.copy(stop = row.stop?.report(clock())).receipt(turn, "status")
         }
         return edit(chat) { row ->
             if (request.action == "stop") stop(row, request, turn) else choose(row, request, catalog)
-        }.receipt(turn)
+        }.receipt(turn, clock())
     }
 
     private class Change(val state: ProjectControlState, val status: String) {
-        fun receipt(turn: String?): ProjectControlStatus = state.receipt(turn, status)
+        fun receipt(turn: String?, now: Long): ProjectControlStatus =
+            state.copy(stop = state.stop?.report(now)).receipt(turn, status)
     }
 
     private fun choose(row: ProjectControlState, request: ProjectControl, catalog: DoorCatalog?): Change = when {
@@ -63,12 +71,12 @@ internal class ProjectControls(
     }
 
     private fun stop(row: ProjectControlState, request: ProjectControl, turn: String?): Change {
-        val last = row.stop
+        val last = row.stop?.report(clock())
         return when {
             last != null && last.turn == request.turn -> Change(row, last.status)
             turn == null -> Change(row, "not_listening")
             turn != request.turn -> Change(row, "already_over")
-            else -> Change(row.copy(stop = ProjectStop(request.id, turn, "stopping")), "stopping")
+            else -> Change(row.copy(stop = ProjectStop(request.id, turn, PROJECT_STOPPING, clock())), PROJECT_STOPPING)
         }
     }
 
@@ -76,7 +84,8 @@ internal class ProjectControls(
     fun interrupt(session: String, poll: ProjectPoll): ProjectStop? {
         if (!poll.controls) return null
         val row = state(session) ?: return null
-        val stop = row.stop?.takeIf { it.turn == poll.turn && it.status == "stopping" } ?: return null
+        val stop = row.stop?.report(clock()) ?: return null
+        if (stop.turn != poll.turn || stop.status != PROJECT_STOPPING) return null
         val file = file(row.chat) ?: return null
         return stop.takeIf { poll.owns(file, session) }
     }
@@ -84,13 +93,16 @@ internal class ProjectControls(
     fun hook(poll: ProjectPoll, event: ProjectHook): ProjectPick? {
         if (!poll.controls || event.event !in setOf("start", "finish", "abort", "stop_failed")) return null
         val row = state(event.session) ?: return null
-        val file = file(row.chat) ?: return null
-        val owner = poll.owner(file, event.session) ?: return null
+        val owner = file(row.chat)?.let { poll.owner(it, event.session) } ?: return null
         if (event.event == "start") return start(row, event.turn, owner)
+        ended(row, owner, event)
+        return null
+    }
+
+    private fun ended(row: ProjectControlState, owner: ProcessHandle, event: ProjectHook) {
         val step = pending[event.session]
         if (step?.turn == event.turn && step.owner == owner) pending.remove(event.session, step)
         if (row.stop?.turn == event.turn) finish(row.chat, event)
-        return null
     }
 
     private fun finish(chat: ProjectAddress, event: ProjectHook) {
@@ -101,7 +113,7 @@ internal class ProjectControls(
         }
         edit(chat) { row ->
             val stop = row.stop
-            if (stop?.turn != event.turn || stop.status != "stopping") return@edit Change(row, "unchanged")
+            if (stop?.turn != event.turn || stop.status != PROJECT_STOPPING) return@edit Change(row, "unchanged")
             Change(row.copy(stop = stop.copy(status = result)), result)
         }
     }

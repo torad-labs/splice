@@ -4,6 +4,8 @@ import kotlinx.serialization.Serializable
 import splice.desktop.catalog.DesktopEffort
 import splice.desktop.catalog.DoorCatalog
 
+internal const val PROJECT_STOPPING = "stopping"
+
 /** A change names either a particular native turn or the revision of the chat's picker it replaces. */
 @Serializable
 public data class ProjectControl(
@@ -22,22 +24,28 @@ public data class ProjectControl(
     )
 
     internal fun valid(verifier: SignedSteerVerifier): Boolean {
-        if (!verifier.isValidId(chat.space) || !verifier.isValidId(chat.session)) return false
-        if (action != "status" && !verifier.isValidId(id)) return false
-        val noPick = model == null && effort == null
-        val picker = turn == null && version >= 0
-        return when (action) {
+        val ids = listOfNotNull(chat.space, chat.session, id.takeUnless { action == "status" })
+        return ids.all(verifier::isValidId) && validShape()
+    }
+
+    private fun validShape(): Boolean =
+        when (action) {
             "status" -> id.isEmpty() && turn == null && noPick
             "stop" -> !turn.isNullOrBlank() && noPick && version == 0L
-            "set" -> picker && !model.isNullOrBlank() && effort?.isBlank() != true
-            "reset" -> picker && noPick
+            "set", "reset" -> validPick()
             else -> false
         }
+
+    private val noPick: Boolean get() = model == null && effort == null
+
+    private fun validPick(): Boolean {
+        if (turn != null || version < 0) return false
+        return if (action == "reset") noPick else !model.isNullOrBlank() && effort?.isBlank() != true
     }
 
     internal fun offered(catalog: DoorCatalog): Boolean {
         val row = catalog.desktop.firstOrNull { entry ->
-            entry.desktopId == model || entry.rows.any { entry.pickerId(it) == model }
+            entry.desktopId == model || entry.rows.any { it.model == model || entry.pickerId(it) == model }
         } ?: return false
         return effort == null || (effort in DesktopEffort.levels && effort in row.fact.reasoningLevels)
     }
@@ -51,7 +59,12 @@ public data class ProjectPick(val model: String, val effort: String? = null)
 public data class ProjectRun(val turn: String, val model: String, val upstream: String, val effort: String? = null)
 
 @Serializable
-public data class ProjectStop(val id: String, val turn: String, val status: String)
+public data class ProjectStop(val id: String, val turn: String, val status: String, val requestedAt: Long) {
+    internal fun report(now: Long): ProjectStop {
+        val stale = status == PROJECT_STOPPING && now - requestedAt >= RECEIPT_WAIT_MS
+        return if (stale) copy(status = "unknown") else this
+    }
+}
 
 @Serializable
 public data class ProjectControlStatus(

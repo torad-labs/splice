@@ -53,8 +53,8 @@ internal class HelperHooks(
             if (bell.turn == null) book.settle(bell, bell.copy(turn = event.turn))
             return null
         }
-        val current = binding.worker
-        if (current != null && current.phase != HelperPhase.PARKED && !expected(binding, event)) return null
+        val current = binding.worker?.takeUnless { it.phase == HelperPhase.PARKED }
+        if (current != null && !expected(binding, event)) return null
         val plan = successor(binding) ?: return null
         val token = UUID.randomUUID().toString()
         val worker = plan.worker?.copy(token = token, phase = HelperPhase.STARTING, rotate = false)

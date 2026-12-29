@@ -204,7 +204,8 @@ routes the old aggregate served; the full set is whatever the mounts under
   Sign missing strings as empty and missing version as "0". No permission answers or chat text.
   - `stop`: name only the exact displayed `turn`. Only the matching CLI may take this interrupt.
     `stopping` is not success. Read `stop` (id, turn, status): only its matching `stopped` confirms abort.
-    `already_over` cannot affect a successor. `not_listening` and `failed` do not confirm Stop.
+    `already_over` cannot affect a successor. `not_listening` and `failed` do not confirm Stop. After 30 seconds
+    without confirmation, report `unknown` and stop offering it. A late matching abort can still settle it.
   - `set`: send the current picker `version`, Desktop catalog `model` and optional supported `effort`.
     `reset` with the current version and neither field returns to Desktop's own settings. A stale change
     returns `changed`; a missing model or unsupported level returns `unavailable`. Neither takes effect.

@@ -294,7 +294,8 @@ async function modeHold(): Promise<number> {
   const pollBuf = new Uint8Array(Math.max(128, pollCount * 8));
   const pollView = new DataView(pollBuf.buffer);
   const pollPtr = ptr(pollBuf);
-  const stdinBuf = new Uint8Array(128);
+  // On an ArrayBuffer of its own: a small array is moved by its first subarray(), and stdinPtr would name the old place.
+  const stdinBuf = new Uint8Array(new ArrayBuffer(128));
   const stdinPtr = ptr(stdinBuf);
   let stdinText = "";
   const startedAt = Date.now();

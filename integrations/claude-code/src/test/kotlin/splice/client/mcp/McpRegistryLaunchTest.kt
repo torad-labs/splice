@@ -3,6 +3,7 @@ package splice.client.mcp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -33,14 +34,15 @@ class McpRegistryLaunchTest {
 
         val paths = StatePaths(baseOverride = state, homeDir = home)
         val registry = McpUserRegistry(paths)
+        val docs = buildJsonObject {
+            put("type", "http")
+            put("url", "https://developers.openai.com/mcp")
+        }
         registry.merge(
             listOf(
                 McpRegistryRecord(
                     name = "codex-docs",
-                    entry = buildJsonObject {
-                        put("type", "http")
-                        put("url", "https://developers.openai.com/mcp")
-                    },
+                    entry = docs,
                     source = McpImportSource.CODEX,
                 ),
                 McpRegistryRecord(
@@ -66,8 +68,13 @@ class McpRegistryLaunchTest {
         assertNotNull(overlayFile)
         val written = Json.parseToJsonElement(Files.readString(checkNotNull(overlayFile)))
             .jsonObject.getValue("mcpServers").jsonObject
-        assertTrue("codex-docs" in written, "imported http server reaches Claude overlay")
-        assertTrue("codex-stdio" in written, "imported stdio server reaches Claude overlay as hosted endpoint")
+        assertEquals(docs, written["codex-docs"], "imported http server reaches Claude overlay as it is")
+        val hosted = written.getValue("codex-stdio").jsonObject
+        assertEquals("http://127.0.0.1:3096/mcp/codex-stdio", hosted.getValue("url").jsonPrimitive.content)
+        assertEquals(
+            "Bearer MCP-KEY",
+            hosted.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content,
+        )
         assertTrue(!Files.exists(home.resolve(".claude.json")), "user ~/.claude.json must stay untouched")
     }
 

@@ -56,7 +56,10 @@ public class DesktopThreadRelay internal constructor(
         val item = Pending(message, observe, prior)
         synchronized(lock) {
             val existing = pending[message.steerId]
-            if (existing != null && (message.seq == null || existing.message.seq == message.seq)) return
+            if (existing != null) {
+                val seq = message.seq ?: return
+                if (seq <= (existing.message.seq ?: 0L)) return
+            }
             pending[message.steerId] = item
             if (item.claim == null) changes.update { it + 1 } else follow(item)
         }

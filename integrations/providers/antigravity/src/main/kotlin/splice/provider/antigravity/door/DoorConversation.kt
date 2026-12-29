@@ -66,19 +66,22 @@ internal class DoorConversationReader {
         var start = 0
         val turns = mutableListOf<JsonObject>()
         for (index in 1 until blocks.lastIndex) {
-            if (!isBoundary(blocks[index])) continue
-            val prior = blocks[index - 1] as? JsonObject ?: continue
-            val text = JsonScalars.str(prior, ASK_TEXT) ?: continue
-            if (JsonScalars.str(prior, ASK_TYPE) != ASK_TEXT || !text.endsWith('\n')) continue
-            val end = JsonObject(prior + (ASK_TEXT to JsonPrimitive(text.dropLast(1))))
-            val content = JsonArray(blocks.subList(start, index - 1) + end)
-            if (!hasContent(content, ASK_USER)) continue
+            val content = interrupted(blocks, start, index) ?: continue
             turns.add(JsonObject(entry + (ASK_CONTENT to content)))
             start = index
         }
         if (start == 0) return listOf(entry)
         turns.add(JsonObject(entry + (ASK_CONTENT to JsonArray(blocks.drop(start)))))
         return turns
+    }
+
+    private fun interrupted(blocks: JsonArray, start: Int, index: Int): JsonArray? {
+        if (!isBoundary(blocks[index])) return null
+        val prior = blocks[index - 1] as? JsonObject ?: return null
+        val text = JsonScalars.str(prior, ASK_TEXT) ?: return null
+        if (JsonScalars.str(prior, ASK_TYPE) != ASK_TEXT || !text.endsWith('\n')) return null
+        val end = JsonObject(prior + (ASK_TEXT to JsonPrimitive(text.dropLast(1))))
+        return JsonArray(blocks.subList(start, index - 1) + end).takeIf { hasContent(it, ASK_USER) }
     }
 
     private fun isBoundary(block: JsonElement): Boolean {

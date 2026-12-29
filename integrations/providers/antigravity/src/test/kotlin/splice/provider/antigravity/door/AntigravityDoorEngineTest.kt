@@ -99,7 +99,8 @@ class AntigravityDoorEngineTest {
                 val correction = buildJsonObject {
                     put("role", "user")
                     putJsonArray("content") {
-                        for (part in listOf("hold-until-interrupted\n", "[This turn ended before it finished.]\n", "new")) {
+                        val parts = listOf("hold-until-interrupted\n", "[This turn ended before it finished.]\n", "new")
+                        for (part in parts) {
                             add(buildJsonObject { put("type", "text"); put("text", part) })
                         }
                     }

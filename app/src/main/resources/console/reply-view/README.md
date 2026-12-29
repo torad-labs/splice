@@ -103,7 +103,7 @@ Each event is handed to `addLive` as `{ event, data }`: the SSE event name and i
 | Event | Data | What the reader draws |
 | --- | --- | --- |
 | `hello` | `{session, live}` | Sent first on every connection. A live turn it does not name in `live` has ended; the first `text` or `thinking` of each block of a turn it names is a snapshot, drawn whole at once. |
-| `turn` | `{turn, message, agent, model, head, compact, at}` | A reply starts, below every transcript message. `agent` set: a subagent's turn, a closed "Subagent · <model>" line. `compact` true: a closed "Compacting…" line. A `turn` for a turn already drawn starts it over. |
+| `turn` | `{turn, message, agent, model, head, compact, suggestion, at}` | A reply starts, below every transcript message. `agent` set: a subagent's turn, a closed "Subagent · <model>" line. `compact` true: a closed "Compacting…" line. `suggestion` true: a closed "Suggested next message" line, gone when the session's next turn starts. A `turn` for a turn already drawn starts it over. |
 | `text` | `{turn, index, delta}` | Text for block `index`. Held until the block is complete (a line at its line break, a code block at its closing fence) or about a second has passed, then drawn whole as Markdown. |
 | `thinking` | `{turn, index, delta}` | While it lasts, one quiet "Thinking…" line and none of its text; when the block closes, the closed "Thinking" toggle. |
 | `tool` | `{turn, index, id, name}` | A tool call's one closed line, at once. Its result is drawn inside it when the transcript brings it. |

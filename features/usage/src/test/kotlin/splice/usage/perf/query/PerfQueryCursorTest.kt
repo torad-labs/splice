@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.core.util.WallClock
 import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.HeadPerfRows
 import splice.usage.perf.PerfCommand
@@ -76,16 +78,26 @@ class PerfQueryCursorTest {
             HeadPerfQuery { service },
             null,
         )
+        val printed = Json.parseToJsonElement(lines.single()).jsonObject
+        val asked = printed.getValue("query").jsonObject
+        assertEquals("0", JsonScalars.str(asked, "from_ms"))
+        assertEquals("100", JsonScalars.str(asked, "until_ms"))
+        assertEquals("1", JsonScalars.str(printed.getValue("legacy").jsonObject.getValue("a").jsonObject, "row_count"))
         val expected = service.summary(PerfQuery(0, 100, source = "legacy"))
-        assertEquals(expected, Json.parseToJsonElement(lines.single()))
+        assertEquals(expected, printed)
         PerfWorkBudget.release(expected)
+        service.close()
     }
 
     private fun service(sources: Map<String, CursorRows>): PerfQueryService =
-        PerfQueryService(object : PerfQuerySources {
-            override fun heads(): Set<String> = sources.keys
-            override fun rows(head: String): PerfRowsSource? = sources[head]
-        })
+        PerfQueryService(
+            object : PerfQuerySources {
+                override fun heads(): Set<String> = sources.keys
+                override fun rows(head: String): PerfRowsSource? = sources[head]
+            },
+            // The rows are from the first milliseconds of 1970, so the clock is too: old rows are not read.
+            clock = WallClock { 100 },
+        )
 
     private class CursorRows(val live: MutableList<PerfRow>) : PerfRowsSource, PerfCursorSource {
         private val snapshots = HashMap<String, List<PerfRow>>()

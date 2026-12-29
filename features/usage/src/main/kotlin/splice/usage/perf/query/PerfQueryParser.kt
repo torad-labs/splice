@@ -93,19 +93,10 @@ private const val MAX_VALUE = 512
 private const val PAGE_SIZE = "page_size"
 private val switches = setOf("0", "1", "true", "false")
 
-// The public 1m selector denotes sixty seconds expressed in millisecond query bounds.
 private const val MINUTE = 60_000L
-
-// The public 5m selector denotes five complete minutes expressed in millisecond query bounds.
 private const val FIVE_MINUTES = 300_000L
-
-// The public 15m selector denotes fifteen complete minutes expressed in millisecond query bounds.
 private const val FIFTEEN_MINUTES = 900_000L
-
-// The public 1h selector denotes sixty complete minutes expressed in millisecond query bounds.
 private const val HOUR = 3_600_000L
-
-// The public 5h selector denotes five complete hours expressed in millisecond query bounds.
 private const val FIVE_HOURS = 18_000_000L
 
 // The public 24h selector denotes twenty-four elapsed hours rather than a calendar-day boundary.

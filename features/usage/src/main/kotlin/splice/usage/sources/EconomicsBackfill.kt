@@ -45,7 +45,6 @@
 package splice.usage.sources
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.perf.KeptHistory
@@ -182,28 +181,15 @@ internal data class BackfillEdge(val from: Long, val reach: Long, val tearRule: 
  *  stands, and under rule 1 that was the hour after the oldest one for any head with an old torn line before the
  *  window, such as claude-grok's NUL line of Jul 20 (round 14 of #247). */
 internal class BackfillEdgeFile(private val path: Path) {
-    private val json = SpliceJson.ignoreUnknown
+    private val state = KeptStateFile(path, BackfillEdge.serializer(), "backfill_edge_file")
 
-    fun load(): BackfillEdge? {
-        if (!Files.exists(path)) return null
-        return try {
-            json.decodeFromString(BackfillEdge.serializer(), Files.readString(path)).takeIf { it.tearRule == TEAR_RULE }
-        } catch (failure: IOException) {
-            HandledFailures.record("backfill_edge_file.load_io", failure)
-            null
-        } catch (failure: SerializationException) {
-            HandledFailures.record("backfill_edge_file.load_serialization", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("backfill_edge_file.load_invalid", failure)
-            null
-        }
-    }
+    fun load(): BackfillEdge? = state.load()?.takeIf { it.tearRule == TEAR_RULE }
 
     /** Best effort: an edge that cannot be kept is scanned for again after the next restart, as before. */
     fun save(edge: BackfillEdge) {
         try {
-            SecureFile.writeAtomic0600(path, json.encodeToString(BackfillEdge.serializer(), edge))
+            val text = SpliceJson.ignoreUnknown.encodeToString(BackfillEdge.serializer(), edge)
+            SecureFile.writeAtomic0600(path, text)
         } catch (failure: IOException) {
             // The edge still stands in memory for this run.
             HandledFailures.record("backfill_edge_file.save", failure)

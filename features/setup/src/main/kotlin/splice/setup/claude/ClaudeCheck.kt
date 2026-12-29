@@ -25,11 +25,10 @@ internal class ClaudeCheck(
 
     private fun checked(json: Boolean): Int {
         val reply = client.read("heads") ?: return 1
-        val facts = client.parsed(reply) ?: return client.refused(UNREADABLE)
         val bin = InstallPaths(envReader = env).binDir
         val launchers = ClaudeLaunchers(env, bin, InstallLayout().launchShimPath(env))
-        val found = ClaudeStartsRead(launchers, bin, UserHome.dir(env), System.getProperty("os.name").orEmpty())
-            .read(facts)
+        val starts = ClaudeStartsRead(launchers, bin, UserHome.dir(env), System.getProperty("os.name").orEmpty())
+        val found = client.parsed(reply)?.let(starts::read) ?: return client.refused(UNREADABLE)
         if (json) out.line(found.json().toString()) else found.lines().forEach { out.line("splice: $it") }
         return if (found.oneWay && found.oneList) 0 else 1
     }

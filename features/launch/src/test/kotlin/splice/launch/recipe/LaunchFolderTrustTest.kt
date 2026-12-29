@@ -5,9 +5,9 @@
 package splice.launch.recipe
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -69,6 +69,6 @@ class LaunchFolderTrustTest {
 
         val state = Json.parseToJsonElement(Files.readString(home.resolve(".claude-claudex/.claude.json"))).jsonObject
         val record = state["projects"]?.jsonObject?.get(take.toString())?.jsonObject
-        assertEquals("true", record?.get("hasTrustDialogAccepted")?.jsonPrimitive?.content, "no safety check: $state")
+        assertEquals(JsonPrimitive(true), record?.get("hasTrustDialogAccepted"), "no safety check: $state")
     }
 }

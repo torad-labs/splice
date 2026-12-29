@@ -10,7 +10,44 @@ valid:
   - 'fun render(body: JsonObject) = JsonWire.string(body)'
   - 'fun render(body: JsonObject, output: OutputStream) { JsonWire.write(body, output) }'
   - 'fun render(body: JsonObject) = JsonWire.byteSize(body)'
+  # another method's parameter of the same name is not this one's
+  - |
+    class Renderer {
+        fun tree(x: JsonObject) = JsonWire.string(x)
+        fun text(x: String) = x.toString()
+    }
+  # a parameter hides the field, and the outer function's parameter, of the same name
+  - |
+    class Renderer {
+        val x: JsonObject = obtain()
+        fun text(x: String) = x.toString()
+    }
+  - |
+    fun outer(x: JsonObject) {
+        fun inner(x: String) = x.toString()
+    }
 invalid:
+  # a field, read from a method and from a nested function that does not hide it
+  - |
+    class Renderer {
+        val tree: JsonObject = obtain()
+        fun text(other: String) = tree.toString()
+    }
+  - |
+    class Renderer {
+        val tree: JsonObject = obtain()
+        fun text(tree: String) {
+            fun inner(tree: JsonObject) = tree.toString()
+        }
+    }
+  - |
+    fun outer(tree: JsonObject) {
+        fun inner(other: String) = tree.toString()
+    }
+  # bodies that are not functions
+  - 'class Renderer { constructor(tree: JsonObject) { use(tree.toString()) } }'
+  - 'class Renderer { init { val tree: JsonObject = obtain(); use(tree.toString()) } }'
+  - 'class Renderer { val text: String get() { val tree: JsonObject = obtain(); return tree.toString() } }'
   - 'fun render(body: JsonObject, buffer: StringBuilder) = buffer.append(body)'
   - 'fun render(body: JsonElement) = body.toString()'
   - 'fun render(body: JsonObject?) = body?.toString()'

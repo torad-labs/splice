@@ -125,9 +125,10 @@ internal class PerfSourceStamp(
     }
 
     /** Whether [file] holds rows no marked file held: it begins with no mark's bytes, and no marked file still among
-     *  [now] begins with its bytes, as `.1` does while a rotation is still copying it into the archive. */
+     *  [now] begins with its bytes, as `.1` does while a rotation is still copying it into the archive. A file marked
+     *  empty held no row, though every file begins with its bytes. */
     private fun brings(file: PerfFileMark, now: List<PerfFileMark>): Boolean =
-        marks.sortedBy { it.path != file.path }.none { mark ->
+        file.size > 0 && marks.filter { it.size > 0 }.sortedBy { it.path != file.path }.none { mark ->
             carries(file, mark) ||
                 now.firstOrNull { it.path == mark.path && it.path != file.path }?.let { carries(it, file) } == true
         }
@@ -230,4 +231,9 @@ internal class PerfReadFiles(
 
 /** One file mark as a stamp is kept on disk (ProbeJudgments). */
 @Serializable
-internal data class SavedPerfMark(val path: String, val fileKey: String? = null, val size: Long, val checksum: Long)
+internal data class SavedPerfMark(
+    @Serializable(with = PathText::class) val path: Path,
+    val fileKey: String? = null,
+    val size: Long,
+    val checksum: Long,
+)

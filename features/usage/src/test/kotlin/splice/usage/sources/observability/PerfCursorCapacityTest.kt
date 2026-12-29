@@ -101,7 +101,7 @@ class PerfCursorCapacityTest {
         val request = request()
         fill(PerfRowsFileSource(file), request, 64)
         val directory = file.resolveSibling("${file.fileName}-cursors")
-        repeat(2) { Files.writeString(directory.resolve("overflow-$it.idx"), "old") }
+        repeat(2) { Files.writeString(directory.resolve("${UUID.randomUUID()}.idx"), "old") }
         // Pin the actual iteration order: exactly the entries beyond the first live128 are expired.
         val ordered = Files.newDirectoryStream(directory).use { it.toList() }
         val prefix = ordered.take(128).toSet()

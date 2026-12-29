@@ -90,6 +90,7 @@ internal class ObjectiveFixture(directory: Path) : AutoCloseable {
 
     override fun close() {
         engine.close()
+        query.close()
         store.close()
     }
 

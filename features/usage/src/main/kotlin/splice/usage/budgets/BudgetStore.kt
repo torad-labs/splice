@@ -63,6 +63,7 @@ public class BudgetStore(
         prettyPrint = true
         encodeDefaults = true
     }
+    private val fileStamp = SettingsFileStamp(file)
     private var cached: List<Budget> = emptyList()
     private var cachedStamp: Map<String, Any>? = null
 
@@ -180,5 +181,5 @@ public class BudgetStore(
 
     private fun stamp(): Map<String, Any>? =
         // No file yet is the empty store, not a failure.
-        SettingsFileStamp.of(file)
+        fileStamp.now()
 }

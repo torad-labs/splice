@@ -43,6 +43,7 @@ public class AlertStore(private val file: Path) {
         prettyPrint = true
         encodeDefaults = true
     }
+    private val fileStamp = SettingsFileStamp(file)
     private var cached: AlertSettings = defaultAlertSettings
     private var cachedStamp: Map<String, Any>? = null
 
@@ -96,5 +97,5 @@ public class AlertStore(private val file: Path) {
 
     private fun stamp(): Map<String, Any>? =
         // No file yet answers the OFF default, not a failure.
-        SettingsFileStamp.of(file)
+        fileStamp.now()
 }

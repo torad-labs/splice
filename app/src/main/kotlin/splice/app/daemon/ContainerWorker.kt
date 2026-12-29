@@ -93,7 +93,8 @@ internal class ContainerWorker(private val env: EnvReader) {
             "container worker's socket owner exited"
         }
         readiness(ticket).write(location(paths))
-        ProcessRunner().spawn(SpawnRequest(listOf("kill", "-USR1", parent.pid().toString()))).waitFor()
+        val told = ProcessRunner().spawn(SpawnRequest(listOf("kill", "-USR1", parent.pid().toString()))).waitFor()
+        check(told == 0) { "container worker could not tell its socket owner it is ready (kill exited $told)" }
     }
 
     private fun location(paths: StatePaths): String = paths.stateDir.toAbsolutePath().normalize().toString()

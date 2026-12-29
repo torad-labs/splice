@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class ToolsRead(private val folder: ModeFolder, private val fault: ModeFaults) {
     /** The tools that are whole, in the manifest's order. */
     fun tools(names: List<String>, server: String): List<ModeTool> =
-        names.filter(ModeNames::isToolName).mapNotNull { tool(it, server) }
+        names.mapNotNull { tool(it, server) }
 
     private fun tool(name: String, server: String): ModeTool? {
         val before = fault.size

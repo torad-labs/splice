@@ -482,13 +482,13 @@
           steps.addEventListener('click', e => {
             const act = e.target.closest('[data-act]')?.dataset.act;
             if (act === 'reopen-signin') SIGNIN.reopen(sg, sg.on);
-            if (act === 'cancel-signin') SIGNIN.cancel(sg, sg.on).then(over => { if (over) resolve(false); });
+            if (act === 'cancel-signin') SIGNIN.cancel(sg, sg.on).then(over => { if (over) resolve('cancelled'); });
           });
           SIGNIN.start(sg, sg.on);
         });
         steps.remove();
         if (adding !== a) return;
-        if (!done) { sv.set('refused', sg.fail ? sg.fail.word : 'Cancelled'); say(sg.why || ''); return; }
+        if (done !== true) { sv.set('refused', sg.fail ? sg.fail.word : done ? 'Cancelled' : 'Not completed'); say(sg.why || ''); return; }
       }
       sv.set('saving', 'Verifying');
       const v = await API.post('/api/add/' + enc(a.id) + '/verify', {});

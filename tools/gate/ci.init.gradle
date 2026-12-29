@@ -1,6 +1,7 @@
 // Same-source CI partition adapter. The normal local gate is unchanged.
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.tasks.testing.Test
 
 String exportPath = System.getenv('SPLICE_CI_GRAPH')
@@ -88,5 +89,19 @@ if (shardPlan) {
                 }
             }
         }
+    }
+}
+// Fetches every library that any module names, for the dependency cache main's source worker saves. That worker runs no
+// module's tests, so the cache lacked the test libraries and every JVM worker fetched them from Maven: on Dec 29, 2026
+// four pull request runs failed on that. Kotlin's native compiler is 209 MB, and only the native worker uses it.
+allprojects { project ->
+    project.tasks.register("fetchDependencies") { task ->
+        def libraries = project.objects.fileCollection()
+        project.configurations.all { configuration ->
+            if (configuration.canBeResolved) libraries.from(configuration.incoming.artifactView { view ->
+                view.componentFilter { it instanceof ModuleComponentIdentifier && it.module != "kotlin-native-prebuilt" }
+            }.files)
+        }
+        task.doLast { libraries.files }
     }
 }

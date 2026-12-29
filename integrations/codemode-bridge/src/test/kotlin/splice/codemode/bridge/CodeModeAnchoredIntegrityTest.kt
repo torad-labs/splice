@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeWireItems.callback
 import splice.codemode.bridge.history.CodexCodeModeHistory
 import splice.codemode.bridge.state.native.CodeModeAnchorCapture
 import splice.upstream.codemode.CodeModeResult
@@ -61,10 +62,6 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
         val baseline = listOf(native, user, parent.origin.outer, codec.customOutput(parent), next)
         val child = record("child", baseline, "child-call", listOf(parent)).also {
             it.update { copy(carry = carry.copy(segments = emptyList())) }
-            it.update {
-                val boundary = CodeModeAnchorCapture.inputBoundary(body(baseline), listOf(parent), codec)
-                copy(replayAnchors = boundary?.replayAnchors)
-            }
             it.live.nativeParent = parent
             it.update { copy(nativeBaseId = parent.id) }
         }
@@ -136,11 +133,6 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
             }
         }
     }
-
-    private fun callback(id: String): List<JsonElement> = listOf(
-        element("""{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""),
-        element("""{"type":"function_call_output","call_id":"$id","output":"result"}"""),
-    )
 
     private fun rewrite(input: List<JsonElement>, records: List<CodeModeRecord>): String =
         checkNotNull(CodexCodeModeHistory(Json).canonicalize(body(input), records).bodyJson)

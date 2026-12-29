@@ -11,6 +11,10 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeWireItems.body
+import splice.codemode.bridge.CodeModeWireItems.output
+import splice.codemode.bridge.CodeModeWireItems.read
+import splice.codemode.bridge.CodeModeWireItems.user
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 
@@ -110,13 +114,4 @@ class BranchConversationTest : CodeModeBridgeTestSupport() {
             CodeModeStep.Completed("done"),
         ),
     )
-
-    private fun body(items: List<String>): String = """{"input":[${items.joinToString(",")}]}"""
-
-    private fun user(text: String): String = """{"role":"user","content":"$text"}"""
-
-    private fun read(id: String): String = """{"type":"function_call","call_id":"$id","name":"Read","arguments":"{}"}"""
-
-    private fun output(id: String, text: String): String =
-        """{"type":"function_call_output","call_id":"$id","output":"$text"}"""
 }

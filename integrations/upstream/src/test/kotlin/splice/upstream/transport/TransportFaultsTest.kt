@@ -28,21 +28,17 @@ class TransportFaultsTest {
     private fun read(e: Throwable, local: Boolean = false): FailureCause.Path.Unreachable =
         TransportFaults.of(e, local)
 
-    /** The JDK client's connect failure: two ConnectExceptions over the link that says what happened. */
-    private fun jdk(last: Throwable, message: String? = null): ConnectException =
-        ConnectException(message).apply { initCause(ConnectException(message).apply { initCause(last) }) }
-
     // The one a person acts on: a model server that is not running. The reading cannot depend on a process-wide
     // counter having seen the port, which is what made a remote refusal read as a reset.
     @Test
     fun `a refused connect is read as refused, for a provider as for this machine`() {
         assertEquals(
             FailureCause.Path.Unreachable(Unreach.REFUSED, local = true),
-            read(jdk(ClosedChannelException()), local = true),
+            read(jdkConnectFailure(ClosedChannelException()), local = true),
         )
         assertEquals(
             FailureCause.Path.Unreachable(Unreach.REFUSED, local = false),
-            read(jdk(ClosedChannelException())),
+            read(jdkConnectFailure(ClosedChannelException())),
         )
     }
 
@@ -56,7 +52,7 @@ class TransportFaultsTest {
     // starting anything. The JDK buries the resolve failure under two ConnectExceptions.
     @Test
     fun `a host that does not resolve is read as a name, not a refusal`() {
-        assertEquals(Unreach.DNS, read(jdk(UnresolvedAddressException())).why)
+        assertEquals(Unreach.DNS, read(jdkConnectFailure(UnresolvedAddressException())).why)
         assertEquals(Unreach.DNS, read(UnknownHostException("api.x.ai")).why)
     }
 
@@ -90,7 +86,7 @@ class TransportFaultsTest {
     @Test
     fun `the local flag is carried by whichever reading the chain gets`() {
         assertEquals(true, read(IOException("reset"), local = true).local)
-        assertEquals(true, read(jdk(UnresolvedAddressException()), local = true).local)
+        assertEquals(true, read(jdkConnectFailure(UnresolvedAddressException()), local = true).local)
         assertEquals(false, read(SSLHandshakeException("x"), local = false).local)
     }
 }

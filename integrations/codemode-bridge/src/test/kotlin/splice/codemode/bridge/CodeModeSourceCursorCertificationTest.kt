@@ -42,14 +42,7 @@ class CodeModeSourceCursorCertificationTest {
     @Test
     fun `startup rejection disposes a concurrently returned cell`() {
         val source = CodeModeSourceBuffer()
-        var closed = 0
-        val cell = object : CodeModeCell {
-            override suspend fun advance(results: List<CodeModeResult>): CodeModeStep =
-                error("rejected startup must not advance")
-            override fun close() {
-                closed++
-            }
-        }
+        val cell = StartupCell()
         assertThrows(IOException::class.java) {
             runBlocking {
                 source.whileStarting {
@@ -58,7 +51,7 @@ class CodeModeSourceCursorCertificationTest {
                 }
             }
         }
-        assertEquals(1, closed, "a returned cell must not be orphaned when source rejection wins")
+        assertEquals(1, cell.closes, "a returned cell must not be orphaned when source rejection wins")
         assertTrue(source.startupRejected)
     }
 
@@ -69,14 +62,7 @@ class CodeModeSourceCursorCertificationTest {
         source.complete("synthetic certified source")
         val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
         val release = kotlinx.coroutines.CompletableDeferred<Unit>()
-        var closed = 0
-        val cell = object : CodeModeCell {
-            override suspend fun advance(results: List<CodeModeResult>): CodeModeStep =
-                error("startup only")
-            override fun close() {
-                closed++
-            }
-        }
+        val cell = StartupCell()
         val boot = async {
             source.whileStarting {
                 entered.complete(Unit)
@@ -89,8 +75,19 @@ class CodeModeSourceCursorCertificationTest {
         assertFalse(boot.isCompleted, "healthy startup must not acquire a blanket execution timeout")
         release.complete(Unit)
         assertTrue(boot.await() === cell)
-        assertEquals(0, closed)
+        assertEquals(0, cell.closes)
         assertFalse(source.startupRejected)
         cell.close()
+    }
+
+    /** A cell that startup may return or close, and that never runs. */
+    private class StartupCell : CodeModeCell {
+        var closes = 0
+
+        override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = error("startup only")
+
+        override fun close() {
+            closes++
+        }
     }
 }

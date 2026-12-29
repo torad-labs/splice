@@ -153,8 +153,9 @@ class DoctorShimAbsenceTest {
         val checks = withDenied(spliceShare) {
             installProbes(RunningJar { installed }).installationChecks(DoctorTopology.Absent, shareEnv(tmp))
         }
-        val jar = checks.single { it.toString().contains("name=jar") }
-        assertTrue(jar.toString().contains("unreadable"), jar.toString())
+        val jar = checks.single { it.name == "jar" }
+        assertEquals(CheckStatus.FAIL, jar.status)
+        assertTrue("unreadable" in jar.detail, jar.detail)
 
         Files.delete(installed)
         val gone = installProbes(RunningJar { installed }).installationChecks(DoctorTopology.Absent, shareEnv(tmp))

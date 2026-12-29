@@ -126,7 +126,7 @@ object CatalogMetadata {
     /** The catalog entries the metadata does not pin, one line each, sorted; empty is green. */
     fun problems(catalog: Catalog, components: Set<Component>): List<String> {
         val pinnedVersions = components.map { it.version }.toSet()
-        val unpinned = unpinnedLibraries(catalog, components) + unpinnedPlugins(catalog, components, pinnedVersions)
+        val unpinned = unpinnedLibraries(catalog, components) + unpinnedPlugins(catalog, pinnedVersions)
         return (unpinned + inertFloors(catalog, pinnedVersions)).sorted()
     }
 
@@ -143,16 +143,14 @@ object CatalogMetadata {
 
     private fun unpinnedPlugins(
         catalog: Catalog,
-        components: Set<Component>,
         pinnedVersions: Set<String>,
     ): List<String> = catalog.plugins.mapNotNull { plugin ->
         val version = plugin.version ?: return@mapNotNull null
-        val marker = Component(plugin.id, "${plugin.id}.gradle.plugin", version)
         // A plugin requested through the plugins DSL resolves its marker; one applied by bare id
         // inside build-logic (implementation jar on that classpath) never does, so regeneration
-        // cannot pin a marker for it. Degrade to version presence — an unregenerated bump still
-        // has no component at the new version and stays red.
-        if (marker in components || version in pinnedVersions) {
+        // cannot pin a marker for it. So the check is version presence, which a pinned marker meets
+        // too — an unregenerated bump still has no component at the new version and stays red.
+        if (version in pinnedVersions) {
             null
         } else {
             "plugins.${plugin.alias}: ${plugin.id}:${plugin.id}.gradle.plugin:$version " +

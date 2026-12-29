@@ -42,7 +42,7 @@ internal class ProjectRoots {
             base[0] !in 'a'..'z' || looksLikeLegacyTag(base) -> "repo-$base"
             else -> base
         }
-        return clean.take(MAX_SLUG).trimEnd('-').ifEmpty { "project" }
+        return clean.take(MAX_SLUG).trimEnd('-')
     }
 
     private fun isSlugChar(char: Char): Boolean = char in 'a'..'z' || char in '0'..'9'

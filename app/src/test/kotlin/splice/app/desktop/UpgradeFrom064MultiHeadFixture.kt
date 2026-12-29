@@ -69,8 +69,6 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
 
     fun portOf(head: Head): Int = ports.getValue(head.key)
 
-    private fun port(key: String): Int = ports.getValue(key)
-
     fun providerKeyOf(provider: FormatProvider): String = when (provider) {
         codex -> "codex"
         xai -> "xai"
@@ -114,7 +112,7 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
     private fun subscriptionHeads(): String = """
         [heads.claudex]
         provider = "codex"
-        port = ${port("claudex")}
+        port = ${ports.getValue("claudex")}
         discovery_prefix = "claude-codex--"
         pinned_model = "gpt-6-sol"
         models = [{ id = "gpt-6-sol", slot = "opus" }]
@@ -126,7 +124,7 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
 
         [heads.claude-grok]
         provider = "xai"
-        port = ${port("claude-grok")}
+        port = ${ports.getValue("claude-grok")}
         discovery_prefix = "claude-grok--"
         pinned_model = "grok-4.7"
         [heads.claude-grok.claude]
@@ -134,7 +132,7 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
 
         [heads.claude-kimi]
         provider = "kimi"
-        port = ${port("claude-kimi")}
+        port = ${ports.getValue("claude-kimi")}
         discovery_prefix = "claude-kimi--"
         pinned_model = "k3-256k"
         [heads.claude-kimi.claude]
@@ -148,7 +146,7 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
         $BEGIN_MARK
         [heads.claude-realinfer]
         provider = "realinfer"
-        port = ${port("claude-realinfer")}
+        port = ${ports.getValue("claude-realinfer")}
         discovery_prefix = "realinfer--"
         pinned_model = "glm-5.3"
         context_window = $MULTI_WINDOW
@@ -163,7 +161,7 @@ internal class UpgradeFrom064MultiHeadFixture(private val tmp: Path) {
 
         [heads.claude-realinfer-fast]
         provider = "realinfer"
-        port = ${port(SIBLING)}
+        port = ${ports.getValue(SIBLING)}
         discovery_prefix = "realinfer-fast--"
         pinned_model = "glm-5.3-flash"
         context_window = $MULTI_WINDOW

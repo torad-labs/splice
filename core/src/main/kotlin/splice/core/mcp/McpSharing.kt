@@ -113,7 +113,9 @@ public class McpSharing(
 
     /** Only an explicit registered-service input lets its fixed cwd share one host process. */
     public fun plan(inputs: List<McpServerInput>, headKey: String? = null): McpPlan {
-        val global = JsonObject(inputs.associate { it.name to it.entry })
+        // A name given twice is one server, its last entry, in every part of the plan.
+        val named = inputs.associateBy { it.name }
+        val global = JsonObject(named.mapValues { it.value.entry })
         if (!enabled) return unhosted(global, "hosting disabled", McpWhy("hosting_disabled"))
         val hosted = LinkedHashMap<String, McpServerSpec>()
         val passthrough = LinkedHashMap<String, String>()
@@ -124,8 +126,7 @@ public class McpSharing(
         val token = lazy { bearer() }
         val rewritten = try {
             buildJsonObject {
-                inputs.forEach { input ->
-                    val name = input.name
+                named.forEach { (name, input) ->
                     val spec = eligible(input, Refusals(passthrough, whys, perSession))
                     val entry = input.entry
                     if (spec == null) {
@@ -168,14 +169,11 @@ public class McpSharing(
             McpServerSpec(input.name, it, entry.args, entry.env, entry.cwd, input.provenance)
         }
         val rejection = rejection(input.name, entry, input.provenance) ?: spec?.let(::perProcess)
-        return if (rejection == null && spec != null) {
-            spec
-        } else {
-            out.reasons[input.name] = rejection?.words ?: "no command"
-            out.whys[input.name] = rejection?.why ?: McpWhy("no_command")
-            if (rejection?.perSession == true && spec != null) out.perSession[input.name] = spec
-            null
-        }
+        if (rejection == null) return spec
+        out.reasons[input.name] = rejection.words
+        out.whys[input.name] = rejection.why
+        if (rejection.perSession && spec != null) out.perSession[input.name] = spec
+        return null
     }
 
     /** Evidence the tuple alone cannot show: it asked for roots, or it is a server known to keep state per process. */
@@ -214,10 +212,14 @@ public class McpSharing(
             McpWhy("cwd", str(entry.obj["cwd"])),
             perSession = true,
         )
-        else -> valueRejection(listOf(entry.command) + entry.args + entry.env.values)?.copy(perSession = true)
+        else -> valueRejection(listOf(entry.command) + entry.args, entry.env)?.copy(perSession = true)
     }
 
-    private fun valueRejection(values: List<String>): Rejected? {
+    /** A launch value and what a refusal may show of it: an argument itself, but only the name of a variable, whose
+     *  value may be a secret. A value that is a folder on this machine is shown as that folder either way. */
+    private data class LaunchValue(val text: String, val shown: String)
+
+    private fun valueRejection(argv: List<String>, env: Map<String, String>): Rejected? {
         // Every value is checked bare AND as a flag's payload (`--root=./repo`). A RELATIVE path is
         // resolved by the client against ITS cwd, which the host cannot know, so the classification
         // is fail-closed on shape alone (review 3, 2026-09-13): `.`/`./x`/`../x`, any relative token
@@ -225,10 +227,14 @@ public class McpSharing(
         // flag whose name says it is a location (--root, --dir, --path, --cwd, ...). Only an
         // ABSOLUTE path is probed as an existing directory — the daemon's cwd is the wrong cwd for
         // anything else.
-        val candidates = values.flatMap { listOf(it, it.substringAfter('=', "")) }.filter { it.isNotEmpty() }
-        val relative = candidates.firstOrNull(::looksRelative)
-        val located = locationFlag(values)
-        val directory = candidates.firstOrNull { it.startsWith("/") && isDirectory(it) }
+        val candidates = argv.flatMap { listOf(it, it.substringAfter('=', "")) }.map { LaunchValue(it, it) } +
+            env.flatMap { (name, value) ->
+                listOf(value, value.substringAfter('=', "")).map { LaunchValue(it, "$name=…") }
+            }
+        val relative = candidates.firstOrNull { looksRelative(it.text) }?.shown
+        val located = locationFlag(argv, env)
+        val directory = candidates.firstOrNull { it.text.startsWith("/") && isDirectory(it.text) }?.text
+        val values = argv + env.values
         val variable = values.firstNotNullOfOrNull { VARIABLE.find(it)?.groupValues?.get(1) }
         return when {
             values.any { it.contains("\${") } -> Rejected(
@@ -251,16 +257,22 @@ public class McpSharing(
         }
     }
 
-    /** A location flag with its payload — the `=` half OR the following token (`--root repo`): either
-     *  way the value is a path the client resolves, so the pair is refused (review 4). */
-    private fun locationFlag(values: List<String>): String? = values.withIndex()
-        .firstOrNull { (i, v) ->
-            LOCATION_FLAG.matches(v.substringBefore('=')) && (v.contains('=') || i + 1 < values.size)
-        }
-        ?.let { (i, v) -> if (v.contains('=')) v else "$v ${values[i + 1]}" }
+    /** A location flag with its payload — the `=` half OR the argument after it (`--root repo`): either way the
+     *  value is a path the client resolves, so the pair is refused (review 4). A variable's value is no argument, so
+     *  it has only the `=` half. */
+    private fun locationFlag(argv: List<String>, env: Map<String, String>): String? =
+        argv.withIndex().firstNotNullOfOrNull { (i, argument) ->
+            when {
+                !LOCATION_FLAG.matches(argument.substringBefore('=')) -> null
+                argument.contains('=') -> argument
+                else -> argv.getOrNull(i + 1)?.let { "$argument $it" }
+            }
+        } ?: env.entries
+            .firstOrNull { (_, value) -> value.contains('=') && LOCATION_FLAG.matches(value.substringBefore('=')) }
+            ?.let { (name, _) -> "$name=…" }
 
     private fun looksRelative(value: String): Boolean = when {
-        value == "." || value.startsWith("./") || value.startsWith("../") -> true
+        value.substringBefore('/').let { it == "." || it == ".." } -> true
         value.startsWith("/") || value.startsWith("@") || value.startsWith("-") -> false
         URL_SCHEME.containsMatchIn(value) -> false
         else -> value.contains('/')

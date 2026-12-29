@@ -20,8 +20,9 @@ import splice.upstream.codemode.CodeModeSourcePart
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
+/** [text] is empty until the source completes: no cursor reads a prefix. */
 private data class SourceSnapshot(
-    val text: String,
+    val text: String = "",
     val terminal: CodeModeSourcePart? = null,
     val rejected: CodeModeSourcePart.Failed? = null,
 )
@@ -39,34 +40,40 @@ internal fun interface CodeModeSourceStart {
 internal class CodeModeSourceBuffer(
     private val beforeRead: CodeModeSourceCommit = CodeModeSourceCommit {},
 ) {
-    private val state = MutableStateFlow(SourceSnapshot(""))
+    private val state = MutableStateFlow(SourceSnapshot())
+
+    /** The prefix streamed so far, guarded by itself and emptied into the completed snapshot. */
+    private val streamed = StringBuilder()
     internal val waiters: Int get() = state.subscriptionCount.value
-    val text: String get() = state.value.text
+    val text: String
+        get() = synchronized(streamed) {
+            val current = state.value
+            if (current.terminal is CodeModeSourcePart.Complete) current.text else streamed.toString()
+        }
 
     @Volatile var startupRejected: Boolean = false
         private set
 
-    /** A failed source is final: a delta its reader parsed while a disposal, cut or cancel was failing it is dropped,
-     *  never dispatched, and is not the upstream's protocol fault (it raced the round's own end, outside its lock).
-     *  False when it was dropped. */
-    fun publish(text: String): Boolean {
-        var kept = true
-        state.update { previous ->
-            check(previous.terminal !is CodeModeSourcePart.Complete) { "source already ended" }
-            check(text.startsWith(previous.text)) { "dispatched source changed" }
-            kept = previous.terminal == null && previous.rejected == null
-            if (kept) previous.copy(text = text) else previous
-        }
-        return kept
+    /** Adds [delta] to the streamed prefix. A failed source is final: a delta its reader parsed while a disposal, cut
+     *  or cancel was failing it is dropped, never dispatched, and is not the upstream's protocol fault (it raced the
+     *  round's own end, outside its lock). False when it was dropped. */
+    fun publish(delta: String): Boolean = synchronized(streamed) {
+        val current = state.value
+        check(current.terminal !is CodeModeSourcePart.Complete) { "source already ended" }
+        val kept = current.terminal == null && current.rejected == null
+        if (kept) streamed.append(delta)
+        kept
     }
 
-    fun complete(text: String) {
+    fun complete(text: String) = synchronized(streamed) {
         state.update { previous ->
             check(previous.terminal == null) { "source already ended" }
             check(previous.rejected == null) { "source was disposed" }
-            check(text.startsWith(previous.text)) { "dispatched source changed" }
+            check(text.startsWith(streamed)) { "dispatched source changed" }
             previous.copy(text = text, terminal = CodeModeSourcePart.Complete())
         }
+        streamed.setLength(0)
+        streamed.trimToSize()
     }
 
     /** Failure ends an incomplete source. A sealed item stays accepted independently of worker scheduling. */

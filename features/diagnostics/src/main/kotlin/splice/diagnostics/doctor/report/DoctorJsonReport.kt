@@ -103,7 +103,7 @@ internal class DoctorJsonReport(
         // --json and the console's /api/doctor carry the same numbers for one run.
         put("state_dir_usage", shape.stateDirUsage(stateDir.scan(System.currentTimeMillis())))
         if (withLogs) {
-            val logs = tail.logs()
+            val logs = tail.logs(names)
             put("logs", logs.lines)
             logs.error?.let { put("logs_error", it) }
         }

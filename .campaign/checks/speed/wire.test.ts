@@ -3,6 +3,7 @@
 // none.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { CodexBackend, FAST, ULTRAFAST, gptEnv, gptHead, type Seen } from "./lib/codex.ts";
 import { ask, launch, prompt, type AskOptions, type Launched } from "./lib/session.ts";
@@ -13,11 +14,11 @@ let astra: Launched;
 
 beforeAll(async () => {
   backend = CodexBackend.start([{ slug: "gpt-6-astra", tiers: [FAST, ULTRAFAST] }]);
-  const logins = `/tmp/claude-1000/speed-wire-${process.pid}`;
-  s = await Splice.boot(
-    gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }),
-    gptEnv(backend.url),
-  );
+  s = await Splice.create("", gptEnv(backend.url));
+  // in the home, which goes when the check ends
+  const logins = join(s.home, "logins");
+  s.writeConfig(gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }));
+  await s.start();
   astra = await launch(s, "claude-astra");
 }, 300_000);
 

@@ -5,8 +5,7 @@ package splice.head.live
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 
-/** How many events a follower may fall behind before its response is ended. A snapshot counts one event per block,
- *  so joining never fills it by itself. */
+/** How many events a follower may fall behind before its response is ended, beside the snapshot it joined on. */
 internal const val FOLLOWER_QUEUE_EVENTS = 4096
 
 /** How long a live stream stays quiet before it gets a keepalive ping comment. */
@@ -17,10 +16,15 @@ public fun interface FollowerOverflow {
     public fun overflowed()
 }
 
-/** A follower's queue. [offer] never suspends: a full queue drops the follower ([drop]), so a reader that falls
- *  behind never slows the turn that writes. */
-internal class LiveFollower(private val overflow: FollowerOverflow) {
-    val queue: Channel<String> = Channel(FOLLOWER_QUEUE_EVENTS)
+/** A follower's queue, holding [snapshot] from the start with room for [FOLLOWER_QUEUE_EVENTS] more. [offer] never
+ *  suspends: a full queue drops the follower ([drop]), so a reader that falls behind never slows the turn that
+ *  writes. */
+internal class LiveFollower(snapshot: List<String>, private val overflow: FollowerOverflow) {
+    val queue: Channel<String> = Channel(snapshot.size + FOLLOWER_QUEUE_EVENTS)
+
+    init {
+        snapshot.forEach(::offer)
+    }
 
     fun offer(event: String): Boolean = queue.trySend(event).isSuccess
 

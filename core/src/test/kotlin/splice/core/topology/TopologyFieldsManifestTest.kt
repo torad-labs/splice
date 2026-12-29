@@ -28,9 +28,9 @@ class TopologyFieldsManifestTest {
         val walked = walked().sorted()
         val manifest = checkNotNull(javaClass.getResource(manifestPath)) { "no $manifestPath on the test classpath" }
             .readText().lines().filter { it.isNotBlank() && !it.startsWith("#") }
-        val missing = walked - manifest.toSet()
-        val extra = manifest - walked.toSet()
-        assertTrue(missing.isEmpty() && extra.isEmpty() && manifest == walked) {
+        assertTrue(manifest == walked) {
+            val missing = walked - manifest.toSet()
+            val extra = manifest - walked.toSet()
             "core/src/test/resources$manifestPath drifted from Topology's serializer.\n" +
                 "add:\n${missing.joinToString("\n")}\ndrop:\n${extra.joinToString("\n")}\n" +
                 "(sorted order: ${manifest == manifest.sorted()})"

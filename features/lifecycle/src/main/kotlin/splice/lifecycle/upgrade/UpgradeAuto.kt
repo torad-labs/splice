@@ -27,7 +27,7 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import java.math.BigInteger
+import splice.storage.install.ReleaseOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -122,35 +122,5 @@ public class UpgradeAuto(
     private fun newest(beta: Boolean): String? = when (val read = channel.newest(beta)) {
         is Upgraded.Ok -> read.value
         is Upgraded.Refused -> null.also { log("[auto-update] ${LogSafe.str(read.reason)}\n") }
-    }
-}
-
-/** SemVer 2.0.0 precedence over a normalized version (UpgradeLayout.isVersion): build metadata ignored (§10), then the
- *  numbers, then a release above any of its prereleases, then the prerelease identifiers, numeric ones below
- *  alphanumeric ones and compared as numbers. */
-internal class ReleaseOrder(version: String) : Comparable<ReleaseOrder> {
-    // why: isVersion accepts `0.4.1+build.7`, and build metadata never takes part in precedence, so it goes first.
-    private val precedence = version.substringBefore('+')
-    private val core = precedence.substringBefore('-').split('.').map(::BigInteger)
-    private val pre = precedence.substringAfter('-', "").split('.').filter { it.isNotEmpty() }
-
-    override fun compareTo(other: ReleaseOrder): Int {
-        val numbers = core.zip(other.core).firstOrNull { (a, b) -> a != b }?.let { (a, b) -> a.compareTo(b) }
-        return numbers ?: when {
-            pre.isEmpty() || other.pre.isEmpty() -> other.pre.size.coerceAtMost(1) - pre.size.coerceAtMost(1)
-            else -> pre.zip(other.pre).firstOrNull { (a, b) -> a != b }?.let { (a, b) -> identifier(a, b) }
-                ?: pre.size.compareTo(other.pre.size)
-        }
-    }
-
-    private fun identifier(a: String, b: String): Int {
-        val x = a.toBigIntegerOrNull()
-        val y = b.toBigIntegerOrNull()
-        return when {
-            x != null && y != null -> x.compareTo(y)
-            x != null -> -1
-            y != null -> 1
-            else -> a.compareTo(b)
-        }
     }
 }

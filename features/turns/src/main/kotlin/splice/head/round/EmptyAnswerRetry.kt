@@ -34,7 +34,8 @@ private const val UNANSWERED = "splice: the model finished reasoning without an 
  * Whether an empty round is sent again, and how, is RetryEngine's Empty row on the turn's one ledger (failure-handling
  * slice 4), asked after every empty round and inside whatever the post itself allows: the same body once, byte for
  * byte, and a reasoning-only answer carried on once. Once the engine stops asking, the round ends as it came back. A
- * closed empty message is the model's finished answer (codex ends the turn there), so it is never re-sent.
+ * closed empty message is the model's finished answer (codex ends the turn there), and so is one that ended at the
+ * client's own stop string, so neither is ever re-sent.
  *
  * A vendor whose empties repeat for the same bytes carries on instead: when the turn's [reanchor] rule builds a
  * continuation from the empty round (its reasoning, then a request for the answer), that request is the one sent.
@@ -130,8 +131,10 @@ internal class EmptyAnswerRetry(
 
     private fun emptied(result: RoundResult): TurnOutcome.Success? {
         val outcome = (result as? RoundResult.Outcome)?.outcome as? TurnOutcome.Success ?: return null
-        val closed = outcome.shape.messageClosed && !outcome.shape.endedInReasoning
-        val empty = !outcome.hasToolUse && !outcome.incomplete && !closed &&
+        // Cut at a stop string the client asked for, an answer is finished however little came before it.
+        val finished = outcome.stopSequence != null ||
+            (outcome.shape.messageClosed && !outcome.shape.endedInReasoning)
+        val empty = !outcome.hasToolUse && !outcome.incomplete && !finished &&
             !shown(outcome.text) && outcome.handoffs.customCalls.isEmpty() && outcome.handoffs.toolSearches.isEmpty()
         return outcome.takeIf { empty }
     }

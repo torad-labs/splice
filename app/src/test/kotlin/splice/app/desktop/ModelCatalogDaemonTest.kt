@@ -80,7 +80,8 @@ class ModelCatalogDaemonTest {
     )
     private val xai = ListingProvider(
         """{"data":[{"id":"grok-4.7","display_name":"Grok 4.7","description":"xAI's flagship","created":1700000000,""" +
-            """"supports_reasoning":true,"default_reasoning_level":"high","extension":{"keep":false},""" +
+            """"aliases":["grok-old"],"supports_reasoning":true,"default_reasoning_level":"high",""" +
+            """"extension":{"keep":false},""" +
             """"capabilities":{"reasoning_effort":["low","high"],"pdf_input":{"supported":true}},""" +
             """"thinking":{"type":"effort","always_on":true,"effort_options":[{"id":"low","name":"Low"},""" +
             """{"id":"high","name":"High","badge":{"message":"Provider choice","variant":"neutral"}}]},""" +
@@ -178,6 +179,7 @@ class ModelCatalogDaemonTest {
         assertEquals("2023-11-14T22:13:20Z", grokRow.str("created_at"))
         assertEquals(1700000000L, grokRow.getValue("created").jsonPrimitive.long)
         assertEquals("high", grokRow.str("max_effort_level"))
+        assertNull(grokRow["aliases"], "xAI's own alias is no id splice reads")
 
         val claudeHead = getAt(claudePort, turnKey, "/v1/models")
         readByBoth(claudeHead)
@@ -268,15 +270,6 @@ class ModelCatalogDaemonTest {
 
     /** A daemon started on [toml] over this test's state, [checks] run against it, and stopped. */
     private suspend fun running(toml: String, checks: suspend () -> Unit) {
-        val daemon = boot(statePaths, toml)
-        try {
-            checks()
-        } finally {
-            daemon.stop()
-        }
-    }
-
-    private suspend fun boot(statePaths: StatePaths, toml: String): Daemon {
         // Desktop's own app mode is the caller that reads the rich discovery rows, and the door is open to it.
         Files.createDirectories(statePaths.stateDir)
         Files.writeString(statePaths.desktopFile, """{"on":true}""")
@@ -286,10 +279,14 @@ class ModelCatalogDaemonTest {
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort, claudePort, grokPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
-        return daemon
+        try {
+            daemon.start()
+            runCatching { awaitListening(controlPort, claudePort, grokPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
+            checks()
+        } finally {
+            daemon.stop()
+        }
     }
 
     /** [path] on the control port, asked with [key]: the terminal's for the door, the management key for /api. */

@@ -1,13 +1,10 @@
 // NEW: V4-127, FEATURES.md §6 — the body of the ControlServer's UpgradeStatus port.
 //
-// A VALUE PLUS A BASIS, NEVER A BARE BOOLEAN. Two of the three facts can be absent for two different
+// A VALUE PLUS A REASON, NEVER A BARE BOOLEAN. Two of the three facts can be absent for two different
 // reasons, and a payload that collapses them answers "you are up to date" when nothing ever checked.
-// So each fact carries `latest`/`rollback_target` (the value, nullable), a `_basis` of measured or
-// unavailable, and a `_unavailable_reason` that says why when the basis is unavailable. Measured with
-// a NULL value is a real answer — "we looked and there is nothing newer", "no previous release
-// exists" — and unavailable is "we could not look". The console's own Figure and StripField already
-// take a basis and print it whenever it is anything but measured, so the reason string lands in a slot
-// that already exists rather than needing one invented for it.
+// So `latest` and `rollback_target` (the value, nullable) each come with an `_unavailable_reason`: a
+// NULL value with no reason is a real answer, "no previous release exists", and one with a reason is
+// "we could not look".
 //
 // CHECKED_AT_EPOCH_MILLIS IS ABSOLUTE, NEVER AN AGE. A relative age is computed when the payload is
 // built and is wrong the moment it is cached, replayed, or written into a fixture — and this console's
@@ -43,10 +40,6 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 
-/** The two bases a fact may rest on: an `unavailable` one carries its reason. */
-internal const val BASIS_MEASURED = "measured"
-internal const val BASIS_UNAVAILABLE = "unavailable"
-
 /** Why `latest` is unavailable: not a failure, an absence of any check at all. */
 internal const val LATEST_NOT_CHECKED =
     "no upgrade check has succeeded on this daemon; splice learns the latest version by fetching and " +
@@ -68,11 +61,7 @@ public class ConsoleUpgradeStatus(env: EnvReader, private val checks: UpgradeChe
             put("latest_unavailable_reason", latestReason(found))
 
             put("rollback_target", rollback.value)
-            if (rollback.basis == BASIS_UNAVAILABLE) {
-                put("rollback_unavailable_reason", rollback.reason)
-            } else {
-                put("rollback_unavailable_reason", JsonNull)
-            }
+            put("rollback_unavailable_reason", rollback.reason)
 
             // Never succeeded — NOT zero and NOT the epoch.
             put("checked_at_epoch_millis", found.readAtMillis?.let(::JsonPrimitive) ?: JsonNull)
@@ -88,27 +77,16 @@ public class ConsoleUpgradeStatus(env: EnvReader, private val checks: UpgradeChe
 
     /** The previous release, or the reason the layout could not be read.
      *
-     *  NULL IS A MEASUREMENT HERE. `pointedVersion` answers null only when the link is not a symlink at
-     *  all, so a null TARGET means there is genuinely no previous release — a measured fact, not a
-     *  failure. A filesystem that REFUSES the read throws instead, and that is the case the basis
-     *  exists for: reporting it as "no previous release" would be the same did-not-run-wearing-a-
-     *  legitimate-answer defect this whole payload is shaped around. */
-    private fun rollbackTarget(): Basis {
-        val target = Cancellables.runCatchingCancellable { layout.pointedVersion(layout.previous) }
-        val failure = target.exceptionOrNull()
-        return when {
-            // NAMED ARGUMENTS: three fields whose types do not stop a swap being written by hand, and
-            // the value and the basis drifting apart is the one defect this record exists to prevent.
-            failure != null -> Basis(
-                value = null,
-                basis = BASIS_UNAVAILABLE,
-                reason = "the release layout could not be read: ${SafeFailureText.render(failure)}",
-            )
-            else -> Basis(value = target.getOrNull(), basis = BASIS_MEASURED, reason = null)
-        }
-    }
+     *  `pointedVersion` answers null only where there is no link, so a null target means there is no previous
+     *  release. A filesystem that REFUSES the read throws, and is never reported as "no previous release". */
+    private fun rollbackTarget(): Fact =
+        Cancellables.runCatchingCancellable { layout.pointedVersion(layout.previous) }.fold(
+            onSuccess = { Fact(value = it, reason = null) },
+            onFailure = {
+                Fact(value = null, reason = "the release layout could not be read: ${SafeFailureText.render(it)}")
+            },
+        )
 
-    /** One fact with the basis it rests on. A named record rather than three parallel locals, because
-     *  the basis and its reason must never be able to drift apart from the value they qualify. */
-    private data class Basis(val value: String?, val basis: String, val reason: String?)
+    /** A value, or the reason it could not be read. */
+    private data class Fact(val value: String?, val reason: String?)
 }

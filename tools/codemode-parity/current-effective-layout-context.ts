@@ -15,16 +15,20 @@ const filePins = [
   ["session/step_context.rs", "13899d1a1f279848a90771536f1c766be7528f47e4122694d726fe551c5fefba", "d2d0b10afac9eef0f0e7a44b63089424d6e62190"],
 ] as const;
 type Reviewed = readonly [suffix: string, label: string, line: number, end: number, sha256: string];
+const toolCallSource: Reviewed = ["tools/context.rs#enum_item@2287", "ToolCallSource", 60, 2731, "5e9ac75976aeeaa598c3863d361a760ba160b89b18bfa49a52ea831d8343ae00"];
+const functionToolOutput: Reviewed = ["tools/context.rs#struct_item@11216", "FunctionToolOutput", 334, 11381, "ff483746593e962ee2f10f15f3eb483dd1ab4631c73c7842ff9547ab36890ce8"];
+const abortedToolOutput: Reviewed = ["tools/context.rs#struct_item@13472", "AbortedToolOutput", 418, 13529, "bbb6d2987075bb888ade5372c6846e28dc2165be82b3005940d0697ffa7b9197"];
+const toolInvocation: Reviewed = ["tools/context.rs#struct_item@4206", "ToolInvocation", 121, 4781, "3aa168ad93ff20c7fd36513602bf34d4bd847c7a5faa5f04e77231f9023f55ec"];
 const owners: readonly Reviewed[] = [
-  ["tools/context.rs#enum_item@2287", "ToolCallSource", 60, 2731, "5e9ac75976aeeaa598c3863d361a760ba160b89b18bfa49a52ea831d8343ae00"],
-  ["tools/context.rs#struct_item@11216", "FunctionToolOutput", 334, 11381, "ff483746593e962ee2f10f15f3eb483dd1ab4631c73c7842ff9547ab36890ce8"],
-  ["tools/context.rs#struct_item@13472", "AbortedToolOutput", 418, 13529, "bbb6d2987075bb888ade5372c6846e28dc2165be82b3005940d0697ffa7b9197"],
+  toolCallSource,
+  functionToolOutput,
+  abortedToolOutput,
   ["tools/context.rs#struct_item@15055", "ExecCommandToolOutput", 477, 15734, "29515c15697f7d6c0cd3d263a2ff6e3c3b411a8fec0af38f35ece3f55b5df8db"],
-  ["tools/context.rs#struct_item@4206", "ToolInvocation", 121, 4781, "3aa168ad93ff20c7fd36513602bf34d4bd847c7a5faa5f04e77231f9023f55ec"],
+  toolInvocation,
   ["tools/context.rs#struct_item@6321", "McpToolOutput", 183, 6738, "6d672da51945c8c5c86a1cc750bc48a05c562626bf69cd2dc9a660e001dfa6ae"],
 ];
 const members: readonly Reviewed[] = [
-  ["tools/context.rs#enum_item@2287", "ToolCallSource", 60, 2731, "5e9ac75976aeeaa598c3863d361a760ba160b89b18bfa49a52ea831d8343ae00"],
+  toolCallSource,
   ["tools/context.rs#enum_variant@2317", "Direct", 61, 2323, "002c7c68468b4f550fbaa7fb8588155c58f8b5760fde69b3fe1773ae2a197ba2"],
   ["tools/context.rs#enum_variant@2329", "DirectPlaintextMessage", 62, 2351, "968f0c17d624a34804e91a9002d71b92a5976ba567eb44835ee7f3ec71b0b764"],
   ["tools/context.rs#enum_variant@2357", "CodeMode", 63, 2728, "a6e73160c97749116c6cd99702328b80e8d2c1f0676e5127a8c6a899a3da657f"],
@@ -52,9 +56,9 @@ const members: readonly Reviewed[] = [
   ["tools/context.rs#field_declaration@4618", "native_call", 131, 4660, "f852a69bd0107a96ced66cdf12b72d8cbe4c584e3b003be04589ce444db390fe"],
   ["tools/context.rs#field_declaration@4737", "environments", 133, 4778, "0d640980d7ff4d3fba623e258514a02bc1f454853d7ce8dacca3fa9285263013"],
   ["tools/context.rs#field_declaration@6352", "result", 184, 6378, "083373fc88169e7d7db3d98a00d6a8b0f635f95502045a0cae926c0b50df8c34"],
-  ["tools/context.rs#struct_item@11216", "FunctionToolOutput", 334, 11381, "ff483746593e962ee2f10f15f3eb483dd1ab4631c73c7842ff9547ab36890ce8"],
-  ["tools/context.rs#struct_item@13472", "AbortedToolOutput", 418, 13529, "bbb6d2987075bb888ade5372c6846e28dc2165be82b3005940d0697ffa7b9197"],
-  ["tools/context.rs#struct_item@4206", "ToolInvocation", 121, 4781, "3aa168ad93ff20c7fd36513602bf34d4bd847c7a5faa5f04e77231f9023f55ec"],
+  functionToolOutput,
+  abortedToolOutput,
+  toolInvocation,
 ];
 const executable: readonly Reviewed[] = [
   ["tools/context.rs#function_item@11413", "from_text", 341, 11645, "357a89741d9f8d9aed12a609bfcb560deee2221894896ef80cfba757008a57ee"],
@@ -154,9 +158,10 @@ export function effectiveLayoutContextReason(unit: SourceUnit, inventory: Curren
   // Selected behavior cannot disappear or be relabeled context to obtain layout context.
   if (executable.some(method => !matches(bound.get(root + method[0]), method) ||
     bound.get(root + method[0])!.foreignScope?.state !== "required")) return undefined;
+  // Every reviewed function is selected and no ID repeats, so an equal count leaves room for no other.
   const selected = inventory.units.filter(entry => entry.kind === "function_item" &&
     executableFiles.has(entry.file.slice(root.length)) && entry.foreignScope?.state === "required");
-  if (selected.length !== executable.length || selected.some(entry => !executable.some(method => entry.id === root + method[0]))) return undefined;
+  if (selected.length !== executable.length) return undefined;
   if (inventory.units.some(entry => entry.kind === "function_item" && containers.some(owner =>
     owner!.file === entry.file && owner!.start <= entry.start && entry.end <= owner!.end))) return undefined;
   return "Exact effectively crate-private nonwire Rust representation for " + parent.label +

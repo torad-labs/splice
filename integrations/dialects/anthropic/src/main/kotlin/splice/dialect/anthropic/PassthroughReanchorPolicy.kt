@@ -63,7 +63,7 @@ import splice.upstream.ReanchorRound
 /** The head's rule for a round that failed: whether it can carry the turn on from what arrived, and the request that
  *  does. Which failures are carried on, and how many times, is RetryEngine's answer on the turn's one ledger
  *  (failure-handling slice 4), so this rule holds no budget and reads no failure type. */
-public class PassthroughReanchorPolicy(
+internal class PassthroughReanchorPolicy(
     private val prefill: Boolean = false,
 ) : ReanchorPolicy {
 

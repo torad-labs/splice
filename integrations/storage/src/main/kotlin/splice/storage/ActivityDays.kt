@@ -56,6 +56,7 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -91,12 +92,20 @@ private const val MAX_SWEEP_WAIT_MS = 10 * 60_000L
 private object MidnightSweeps {
     // The platform factory, as AsyncFileIo's lane: this timer owns only its name and daemon-ness.
     private val threads = Executors.defaultThreadFactory()
+    private val owners = ConcurrentHashMap<Path, ActivityDays>()
     private val timer = ScheduledThreadPoolExecutor(1) { task ->
         threads.newThread(task).apply {
             name = "splice-day-sweep"
             isDaemon = true
         }
     }
+
+    /** Makes [store] the one that sweeps [days], in place of a store opened over the same days before it. */
+    fun own(days: Path, store: ActivityDays) {
+        owners[days] = store
+    }
+
+    fun owns(days: Path, store: ActivityDays): Boolean = owners[days] === store
 
     /** Hands [sweep] to the file lane after [delayMs], owned by [owner]; a lane that refuses it then clears [armed]. */
     fun after(delayMs: Long, armed: AtomicBoolean, owner: Path, sweep: FileIoTask) {
@@ -133,8 +142,11 @@ public class ActivityDays(
     private val sweptFor = AtomicReference<LocalDate?>(null)
     private val armed = AtomicBoolean(false)
 
+    private val days = dir.toAbsolutePath().resolve(prefix)
+
     init {
         val now = clock()
+        MidnightSweeps.own(days, this)
         sweep(day(now))
         armMidnightSweep(now)
     }
@@ -206,20 +218,24 @@ public class ActivityDays(
      *  was shown. Handed out here because this store's directory and prefix live here. */
     public fun cut(): DayLinesKept = DayLinesKept(dir, prefix)
 
-    /** Deletes day files older than the retention window, relative to [today]. */
-    private fun sweep(today: LocalDate) = HandledFailures.recordResult(
-        Cancellables.runCatchingCancellable { files.deleteBefore(oldestKept(today)) },
-        "activity_days.sweep_expired",
-    )
+    /** Deletes day files older than the retention window, relative to [today]. A store replaced by a later one over the
+     *  same days deletes none: the window is the later one's. */
+    private fun sweep(today: LocalDate) {
+        if (!MidnightSweeps.owns(days, this)) return
+        HandledFailures.recordResult(
+            Cancellables.runCatchingCancellable { files.deleteBefore(oldestKept(today)) },
+            "activity_days.sweep_expired",
+        )
+    }
 
     /** Queues the next sweep for the UTC midnight after [now], once; each run reads the clock once,
      *  sweeps that day and arms the next midnight from the same reading, so an idle store drops a day
      *  the moment it leaves the window. A wait ends by [maxSweepWaitMs] and the run arms again, since the
      *  timer does not count time asleep. The next run is armed whatever this sweep did (V4-286: one
-     *  failure ended them). A task the lane refuses leaves the store unarmed, and the next append arms
-     *  it again. */
+     *  failure ended them), until a later store takes these days over. A task the lane refuses leaves the store
+     *  unarmed, and the next append arms it again. */
     private fun armMidnightSweep(now: Long) {
-        if (!armed.compareAndSet(false, true)) return
+        if (!MidnightSweeps.owns(days, this) || !armed.compareAndSet(false, true)) return
         val midnight = day(now).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         MidnightSweeps.after(maxOf(minOf(midnight - now, maxSweepWaitMs), MIN_SWEEP_GAP_MS), armed, dir) {
             armed.set(false)

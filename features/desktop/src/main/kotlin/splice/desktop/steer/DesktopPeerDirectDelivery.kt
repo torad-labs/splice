@@ -2,6 +2,7 @@ package splice.desktop.steer
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -18,6 +19,7 @@ import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peercontrol.DesktopProjectDelivery
 import splice.sessions.peercontrol.PeerMail
+import splice.sessions.peercontrol.ReceiptOutcome
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -61,7 +63,8 @@ public data class DesktopDeliveryTiming(
 /**
  * Offer new Project mail to an active turn as agent input. The journal is the inbox for every other case.
  * Never launch a client or start a turn. A later live send cannot advance the read cursor past held mail.
- * Recovery reconciles previously accepted commands and leaves unread mail for the Project mail tool.
+ * Recovery reconciles previously accepted commands, sends the receipts still owed for mail the chat acknowledged, and
+ * leaves unread mail for the Project mail tool.
  */
 public class DesktopPeerDirectDelivery(
     private val steer: ActiveDesktopSteer,
@@ -140,31 +143,42 @@ public class DesktopPeerDirectDelivery(
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
         val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
         val message = journalMail.read(peer, row)?.takeIf { it.id == id && it.sender == sender } ?: return null
-        return steer()?.acceptedPeer(message)?.enteredAt
-            ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, 0L).deliveredWakeAt()
+        val journaledAt = JsonScalars.long(row, "at") ?: 0L
+        val handoff = steer()?.acceptedPeer(message)
+        val audit = DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, journaledAt)
+        // The audit goes before the wake, whose own look at the log does not know the handoff. Once the journal has
+        // rolled, an id can be used again: a start from before this row was an earlier message's.
+        return listOfNotNull(handoff?.enteredAt, audit.startedAt(handoff), audit.deliveredWakeAt())
+            .firstOrNull { it >= journaledAt }
     }
 
+    /** The receipts go on when the request that asked for them ends; one this daemon does not get to, or that could not
+     *  be delivered, is owed by the next. Between a receipt and the note that it went, a stop makes the next daemon
+     *  send it again. Each is sent by what was kept of its message, since the journal can have a later one there. */
     override suspend fun acknowledge(peer: String, after: Long, through: Long) {
         val inbox = mail() ?: return
-        var cursor = after
-        while (cursor < through) {
-            val page = inbox.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = messageKinds)
-            if (page.items.isEmpty() || page.next <= cursor) return
-            for (row in page.items) {
-                if (requireNotNull(JsonScalars.long(row, "seq")) > through) return
-                acknowledgeRow(peer, row)
+        scope.async {
+            for (letter in inbox.acknowledged(peer).filter { !it.told && it.seq in (after + 1)..through }) {
+                if (acknowledgeRow(peer, letter.row) != ReceiptOutcome.FAILED) inbox.told(peer, letter.seq)
             }
-            cursor = page.next
-        }
+        }.await()
     }
 
-    private suspend fun acknowledgeRow(peer: String, row: JsonObject) {
-        val message = journalMail.read(peer, row) ?: return
-        receiptForRow(message, row)?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
+    private suspend fun acknowledgeRow(peer: String, row: JsonObject): ReceiptOutcome {
+        val message = journalMail.read(peer, row) ?: return ReceiptOutcome.NO_RECIPIENT
+        val receipt = receiptForRow(message, row) ?: return ReceiptOutcome.NO_RECIPIENT
+        return receipt.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
     }
 
     private fun recoverPeer(peer: String, peerMail: PeerMail) {
         var cursor = peerMail.readCursor(peer)
+        val read = cursor
+        scope.launch {
+            Cancellables.runCatchingCancellable { acknowledge(peer, 0L, read) }.onFailure { failure ->
+                HandledFailures.record("desktop.peer_direct.owed_receipts", failure)
+                log("[desktop-peer] receipts for ${LogSafe.str(peer)} failed: ${SafeFailureText.render(failure)}\n")
+            }
+        }
         var more = true
         while (more) {
             val page = peerMail.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = messageKinds)
@@ -194,7 +208,7 @@ public class DesktopPeerDirectDelivery(
                 waiter.wait(timing.receiptWaitMs)
                 sink = factory.create(message.peer, message.id, message.sender, address)
             }
-            sink?.send(status, detail)
+            sink?.send(status, detail) ?: ReceiptOutcome.FAILED
         }
     }
 

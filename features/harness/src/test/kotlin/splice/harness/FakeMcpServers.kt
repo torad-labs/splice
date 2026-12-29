@@ -96,12 +96,15 @@ done
 /** A server at a URL, as the hub hosts one for every session: the tool answers over the post's own stream of events,
  *  after one progress message, and each post's headers are kept. With [onSession], it answers as the daemon's MCP host
  *  does instead: the call's answer is one JSON object, and its progress (a message, then a line with none) goes on the
- *  session's own stream, the GET the client opens. With [holdsNotices], its reply to a notification never ends. */
+ *  session's own stream, the GET the client opens. With [holdsNotices], its reply to a notification never ends.
+ *  [opens] is what its answer to `initialize` holds beside the id. */
 class HttpMcp(
     private val text: String = FOUND,
     private val onSession: Boolean = false,
     private val holdsNotices: Boolean = false,
+    private val opens: String = ""","result":{"protocolVersion":"2025-06-18","capabilities":{}}""",
 ) : AutoCloseable {
+    private val handlers = Executors.newCachedThreadPool()
     private val pushes = LinkedBlockingQueue<String>()
     private val closing = CountDownLatch(1)
 
@@ -116,7 +119,7 @@ class HttpMcp(
     @Volatile var ended: Boolean = false
 
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        executor = Executors.newCachedThreadPool()
+        executor = handlers
         createContext("/mcp/notes") { ex -> ex.use(::handle) }
         start()
     }
@@ -143,7 +146,7 @@ class HttpMcp(
         when (body["method"]?.jsonPrimitive?.content) {
             "initialize" -> {
                 ex.responseHeaders.add("Mcp-Session-Id", "session-1")
-                json(ex, """{"jsonrpc":"2.0","id":$id,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}""")
+                json(ex, """{"jsonrpc":"2.0","id":$id$opens}""")
             }
             "tools/call" -> called(ex, id, body["params"]?.jsonObject?.get("_meta")?.jsonObject?.get("progressToken"))
             else -> if (holdsNotices) held(ex) else ex.sendResponseHeaders(ACCEPTED, -1)
@@ -203,6 +206,7 @@ class HttpMcp(
         pushes.put(CLOSED)
         closing.countDown()
         server.stop(0)
+        handlers.shutdownNow()
     }
 }
 

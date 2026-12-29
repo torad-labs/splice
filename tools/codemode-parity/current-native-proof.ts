@@ -27,15 +27,16 @@ async function command(argv: string[], outputPath?: string): Promise<{ exitCode:
     return { exitCode, stdout: out, stderr };
   } finally { clearTimeout(timeout); }
 }
-async function downloadPinned(url: string, path: string, digest: string): Promise<string> {
+/** A cached file with this digest, else a fresh download that must have it. */
+export async function downloadPinned(url: string, path: string, digest: string): Promise<string> {
   try { if (sha256(await readFile(path)) === digest) return path; } catch (err) { if (!isErrno(err, "ENOENT")) recordHandledError("parity.native-proof.cached-download", err); }
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${crypto.randomUUID()}.part`;
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(180_000) });
-    assert.ok(response.ok, `official proof bootstrap failed (${response.status}): ${url}`);
+    assert.ok(response.ok, `pinned download failed (${response.status}): ${url}`);
     await Bun.write(temporary, response);
-    assert.equal(sha256(await readFile(temporary)), digest, `downloaded verifier digest mismatch: ${url}`);
+    assert.equal(sha256(await readFile(temporary)), digest, `pinned download digest mismatch: ${url}`);
     await rename(temporary, path); return path;
   } finally { await rm(temporary, { force: true }); }
 }

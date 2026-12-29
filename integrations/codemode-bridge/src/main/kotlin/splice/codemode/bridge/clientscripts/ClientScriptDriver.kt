@@ -5,6 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splice.codemode.bridge.CodeModeInterruptedCell
+import splice.codemode.bridge.stream.CodeModeArgumentException
 import splice.codemode.bridge.stream.CodeModeHeldNativeCell
 import splice.codemode.bridge.stream.interrupt.CodeModeNativeInterrupts
 import splice.core.util.ElapsedClock
@@ -56,8 +57,12 @@ internal class ClientScriptDriver(
         } catch (error: IOException) {
             note(run, "ended", error)
             answers.say(run, ENGINE_STOPPED)
-        } catch (error: IllegalArgumentException) {
+        } catch (error: CodeModeArgumentException) {
+            // SAFE-RENDER-EXEMPT[2026-12-29]: it says what is wrong with the model's own call, to that model.
             answers.say(run, error.message.orEmpty())
+        } catch (error: IllegalArgumentException) {
+            note(run, "ended", error)
+            answers.say(run, ENGINE_STOPPED)
         }
     }
 
@@ -199,7 +204,7 @@ internal class ClientScriptDriver(
         is CodeModeStep.Completed, is CodeModeStep.Yielded -> answers.finish(run, step)
     }
 
-    private fun note(run: ClientScriptRun, what: String, error: IOException) {
+    private fun note(run: ClientScriptRun, what: String, error: Exception) {
         log("[code-mode] client script ${run.call.callId} $what: ${SafeFailureText.render(error)}\n")
     }
 }

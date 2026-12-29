@@ -26,21 +26,7 @@ import splice.upstream.codemode.CodeModeStep
 class CodexCodeModeEnvironmentTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a tool list that grows after the script turn still resumes and rewrites the history`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("runtime-read", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(liteBody(tools = listOf("Read"), instructions = "s"), sink) {
-                RoundResult.Outcome(outerOutcome())
-            }
-        val readId = sink.tools.single().id
+        val (runtime, manager, readId) = parkedRead(instructions = "s")
 
         var posted = ""
         val outcome = manager.interceptor(turn(readId, "A"), null, disableParallel = false)
@@ -62,19 +48,7 @@ class CodexCodeModeEnvironmentTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `instructions that change after the script turn still place the record`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("runtime-read", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(liteBody(listOf("Read"), "first prompt"), sink) { RoundResult.Outcome(outerOutcome()) }
-        val readId = sink.tools.single().id
+        val (_, manager, readId) = parkedRead("first prompt")
 
         var posted = ""
         manager.interceptor(turn(readId, "A"), null, disableParallel = false)
@@ -91,19 +65,7 @@ class CodexCodeModeEnvironmentTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a completed record whose metadata predates v3 still folds to its exec call and output`() = runTest {
-        val runtime = ScriptedRuntime(
-            ArrayDeque(
-                listOf(
-                    CodeModeStep.Calls(listOf(call("runtime-read", "Read"))),
-                    CodeModeStep.Completed("done"),
-                ),
-            ),
-        )
-        val manager = bridge(runtime)
-        val sink = RecordingSink()
-        manager.interceptor(turn(), null, disableParallel = false)
-            .intercept(liteBody(listOf("Read"), "s"), sink) { RoundResult.Outcome(outerOutcome()) }
-        val readId = sink.tools.single().id
+        val (_, manager, readId) = parkedRead("s")
         manager.interceptor(turn(readId, "A"), null, disableParallel = false)
             .intercept(liteBody(listOf("Read"), "s", callback(readId)), RecordingSink()) {
                 RoundResult.Outcome(completedOutcome())
@@ -147,6 +109,25 @@ class CodexCodeModeEnvironmentTest : CodeModeBridgeTestSupport() {
         assertEquals(1, runtime.cell.advances)
         assertTrue(logLines.any { "belong to another session or model" in it })
     }
+
+    /** A script that waits on its Read call and completes on the answer, started by a request with [instructions]. */
+    private suspend fun parkedRead(instructions: String): ParkedRead {
+        val runtime = ScriptedRuntime(
+            ArrayDeque(
+                listOf(
+                    CodeModeStep.Calls(listOf(call("runtime-read", "Read"))),
+                    CodeModeStep.Completed("done"),
+                ),
+            ),
+        )
+        val manager = bridge(runtime)
+        val sink = RecordingSink()
+        manager.interceptor(turn(), null, disableParallel = false)
+            .intercept(liteBody(listOf("Read"), instructions), sink) { RoundResult.Outcome(outerOutcome()) }
+        return ParkedRead(runtime, manager, sink.tools.single().id)
+    }
+
+    private data class ParkedRead(val runtime: ScriptedRuntime, val manager: CodexCodeModeBridge, val readId: String)
 
     private fun liteBody(tools: List<String>, instructions: String, history: String = ""): String {
         val toolItems = tools.joinToString(",") { """{"type":"function","name":"$it"}""" }

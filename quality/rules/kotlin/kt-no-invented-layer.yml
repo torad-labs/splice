@@ -2,11 +2,6 @@
 # policy decides, a renderer writes text, a port is a seam, a plan is data. A type named for a layer says where it
 # sits in a diagram and nothing about its behavior, and the next author adds a sibling to match it.
 #
-# THE SCAR. Eight declarations carried the suffixes at the time the rule was written (FoldController,
-# ToolSearchController, PassthroughReanchorController, ResponsesReanchorController, ResponsesToolSearchController,
-# ResponsesFoldController, FailurePresenter, and the Provider members that exposed them). All eight were renamed by what
-# they do in the same change, and the rule landed at zero hits tree-wide.
-#
 # COMPLIANT FORMS: `FoldPolicy`, `FailureRenderer`, `ReanchorPolicy`. Wire names, serial names, log keys and config keys
 # are strings, not declarations, and this rule never reads them.
 #

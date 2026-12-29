@@ -1,7 +1,6 @@
 package splice.core.topology
 
 import kotlinx.serialization.json.Json
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,7 +9,7 @@ class NativeCodeModeTimeoutRetirementTest {
     @Test
     fun `a retained legacy timeout reports its key and the native observation migration`() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            assertNull(Json.decodeFromString<QuirksConfig>("""{"code_mode_timeout_ms":5000}""").codeModeTimeoutMs)
+            val _ = Json.decodeFromString<QuirksConfig>("""{"code_mode_timeout_ms":5000}""")
         }
         val message = failure.message.orEmpty()
         assertTrue(message.contains("code_mode_timeout_ms"), message)

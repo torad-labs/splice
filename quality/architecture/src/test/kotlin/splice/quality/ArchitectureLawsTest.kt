@@ -7,6 +7,7 @@ import com.lemonappdev.konsist.api.verify.assertTrue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertTrue as junitAssertTrue
 
@@ -26,16 +27,60 @@ private fun productionModules(map: ProjectMap): Set<String> =
         }
         .toSet()
 
-/** DR-165: one *RequestBuilder module's contract verdict, or null when it is fully covered. PURE for
- *  being a pure function: every live builder module already ships both halves,
- *  so the tree cannot red the CONSUMER half, and an addition the tree cannot falsify would be the
- *  exact defect this row repairs. The fixture below is what makes it real. */
-private fun contractViolation(module: String, hasFixture: Boolean, hasConsumer: Boolean): String? = when {
-    !hasFixture -> "$module ships a *RequestBuilder but no src/test/resources/contract/<name>.json"
-    !hasConsumer ->
-        "$module has a contract fixture but no *ContractTest.kt reading it — a golden " +
-            "nothing compares against pins nothing"
-    else -> null
+/** DR-165: the request-byte contract of one *RequestBuilder module, read from its directory, so the test below can
+ *  hand it a synthetic one: every live builder module complies, and the tree alone cannot red it. */
+private object RequestGoldens {
+    private val FIXTURE_READ = Regex("\\bval\\s+(\\w+)\\s*=[^\\n]*\\bgetResource\\s*\\(")
+    private val FIXTURE_PATH = Regex("\\s*\"/contract/([^\"]+)\\.json\"")
+    private val TEMPLATE = Regex("\\$\\{?(\\w+)\\}?")
+    private val LITERAL = Regex("\\s*\"([^\"$]+)\"")
+
+    /** The module's verdict, or null when every fixture it ships is compared by a test. */
+    fun violation(module: String, dir: File): String? {
+        val fixtures = File(dir, "src/test/resources/contract").listFiles { f -> f.extension == "json" }.orEmpty()
+            .map { it.nameWithoutExtension }.sorted()
+        val pinned = File(dir, "src/test/kotlin").walkTopDown()
+            .filter { it.isFile && it.name.endsWith("ContractTest.kt") }
+            .flatMap { compared(it.readText()) }.toSet()
+        val unread = fixtures - pinned
+        return when {
+            fixtures.isEmpty() -> "$module ships a *RequestBuilder but no src/test/resources/contract/<name>.json"
+            unread.isEmpty() -> null
+            else ->
+                "$module has contract fixture(s) ${unread.joinToString()} that no *ContractTest.kt compares: no " +
+                    "@Test there reads /contract/<name>.json and passes its bytes to assertArrayEquals — a golden " +
+                    "nothing compares against pins nothing"
+        }
+    }
+
+    /** The fixtures whose bytes a test in [source] compares, itself or through a helper it names them to. */
+    private fun compared(source: String): List<String> {
+        val scopes = KotlinScopes(source)
+        return FIXTURE_READ.findAll(scopes.code).flatMap { read ->
+            val asserted = Regex("\\bassertArrayEquals\\s*\\(\\s*${read.groupValues[1]}\\.readBytes\\(\\)")
+            val function = scopes.functionAt(read.range.first)
+                ?.takeIf { asserted.containsMatchIn(scopes.text(it.body)) }
+            val fixture = FIXTURE_PATH.matchAt(source, read.range.last + 1)?.groupValues?.get(1)
+            if (function == null || fixture == null) emptyList() else namesOf(scopes, source, function, fixture)
+        }.toList()
+    }
+
+    /** What `/contract/$name.json` names when [function] runs: itself in a test, the callers' literals in a helper. */
+    private fun namesOf(
+        scopes: KotlinScopes,
+        source: String,
+        function: KotlinScopes.Header,
+        fixture: String,
+    ): List<String> {
+        val parameter = TEMPLATE.matchEntire(fixture)?.groupValues?.get(1)
+        if (parameter == null) return listOf(fixture).filter { isTest(function) }
+        return Regex("\\b${function.name}\\s*\\(").findAll(scopes.code)
+            .filter { call -> scopes.functionAt(call.range.first)?.let(::isTest) == true }
+            .mapNotNull { scopes.arguments(it.range.last).getOrNull(function.params.indexOf(parameter)) }
+            .mapNotNull { LITERAL.matchAt(source, it.first)?.groupValues?.get(1) }.toList()
+    }
+
+    private fun isTest(function: KotlinScopes.Header): Boolean = "@Test" in function.annotations
 }
 
 /** HD-9 (#924 capstone): the files allowed to directly construct
@@ -68,25 +113,21 @@ private fun passthroughQuirksAllowedPrefixes(map: ProjectMap): List<String> =
 
 /** HD-9: one file's PassthroughQuirks-construction violations, as violation lines. PURE so it can
  *  be proven against synthetic input — the live tree is clean today, so a silently-deleted matcher
- *  would look identical to a passing law. The declaring `class PassthroughQuirks(` line is not a
- *  construction and is skipped so the class's own file never self-reports. */
+ *  would look identical to a passing law. A construction is a call, spaced or not: the declaring
+ *  `class PassthroughQuirks(` is none, and neither are the words in a comment or a string. */
 private fun passthroughQuirksConstructionViolations(
     path: String,
     text: String,
     allowedPrefixes: List<String>,
 ): List<String> {
     if (allowedPrefixes.any { path.startsWith(it) }) return emptyList()
-    val violations = mutableListOf<String>()
-    text.lineSequence().forEachIndexed { index, line ->
-        if (line.contains("class PassthroughQuirks(")) return@forEachIndexed
-        if (line.contains("PassthroughQuirks(")) {
-            violations += "$path:${index + 1} constructs PassthroughQuirks outside its allowed sites " +
-                "(${allowedPrefixes.joinToString()}) — a provider's deformation " +
-                "profile belongs to the module that owns the provider or to head assembly, not to " +
-                "whichever file happens to need it."
-        }
-    }
-    return violations
+    val code = KotlinText.blankCommentsAndStrings(text)
+    return Regex("(?<!\\bclass\\s{1,9})\\bPassthroughQuirks[ \\t]*\\(").findAll(code).map { call ->
+        "$path:${KotlinText.lineOf(code, call.range.first)} constructs PassthroughQuirks outside its allowed sites " +
+            "(${allowedPrefixes.joinToString()}) — a provider's deformation " +
+            "profile belongs to the module that owns the provider or to head assembly, not to " +
+            "whichever file happens to need it."
+    }.toList()
 }
 
 /** HD-9 (#924 capstone): every production file under `src/main`, across every module that ships
@@ -135,13 +176,43 @@ class ArchitectureLawsTest {
     // a direct child of the root. The parse is the suite's one parse of the module (LawScopes).
     private fun mainScope(module: String) = LawScopes.main(map, module)
 
-    // DR-165: the live tree cannot red the consumer half (every builder module ships both halves),
-    // so the verdict is fed the missing halves directly.
+    // DR-165: the live tree cannot red either half (every builder module ships both), so the verdict reads a
+    // synthetic module.
     @Test
-    fun `the contract-coverage guard reports a missing fixture or a missing consumer - DR-165`() {
-        assertEquals(null, contractViolation(":dialect-x", hasFixture = true, hasConsumer = true))
-        assertNotNull(contractViolation(":dialect-x", hasFixture = false, hasConsumer = true))
-        assertNotNull(contractViolation(":dialect-x", hasFixture = true, hasConsumer = false))
+    fun `the contract-coverage guard reports a missing fixture or a missing consumer - DR-165`(@TempDir dir: File) {
+        val fixture = File(dir, "src/test/resources/contract/x.json").apply { parentFile.mkdirs() }
+        val consumer = File(dir, "src/test/kotlin/XContractTest.kt").apply { parentFile.mkdirs() }
+        val golden = "        val golden = requireNotNull(javaClass.getResource(\"/contract/x.json\"))\n"
+        val compare = "        assertArrayEquals(golden.readBytes(), bytes())\n"
+        val test = { body: String -> "class XContractTest {\n    @Test\n    fun pins() {\n$body    }\n}\n" }
+        val helper = "class XContractTest {\n    @Test\n    fun pins() { pinned(\"x\") }\n" +
+            "    private fun pinned(name: String) {\n" + golden.replace("/x.json", "/\$name.json") + compare +
+            "    }\n}\n"
+
+        consumer.writeText(test(golden + compare))
+        assertNotNull(RequestGoldens.violation(":dialect-x", dir), "a module with no fixture")
+        fixture.writeText("{}")
+        for (reader in listOf(test(golden + compare), helper)) {
+            consumer.writeText(reader)
+            assertEquals(null, RequestGoldens.violation(":dialect-x", dir), reader)
+        }
+        // The file name is no reader, and neither is a read that nothing compares or that no test runs.
+        val strays = listOf(
+            "class XContractTest",
+            test(""),
+            test(golden),
+            test(golden + compare).replace("    @Test\n", ""),
+            test(golden + compare).replace("/x.json", "/y.json"),
+            helper.replace("pinned(\"x\")", "pinned(\"y\")"),
+            test(golden + compare).lines().joinToString("\n") { "// $it" },
+        )
+        for (stray in strays) {
+            consumer.writeText(stray)
+            assertNotNull(RequestGoldens.violation(":dialect-x", dir), stray)
+        }
+        consumer.writeText(test(golden + compare))
+        File(fixture.parentFile, "stray.json").writeText("{}")
+        assertEquals(true, RequestGoldens.violation(":dialect-x", dir)?.contains("fixture(s) stray that"))
     }
 
     @Test
@@ -171,8 +242,8 @@ class ArchitectureLawsTest {
     // — codex-splice's mutant removed dialect-openai-responses and the suite stayed green 16/16,
     // so that module's request bytes went unpinned while the law still reported coverage.
     //
-    // It also now requires a live CONSUMER, not only a fixture: a contract/<name>.json that no
-    // *ContractTest reads is a golden nothing compares against — the same fail-open one layer down,
+    // It also requires a live CONSUMER of each fixture, not only the fixture: a contract/<name>.json that no
+    // *ContractTest compares is a golden nothing compares against — the same fail-open one layer down,
     // and the reason a fixture alone was never the guarantee this law claims to give.
     @Test
     fun `every RequestBuilder module ships a request-byte contract fixture and a test that reads it`() {
@@ -184,15 +255,7 @@ class ArchitectureLawsTest {
             builderModules.isNotEmpty(),
             "expected at least one *RequestBuilder module — did the module layout change?",
         )
-        val violations = builderModules.mapNotNull { module ->
-            val contractDir = File(map.dir(module), "src/test/resources/contract")
-            val hasFixture =
-                contractDir.isDirectory && !contractDir.listFiles { f -> f.extension == "json" }.isNullOrEmpty()
-            val testDir = File(map.dir(module), "src/test/kotlin")
-            val hasConsumer = testDir.isDirectory &&
-                testDir.walkTopDown().any { it.isFile && it.name.endsWith("ContractTest.kt") }
-            contractViolation(module, hasFixture, hasConsumer)
-        }
+        val violations = builderModules.mapNotNull { module -> RequestGoldens.violation(module, map.dir(module)) }
         junitAssertTrue(violations.isEmpty()) {
             violations.joinToString(
                 separator = "\n  - ",
@@ -261,6 +324,10 @@ class ArchitectureLawsTest {
         )
         assertEquals(1, violations.size)
         junitAssertTrue(violations.single().startsWith("$path:2 "), violations.single())
+        val spaced = "package splice.head\nval q = PassthroughQuirks (providerTag = key)\n"
+        assertEquals(1, passthroughQuirksConstructionViolations(path, spaced, allowedPrefixes).size, spaced)
+        val words = "package splice.head\n// PassthroughQuirks(x)\nval said = \"PassthroughQuirks(x)\"\n"
+        assertEquals(emptyList<String>(), passthroughQuirksConstructionViolations(path, words, allowedPrefixes), words)
     }
 
     // HD-9 (#924 capstone): dialects speak wire format; they do not read topology/operator config.

@@ -43,26 +43,9 @@ class SseEmitterTest {
     private fun lineAt(cause: FailureCause, reached: Boolean) =
         testVoice.ending(cause, Position(if (reached) Moment.MID_CONTENT else Moment.COMMITTED, streamBegan = reached))
 
-    private fun collector(): Pair<MutableList<String>, SseEmitter> {
-        val frames = mutableListOf<String>()
-        val emitter = emitters.create(
-            write = { frames.add(it) },
-            model = "claude-codex--gpt-5.6-sol",
-            usagePayload = { u ->
-                buildJsonObject {
-                    put("input_tokens", u?.inputTokens ?: 0)
-                    put("output_tokens", u?.outputTokens ?: 0)
-                }
-            },
-            streaming = StreamWiring(messageId = "msg_fixed"),
-            voice = testVoice,
-        )
-        return frames to emitter
-    }
-
     @Test
     fun `start is lazy - first block emits message_start then ping then block`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         assertTrue(frames.isEmpty())
         val idx = e.openText()
         assertEquals(0, idx.value)
@@ -78,7 +61,7 @@ class SseEmitterTest {
      *  event after it, nothing once the turn has ended. */
     @Test
     fun `heartbeat - silent before start, a ping event while open, silent after the terminal`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         e.heartbeat()
         assertTrue(frames.isEmpty(), "no ping ahead of message_start: $frames")
         e.ensureStarted()
@@ -94,7 +77,7 @@ class SseEmitterTest {
 
     @Test
     fun `tool flow - eager open, json deltas on same index, close`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         val tool = e.openTool(id = "toolu_9", name = "run")
         e.inputJsonDelta(tool, """{"com""")
         e.inputJsonDelta(tool, """mand":"ls"}""")
@@ -109,7 +92,7 @@ class SseEmitterTest {
     @Test
     fun `terminal derives stop_reason - tool_use beats max_tokens beats end_turn`() = runTest {
         suspend fun reasonFor(hasTool: Boolean, incomplete: Boolean): String {
-            val (frames, e) = collector()
+            val (frames, e) = sseCollector()
             e.emitTerminal(hasToolUse = hasTool, incomplete = incomplete, usage = Usage(1, 2))
             val delta = frames.first { it.startsWith("event: message_delta") }
             return Regex("\"stop_reason\":\"(\\w+)\"").find(delta)!!.groupValues[1]
@@ -121,7 +104,7 @@ class SseEmitterTest {
 
     @Test
     fun `an answer a dialect cut at a client stop string ends naming it, streamed or collected`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         e.stoppedAt("</block>")
         e.emitTerminal(hasToolUse = false, incomplete = false, usage = Usage(1, 2))
         val delta = frames.first { it.startsWith("event: message_delta") }
@@ -144,14 +127,15 @@ class SseEmitterTest {
 
     @Test
     fun `a permanent failure is an error event without assistant text or a clean stop`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         val cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE)
         e.emitError(cause)
         assertTrue(frames.single().startsWith("event: error\ndata: "), "$frames")
         assertEquals("invalid_request_error" to lineAt(cause, reached = true).text, errorOf(frames.single()))
         assertTrue(!e.endedCleanly)
+        val sealed = frames.toList()
         e.emitTerminal(false, false, Usage())
-        assertTrue(frames.last().startsWith("event: error"))
+        assertEquals(sealed, frames, "nothing follows the error, neither a second one nor a clean stop")
     }
 
     /** Failure-handling slice 2: the emitter is the one place an error frame is written, and its words are the line
@@ -181,7 +165,7 @@ class SseEmitterTest {
 
     @Test
     fun `an error after the turn ended writes no line`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         e.emitTerminal(false, false, Usage())
         e.emitError(FailureCause.Path.Stalled(Stall.IDLE))
         assertTrue(frames.none { it.startsWith("event: error") }, "$frames")
@@ -190,7 +174,7 @@ class SseEmitterTest {
 
     @Test
     fun `abandon seals with nothing on the wire`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         e.abandon()
         e.emitTerminal(false, false, Usage())
         assertTrue(frames.isEmpty())
@@ -198,7 +182,7 @@ class SseEmitterTest {
 
     @Test
     fun `one-shot helpers - addTextBlock and addRedactedThinking`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         e.addTextBlock("mirror text")
         e.addRedactedThinking("ZW5jcnlwdGVk")
         e.addTextBlock("") // no-op
@@ -211,7 +195,7 @@ class SseEmitterTest {
 
     @Test
     fun `closeAll closes only open blocks in order`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         val a = e.openText()
         val b = e.openThinking()
         e.closeBlock(a)
@@ -223,7 +207,7 @@ class SseEmitterTest {
 
     @Test
     fun `signature delta to a closed or unknown index is a no-op`() = runTest {
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         val t = e.openThinking()
         e.closeBlock(t)
         val before = frames.size
@@ -348,7 +332,7 @@ class SseEmitterTest {
     @Test
     fun `raw block verbs forward verbatim through the production emitter`() = runTest {
         val deltaEvent = "event: content_block_delta"
-        val (frames, e) = collector()
+        val (frames, e) = sseCollector()
         val raw = e.openRawBlock(
             buildJsonObject {
                 put("type", "server_tool_use")

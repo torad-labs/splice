@@ -1,16 +1,13 @@
 // NEW: V4-152 — split out of GrokAuthProviderTest.kt, which held SEVEN classes in one 830-line file
 // and tripped detekt's LargeClass ceiling at 400. This class is NOT new: it already existed and
-// already had its own JUnit report, so only its FILE was wrong. It arrives verbatim, including the
-// two private helpers it carries rather than shares — the idiom an earlier split in this file
-// established. Acceptance: :providers-grok:test reports the same total before and after.
+// already had its own JUnit report, so only its FILE was wrong. It arrives verbatim.
+// Acceptance: :providers-grok:test reports the same total before and after.
 package splice.provider.grok
 
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.SYNTHETIC_EXPIRY_TTL_MS
 import java.nio.file.Files
@@ -19,26 +16,8 @@ import java.nio.file.attribute.FileTime
 import java.util.concurrent.atomic.AtomicInteger
 
 /** DR-145's peer-rotation expiry arm, in its own class because GrokAuthProviderTest is at detekt's
- *  LargeClass ceiling. Carries its own copies of the two helpers it needs — they are private to the
- *  sibling class above. */
+ *  LargeClass ceiling. */
 class GrokPeerRotationExpiryTest {
-
-    private fun authFile(dir: Path, access: String, expiresAtMs: Long?): Path {
-        val file = dir.resolve(".grok").resolve("auth.json")
-        Files.createDirectories(file.parent)
-        val expires = expiresAtMs?.let { """"expires":$it,""" }.orEmpty()
-        Files.writeString(
-            file,
-            """{"tokens":{"access_token":"$access","refresh_token":"grok-refresh"},
-                $expires"cli_field":"keep-me"}""",
-        )
-        return file
-    }
-
-    private fun bearerToken(creds: Credentials?): String {
-        assertTrue(creds is Credentials.Bearer)
-        return (creds as Credentials.Bearer).token
-    }
 
     // DR-145 (provider sweep, 2026-08-31): peerRotation is a SECOND writer of the credential cache
     // and it skipped the SH-01/G18 synthesized-expiry policy that readSnapshot applies. An adopted

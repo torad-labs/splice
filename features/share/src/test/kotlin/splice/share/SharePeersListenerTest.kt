@@ -15,18 +15,33 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
 import splice.core.topology.ShareConfig
+import splice.core.util.EnvReader
+import splice.share.server.AttachedPrefixes
+import splice.share.server.LanAdmission
 import splice.share.server.PeerCaller
 import splice.share.server.PeerCallers
 import splice.share.server.ShareListener
 import splice.share.server.SharePeerAnswer
 import splice.share.server.SharePeers
+import splice.share.server.SharePrefix
+import splice.share.server.TailnetIdentity
+import splice.share.server.TailnetOwnerCheck
+import splice.share.server.TailscaleCli
+import java.net.InetAddress
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ConcurrentLinkedQueue
+
+// Long enough for a CLI that answers at once, however busy the machine is.
+private const val CLI_ANSWER_MS = 30_000L
 
 internal class SharePeersListenerTest {
     private val sharePort = TestPorts.reserve()
@@ -104,6 +119,24 @@ internal class SharePeersListenerTest {
         assertEquals(403, status, "$body")
         assertEquals("friends-box belongs to another Tailscale user", error(body))
         assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun `a Tailscale CLI cut off in the middle of an endless answer is said to have answered too much`(
+        @TempDir dir: Path,
+    ) {
+        val endless = dir.resolve("tailscale")
+        Files.writeString(endless, "#!/bin/sh\nhead -c 4000000 /dev/zero || exit 3\n")
+        Files.setPosixFilePermissions(endless, PosixFilePermissions.fromString("rwx------"))
+        val tailnet = AttachedPrefixes { listOf(SharePrefix(InetAddress.getByName("100.101.102.103"), 32, "utun4")) }
+        val cli = TailscaleCli(EnvReader { null }, timeoutMs = CLI_ANSWER_MS, places = listOf(endless.toString()))
+        val check = TailnetOwnerCheck(LanAdmission("laptop", emptyList(), tailnet), TailnetIdentity(cli))
+        listening(PeerCallers { check.caller("100.101.7.8") })
+
+        val (status, body) = request("/peers")
+
+        assertEquals(403, status, "$body")
+        assertTrue(error(body).contains("tailscale status answered too much to read"), error(body))
     }
 
     @Test

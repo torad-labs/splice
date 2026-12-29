@@ -127,5 +127,15 @@ class ActivityDaysSweepTest {
         awaitUntil("the day that left the window went within the longest wait, not 14 hours on") {
             !Files.exists(first)
         }
+
+        // The same days opened again with a longer window: the sweeps of the store before it keep out of them.
+        val _ = ActivityDays(dir, "edges", 7, WallClock { now.get() }, maxSweepWaitMs = TEST_WAIT_CAP_MS)
+        val older = seed(dir, "edges", TODAY.minusDays(1))
+        val expired = seed(dir, "edges", TODAY.minusDays(8))
+        repeat(2) {
+            awaitUntil("the later store swept its own window") { !Files.exists(expired) }
+            assertTrue(Files.exists(older), "a day only the earlier store's window had passed stays")
+            seed(dir, "edges", TODAY.minusDays(8))
+        }
     }
 }

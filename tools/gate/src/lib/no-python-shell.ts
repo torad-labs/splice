@@ -167,7 +167,6 @@ export function analyzeWords(rawWords: readonly ShellWord[]): WordFacts {
     }
     const options = WRAPPER_ARG_OPTIONS[name];
     if (!options) return facts;
-    if (name === "command" && rest.some((w) => w === "-v" || w === "-V")) return facts; // a lookup, not a run
     let j = at + 1;
     let positionals = WRAPPER_POSITIONALS[name] ?? 0;
     while (j < words.length) {
@@ -176,6 +175,7 @@ export function analyzeWords(rawWords: readonly ShellWord[]): WordFacts {
         j++;
         break;
       }
+      if (name === "command" && (w === "-v" || w === "-V")) return facts; // a lookup, not a run
       if (w.startsWith("-") && w.length > 1) j += options.has(w) ? 2 : 1;
       else if (ASSIGNMENT.test(w)) j++;
       else if (positionals > 0) {
@@ -198,6 +198,26 @@ function recordScript(facts: WordFacts, runtime: Call["runtime"], rest: readonly
   }
 }
 
+/** Every match of the inline [rules] in [dir], which holds the [batch] batch, read from [files]. A scan that failed, or that
+ *  answered with no match list, says nothing about them: it must fail the wall, never read as "no matches". */
+export function scanBatch<Hit>(repoRoot: string, rules: string, dir: string, batch: string, files: readonly string[]): Hit[] {
+  const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--inline-rules", rules, "--json=compact", dir], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (r.exitCode !== 0) {
+    throw new Error(`no-python: ast-grep failed on the ${batch} batch (exit ${r.exitCode}) reading ${files.slice(0, 8).join(", ")}: ${r.stderr.toString().trim()}`);
+  }
+  let hits: unknown;
+  try {
+    hits = JSON.parse(r.stdout.toString());
+  } catch (err) {
+    throw new Error(`no-python: ast-grep returned unreadable output for the ${batch} batch (exit ${r.exitCode}): ${r.stderr.toString().trim() || errorMessage(err)}`, { cause: err });
+  }
+  if (!Array.isArray(hits)) throw new Error(`no-python: ast-grep returned no match list for the ${batch} batch`);
+  return hits as Hit[];
+}
+
 const COMMANDS_RULE = `id: shell-commands
 language: bash
 severity: hint
@@ -212,22 +232,9 @@ function commandsOf(repoRoot: string, snippets: readonly string[], labels: reado
   const dir = mkdtempSync(join(tmpdir(), "no-python-shell-"));
   try {
     snippets.forEach((text, i) => writeFileSync(join(dir, `${i}.sh`), text));
-    const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--inline-rules", COMMANDS_RULE, "--json=compact", dir], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    // A scan that failed says nothing about the snippets: it must fail the wall, never read as "no commands".
-    if (r.exitCode !== 0) {
-      const files = [...new Set(labels)].slice(0, 8).join(", ");
-      throw new Error(`no-python: ast-grep failed on the shell batch (exit ${r.exitCode}) reading ${files}: ${r.stderr.toString().trim()}`);
+    for (const h of scanBatch<{ file: string; text: string }>(repoRoot, COMMANDS_RULE, dir, "shell", [...new Set(labels)])) {
+      out[Number(basename(h.file, ".sh"))]!.push(h.text);
     }
-    let hits: { file: string; text: string }[];
-    try {
-      hits = JSON.parse(r.stdout.toString() || "[]");
-    } catch (err) {
-      throw new Error(`no-python: ast-grep returned unreadable output for the shell batch (exit ${r.exitCode}): ${r.stderr.toString().trim() || errorMessage(err)}`, { cause: err });
-    }
-    for (const h of hits) out[Number(basename(h.file, ".sh"))]!.push(h.text);
     return out;
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -173,7 +173,6 @@ class LaunchCommandTest {
         val stdout: MutableList<String>,
         val stderr: MutableList<String>,
         val sentPeerBriefs: MutableList<Pair<String, String>>,
-        val pauses: MutableList<Long>,
     )
 
     private fun createRig(
@@ -184,7 +183,6 @@ class LaunchCommandTest {
         val stdout = mutableListOf<String>()
         val stderr = mutableListOf<String>()
         val sentBriefs = mutableListOf<Pair<String, String>>()
-        val pauses = mutableListOf<Long>()
         val shimPath = tmp.resolve("share/splice/splice-launch")
         val seatdPath = if (options.seatdPresent) tmp.resolve("seatd") else null
         val deps = LaunchDependencies(
@@ -222,9 +220,7 @@ class LaunchCommandTest {
                     override fun isPeerBound(): Boolean = options.peerCaller
                 },
                 pause = object : PeerWaitPause {
-                    override fun pauseMs(ms: Long) {
-                        pauses += ms
-                    }
+                    override fun pauseMs(ms: Long) = Unit
                 },
             ),
         )
@@ -234,6 +230,6 @@ class LaunchCommandTest {
             desktop = { error("this test launches no Desktop") },
             deps = deps,
         )
-        return TestRig(command, stdout, stderr, sentBriefs, pauses)
+        return TestRig(command, stdout, stderr, sentBriefs)
     }
 }

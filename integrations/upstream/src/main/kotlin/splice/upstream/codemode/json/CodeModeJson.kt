@@ -57,6 +57,7 @@ public object CodeModeJson {
         } == true
 }
 
-/** The diagnostic contains only an authored reason and byte location, never the input text. */
+/** serde's diagnostic for the input it refused. A type error quotes the offending value, as serde does, so the text can
+ *  hold what the input held: keep it out of logs that are not redacted. */
 public class CodeModeJsonException(public val diagnostic: String, cause: IllegalArgumentException) :
     IllegalArgumentException(diagnostic, cause)

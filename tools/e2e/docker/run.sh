@@ -59,6 +59,11 @@ while [ $# -gt 0 ]; do
     *) echo "run.sh: unknown arg $1" >&2; exit 2 ;;
   esac
 done
+if [ -n "$RELEASE" ] && [ -n "$JAR$SHIM" ]; then
+  echo "run.sh: --release installs the published pair and --jar/--shim another one; pass one or the other" >&2; exit 2
+fi
+if [ -z "$JAR" ] && [ -n "$SHIM" ]; then echo "run.sh: --shim needs --jar" >&2; exit 2; fi
+if [ -n "$JAR" ] && [ -z "$SHIM" ]; then echo "run.sh: --jar needs --shim" >&2; exit 2; fi
 if [ -n "$PROBE_MESSAGE" ] && [ "$SCENARIO_NAME" != "plan-limit" ]; then
   echo "run.sh: --probe-message belongs to --scenario plan-limit" >&2; exit 2
 fi
@@ -118,7 +123,6 @@ if [ -n "$RELEASE" ]; then
   fetch_release "$RELEASE" "$ART"
   JAR_ASSET="$(release_jar_asset "$ART")"
 elif [ -n "$JAR" ]; then
-  [ -n "$SHIM" ] || { echo "run.sh: --jar needs --shim" >&2; exit 2; }
   DIST=$(dirname "$JAR")
   if [ -n "$UPGRADE_FROM" ] && ! legacy_tag "$UPGRADE_FROM" && [ "${JAR##*/}" = splice-linux-amd64.jar ]; then
     # The staged manifest names the platform jar, not the universal one. Exercise its installer too.
@@ -205,8 +209,9 @@ if [ "$BUILD" = 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     -t "$IMAGE" >/dev/null
 fi
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_OUT="$(mktemp -d "${TMPDIR:-/tmp}/splice-e2e-out.XXXXXX")"
+# Two runs may start in one second: the run's own directory suffix keeps their receipts apart.
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)-${RUN_OUT##*.}"
 chmod 0777 "$RUN_OUT"
 # For the fresh-machine scenario, mount a clean writable /etc/claude-code directory so
 # `splice desktop wrapper --install` can verify real 0644 creation and merge without rebuilding Dockerfile.

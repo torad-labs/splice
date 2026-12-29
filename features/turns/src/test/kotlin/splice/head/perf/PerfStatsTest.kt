@@ -5,6 +5,7 @@ package splice.head.perf
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -50,11 +51,7 @@ class PerfStatsTest {
         ws.sendAccepted()
         now = 140L
         ws.firstFragment()
-        val file = tmp.resolve("perf.jsonl")
-        val stats = PerfStats(file, clock = { 123L })
-        stats.record(PerfRowMeta("synthetic", "ok", compact = false), perf.snapshot())
-        awaitPerfWrites(file, stats)
-        val row = Json.parseToJsonElement(Files.readAllLines(file).single()).jsonObject
+        val row = persistedRow(tmp, perf)
         assertEquals(JsonNull, row[PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS])
         assertEquals(JsonNull, row[PerfKeys.UPSTREAM_WRITE_TO_FIRST_BYTE_MS])
         assertEquals(JsonNull, row[PerfKeys.ARRIVAL_TO_UPSTREAM_HEADERS_START_MS])
@@ -78,11 +75,7 @@ class PerfStatsTest {
         timing.headersDelivered()
         now = 180
         timing.firstByte()
-        val file = tmp.resolve("perf.jsonl")
-        val stats = PerfStats(file, clock = { 123L })
-        stats.record(PerfRowMeta("synthetic", "ok", compact = false), perf.snapshot())
-        awaitPerfWrites(file, stats)
-        val row = Json.parseToJsonElement(Files.readAllLines(file).single()).jsonObject
+        val row = persistedRow(tmp, perf)
         assertEquals(80L, row[PerfKeys.ARRIVAL_TO_UPSTREAM_HEADERS_START_MS]?.jsonPrimitive?.longOrNull)
         assertEquals(15L, row[PerfKeys.UPSTREAM_HEADERS_START_TO_KTOR_HEADERS_MS]?.jsonPrimitive?.longOrNull)
         assertEquals(70L, row[PerfKeys.ARRIVAL_TO_UPSTREAM_WRITE_MS]?.jsonPrimitive?.longOrNull)
@@ -373,16 +366,19 @@ class PerfStatsTest {
         awaitPerfWrites(file, stats)
 
         val session = "a6b15bd7-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
-        assertTrue(stats.sessionTail(session).turns.size < 400, "the tail holds only part of the session")
+        assertTrue(stats.sessionTail(session).turns.size in 1 until 400, "the tail holds only part of the session")
         val total = totals.totalFor(session)!!.models.getValue(opus)
         assertEquals(400L, total.turns, "every row of the session, and not the one with no session")
         assertEquals(400 * price.usd(opus, turn().counters)!!, total.usd, 1e-9)
         assertEquals(null, price.usd(opus, mapOf(PerfKeys.IN_TOKENS to 100_000L, PerfKeys.OUT_TOKENS to 1_000L)))
     }
 
-    private fun awaitPerfWrites(file: Path, stats: PerfStats) {
-        assertTrue(AsyncFileIo.awaitFile(file)) {
-            "Perf writes did not settle: sink=${stats.sink.status()}, lane=${AsyncFileIo.workSnapshot}"
-        }
+    /** The one row [perf] leaves in the log. */
+    private fun persistedRow(tmp: Path, perf: TurnPerf): JsonObject {
+        val file = tmp.resolve("perf.jsonl")
+        val stats = PerfStats(file, clock = { 123L })
+        stats.record(PerfRowMeta("synthetic", "ok", compact = false), perf.snapshot())
+        awaitPerfWrites(file, stats)
+        return Json.parseToJsonElement(Files.readAllLines(file).single()).jsonObject
     }
 }

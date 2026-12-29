@@ -4,6 +4,7 @@
 package splice.head.transport
 
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.map
 import splice.core.perf.PerfKeys
 import splice.core.turn.TurnOutcome
 import splice.head.turn.TurnDrive
@@ -15,6 +16,7 @@ import splice.upstream.Provider
 import splice.upstream.StreamRead
 import splice.upstream.TurnSignals
 import splice.upstream.WsPathPulse
+import splice.upstream.failure.FailureEventMask
 import splice.upstream.transport.UpstreamResponse
 import splice.upstream.transport.UpstreamTransport
 import java.io.IOException
@@ -25,15 +27,18 @@ internal class SseRoundConsume(
     private val telemetry: TurnTelemetry,
     private val tearAwareEvents: TearAwareEvents,
 ) {
-    /** The first-event wait excludes client opening, which is synchronous downstream delivery too. */
-    private suspend fun openClient(drive: TurnDrive) {
+    /** Opens the client's response and answers how long that took. The first-event wait excludes client opening, which
+     *  is synchronous downstream delivery too. */
+    private suspend fun openClient(drive: TurnDrive): Long {
         val openingStartedMs = drive.perf.elapsedMs()
+        val blockedMs: Long
         try {
             drive.emitter.ensureStarted()
         } finally {
-            val blockedMs = drive.perf.elapsedMs() - openingStartedMs
+            blockedMs = drive.perf.elapsedMs() - openingStartedMs
             drive.perf.maxCount(PerfKeys.UP_BLOCKED_MAX_MS, blockedMs)
         }
+        return blockedMs
     }
 
     suspend fun consume(inputs: WsRoundInputs, resp: UpstreamResponse): StreamRead<TurnOutcome> {
@@ -50,9 +55,8 @@ internal class SseRoundConsume(
         )
         val translator = provider.streamTranslator(drive.meta, signals)
         translator.prepareSink(inputs.sink)
-        val openingStartedMs = drive.perf.elapsedMs()
-        openClient(drive)
-        val postedAtMs = resp.postedAtMs?.plus(drive.perf.elapsedMs() - openingStartedMs)
+        val openingMs = openClient(drive)
+        val postedAtMs = resp.postedAtMs?.plus(openingMs)
         // Fresh upstream round/attempt: clear a stale Idle sentinel (DR-7). The idle TIER needs no
         // reset — the poller below reads this round's own client-frame probe, so a (possibly long,
         // silent) prefill is judged against firstByteTimeout until the client has seen content.
@@ -113,14 +117,15 @@ internal class SseRoundConsume(
         // now — launched once in driveOneTurn, cancelled there.)
         try {
             // DR-90: baseline THIS ATTEMPT, not the round — UpstreamClient reuses [inputs] across
-            // stream reissues (G5), so the round-scoped [WsRoundInputs.eventsBase] counts attempt
-            // 1's events against a reissued attempt and skips the G2 zero-event reclassify exactly
-            // when the reissue came back as a dead-head body (HTML login 200). The inputs field
-            // stays for the WS overlay, which runs at most once per round and always FIRST.
-            val eventsBase = drive.perfCounter(PerfKeys.EVENTS_IN)
+            // stream reissues (G5), so a round-scoped baseline would count attempt 1's events against a
+            // reissued attempt and skip the G2 zero-event reclassify exactly when the reissue came back
+            // as a dead-head body (HTML login 200).
+            val eventsBase = drive.perf.count(PerfKeys.EVENTS_IN)
             val capture = ZeroEventCapture()
             val end = RoundEnd(postedAtMs)
+            val mask = FailureEventMask(resp.sent)
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
+                .map { event -> mask.masked(event) }
             val rawOutcome = translator.driveTurn(events, end.gate(inputs.sink))
             // An attempt that ended early has no outcome of its own to mark, classify or report.
             end.early()?.let { early ->
@@ -133,8 +138,8 @@ internal class SseRoundConsume(
             val classified = zeroEvent.classify(
                 drive,
                 rawOutcome,
-                capture.snippet.toString(),
-                drive.perfCounter(PerfKeys.EVENTS_IN) - eventsBase,
+                resp.sent.mask(capture.snippet.toString()),
+                drive.perf.count(PerfKeys.EVENTS_IN) - eventsBase,
                 telemetry,
             )
             return StreamRead.Read(drive.emptyReasoning.ended(classified))

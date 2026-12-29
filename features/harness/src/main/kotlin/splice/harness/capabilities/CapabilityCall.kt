@@ -106,7 +106,6 @@ internal class CapabilityCall(
         posted: WorkerPosted = WorkerPosted { },
         progress: WorkerProgress = WorkerProgress { },
     ): WorkerEnd {
-        // `timeout_s` is in seconds, the wait in milliseconds
         val limitMs = TimeUnit.SECONDS.toMillis(capability.limits.timeoutS.toLong())
         return withTimeoutOrNull(limitMs) { worked(capability, on, progress, posted) }
             ?: WorkerEnd.Failed("it passed its time limit of ${capability.limits.timeoutS} s")

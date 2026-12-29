@@ -20,7 +20,7 @@ class DrainingRestartSupervisionTest {
         )
         assertTrue(
             !DrainingRestartAdapter(EnvReader { null })(),
-            "a hand-started daemon is supervised by nothing, and the route must refuse it",
+            "a hand-started daemon is supervised by nothing",
         )
         assertTrue(
             !DrainingRestartAdapter(EnvReader { if (it == INVOCATION_ID) "  " else null })(),

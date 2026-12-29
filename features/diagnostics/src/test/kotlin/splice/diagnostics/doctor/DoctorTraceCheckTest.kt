@@ -54,28 +54,12 @@ class DoctorTraceCheckTest {
         .configurationChecks(DoctorTopology.Parsed(TopologyLoader.parse(toml)), Paths.get("/tmp/splice.toml"))
         .filter { it.name.startsWith("trace:") }
 
-    private fun head(key: String, trace: String?, retention: String? = null, port: Int = 3901): String = buildString {
-        append(
-            """
-            [providers.cloud]
-            dialect = "openai-chat"
-            base_url = "https://openrouter.ai/api/v1"
-            auth = { kind = "api-key", env = "K" }
-            [[providers.cloud.models]]
-            id = "m1"
-            context_window = 8192
-
-            """.trimIndent() + "\n",
-        )
-        append("[heads.$key]\n")
-        append("provider = \"cloud\"\n")
-        append("port = $port\n")
-        append("discovery_prefix = \"claude-$key--\"\n")
-        append("pinned_model = \"m1\"\n")
+    private fun head(key: String, trace: String?, retention: String? = null): String = buildString {
+        append(CloudToml.provider)
+        append(CloudToml.head(key))
         if (trace != null) {
             append("[heads.$key.overrides]\ntrace = $trace\n")
             if (retention != null) append("traceRetentionDays = $retention\n")
         }
-        append("\n")
     }
 }

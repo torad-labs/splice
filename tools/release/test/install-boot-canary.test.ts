@@ -118,9 +118,9 @@ test("a name awaiting a choice keeps the installed jar, while an install failure
   for (const code of ["4", "1"]) {
     const box = sandbox();
     releasedInstall(box, "9.8.0");
-    const before = readFileSync(join(box.share, "splice.jar"));
+    const before = readFileSync(join(box.share, "splice.jar"), "utf8");
     const result = await install(box, { FAKE_INSTALL_EXIT: code });
-    expect(result.code).toBe(code === "4" ? 0 : 1);
-    expect(readFileSync(join(box.share, "splice.jar")).equals(before)).toBe(code === "1");
+    expect(result.code, result.out).toBe(code === "4" ? 0 : 1);
+    expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(code === "4" ? jarBytes(box.candidate.version, "new") : before);
   }
 });

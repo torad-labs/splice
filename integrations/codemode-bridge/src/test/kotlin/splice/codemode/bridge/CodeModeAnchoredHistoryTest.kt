@@ -84,6 +84,7 @@ internal class CodeModeAnchoredHistoryTest : CodeModeBridgeTestSupport() {
             metadataVersion = CODE_MODE_LEGACY_METADATA_VERSION,
             baselineInputDigest = InputDigest.hex("[]"),
             baselineLogicalDigest = InputDigest.hex("[]"),
+            replayAnchors = null,
         ).restore()
         val rewritten = CodexCodeModeHistory(Json).canonicalize(history, listOf(legacy))
         assertEquals(emptyList<CodeModeOmission>(), rewritten.omitted)

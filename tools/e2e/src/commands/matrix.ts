@@ -36,6 +36,27 @@ export async function matrix(argv: string[]): Promise<number> {
     }
   }
 
+  if (!tableOnly && !jsonOnly) {
+    const { repoRoot } = layout();
+    const proc = Bun.spawn(
+      [
+        process.execPath,
+        "test",
+        join(repoRoot, "tools/e2e/test/pict-generator.test.ts"),
+        join(repoRoot, "tools/e2e/test/convention-matrix.test.ts"),
+        join(repoRoot, "tools/e2e/test/systemd-supervisor-e2e.test.ts"),
+        join(repoRoot, "tools/e2e/test/macos-host-conventions.test.ts"),
+      ],
+      {
+        cwd: repoRoot,
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+    );
+    await proc.exited;
+    return exitStatusOf(proc);
+  }
+
   const rows = generateSpliceConventionMatrix();
   const coverage = verifyPairwiseCoverage(
     SPLICE_CONVENTION_AXES,
@@ -62,41 +83,20 @@ export async function matrix(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (tableOnly) {
-    console.log(
-      `Splice convention matrix selection (not run): ${rows.length} of ${coverage.totalCartesian} valid layouts; ` +
-        `${coverage.coveredPairCount}/${coverage.reachablePairCount} reachable 2-way pairs represented`,
-    );
-    console.log(
-      `Isolation capabilities (${process.platform}): bwrapNetns=${String(caps.canUnshareNet)}, ` +
-        `privateSystemdPrerequisites=${String(caps.canPrivateSystemdUser)}\n`,
-    );
-    for (const [idx, row] of rows.entries()) {
-      console.log(
-        `  ${("host." + idx).padEnd(7)} ${row.footprint.padEnd(30)} | ` +
-          `${row.configLayout.padEnd(22)} | ${row.shellEnv.padEnd(25)} | ` +
-          `${row.systemPolicy.padEnd(23)} | ${row.surface}`,
-      );
-    }
-    return 0;
-  }
-
-  const { repoRoot } = layout();
-  const proc = Bun.spawn(
-    [
-      process.execPath,
-      "test",
-      join(repoRoot, "tools/e2e/test/pict-generator.test.ts"),
-      join(repoRoot, "tools/e2e/test/convention-matrix.test.ts"),
-      join(repoRoot, "tools/e2e/test/systemd-supervisor-e2e.test.ts"),
-      join(repoRoot, "tools/e2e/test/macos-host-conventions.test.ts"),
-    ],
-    {
-      cwd: repoRoot,
-      stdout: "inherit",
-      stderr: "inherit",
-    },
+  console.log(
+    `Splice convention matrix selection (not run): ${rows.length} of ${coverage.totalCartesian} valid layouts; ` +
+      `${coverage.coveredPairCount}/${coverage.reachablePairCount} reachable 2-way pairs represented`,
   );
-  await proc.exited;
-  return exitStatusOf(proc);
+  console.log(
+    `Isolation capabilities (${process.platform}): bwrapNetns=${String(caps.canUnshareNet)}, ` +
+      `privateSystemdPrerequisites=${String(caps.canPrivateSystemdUser)}\n`,
+  );
+  for (const [idx, row] of rows.entries()) {
+    console.log(
+      `  ${("host." + idx).padEnd(7)} ${row.footprint.padEnd(30)} | ` +
+        `${row.configLayout.padEnd(22)} | ${row.shellEnv.padEnd(25)} | ` +
+        `${row.systemPolicy.padEnd(23)} | ${row.surface}`,
+    );
+  }
+  return 0;
 }

@@ -50,21 +50,23 @@ class PerfMetricPopulationTest {
             },
             clock = WallClock { 60_000 },
         )
-        val result = service.summary(PerfQuery(0, 60_000))
-        try {
-            val histograms = result.getValue("histograms").jsonObject
-            val terminalHistogram = histograms.getValue("arrival_to_terminal_ms").jsonObject
-            val gaps = histograms.getValue("upstream_gap_ms").jsonObject
-            assertEquals(
-                "request_scope_resolved_at_terminal_or_latest_checkpoint",
-                JsonScalars.str(terminalHistogram, "filter_attribution"),
-            )
-            assertEquals("true", JsonScalars.str(terminalHistogram.getValue("coverage").jsonObject, "complete"))
-            assertEquals("aggregate_event_time_scope", JsonScalars.str(gaps, "filter_attribution"))
-            assertEquals("false", JsonScalars.str(gaps.getValue("coverage").jsonObject, "complete"))
-            assertEquals("0", JsonScalars.str(gaps.getValue("coverage").jsonObject, "observed_ms"))
-        } finally {
-            PerfWorkBudget.release(result)
+        service.use {
+            val result = it.summary(PerfQuery(0, 60_000))
+            try {
+                val histograms = result.getValue("histograms").jsonObject
+                val terminalHistogram = histograms.getValue("arrival_to_terminal_ms").jsonObject
+                val gaps = histograms.getValue("upstream_gap_ms").jsonObject
+                assertEquals(
+                    "request_scope_resolved_at_terminal_or_latest_checkpoint",
+                    JsonScalars.str(terminalHistogram, "filter_attribution"),
+                )
+                assertEquals("true", JsonScalars.str(terminalHistogram.getValue("coverage").jsonObject, "complete"))
+                assertEquals("aggregate_event_time_scope", JsonScalars.str(gaps, "filter_attribution"))
+                assertEquals("false", JsonScalars.str(gaps.getValue("coverage").jsonObject, "complete"))
+                assertEquals("0", JsonScalars.str(gaps.getValue("coverage").jsonObject, "observed_ms"))
+            } finally {
+                PerfWorkBudget.release(result)
+            }
         }
     }
 }

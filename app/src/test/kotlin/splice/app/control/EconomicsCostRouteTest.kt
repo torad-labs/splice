@@ -10,7 +10,6 @@ import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -27,23 +26,13 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelRates
-import splice.core.model.TokenBuckets
-import splice.core.model.TokenCost
 import splice.core.model.TurnPrice
-import splice.core.testing.TestPorts
 import splice.core.turn.AbsorbedRounds
 import splice.core.turn.UsageHistory
 import splice.core.util.WallClock
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.head.usage.EconomicsStore
 import splice.head.usage.TurnBytes
 import splice.head.usage.TurnEconomics
@@ -52,15 +41,11 @@ import splice.head.usage.TurnTools
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import splice.usage.sources.EconomicsStoreSource
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 25L
 private const val HOUR_MS = 3_600_000L
 private const val FABLE = "claude-fable-5"
 private const val HAIKU = "claude-haiku-4-5"
@@ -175,28 +160,25 @@ class EconomicsCostRouteTest {
     /** RED before V4-221: the bucket carried token sums only, and the console priced them at fable's card. */
     @Test
     fun `each turn is priced at its own model's card, a card-less turn is counted, not zeroed`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         val bucket = bucketOf("priced")
 
-        val cost = TokenCost()
-        val haikuTokens = TokenBuckets(input = 30_000, cacheRead = 60_000, cacheWrite = 10_000, output = 2_000)
-        val haiku = cost.of(haikuTokens, HAIKU_RATES)
-        val fable = cost.of(TokenBuckets(input = 1_000, output = 100), FABLE_RATES)
-        assertEquals(haiku + fable, bucket.getValue("cost_usd").jsonPrimitive.double, 1e-9, "$bucket")
+        // Worked out by hand from the two cards: $0.0585 for the haiku turn and $0.0225 for the fable one.
+        assertEquals(0.081, bucket.getValue("cost_usd").jsonPrimitive.double, 1e-9, "$bucket")
         assertEquals(1L, bucket.getValue("unpriced_turns").jsonPrimitive.long, "$bucket")
         assertEquals(3L, bucket.getValue("turns").jsonPrimitive.long, "$bucket")
     }
 
     @Test
     fun `an hour recorded before the daemon priced turns reads null, never zero`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         assertEquals(JsonNull, bucketOf("legacy").getValue("cost_usd"))
     }
 
     @Test
     fun `a failed request that reported no usage counts as failed, not unpriced, and an old hour reads null`() =
         runBlocking<Unit> {
-            awaitPort()
+            control.awaitPort()
             val bucket = bucketOf("failing")
             assertEquals(2L, bucket.getValue("failed_turns").jsonPrimitive.long, "$bucket")
             assertEquals(2L, bucket.getValue("unpriced_turns").jsonPrimitive.long, "with tokens, no card: $bucket")
@@ -205,7 +187,7 @@ class EconomicsCostRouteTest {
 
     @Test
     fun `a turn with unknown usage is unpriced and keeps the known cost`() = runBlocking<Unit> {
-        awaitPort()
+        control.awaitPort()
         val bucket = bucketOf("unknown")
         assertEquals(1L, bucket.getValue("unpriced_turns").jsonPrimitive.long)
         assertEquals(0.000135, bucket.getValue("cost_usd").jsonPrimitive.double, 1e-12)
@@ -229,39 +211,9 @@ class EconomicsCostRouteTest {
             history = UsageHistory(absorbed = NONE),
         )
 
-    private fun managedHead(name: String, store: EconomicsStore): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = name
-            override val label: String = name
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(true, "test", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-            economics = EconomicsStoreSource(store),
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
+    private fun managedHead(name: String, store: EconomicsStore): ManagedHead = managedStandIn(
+        StandInHead(name),
+        NoCredentials(present = true),
+        emptySources().copy(economics = EconomicsStoreSource(store)),
     )
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(port)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :$port")
-    }
 }

@@ -97,30 +97,25 @@ internal class CodeModeSinkCore(initial: WireSink) {
         deliveredNative = sink?.let { native.toList().takeIf { complete } }
         native.clear()
         val text = sink?.let {
-            val kept = text.toString().takeIf { complete }
-            deliveredText = CodeModeDeliveredText(
-                offset = textOffset,
-                text = kept,
-                hasToolUse = blocks.sawTool || early.sawTool,
-                toolTearOpen = blocks.hasOpenTool || early.toolTearOpen,
-            )
+            deliveredText = delivered()
             textOffset += text.length
             text.clear()
             blocks.detach(it)
-            kept
+            deliveredText.text
         }
         target = null
         text
     }
 
-    suspend fun confirmedText(): CodeModeDeliveredText = mutex.withLock {
-        CodeModeDeliveredText(
-            offset = textOffset,
-            text = text.toString().takeIf { complete },
-            hasToolUse = blocks.sawTool || early.sawTool,
-            toolTearOpen = blocks.hasOpenTool || early.toolTearOpen,
-        )
-    }
+    suspend fun confirmedText(): CodeModeDeliveredText = mutex.withLock { delivered() }
+
+    /** Under [mutex]: what the attached step was given so far. */
+    private fun delivered() = CodeModeDeliveredText(
+        offset = textOffset,
+        text = text.toString().takeIf { complete },
+        hasToolUse = blocks.sawTool || early.sawTool,
+        toolTearOpen = blocks.hasOpenTool || early.toolTearOpen,
+    )
 
     /** The block table is read under the lock, with the write. */
     suspend fun write(bytes: Int = 0, action: BufferedSinkWrite) = mutex.withLock {
@@ -160,9 +155,9 @@ internal class CodeModeSinkCore(initial: WireSink) {
         mutex.withLock { early.finish(sink, clientId, arguments) }
 
     /** What the client step was given, kept only while it fits one frame's budget: a longer record could not be
-     *  replayed. */
-    fun rememberText(chunk: String) {
-        if (spend(chunk.encodeToByteArray().size)) text.append(chunk)
+     *  replayed. [bytes] is the chunk's size, as its write measured it. */
+    fun rememberText(chunk: String, bytes: Int) {
+        if (spend(bytes)) text.append(chunk)
     }
 
     fun rememberNative(item: JsonElement) {

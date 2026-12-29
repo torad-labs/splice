@@ -18,11 +18,11 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 
 /** Status says whether a turn would work, not whether the config is there: a local provider whose runtime does not
  *  answer reads so on its row, and the probe is bounded so status never hangs on a wedged one. Nov 30, 2026: the probe
@@ -68,8 +68,9 @@ class RuntimeNotAnsweringStatusTest {
     @Test
     fun `a wedged runtime cannot hold status past the wait`() {
         val never = CountDownLatch(1)
+        // One that ignores the interrupt its probe is cut with, as a client stuck in a native read does.
         val wedged = LocalHttp { _, _, _ ->
-            never.await()
+            while (never.count > 0) LockSupport.parkNanos(10_000_000L)
             LocalHttpReply(200, "{}")
         }
 
@@ -78,6 +79,7 @@ class RuntimeNotAnsweringStatusTest {
             ThrowingSupplier { LocalRuntimeReach(wedged, waitMs = 300L).notAnswering(runtimes) },
         )
 
+        never.countDown()
         assertEquals(setOf("boreal-rt", "glml-rt"), down.keys)
     }
 
@@ -85,7 +87,7 @@ class RuntimeNotAnsweringStatusTest {
     fun `the reach check sends the provider's bearer key and static headers`() {
         val seenAuth = AtomicReference<String?>()
         val seenHeader = AtomicReference<String?>()
-        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/v1/models") { exchange ->
                 seenAuth.set(exchange.requestHeaders.getFirst("Authorization"))
                 seenHeader.set(exchange.requestHeaders.getFirst("X-Team-Tag"))

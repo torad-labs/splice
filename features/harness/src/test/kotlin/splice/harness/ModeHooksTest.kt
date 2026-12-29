@@ -3,6 +3,9 @@
 // refuses the turn; one that fails lets it go on unless its manifest says closed.
 package splice.harness
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,6 +37,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 class ModeHooksTest(@param:TempDir private val tmp: Path) {
     private val rig = CapabilityRig(tmp)
@@ -47,18 +53,13 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
         closed: Boolean = false,
         answer: (HookCall) -> HookAnswer,
     ) =
-        ModeHookPort { _ ->
-            listOf(
-                HookSpec(
-                    "demo",
-                    moment,
-                    0,
-                    TIMEOUT_MS,
-                    closed,
-                    HookWorker.InProcess(HookRun(answer)),
-                ),
-            )
-        }
+        ModeHookPort { _ -> listOf(hook(moment, closed, answer)) }
+
+    private fun hook(moment: HookMoment, closed: Boolean = false, answer: (HookCall) -> HookAnswer) =
+        HookSpec("demo", moment, 0, TIMEOUT_MS, closed, HookWorker.InProcess(HookRun(answer)))
+
+    /** Rewrites a round's answer as [text], in the short form a hook may use. */
+    private fun rewritten(text: String) = HookAnswer.Rewrite(buildJsonObject { put("text", text) })
 
     @Test
     fun `what a session-start hook left stays when the first message comes back as a bare string`() = runBlocking {
@@ -73,12 +74,12 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
         rig.send(head, Turn("s1", MARKED_OPENING))
         rig.send(head, Turn("s1", BARE_LATER))
 
-        assertEquals(2, rig.provider.size)
-        rig.provider.forEach { body ->
-            val model = Json.parseToJsonElement(body).jsonObject.getValue("model").jsonPrimitive.content
-            assertEquals("astra-small", model, body)
-            assertEquals(listOf("Fix the bug", "from the demo mode"), firstUserTexts(body), body)
+        val models = rig.provider.map {
+            Json.parseToJsonElement(it).jsonObject.getValue("model").jsonPrimitive.content
         }
+        assertEquals(listOf("astra-small", "astra-small"), models)
+        val placed = listOf("Fix the bug", "from the demo mode")
+        assertEquals(listOf(placed, placed), rig.provider.map(::firstUserTexts))
     }
 
     @Test
@@ -125,6 +126,31 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a request that comes while the first turn's hooks run is not a first turn too`() = runBlocking {
+        val running = CompletableDeferred<Unit>()
+        val release = CompletableFuture<Unit>()
+        val hooks = port(HookMoment.SESSION_START) {
+            running.complete(Unit)
+            release.get(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            HookAnswer.AddContext("from the demo mode")
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+
+        val first = async(Dispatchers.IO) { rig.send(head, Turn("s1", opening("Fix the bug"))) }
+        running.await()
+        val second = async(Dispatchers.IO) { rig.send(head, Turn("s1", opening("Say hi"))) }
+        rig.awaitUntil("the second request goes on without the hooks") { rig.provider.isNotEmpty() }
+        release.complete(Unit)
+        first.await()
+        second.await()
+
+        assertEquals(
+            listOf(listOf("Say hi"), listOf("Fix the bug", "from the demo mode")),
+            rig.provider.map(::firstUserTexts),
+        )
+    }
+
+    @Test
     fun `a hook that throws fails open, and the turn goes on`() {
         runBlocking {
             val hooks = port(HookMoment.SESSION_START) { error("the hook broke") }
@@ -138,7 +164,7 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a mode hook failure reports exception type and line without file bytes`() {
+    fun `a failure a mode's hook reports is logged in its own words, and the turn goes on`() {
         runBlocking {
             val hooks = port(HookMoment.REQUEST) { HookAnswer.Failed("MailFailure at PeerClient.kt:100") }
             val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
@@ -165,7 +191,6 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `before_tool_call rewrites tool input and after_tool_call replaces the tool result`() = runBlocking {
-        val advisor = advisorCap()
         val hooks = ModeHookPort { _ ->
             listOf(
                 HookSpec(
@@ -190,7 +215,7 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
                 ),
             )
         }
-        val head = rig.head(listOf(advisor), workers = RigWorkers(hooks = hooks))
+        val head = rig.head(listOf(rig.advisorCap()), workers = RigWorkers(hooks = hooks))
         rig.messages = { body ->
             if ("tool_result" in body) textStream("done") else toolStream("advisor", """{"question":"orig"}""")
         }
@@ -253,50 +278,81 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
         assertFalse("first" in stream, stream)
     }
 
-    private fun advisorCap(): Capability = rig.capability("advisor").copy(
-        call = CapabilityCalling(
-            CapabilityCaller.AGENT,
-            tool = CapabilityTool(
-                "advisor",
-                "Ask the advisor.",
-                buildJsonObject {
-                    put("type", "object")
-                    putJsonObject("properties") { putJsonObject("question") { put("type", "string") } }
+    @Test
+    fun `on_stop reads the answer a response hook rewrote as text, and the follow-up round holds it`() = runBlocking {
+        val stopped = CopyOnWriteArrayList<String>()
+        val hooks = ModeHookPort { _ ->
+            listOf(
+                hook(HookMoment.RESPONSE) { rewritten("the rewritten answer") },
+                hook(HookMoment.ON_STOP) { call ->
+                    stopped += call.body.getValue("text").jsonPrimitive.content
+                    if (stopped.size == 1) HookAnswer.Continue("Please verify.") else HookAnswer.Pass
                 },
-            ),
-        ),
+            )
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+        rig.messages = { textStream("the first draft") }
+
+        rig.send(head, Turn("s1", opening("Do work")))
+
+        assertEquals(listOf("the rewritten answer", "the rewritten answer"), stopped)
+        assertTrue("the rewritten answer" in rig.provider.last(), rig.provider.last())
+        assertFalse("the first draft" in rig.provider.last(), rig.provider.last())
+    }
+
+    @Test
+    fun `a follow-up round cut at the token limit still counts what the round before it wrote`() = runBlocking {
+        val hooks = port(HookMoment.ON_STOP) { HookAnswer.Continue("Please verify.") }
+        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+        rig.messages = { body ->
+            if ("Please verify." in body) textStream("cut off", stop = "max_tokens") else textStream("first")
+        }
+
+        val stream = rig.send(head, Turn("s1", opening("Do work")))
+
+        assertTrue("max_tokens" in stream, stream)
+        rig.awaitUntil("the turn's row is written") { rig.perfRows(head).isNotEmpty() }
+        assertEquals(JsonPrimitive(4), rig.perfRows(head).single()["out_tokens"], "two rounds of 2 tokens")
+    }
+
+    private fun textStream(text: String, stop: String = "end_turn"): String = roundStream(
+        """{"type":"text","text":""}""",
+        """{"type":"text_delta","text":"$text"}""",
+        stop,
     )
 
-    private fun textStream(text: String): String {
-        val start = """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"""
-        val delta = """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"$text"}}"""
-        val stop = """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}"""
-        return listOf(
-            "message_start" to """{"type":"message_start","message":{"usage":{"input_tokens":3}}}""",
-            "content_block_start" to start,
-            "content_block_delta" to delta,
-            "content_block_stop" to """{"type":"content_block_stop","index":0}""",
-            "message_delta" to stop,
-            "message_stop" to """{"type":"message_stop"}""",
-        ).joinToString("") { (n, d) -> "event: $n\ndata: $d\n\n" }
-    }
+    private fun toolStream(name: String, inputJson: String): String = roundStream(
+        """{"type":"tool_use","id":"toolu_1","name":"$name","input":{}}""",
+        """{"type":"input_json_delta","partial_json":${JsonPrimitive(inputJson)}}""",
+        "tool_use",
+    )
 
-    private fun toolStream(name: String, inputJson: String): String {
-        val toolBlock = """{"type":"tool_use","id":"toolu_1","name":"$name","input":{}}"""
-        val start = """{"type":"content_block_start","index":0,"content_block":$toolBlock}"""
-        val inputDelta = """{"type":"input_json_delta","partial_json":${JsonPrimitive(inputJson)}}"""
-        val delta = """{"type":"content_block_delta","index":0,"delta":$inputDelta}"""
-        val stop = """{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}"""
-        return listOf(
-            "message_start" to """{"type":"message_start","message":{"usage":{"input_tokens":3}}}""",
-            "content_block_start" to start,
-            "content_block_delta" to delta,
-            "content_block_stop" to """{"type":"content_block_stop","index":0}""",
-            "message_delta" to stop,
-            "message_stop" to """{"type":"message_stop"}""",
-        ).joinToString("") { (n, d) -> "event: $n\ndata: $d\n\n" }
-    }
+    /** A Messages stream of one block, opened as [start] and filled by [delta], that stops for [stop]. */
+    private fun roundStream(start: String, delta: String, stop: String): String = listOf(
+        "message_start" to """{"type":"message_start","message":{"usage":{"input_tokens":3}}}""",
+        "content_block_start" to """{"type":"content_block_start","index":0,"content_block":$start}""",
+        "content_block_delta" to """{"type":"content_block_delta","index":0,"delta":$delta}""",
+        "content_block_stop" to """{"type":"content_block_stop","index":0}""",
+        "message_delta" to
+            """{"type":"message_delta","delta":{"stop_reason":"$stop"},"usage":{"output_tokens":2}}""",
+        "message_stop" to """{"type":"message_stop"}""",
+    ).joinToString("") { (n, d) -> "event: $n\ndata: $d\n\n" }
 }
+
+/** An advisor the model may ask, which the rig's worker answers. */
+internal fun CapabilityRig.advisorCap(): Capability = capability("advisor").copy(
+    call = CapabilityCalling(
+        CapabilityCaller.AGENT,
+        tool = CapabilityTool(
+            "advisor",
+            "Ask the advisor.",
+            buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") { putJsonObject("question") { put("type", "string") } }
+            },
+        ),
+    ),
+)
 
 private const val TIMEOUT_MS = 5_000L
 

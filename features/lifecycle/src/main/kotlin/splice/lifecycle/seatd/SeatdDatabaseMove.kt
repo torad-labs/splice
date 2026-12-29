@@ -2,7 +2,7 @@
 // only say so: 0.3.0's daemon rewrites its database when it first starts, and an older one cannot open it afterwards.
 package splice.lifecycle.seatd
 
-import splice.lifecycle.upgrade.ReleaseOrder
+import splice.storage.install.ReleaseOrder
 import splice.storage.install.seatdPipeRepository
 
 private const val MOVED_IN = "0.3.0"

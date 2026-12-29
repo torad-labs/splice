@@ -1,7 +1,8 @@
 // Controlled external ACP peer for H4a.gemini. Splice itself budgets, sends and resumes every prompt.
 import assert from "node:assert/strict";
-import { appendFileSync, readFileSync, writeSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { traceIn } from "./gemini-handover-trace.ts";
 
 assert(process.argv.includes("acp"), "expected acp subcommand");
 const out = process.env.OUT ?? "/tmp/.cell-out";
@@ -11,12 +12,7 @@ const parent = process.ppid;
 let nativeId = "";
 let resumed = false;
 
-function mark(event: string, fields: Record<string, unknown> = {}): void {
-  appendFileSync(
-    `${out}/gemini-events.jsonl`,
-    JSON.stringify({ ms: Number(process.hrtime.bigint() / 1_000_000n), event, ...fields }) + "\n",
-  );
-}
+const mark = traceIn(out);
 
 function send(fields: Record<string, unknown>): void {
   writeSync(1, JSON.stringify({ jsonrpc: "2.0", ...fields }) + "\n");

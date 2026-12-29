@@ -11,7 +11,6 @@
 // SafeFailureText rather than silently dropped.
 package splice.core.util
 
-import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.util.ArrayDeque
@@ -26,7 +25,8 @@ public object Cancellables {
 
     /**
      * Run [block] as a best-effort local operation, capturing its expected failure modes — I/O and
-     * (de)serialization — as [Result]. Anything else (including coroutine cancellation) propagates.
+     * (de)serialization, whose SerializationException is an [IllegalArgumentException] — as [Result].
+     * Anything else (including coroutine cancellation) propagates.
      * Compose at the call site with [HandledFailures.recordResult] or `.onFailure { ... }` before
      * `.getOrNull()` / `.getOrDefault(x)` / `.getOrElse { e -> … }`.
      * V4-284: I/O includes [UncheckedIOException], what a lazy `Files.list` throws when an entry cannot
@@ -39,8 +39,6 @@ public object Cancellables {
         } catch (e: IOException) {
             Result.failure(e)
         } catch (e: UncheckedIOException) {
-            Result.failure(e)
-        } catch (e: SerializationException) {
             Result.failure(e)
         } catch (e: IllegalArgumentException) {
             Result.failure(e)
@@ -65,8 +63,7 @@ public object Cancellables {
         val failure = attempt.exceptionOrNull() ?: return attempt
         if (failure is CancellationException) throw failure
         val cleanupFailure = failure is IOException || failure is UncheckedIOException ||
-            failure is SerializationException || failure is IllegalArgumentException ||
-            failure is IllegalStateException
+            failure is IllegalArgumentException || failure is IllegalStateException
         if (!cleanupFailure) throw failure
         return attempt
     }

@@ -145,7 +145,7 @@ public object AnthropicReplies : ReplyReader {
             loading = false,
             said,
         )
-        else -> FailureCause.Provider.Unrecognized(clientError = status in CLIENT_ERRORS, said)
+        else -> FailureCause.Provider.Unrecognized(clientError = false, said)
     }
 }
 

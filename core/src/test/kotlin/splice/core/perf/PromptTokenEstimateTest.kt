@@ -28,6 +28,7 @@ class PromptTokenEstimateTest {
             "content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$data"}}]}]}]}"""
         val estimate = PromptTokenEstimate.forRequest(json.length.toLong(), request(json))
         assertTrue(estimate < 5_000) { "a screenshot returned by a tool estimated at $estimate tokens" }
+        assertTrue(estimate >= 1_600) { "the image itself still costs tokens: $estimate" }
     }
 
     @Test
@@ -36,6 +37,7 @@ class PromptTokenEstimateTest {
         val json = """{"model":"m","messages":[{"role":"user","content":[
             {"type":"document","source":{"type":"text","media_type":"text/plain","data":"$data"}}]}]}"""
         val estimate = PromptTokenEstimate.forRequest(json.length.toLong(), request(json))
-        assertEquals(PromptTokenEstimate.fromBytes(json.length.toLong()), estimate)
+        assertEquals(1, json.length % 3, "a body of whole tokens would not show which way the last one rounds")
+        assertEquals(json.length / 3 + 1L, estimate, "three bytes a token, the last one rounded up")
     }
 }

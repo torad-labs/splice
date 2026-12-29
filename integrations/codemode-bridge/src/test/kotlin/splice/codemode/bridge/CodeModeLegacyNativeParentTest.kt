@@ -29,11 +29,8 @@ import java.nio.file.Path
 internal class CodeModeLegacyNativeParentTest {
     private val history = CodexCodeModeHistory(Json)
     private val first = item("""{"role":"user","content":"synthetic first request"}""")
-    private val native = listOf(
-        item("""{"type":"reasoning","id":"synthetic-reason","encrypted_content":"synthetic encrypted bytes"}"""),
-        item("""{"type":"tool_search_call","call_id":"synthetic-search","arguments":"{}"}"""),
-        item("""{"type":"tool_search_output","call_id":"synthetic-search","tools":[{"name":"Unused"}]}"""),
-    )
+    private val native = CodeModeNativeFixtures.search
+    private val nativeTypes = setOf("reasoning", "tool_search_call", "tool_search_output").map { JsonPrimitive(it) }
 
     @Test
     fun `a legacy ancestor cannot reject every fresh descendant with unchanged native replay`(@TempDir dir: Path) {
@@ -166,16 +163,7 @@ internal class CodeModeLegacyNativeParentTest {
             retired + parent,
             "child",
         )
-        val capture = CodeModeNativeChain.capture(child.carry.segments, parent)
-        assertEquals(parent, capture.parent)
-        child.update { copy(carry = carry.copy(segments = capture.segments)) }
-        child.live.nativeParent = capture.parent
-        child.update {
-            copy(
-                nativeBaseId = parent.id,
-                replayAnchors = child.replayAnchors?.copy(nativeFollowing = emptyMap()),
-            )
-        }
+        linkLegacy(child, parent)
         val client = listOf(first) + native + middle + native + latest + native + callbacks(parent) +
             next + callbacks(child)
         val codec = CodexCodeModeHistoryCodec(Json)
@@ -256,16 +244,7 @@ internal class CodeModeLegacyNativeParentTest {
         }
         val childBaseline = listOf(first) + duplicate + latest + parent.origin.outer + output(parent.origin.outerCallId)
         val child = record(childBaseline, listOf(parent), "duplicate-child")
-        val capture = CodeModeNativeChain.capture(child.carry.segments, parent)
-        assertEquals(parent, capture.parent)
-        child.update { copy(carry = carry.copy(segments = capture.segments)) }
-        child.live.nativeParent = parent
-        child.update {
-            copy(
-                nativeBaseId = parent.id,
-                replayAnchors = child.replayAnchors?.copy(nativeFollowing = emptyMap()),
-            )
-        }
+        linkLegacy(child, parent)
         val suffix = listOf(latest) + callbacks(parent) + callbacks(child)
         for (client in listOf(listOf(first) + duplicate + suffix, listOf(first) + suffix)) {
             val restored = history.restoreBaseline(body(client), child)
@@ -326,6 +305,17 @@ internal class CodeModeLegacyNativeParentTest {
         return Fresh(record, request + callbacks(record))
     }
 
+    /** Stores [child] as a delta over [parent], without the following witnesses an older journal never kept. */
+    private fun linkLegacy(child: CodeModeRecord, parent: CodeModeRecord) {
+        val capture = CodeModeNativeChain.capture(child.carry.segments, parent)
+        assertEquals(parent, capture.parent)
+        child.update { copy(carry = carry.copy(segments = capture.segments)) }
+        child.live.nativeParent = capture.parent
+        child.update {
+            copy(nativeBaseId = parent.id, replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap()))
+        }
+    }
+
     private fun legacy(record: CodeModeRecord, file: Path): CodeModeRecord {
         val encoded = Json.encodeToString(CodeModePersistedState(records = listOf(record.snapshot())))
         val state = Json.parseToJsonElement(encoded).jsonObject
@@ -346,13 +336,7 @@ internal class CodeModeLegacyNativeParentTest {
                 outer = outer(id),
                 outerCallId = id,
                 source = "return 'synthetic';",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = boundary.fullDigest,
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = boundary.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
@@ -388,10 +372,9 @@ internal class CodeModeLegacyNativeParentTest {
     private fun input(text: String): List<JsonElement> =
         Json.parseToJsonElement(text).jsonObject.getValue("input").jsonArray.toList()
 
-    private fun natives(items: List<JsonElement>): List<String> {
-        val boundary = checkNotNull(history.anchoredBoundary(body(items), emptyList()))
-        return boundary.nativeSegments.flatMap { it.items }.map { it.toString() }
-    }
+    /** The reasoning and search items of [items] as they are on the wire, never read through code mode's projection. */
+    private fun natives(items: List<JsonElement>): List<String> =
+        items.filter { it.jsonObject["type"] in nativeTypes }.map { it.toString() }
 
     private fun item(text: String): JsonElement = Json.parseToJsonElement(text)
 

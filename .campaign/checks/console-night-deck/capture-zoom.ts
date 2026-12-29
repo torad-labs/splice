@@ -6,15 +6,11 @@
 // Chromium on the machine it is run on, the stub daemon with a made-up world. Everything shown is made up.
 //
 //   bun .campaign/checks/console-night-deck/capture-zoom.ts --out <folder>
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
-import { daemon, HOUR, MIN, NOW, ROOT, session, world } from "./lib/deck.ts";
-
-const out = process.argv[process.argv.indexOf("--out") + 1] || "build/night-deck-captures/zoom-here";
-const dir = join(ROOT, out);
-rmSync(dir, { recursive: true, force: true });
-mkdirSync(dir, { recursive: true });
+import { daemon, HOUR, MIN, NOW, session, world } from "./lib/deck.ts";
+import { pictures } from "./lib/pictures.ts";
 
 // eleven teams' worth of sessions, as a busy machine has, so the board has columns to lay out
 const names = ["harbor", "lighthouse", "tide", "chart", "dock", "pier", "buoy", "ferry", "quay", "reef", "delta"];
@@ -58,6 +54,7 @@ const d = daemon(world({
 // and a 1920 px window, the size the design was drawn at.
 const VIEWS = [["100", 3840, 2160, 1], ["80", 4800, 2700, 0.8], ["125", 3072, 1728, 1.25], ["2560-window", 2560, 1440, 1], ["1920-window", 1920, 1080, 1]] as const;
 const PAGES = ["sessions.html", "sessions.html#harbor0001", "accounts.html", "activity.html", "providers.html", "settings.html", "teams.html"];
+const dir = pictures("build/night-deck-captures/zoom-here", PAGES.map((file) => file.slice(0, file.indexOf(".html"))));
 const report: string[] = [];
 try {
   for (const [zoom, width, height, scale] of VIEWS) {

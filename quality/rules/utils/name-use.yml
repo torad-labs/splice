@@ -1,0 +1,25 @@
+# An identifier that READS a name, as opposed to one that declares it, labels a named argument, or selects a member
+# that happens to share it. A rule asking "is this parameter used?" pairs it with its own metavariable:
+# `all: [{pattern: $E}, {matches: name-use}]`. The three kinds are a plain read (`e`), a `$e` template entry, and
+# the receiver of `e::class`.
+id: name-use
+language: kotlin
+rule:
+  any:
+    - kind: interpolated_identifier
+    - kind: type_identifier
+      inside:
+        kind: callable_reference
+    - kind: simple_identifier
+      not:
+        any:
+          - inside:
+              any:
+                - kind: navigation_suffix
+                - kind: variable_declaration
+                - kind: parameter
+          - all:
+              - inside:
+                  kind: value_argument
+              - precedes:
+                  regex: '^=$'

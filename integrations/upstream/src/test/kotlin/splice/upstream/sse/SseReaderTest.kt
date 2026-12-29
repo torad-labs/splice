@@ -7,44 +7,54 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
-import kotlinx.io.Buffer
-import kotlinx.io.Source
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import splice.upstream.failure.SseSpuriousWakeupException
+import splice.upstream.transport.TornChannel
 
 class SseReaderTest {
 
-    private fun runReader(vararg chunks: ByteArray): Triple<List<String>, Int, List<String>> {
-        var touches = 0
+    /** The "v" values read from [chunks]. Each chunk is written only once the reader has taken the one before, so every
+     *  chunk is a read of its own and what it splits really is split. */
+    private fun runReader(vararg chunks: ByteArray, onRawText: RawTextObserver? = null): List<String> {
+        var reads = 0
         var texts: List<String> = emptyList()
         val malformed = mutableListOf<String>()
         runTest {
             val channel = ByteChannel()
+            val taken = Channel<Unit>(Channel.UNLIMITED)
             launch {
-                for (c in chunks) {
-                    channel.writeFully(c)
+                for (chunk in chunks) {
+                    channel.writeFully(chunk)
                     channel.flush()
+                    taken.receive()
                 }
                 channel.close(null)
             }
-            texts = SseReader(onBytes = { touches++ }, onMalformed = { malformed.add(it) }).sseJsonEvents(channel)
-                .toList()
-                .map { it["v"]?.jsonPrimitive?.content ?: it.toString() }
+            val reader = SseReader(
+                onBytes = {
+                    reads++
+                    val _ = taken.trySend(Unit)
+                },
+                onMalformed = { malformed.add(it) },
+                onRawText = onRawText,
+            )
+            texts = reader.sseJsonEvents(channel).toList().map { it["v"]?.jsonPrimitive?.content ?: it.toString() }
         }
-        return Triple(texts, touches, malformed)
+        assertEquals(chunks.size, reads, "one read for each chunk")
+        assertEquals(emptyList<String>(), malformed)
+        return texts
     }
 
     @Test
@@ -52,9 +62,8 @@ class SseReaderTest {
         val whole = "data: {\"v\":\"héllo — ünïcode\"}\n\n".toByteArray()
         // split INSIDE the é multi-byte sequence
         val cut = whole.indexOfFirst { it == 'h'.code.toByte() } + 2
-        val (events, touches) = runReader(whole.copyOfRange(0, cut), whole.copyOfRange(cut, whole.size))
+        val events = runReader(whole.copyOfRange(0, cut), whole.copyOfRange(cut, whole.size))
         assertEquals(listOf("héllo — ünïcode"), events)
-        assertTrue(touches >= 1) // reads may coalesce flushed chunks — same property as Node data events
     }
 
     // REGRESSION (claude-kimi empty-200, 2026-07-18): api.kimi.com/coding emits spec-valid SSE
@@ -65,7 +74,7 @@ class SseReaderTest {
     // the no-space-after-colon parse and the [DONE]/empty skips are still exactly what's exercised.
     @Test
     fun `data lines without space after colon parse (kimi wire format)`() {
-        val (events, _) = runReader(
+        val events = runReader(
             (
                 "event:message_start\n" +
                     "data:{\"v\":\"kimi\"}\n\n" +
@@ -80,20 +89,17 @@ class SseReaderTest {
     // G2 (zero-event classification): onRawText must expose the FULL decoded body — even a non-SSE
     // page with no `data:` prefix (the empty-200 dead-head shape) — reassembled across chunk edges.
     @Test
-    fun `onRawText captures the full decoded body text across chunk boundaries`() = runTest {
-        val channel = ByteChannel()
+    fun `onRawText captures the full decoded body text across chunk boundaries`() {
         val captured = StringBuilder()
-        launch {
-            channel.writeFully("<html><body>Unauthor".toByteArray())
-            channel.flush()
-            channel.writeFully("ized</body></html>".toByteArray())
-            channel.flush()
-            channel.close(null)
-        }
-        SseReader(onRawText = {
-            captured.append(it)
-            true
-        }).sseJsonEvents(channel).toList()
+        val events = runReader(
+            "<html><body>Unauthor".toByteArray(),
+            "ized</body></html>".toByteArray(),
+            onRawText = {
+                captured.append(it)
+                true
+            },
+        )
+        assertEquals(emptyList<String>(), events)
         assertEquals("<html><body>Unauthorized</body></html>", captured.toString())
     }
 
@@ -116,18 +122,13 @@ class SseReaderTest {
     // REGRESSION (600%-CPU incident, 2026-07-18): a torn/half-closed upstream where readAvailable
     // returns 0 WITHOUT suspending. The old `while (readAvailable() == 0)` loop had no suspension or
     // cancellation point on that path — it hot-spun a core forever and could not be cancelled when
-    // the client had already disconnected. The reader must instead TERMINATE promptly. With the old
-    // code this test hangs (a real wall-clock spin runTest cannot cancel); withTimeout makes that an
-    // explicit failure instead of an infinite loop.
+    // the client had already disconnected. The reader must instead TERMINATE promptly, and its bound's
+    // exhaustion throws (UP-005), distinguishable from a clean EOF. A reader that spins again meets
+    // TornChannel's own, later limit, which is another exception.
     @Test
     fun `torn channel that never yields bytes terminates instead of hot-spinning`() = runTest {
-        // UP-005: the bound's exhaustion now throws (distinguishable from a clean EOF) instead of
-        // quietly completing — the critical invariant this regression test guards is unchanged:
-        // it TERMINATES PROMPTLY (withTimeout would fail on the old hot-spin) rather than hanging.
-        withTimeout(TORN_CHANNEL_TIMEOUT_MS) {
-            assertThrows<SseSpuriousWakeupException> {
-                SseReader().sseJsonEvents(TornChannel()).count()
-            }
+        val _ = assertThrows<SseSpuriousWakeupException> {
+            SseReader().sseJsonEvents(TornChannel()).count()
         }
     }
 
@@ -138,13 +139,11 @@ class SseReaderTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("whatwgCases")
     fun `whatwg event-stream assembly`(name: String, chunks: List<ByteArray>, expected: List<String>) {
-        val (events, _) = runReader(*chunks.toTypedArray())
+        val events = runReader(*chunks.toTypedArray())
         assertEquals(expected, events, name)
     }
 
     private companion object {
-        const val TORN_CHANNEL_TIMEOUT_MS = 5_000L
-
         @JvmStatic
         fun whatwgCases(): List<Arguments> = listOf(
             // two data lines each holding a JSON fragment invalid alone, joined with LF into one event
@@ -186,20 +185,5 @@ class SseReaderTest {
                 listOf("ok"),
             ),
         )
-    }
-
-    /**
-     * A degenerate upstream that reproduces the incident state: never closed, always claims content
-     * is available, yet its read buffer is always empty — so `readAvailable` reads 0 bytes and does
-     * not suspend. The real CIO client hit this on a half-closed peer; here it is deterministic.
-     * Implementing ByteReadChannel is an internal Ktor API — fine for a test double.
-     */
-    @OptIn(io.ktor.utils.io.InternalAPI::class)
-    private class TornChannel : ByteReadChannel {
-        override val closedCause: Throwable? = null
-        override val isClosedForRead: Boolean = false
-        override val readBuffer: Source = Buffer() // always empty -> readAvailable returns 0
-        override suspend fun awaitContent(min: Int): Boolean = true // lies: claims content, delivers none
-        override fun cancel(cause: Throwable?) { /* test double: nothing to cancel */ }
     }
 }

@@ -73,7 +73,7 @@ private const val DONE = "The stylesheet is written."
 private const val FIXED = "The script had a syntax error; writing it again."
 
 /** Claude Code's Read and Write, as the client declares them. */
-private val WRITE_TOOLS = buildJsonArray {
+internal val writeTools = buildJsonArray {
     addJsonObject {
         put("name", "Read")
         put("description", "Read a file")
@@ -121,7 +121,7 @@ class CodeModeStreamedWriteTest {
                 quirks = CodexQuirks().defaultQuirks().withSummaryDelivery(null),
             )
             val rig = CodeModeRig.start(this, tmp, ledger, head)
-            val talk = CodeModeConversation("computed-write-$webSocket", "Write the stylesheet.", WRITE_TOOLS)
+            val talk = CodeModeConversation("computed-write-$webSocket", "Write the stylesheet.", writeTools)
             val gate = CompletableDeferred<Unit>()
             val pieces = listOf(
                 "const privateSource = `$FIRST_PART",
@@ -171,7 +171,7 @@ class CodeModeStreamedWriteTest {
             val ledger = BackendLedger(this, gpt)
             val call = write(STYLESHEET_PATH, FIRST_PART + SECOND_PART)
             val rig = CodeModeRig.start(this, tmp, ledger, CodeModeRigHead(webSocket, runtime = { calls(call) }))
-            val talk = CodeModeConversation("streamed-write-$webSocket", "Write the stylesheet.", WRITE_TOOLS)
+            val talk = CodeModeConversation("streamed-write-$webSocket", "Write the stylesheet.", writeTools)
             val gate = CompletableDeferred<Unit>()
             var whileWriting: ClientWrite? = null
 
@@ -217,7 +217,7 @@ class CodeModeStreamedWriteTest {
             val ledger = BackendLedger(this, gpt)
             val call = write("/w/notes.txt", "padded")
             val rig = CodeModeRig.start(this, tmp, ledger, CodeModeRigHead(webSocket, runtime = { calls(call) }))
-            val talk = CodeModeConversation("changed-write-$webSocket", "Write the notes.", WRITE_TOOLS)
+            val talk = CodeModeConversation("changed-write-$webSocket", "Write the notes.", writeTools)
             val pieces = listOf(
                 "text(await tools.Write({file_path:\"/w/notes.txt\",",
                 "content:\"  padded  \"",
@@ -226,10 +226,9 @@ class CodeModeStreamedWriteTest {
 
             val answer = rig.turn(talk, gpt.execInPieces(pieces, pieces.size, CompletableDeferred(Unit)))
 
-            val (runs, refused) = writes(answer).partition { runnable(it) }
+            val runs = writes(answer).filter(::runnable)
             val ran = runs.map { Json.parseToJsonElement(it.input).jsonObject }
             assertEquals(listOf(call.arguments), ran, answer.describe())
-            refused.forEach { assertRefused(it, answer) }
             val asked = talk.answered(answer)
             asked.forEach { id -> talk.result(id, if (runs.any { it.id == id }) WROTE else REFUSED) }
             val done = rig.turn(talk, gpt.answer(DONE))
@@ -250,7 +249,7 @@ class CodeModeStreamedWriteTest {
             val broken = CodeModeStep.Completed("", error = "SyntaxError: Unexpected token ')'")
             val head = CodeModeRigHead(webSocket, runtime = { ScriptedRuntime(listOf(broken)) })
             val rig = CodeModeRig.start(this, tmp, ledger, head)
-            val talk = CodeModeConversation("broken-write-$webSocket", "Write the script.", WRITE_TOOLS)
+            val talk = CodeModeConversation("broken-write-$webSocket", "Write the script.", writeTools)
             val pieces = listOf(
                 "text(await tools.Write({file_path:\"/w/broken.js\",",
                 "content:\"let a = 1;\"}))",

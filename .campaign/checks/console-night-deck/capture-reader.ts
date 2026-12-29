@@ -6,14 +6,11 @@
 // Everything shown is made up.
 //
 //   bun .campaign/checks/console-night-deck/capture-reader.ts --out <folder>
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { browser, daemon, MIN, NARROW, NOW, open, ROOT, session, WIDE, world } from "./lib/deck.ts";
+import { browser, daemon, MIN, NARROW, NOW, open, session, WIDE, world } from "./lib/deck.ts";
+import { pictures } from "./lib/pictures.ts";
 
-const out = process.argv[process.argv.indexOf("--out") + 1] || "build/night-deck-captures/reader-here";
-const dir = join(ROOT, out);
-rmSync(dir, { recursive: true, force: true });
-mkdirSync(dir, { recursive: true });
 const PHONE = { width: 390, height: 844 };
 
 const call = (index: number, id: string, tool: string, input: Record<string, unknown>, at: number) =>
@@ -118,6 +115,7 @@ const SCENES: { name: string; hash: string; sizes: { width: number; height: numb
   { name: "gone", hash: "gone0000-0000", sizes: [NARROW] },
 ];
 
+const dir = pictures("build/night-deck-captures/reader-here", SCENES.map((s) => s.name));
 const report: string[] = [];
 const b = await browser();
 const d = daemon(WORLD);

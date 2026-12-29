@@ -95,6 +95,9 @@ internal object ConstructorWidth {
     private val SPLICE_IMPORT = Regex("^import (splice\\.[A-Za-z0-9_.]+)\\.([A-Za-z0-9_]+)\\s*$", RegexOption.MULTILINE)
     private val TYPE_NAME = Regex("\\b([A-Z][A-Za-z0-9_]*)\\b")
 
+    /** A parameter's name and the colon after it. An annotation's `param:` target follows an `@`, never a space. */
+    private val PARAM_NAME = Regex("(?:^|\\s)[A-Za-z_][A-Za-z0-9_]*\\s*:(?!:)")
+
     /** An ISO date, whole — Java's `$` would also match before a trailing newline, so `matches`. */
     private val RECORDED = Regex("\\d{4}-\\d{2}-\\d{2}")
 
@@ -124,8 +127,8 @@ internal object ConstructorWidth {
     /** What one file, or the whole tree, measured — and what made the measurement untrustworthy. */
     data class Census(val constructors: List<Ctor>, val problems: List<String>)
 
-    /** One class declaration's coordinates, so the measurement is not a five-parameter call. */
-    data class Site(val rel: String, val text: String, val at: Int, val line: Int, val name: String)
+    /** One class declaration's coordinates. */
+    data class Site(val rel: String, val line: Int, val name: String)
 
     /** The number one baseline entry records. */
     data class Entry(val subsystems: Int)
@@ -200,11 +203,19 @@ internal object ConstructorWidth {
         val params = splitParams(body)
         if (params.isEmpty()) return null
         val subsystems = params
-            .flatMap { param -> TYPE_NAME.findAll(param).map { it.groupValues[1] }.toList() }
+            .flatMap { param -> TYPE_NAME.findAll(typeOf(param)).map { it.groupValues[1] }.toList() }
             .mapNotNull { imports[it] }
             .distinct()
             .sorted()
         return Ctor(site.name, site.rel, site.line, subsystems)
+    }
+
+    /** The type [param] declares, without its annotations, its name and its default: a `Factory.make()` default is a
+     *  call the constructor makes, not a part of the system its callers have to hand it. */
+    private fun typeOf(param: String): String {
+        val code = KotlinText.blankCommentsAndStrings(param)
+        val name = checkNotNull(PARAM_NAME.find(code)) { "a constructor parameter without a type: $param" }
+        return code.substring(name.range.last + 1).substringBefore('=')
     }
 
     /** Every domain primary constructor in one file, and the declarations whose parens do not close. */
@@ -216,7 +227,7 @@ internal object ConstructorWidth {
             val at = match.range.first
             val name = match.groupValues[1]
             if (isCompositionRoot(name)) continue
-            val site = Site(rel, text, at, KotlinText.lineOf(text, at), name)
+            val site = Site(rel, KotlinText.lineOf(text, at), name)
             val span = KotlinText.balancedSpan(text, at + match.value.length - 1, '(', ')')
             if (span == null) {
                 problems += "$rel:${site.line}: ${site.name}'s primary constructor could not be walked — " +
@@ -311,9 +322,11 @@ internal object ConstructorWidth {
             "permission to keep adding dependencies."
     }
 
-    /** The GATE: growth and widening over [baseline]. */
+    /** The GATE: growth and widening over [baseline]. Nested namesakes in one file share an identity, and the widest
+     *  of them is the one graded. */
     fun ratchet(census: Census, baseline: Baseline): List<String> {
-        val offenders = offendersOf(census.constructors).associateBy { it.id }
+        val offenders = offendersOf(census.constructors).groupBy { it.id }
+            .mapValues { (_, widestFirst) -> widestFirst.first() }
         val problems = (census.problems + baseline.problems).toMutableList()
         for (key in offenders.keys.sorted()) {
             val offender = offenders.getValue(key)
@@ -436,6 +449,12 @@ class ConstructorWidthLawTest {
                 ratchet(baseline("\"$WIDE_REL SelftestWide7\": { \"subsystems\": 7 }")),
                 "a RECORDED offender at its measured width is not growth",
             )
+
+            // Nested namesakes share one identity, and the narrower must not stand in for the wider.
+            val width = ConstructorWidth.MAX_SUBSYSTEMS + 1
+            write("Wide.kt" to namesakes(width + 2, width))
+            val held = ratchet(baseline("\"$WIDE_REL Inner\": { \"subsystems\": $width }"))
+            assertHit(held, "WIDENED", "Inner", "$width -> ${width + 2}") { "the widest namesake is the one graded" }
         }
     }
 
@@ -520,6 +539,10 @@ class ConstructorWidthLawTest {
             assertEquals(listOf("splice.sub0"), kdoc.subsystems)
             assertEquals(emptyList<String>(), ratchet(baseline()), "one subsystem is not a width")
 
+            // Only a parameter's type is billed, its type arguments with it: not an annotation, a string or a default.
+            write("Fixture.kt" to TYPES_ONLY_SOURCE)
+            assertEquals(listOf("splice.sub0", "splice.sub1"), census().constructors.single().subsystems)
+
             // A supertype call is not a primary constructor: admitting it would bill a class for the
             // arguments it passes rather than the parameters it takes.
             write("Fixture.kt" to "package splice.selftest\n\npublic class SelftestSub : Base(1, 2, 3)\n")
@@ -544,6 +567,28 @@ class ConstructorWidthLawTest {
             return "package splice.selftest\n\n$imports\n\npublic class $name(\n$body,\n)\n"
         }
 
+        /** Two outer classes in one file, each with an `Inner` of its own width. */
+        fun namesakes(first: Int, second: Int): String {
+            val imports = (0 until first).joinToString("\n") { "import splice.sub$it.Type$it" }
+            val inner = { n: Int -> "    class Inner(" + (0 until n).joinToString { "val p$it: Type$it" } + ")" }
+            return "package splice.selftest\n\n$imports\n\n" +
+                "class A {\n${inner(first)}\n}\n\nclass B {\n${inner(second)}\n}\n"
+        }
+
+        const val TYPES_ONLY_SOURCE = """package splice.selftest
+
+import splice.sub0.Type0
+import splice.sub1.Type1
+import splice.sub2.Factory
+import splice.sub3.Marker
+import splice.sub4.Quoted
+
+public class SelftestTypes(
+    @param:Marker(Factory::class) val a: Map<String, Type0> = Factory.make(),
+    private val b: (Type1) -> Unit = { Factory.take(it) },
+    val c: String = "Quoted",
+)
+"""
         const val KDOC_SOURCE = """package splice.selftest
 
 import splice.sub0.Type0

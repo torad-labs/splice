@@ -1,7 +1,3 @@
-// NEW: 2026-09-23 (concentration) — the head's half of the TOML topology schema, moved out of Topology.kt
-// unchanged when 5a4361dc4's roster rules took Topology.kt over the band-HIGH line on the layout tree.
-// HeadConfig.provider is still a key into Topology.providers, the invariant ProviderConfig.catalogFor
-// reads; only the file changed.
 package splice.core.topology
 
 import kotlinx.serialization.SerialName
@@ -125,6 +121,20 @@ public sealed class ServingSelection {
         }
 }
 
+/** What a `model_slots` table must hold, on a head and on a provider alike: known tiers, each once, each naming a model. */
+internal class ModelSlotRules(private val modelSlots: Map<String, String>) {
+    fun check() {
+        val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
+        val problem = when {
+            slots.any { it !in headModelSlots } -> TopologySlotsFailure.Problem.UNKNOWN
+            slots.distinct().size != slots.size -> TopologySlotsFailure.Problem.DUPLICATE
+            modelSlots.values.any(String::isBlank) -> TopologySlotsFailure.Problem.BLANK_ID
+            else -> return
+        }
+        throw TopologySlotsFailure(problem)
+    }
+}
+
 @Serializable
 public data class HeadModel(
     val id: String,
@@ -179,10 +189,7 @@ public data class HeadConfig(
     override val picker: Boolean? = null,
 ) : ServingSelection() {
     init {
-        val slots = modelSlots.keys.map { it.trim('"', '\'').lowercase() }
-        if (slots.any { it !in headModelSlots }) throw TopologySlotsFailure(TopologySlotsFailure.Problem.UNKNOWN)
-        if (slots.distinct().size != slots.size) throw TopologySlotsFailure(TopologySlotsFailure.Problem.DUPLICATE)
-        if (modelSlots.values.any(String::isBlank)) throw TopologySlotsFailure(TopologySlotsFailure.Problem.BLANK_ID)
+        ModelSlotRules(modelSlots).check()
         if (modelSlots.isNotEmpty() && models.orEmpty().any { it.slot != null }) {
             throw TopologySlotsFailure(TopologySlotsFailure.Problem.COMPETING)
         }

@@ -94,11 +94,7 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `a cross-model completed read survives concurrent cache trimming`(cold: Boolean) {
-        val prior = record("prior").also { it.update { copy(conversationId = "conversation") } }
-        val current = record("current").also {
-            it.update { copy(phase = CodeModePhase.ACTIVE, conversationId = "conversation") }
-        }
-        seed(listOf(prior, current))
+        val prior = seedConversation()
         val writing = CountDownLatch(1)
         val proceed = CountDownLatch(1)
         val block = AtomicBoolean(false)
@@ -115,17 +111,17 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         block.set(true)
         val failure = AtomicReference<Throwable?>()
         val found = AtomicReference<List<String>>()
-        val save = thread(failure) {
+        val save = CodeModeHeldThread.daemon(failure) {
             registry.changes.save(active) { it.update { copy(origin = origin.copy(source = "changed")) } }
         }
-        val read = thread(failure) {
+        val read = CodeModeHeldThread.daemon(failure) {
             found.set(registry.completed("current", "conversation").map(CodeModeRecord::id))
         }
         save.start()
         try {
             assertTrue(writing.await(10, TimeUnit.SECONDS))
             read.start()
-            waiting(read)
+            CodeModeHeldThread.await(read, "the read must wait for the save that holds the key")
             registry.cache.trim()
         } finally {
             proceed.countDown()
@@ -165,11 +161,7 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a conversation pinned during the cooling write keeps its prior native cell visible`() {
-        val prior = record("prior").also { it.update { copy(conversationId = "conversation") } }
-        val current = record("current").also {
-            it.update { copy(phase = CodeModePhase.ACTIVE, conversationId = "conversation") }
-        }
-        seed(listOf(prior, current))
+        val prior = seedConversation()
         val writing = mapOf("prior" to CountDownLatch(1), "current" to CountDownLatch(1))
         val proceed = mapOf("prior" to CountDownLatch(1), "current" to CountDownLatch(1))
         val block = AtomicBoolean(false)
@@ -189,11 +181,11 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         block.set(true)
         val failure = AtomicReference<Throwable?>()
         val found = AtomicReference<List<String>>()
-        val save = thread(failure) {
+        val save = CodeModeHeldThread.daemon(failure) {
             registry.changes.save(active) { it.update { copy(origin = origin.copy(source = "changed")) } }
         }
-        val trim = thread(failure) { registry.cache.trim() }
-        val read = thread(failure) {
+        val trim = CodeModeHeldThread.daemon(failure) { registry.cache.trim() }
+        val read = CodeModeHeldThread.daemon(failure) {
             found.set(registry.completed("current", "conversation").map(CodeModeRecord::id))
         }
         save.start()
@@ -202,7 +194,7 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
             trim.start()
             assertTrue(writing.getValue("prior").await(10, TimeUnit.SECONDS))
             read.start()
-            waiting(read)
+            CodeModeHeldThread.await(read, "the read must wait for the save that holds the key")
             proceed.getValue("prior").countDown()
             trim.join(10_000)
         } finally {
@@ -238,19 +230,15 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
     private fun seed(records: List<CodeModeRecord>, expired: List<CodeModeExpiredSnapshot> = emptyList()) =
         CodexCodeModeStore(stateLocation(), json, {}).save(records, expired)
 
-    private fun path(key: String) = CodeModeStateDirectory(stateLocation().dir, json, {}).path(key)
-
-    private fun thread(failure: AtomicReference<Throwable?>, body: Runnable): Thread = Thread(body).apply {
-        isDaemon = true
-        uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error -> failure.set(error) }
-    }
-
-    private fun waiting(thread: Thread) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (thread.isAlive && thread.state != Thread.State.WAITING) {
-            if (System.nanoTime() >= deadline) break
-            Thread.onSpinWait()
+    /** A completed "prior" cell and an active "current" one of one conversation, saved. The prior one. */
+    private fun seedConversation(): CodeModeRecord {
+        val prior = record("prior").also { it.update { copy(conversationId = "conversation") } }
+        val current = record("current").also {
+            it.update { copy(phase = CodeModePhase.ACTIVE, conversationId = "conversation") }
         }
-        assertEquals(Thread.State.WAITING, thread.state)
+        seed(listOf(prior, current))
+        return prior
     }
+
+    private fun path(key: String) = CodeModeStateDirectory(stateLocation().dir, json, {}).path(key)
 }

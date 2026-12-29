@@ -88,11 +88,15 @@ public class ConfigParts(private val text: String) {
 
     private fun lineAt(offset: Int): Int = breaks.binarySearch(offset).let { if (it < 0) -it else it + 1 }
 
-    internal fun joined(path: List<String>): String = plain(path.joinToString("."))
+    /** The path of a statement as one text. Its segments are already read, so a quote left in one is part of a name:
+     *  the projects `/a'b` and `/ab` are two. */
+    internal fun joined(path: List<String>): String = spaced(path.joinToString("."))
 
-    /** One spelling for a path, whether a table header, a finding or the scanner wrote it: no quotes, no spaces around
-     *  a dot. */
-    private fun plain(path: String): String = path.replace("\"", "").replace("'", "").trim().replace(DOTS, ".")
+    /** A finding's path in the spelling of [joined]: quotes around a segment are off, and one inside a name stays. */
+    private fun plain(path: String): String =
+        spaced(path.replace(DELIMITED) { found -> found.groupValues.drop(1).joinToString("") })
+
+    private fun spaced(path: String): String = path.trim().replace(DOTS, ".")
 
     private fun edited(parts: Collection<String>, edit: TomlTextPatch): String {
         val cut = parts.mapNotNull(::named)
@@ -159,6 +163,9 @@ private val LISTENERS = setOf(SERVER_TABLE, SHARE_TABLE)
 private val STOPS = setOf("daemon.control_port", "daemon.state_dir", "defaults.controlPort")
 
 private val DOTS = Regex("""\s*\.\s*""")
+
+/** A segment in quotes, from the dot before it to the dot, the row or the end after it. */
+private val DELIMITED = Regex("""(^\s*|\.\s*)(?:"([^"]*)"|'([^']*)')(?=\s*(?:\.|\[|$))""")
 private val INDEX = Regex("""\[[^\]]*]$""")
 private val REMOVE_IT = Regex("; remove (the line|it)$")
 private const val COULD_LIMIT = "; it could be a limit on who connects"

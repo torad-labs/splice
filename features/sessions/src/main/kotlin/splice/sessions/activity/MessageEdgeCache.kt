@@ -43,6 +43,9 @@ internal class MessageEdgeCache(
     private var answer: List<MessageEdge> = emptyList()
     private var lastKeys: Set<Any> = emptySet()
 
+    /** Whether [answer] is behind [kept]. It stays so when a read is refused part way, until one collects the rows. */
+    private var behind = false
+
     @Synchronized
     fun edges(since: Long? = null): List<MessageEdge> {
         // A day file last written before [since] holds no edge at or after it, so a caller that asks for a span
@@ -50,7 +53,7 @@ internal class MessageEdgeCache(
         val opened = days.retainedFiles().mapNotNull { path -> attributes(path)?.let { path to it } }
             .filter { (_, attrs) -> writtenSince(attrs, since) }
         val keys = opened.mapTo(HashSet()) { (path, attrs) -> identity(path, attrs) }
-        var changed = kept.keys.retainAll(keys) || keys != lastKeys
+        behind = kept.keys.retainAll(keys) || keys != lastKeys || behind
         lastKeys = keys
         val states = opened.mapNotNull { (path, attrs) ->
             files.open(path) { file ->
@@ -62,15 +65,16 @@ internal class MessageEdgeCache(
                     kept[key] = it
                 }
                 if (state !== before || file.size != state.size) {
+                    behind = true
                     update(file, state)
                     state.size = file.size
                     state.modified = attrs["lastModifiedTime"] as? FileTime
-                    changed = true
                 }
                 state
             }
         }
-        if (changed) answer = collect(states)
+        if (behind) answer = collect(states)
+        behind = false
         return answer
     }
 

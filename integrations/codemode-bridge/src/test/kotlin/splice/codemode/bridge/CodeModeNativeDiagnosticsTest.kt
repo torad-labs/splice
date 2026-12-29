@@ -30,11 +30,7 @@ import java.nio.file.Path
 internal class CodeModeNativeDiagnosticsTest {
     private val history = CodexCodeModeHistory(Json)
     private val first = item("""{"role":"user","content":"synthetic first request"}""")
-    private val native = listOf(
-        item("""{"type":"reasoning","id":"synthetic-reason","encrypted_content":"synthetic encrypted bytes"}"""),
-        item("""{"type":"tool_search_call","call_id":"synthetic-search","arguments":"{}"}"""),
-        item("""{"type":"tool_search_output","call_id":"synthetic-search","tools":[{"name":"Unused"}]}"""),
-    )
+    private val native = CodeModeNativeFixtures.search
 
     @Test
     fun `an unplaceable native logs only numeric scope and fixed witness categories`() {
@@ -96,15 +92,7 @@ internal class CodeModeNativeDiagnosticsTest {
         val latest = item("""{"role":"user","content":"synthetic latest"}""")
         val baseline = listOf(first) + native + middle + native + latest
         val captured = record(baseline, "survivor")
-        val shortened = captured.carry.copy(segments = captured.carry.segments.drop(1))
-        val delta = captured.state.copy(carry = shortened).live().also {
-            it.update { copy(replayAnchors = captured.replayAnchors, nativeBaseId = "missing-parent") }
-        }
-        val file = dir.resolve("partial-chain.jsonl")
-        val saved = CodeModePersistedState(records = listOf(delta.snapshot()))
-        Files.writeString(file, Json.encodeToString(saved) + "\n")
-        val loaded = CodeModeStateJournal.read(file, Json).records.single().restore()
-        CodeModeNativeChain.link(listOf(loaded))
+        val loaded = orphaned(captured, dir.resolve("partial-chain.jsonl"))
         assertEquals(null, loaded.nativeParent)
         assertEquals("missing-parent", loaded.nativeBaseId)
         val client = baseline + callbacks(captured)
@@ -124,15 +112,7 @@ internal class CodeModeNativeDiagnosticsTest {
         val oldOutput = item("""{"type":"custom_tool_call_output","call_id":"older","output":"done"}""")
         val baseline = listOf(first) + native + older.origin.outer + oldOutput + native + latest
         val captured = record(baseline, "survivor")
-        val shortened = captured.carry.copy(segments = captured.carry.segments.drop(1))
-        val delta = captured.state.copy(carry = shortened).live().also {
-            it.update { copy(replayAnchors = captured.replayAnchors, nativeBaseId = "missing-parent") }
-        }
-        val file = dir.resolve("partial-opaque-chain.jsonl")
-        val saved = Json.encodeToString(CodeModePersistedState(records = listOf(delta.snapshot())))
-        Files.writeString(file, saved + "\n")
-        val loaded = CodeModeStateJournal.read(file, Json).records.single().restore()
-        CodeModeNativeChain.link(listOf(loaded))
+        val loaded = orphaned(captured, dir.resolve("partial-opaque-chain.jsonl"))
         val client = listOf(first) + native + callbacks(older) + native + latest + callbacks(captured)
         val restored = history.restoreBaseline(body(client), loaded)
         assertNull(restored.bodyJson, "incomplete placement must remain rejected")
@@ -200,6 +180,19 @@ internal class CodeModeNativeDiagnosticsTest {
         return active to history.restoreBaseline(body(client), active)
     }
 
+    /** [captured] as a restart loads it from [file] when the parent that holds its first native segment is gone. */
+    private fun orphaned(captured: CodeModeRecord, file: Path): CodeModeRecord {
+        val shortened = captured.carry.copy(segments = captured.carry.segments.drop(1))
+        val delta = captured.state.copy(carry = shortened).live().also {
+            it.update { copy(replayAnchors = captured.replayAnchors, nativeBaseId = "missing-parent") }
+        }
+        val saved = Json.encodeToString(CodeModePersistedState(records = listOf(delta.snapshot())))
+        Files.writeString(file, saved + "\n")
+        return CodeModeStateJournal.read(file, Json).records.single().restore().also {
+            CodeModeNativeChain.link(listOf(it))
+        }
+    }
+
     private fun retainedRecord(
         items: List<JsonElement>,
         id: String,
@@ -234,13 +227,7 @@ internal class CodeModeNativeDiagnosticsTest {
                 outer = outer,
                 outerCallId = id,
                 source = "return 'synthetic';",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = boundary.fullDigest,
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = boundary.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),

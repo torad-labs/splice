@@ -33,7 +33,9 @@ jobs:
   gate:
     needs: [plan, workers, test-workers, macos]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    # On a pull request this reads receipts for 15 s. On Dec 29, 2026 it queued 4.5 minutes for ubuntu-latest, while the
+    # ubuntu-slim jobs of the same commit started in 7 s. Main's also runs Gradle, which needs the larger runner.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Require every selected worker and macOS
@@ -431,7 +433,7 @@ jobs:
     permissions:
       actions: read
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Report wall time and the last workers to finish

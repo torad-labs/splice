@@ -64,6 +64,9 @@ private const val EXIT_BUFFER = 64
 // why: the event seatd sends ~50 times a second across a machine's terminal seats, which no reader here wants.
 private const val OUTPUT_EVENT = "\"event\":\"output\""
 
+// why: seatd's word that events were lost, after which only a new list says which seats run.
+private const val DIVERGED_EVENT = "diverged"
+
 /** Where a reader finds the subscription, when one holds the seats: read at each call, since the daemon starts it
  *  after the routes are built. */
 public fun interface SeatdHeldSeats {
@@ -187,8 +190,8 @@ public class SeatdSeatEvents(
             val code = runInterruptible(io) { process.waitFor() }
             return if (code == SEATD_USAGE_EXIT) Held.UNSUPPORTED else Held.REFUSED
         }
-        namesStale = true
-        detailsStale = true
+        // A list asked for before this subscription may have missed what came between the two.
+        take(SeatEvent(DIVERGED_EVENT, null, JsonObject(emptyMap())))
         subscribed = true
         log("[seatd] following seat events\n")
         while (true) {
@@ -230,7 +233,7 @@ public class SeatdSeatEvents(
     private fun apply(event: SeatEvent) {
         val seat = event.seat
         when {
-            event.kind == "diverged" -> namesStale = true
+            event.kind == DIVERGED_EVENT -> namesStale = true
             seat == null -> Unit
             event.kind == "spawned" -> {
                 view[seat] = SeatdSeat(
@@ -248,26 +251,29 @@ public class SeatdSeatEvents(
         }
     }
 
-    /** Reads `seatd list` once for every reader waiting on it, and lays the events that came meanwhile over it. */
+    /** Reads `seatd list` once for every reader waiting on it, and lays the events that came meanwhile over it. The view
+     *  stays stale until the list is laid, so a reader that comes meanwhile waits here for it. A list that did not come,
+     *  or whose reader ended first, leaves it stale for the next reader. */
     private suspend fun refresh() = refreshing.withLock {
         if (!namesStale && !detailsStale) return@withLock
-        synchronized(lock) {
-            sinceList = mutableListOf()
-            namesStale = false
-            detailsStale = false
+        synchronized(lock) { sinceList = mutableListOf() }
+        var listed: List<SeatdSeat>? = null
+        try {
+            listed = lister.listed()
+        } finally {
+            synchronized(lock) { lay(listed, sinceList.orEmpty()) }
         }
-        val listed = lister.listed()
-        synchronized(lock) {
-            val meanwhile = sinceList.orEmpty()
-            sinceList = null
-            if (listed == null) {
-                namesStale = true
-                detailsStale = true
-            } else {
-                view.clear()
-                listed.forEach { view[it.seat] = it }
-                meanwhile.forEach(::apply)
-            }
+    }
+
+    /** [listed] as the view, with the events that came [meanwhile] over it; the caller holds [lock]. */
+    private fun lay(listed: List<SeatdSeat>?, meanwhile: List<SeatEvent>) {
+        sinceList = null
+        namesStale = listed == null
+        detailsStale = listed == null
+        if (listed != null) {
+            view.clear()
+            listed.forEach { view[it.seat] = it }
+            meanwhile.forEach(::apply)
         }
     }
 

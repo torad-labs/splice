@@ -165,12 +165,14 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
     private enum class StopState { BOUND, FREE, REFUSED }
 
     private fun pollStopped(target: StopTarget, headPorts: List<Int>, polls: Int): StopState {
-        repeat(polls) {
-            val state = stopState(target, headPorts)
-            if (state != StopState.BOUND) return state
+        // The bound the person was told is time, and a look at a busy daemon takes some of it.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(polls * POLL_INTERVAL_MS)
+        var state = stopState(target, headPorts)
+        while (state == StopState.BOUND && System.nanoTime() < deadline) {
             Thread.sleep(POLL_INTERVAL_MS)
+            state = stopState(target, headPorts)
         }
-        return stopState(target, headPorts)
+        return state
     }
 
     /** "Stopped" means EVERY port this daemon owned is free — the control port AND the head ports.

@@ -100,7 +100,7 @@ test("the actual private Git workspace retains an exact baseline and uncommitted
   const nonce = "a".repeat(32), id = (last: number) => `00000000-0000-7000-8000-00000000000${last}`, cwd = resolve(path, "workspace");
   const conversation = (session: number, turn: number, meta: object, message: string | null) => [
     { type: "session_meta", payload: { id: id(session), cwd, cli_version: "0.179.0", ...meta } },
-    { type: "event_msg", payload: { type: "task_started", turn_id: id(turn) } },
+    { type: "event_msg", payload: { type: "task_started", turn_id: id(4) } },
     { type: "event_msg", payload: { type: "task_complete", root_turn_id: id(3), turn_id: id(turn), last_agent_message: message } },
   ].map(row => JSON.stringify(row)).join("\n") + "\n";
   await mkdir(resolve(path, "client-state/sessions"));

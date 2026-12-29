@@ -17,6 +17,7 @@ private const val UNICODE_LONG = 8
 
 // why: the base those escape digits are written in.
 private const val HEX = 16
+private const val HEX_DIGITS = "0123456789abcdefABCDEF"
 
 /** What ends a bare number or boolean: a comma, the close of an array or inline table, a line break, a comment or a
  *  space. */
@@ -24,6 +25,10 @@ private const val INLINE_SCALAR_STOPS = ",]}\n\r# \t"
 private const val SPACES = " \t#"
 private const val BREAKS = "\n\r"
 private const val NOT_A_VALUE = "not a TOML value"
+
+/** A whole or decimal number as TOML writes one: no leading zero, and each `_` between two digits. */
+private val NUMBER =
+    Regex("[+-]?(?:0|[1-9][0-9]*(?:_[0-9]+)*)(?:\\.[0-9]+(?:_[0-9]+)*)?(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?")
 
 /** Reads [text], one TOML value, to its JSON shape; null when it is not one TOML value this reader knows. Inside, a
  *  malformed value fails a `require`, and [read] turns that into null: the text itself is never repeated. */
@@ -113,7 +118,9 @@ public class TomlValueRead(private val text: String) {
     private fun code(escape: Char): String {
         val digits = if (escape == 'u') UNICODE_SHORT else UNICODE_LONG
         require(at + digits <= text.length) { NOT_A_VALUE }
-        val point = text.substring(at, at + digits).toIntOrNull(HEX)
+        val code = text.substring(at, at + digits)
+        require(code.all { it in HEX_DIGITS }) { NOT_A_VALUE }
+        val point = code.toIntOrNull(HEX)
         require(point != null && Character.isValidCodePoint(point)) { NOT_A_VALUE }
         require(point !in Char.MIN_SURROGATE.code..Char.MAX_SURROGATE.code) { NOT_A_VALUE }
         at += digits
@@ -152,6 +159,7 @@ public class TomlValueRead(private val text: String) {
             skip()
             require(text.getOrNull(at) == '=') { NOT_A_VALUE }
             at++
+            require(key !in keys) { NOT_A_VALUE }
             keys[key] = value()
             skip()
             separator('}')
@@ -181,13 +189,17 @@ public class TomlValueRead(private val text: String) {
     private fun scalar(): JsonElement {
         val start = at
         while (at < text.length && text[at] !in INLINE_SCALAR_STOPS) at++
-        val token = text.substring(start, at).replace("_", "")
-        val number = token.toLongOrNull()?.let(::JsonPrimitive) ?: token.toDoubleOrNull()?.let(::JsonPrimitive)
-        return when (token) {
+        return when (val token = text.substring(start, at)) {
             "true" -> JsonPrimitive(true)
             "false" -> JsonPrimitive(false)
-            else -> requireNotNull(number) { NOT_A_VALUE }
+            else -> number(token)
         }
+    }
+
+    private fun number(token: String): JsonPrimitive {
+        require(NUMBER.matches(token)) { NOT_A_VALUE }
+        val digits = token.replace("_", "")
+        return digits.toLongOrNull()?.let(::JsonPrimitive) ?: JsonPrimitive(digits.toDouble())
     }
 
     /** Spaces and tabs, and in an array line breaks too. A comment runs to its line's end. */

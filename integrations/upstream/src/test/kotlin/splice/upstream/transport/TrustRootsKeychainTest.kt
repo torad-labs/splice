@@ -60,6 +60,9 @@ private enum class Held(val purposes: String?, vararg settings: String) {
     ANY_HOST_AND_ONE_HOST(TLS, "$TRUSTED, $FOR_TLS", "$AT_ONE_HOST, $TRUSTED, $FOR_TLS"),
     ANY_HOST_AND_ONE_ADDRESS("[$TLS, $MAIL]", "$TRUSTED, $FOR_TLS", "$FROM_ONE_ADDRESS, $TRUSTED, $FOR_MAIL"),
     ONE_HOST_AND_ANY_MAIL("[$TLS, $MAIL]", "$AT_ONE_HOST, $TRUSTED, $FOR_TLS", "$TRUSTED, $FOR_MAIL"),
+    ANY_KEY_USE(TLS, "kSecTrustSettingsKeyUsage=-1, $TRUSTED, $FOR_TLS"),
+    ONE_KEY_USE(TLS, "kSecTrustSettingsKeyUsage=2, $TRUSTED, $FOR_TLS"),
+    ONE_KEY_USE_AND_ANY_MAIL("[$TLS, $MAIL]", "kSecTrustSettingsKeyUsage=2, $TRUSTED, $FOR_TLS", "$TRUSTED, $FOR_MAIL"),
     ONE_HOST_AND_TLS_UNDECIDED(TLS, "$AT_ONE_HOST, $TRUSTED, $FOR_TLS", "kSecTrustSettingsResult=4, $FOR_TLS"),
 
     // One setting for one host each, whose host name holds what stands between two settings.
@@ -68,7 +71,9 @@ private enum class Held(val purposes: String?, vararg settings: String) {
     CUT_AFTER_THE_RESULT(TLS, "$TRUSTED, $AT_ONE_HOST}, {$ANY_ERROR, $FOR_TLS"),
     CUT_IN_AN_UNKNOWN_KEY(TLS, "$TRUSTED, kSecTrustSettingsOther=a}, {b, $AT_ONE_HOST, $FOR_TLS"),
 
-    /** Trusted for every purpose, but with nothing said about its settings. */
+    // Purposes and settings that do not say the same, or one without the other.
+    PURPOSES_DISAGREE(TLS, TRUSTED),
+    PURPOSES_MISSING(EVERYTHING, TRUSTED),
     SETTINGS_MISSING(EVERYTHING),
     ;
 
@@ -97,7 +102,7 @@ class TrustRootsKeychainTest {
         assertEquals(0, process.waitFor(), Files.readString(errors))
         val approved = listOf(
             Held.NO_SETTINGS, Held.ANY_PURPOSE, Held.TLS_ONLY, Held.TLS_RESULT_UNSAID, Held.TLS_AND_MAIL,
-            Held.ANY_HOST_AND_ONE_HOST, Held.ANY_HOST_AND_ONE_ADDRESS,
+            Held.ANY_HOST_AND_ONE_HOST, Held.ANY_HOST_AND_ONE_ADDRESS, Held.ANY_KEY_USE,
         )
         assertEquals(approved.map { it.name }, trusted, Files.readString(errors))
     }
@@ -203,9 +208,11 @@ private class Keychain(private val keys: KeyStore) : KeyStoreSpi() {
     override fun engineGetEntry(alias: String, protParam: KeyStore.ProtectionParameter?): KeyStore.Entry? {
         val held = held(alias) ?: return null
         val purposes = held.purposes ?: return null
-        val said = listOf(Said("2.16.840.1.113894.746875.1.1", purposes), Said("trustSettings", held.settings))
-        val heard = if (held == Held.SETTINGS_MISSING) said.take(1) else said
-        return KeyStore.TrustedCertificateEntry(keys.getCertificate(alias), heard.toSet())
+        val said = setOfNotNull(
+            Said("2.16.840.1.113894.746875.1.1", purposes).takeIf { held != Held.PURPOSES_MISSING },
+            Said("trustSettings", held.settings).takeIf { held != Held.SETTINGS_MISSING },
+        )
+        return KeyStore.TrustedCertificateEntry(keys.getCertificate(alias), said)
     }
 
     override fun engineSetKeyEntry(alias: String, key: Key, password: CharArray?, chain: Array<Certificate>?): Unit =

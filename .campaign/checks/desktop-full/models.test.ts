@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { Provider } from "../harness/lib/capability.ts";
 import { Splice, freePort, json, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
+import { launch } from "../speed/lib/session.ts";
 import { type Door, doorTurn, slottedHead, turnOn } from "../desktop/lib/desktop.ts";
 import { type ModelRow, WINDOWS_TOML, addClaudeAccount, allModels, claudeHeadToml, desktopKeeps, modelsPage } from "./lib/full.ts";
 
@@ -119,15 +120,16 @@ describe("df-models", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  test("pages follow limit, has_more and last_id, and together list every row once", async () => {
-    const all = (await allModels(d.url, d.key)).map((r) => r.id);
-    const first = await modelsPage(d.url, { key: d.key, limit: 2 });
-    expect(first.status).toBe(200);
+  test("Desktop is given every row in one answer, and Claude Code's discovery pages by limit, has_more and last_id through every row once", async () => {
+    const whole = await modelsPage(d.url, { key: d.key, limit: 2 });
+    expect([whole.data.length, whole.has_more]).toEqual([terminalPicker().length, false]);
+    const key = (await launch(s, "claude-astra")).sets.ANTHROPIC_AUTH_TOKEN!;
+    const all = (await allModels(d.url, key)).map((r) => r.id);
+    expect(all.length).toBeGreaterThan(2);
+    const first = await modelsPage(d.url, { key, limit: 2 });
+    expect([first.status, first.has_more, first.first_id, first.last_id]).toEqual([200, true, all[0]!, all[1]!]);
     expect(first.data.map((r) => r.id)).toEqual(all.slice(0, 2));
-    expect(first.has_more).toBe(true);
-    expect(first.first_id).toBe(all[0]);
-    expect(first.last_id).toBe(all[1]);
-    expect((await allModels(d.url, d.key, 2)).map((r) => r.id)).toEqual(all);
+    expect((await allModels(d.url, key, 2)).map((r) => r.id)).toEqual(all);
   });
 
   test("the desktop key opens it as a Bearer or as x-api-key, never redirected", async () => {

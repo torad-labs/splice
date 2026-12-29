@@ -11,7 +11,9 @@ import splice.core.wire.HttpStatus
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.http.HttpClients
+import java.net.ConnectException
 import java.net.URI
+import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
@@ -20,18 +22,23 @@ import java.time.Duration
 // why: bounds each control-plane poll during a CLI Claude sign-in so a stuck daemon cannot hang forever.
 private const val SIGNIN_HTTP_TIMEOUT_S = 15L
 
+// why: the daemon's answers here are a few hundred bytes, and `logins` holds one of them for each open sign-in.
+private const val MAX_REPLY_BYTES = 262_144
+
+/** The daemon's answer. [status] is 0 where there was none; then [sent] says whether it may have had the request. */
 internal data class CliHttpResponse(
     val status: Int,
     val body: JsonObject?,
     val failure: String? = null,
+    val sent: Boolean = true,
 ) {
+    val answered: Boolean get() = status != 0
     val ok: Boolean get() = status in HttpStatus.OK..HttpStatus.MAX_SUCCESS
 }
 
 internal interface ClaudeCliSignInClient {
     fun mgmtKey(file: Path): String?
-    fun getJson(url: String, key: String): JsonObject?
-    fun postJson(url: String, key: String, body: String): JsonObject?
+    fun get(url: String, key: String): CliHttpResponse
     fun post(url: String, key: String, body: String): CliHttpResponse
 }
 
@@ -44,17 +51,13 @@ internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
         is MgmtKeyRead.Absent, is MgmtKeyRead.Unreadable -> null
     }
 
-    override fun getJson(url: String, key: String): JsonObject? = clientBody(
-        send(
-            HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(SIGNIN_HTTP_TIMEOUT_S))
-                .header("Authorization", "Bearer $key")
-                .GET()
-                .build(),
-        ),
+    override fun get(url: String, key: String): CliHttpResponse = send(
+        HttpRequest.newBuilder(URI.create(url))
+            .timeout(Duration.ofSeconds(SIGNIN_HTTP_TIMEOUT_S))
+            .header("Authorization", "Bearer $key")
+            .GET()
+            .build(),
     )
-
-    override fun postJson(url: String, key: String, body: String): JsonObject? = clientBody(post(url, key, body))
 
     override fun post(url: String, key: String, body: String): CliHttpResponse = send(
         HttpRequest.newBuilder(URI.create(url))
@@ -65,16 +68,20 @@ internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
             .build(),
     )
 
-    private fun clientBody(response: CliHttpResponse): JsonObject? =
-        response.body.takeIf { response.status in HttpStatus.OK until HttpStatus.INTERNAL_SERVER_ERROR }
-
     private fun send(req: HttpRequest): CliHttpResponse = Cancellables.runCatchingBestEffort {
-        val res = http.send(req, HttpResponse.BodyHandlers.ofString())
-        val parsed = Cancellables.runCatchingBestEffort {
-            json.parseToJsonElement(res.body()) as? JsonObject
-        }.onFailure { HandledFailures.record("cli.claude_sign_in.parse_body", it) }.getOrNull()
-        CliHttpResponse(res.statusCode(), parsed)
+        val res = http.send(req, HttpResponse.BodyHandlers.ofInputStream())
+        val bytes = res.body().use { it.readNBytes(MAX_REPLY_BYTES + 1) }
+        if (bytes.size > MAX_REPLY_BYTES) {
+            CliHttpResponse(res.statusCode(), null, "the daemon's answer is larger than $MAX_REPLY_BYTES bytes")
+        } else {
+            CliHttpResponse(res.statusCode(), parsed(bytes.decodeToString()))
+        }
     }.getOrElse { failure ->
-        CliHttpResponse(0, null, SafeFailureText.render(failure))
+        val sent = failure !is ConnectException && failure !is HttpConnectTimeoutException
+        CliHttpResponse(0, null, SafeFailureText.render(failure), sent)
     }
+
+    private fun parsed(text: String): JsonObject? = Cancellables.runCatchingBestEffort {
+        json.parseToJsonElement(text) as? JsonObject
+    }.onFailure { HandledFailures.record("cli.claude_sign_in.parse_body", it) }.getOrNull()
 }

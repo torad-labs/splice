@@ -105,25 +105,30 @@ test("Projects shows how many splice found, and no count when splice did not say
   } finally { s.answers["/api/projects"] = found; }
 }, 30_000);
 
-test("When a budget runs out names each budget that is not in force, and says when none is", async () => {
+test("When a budget runs out names each budget that is not in force, and an open panel follows the file", async () => {
   s.answers["GET /api/config"] = { effective: { ...effective, budgetDefaultAction: "warn" }, knobs: { budgetDefaultAction: { scope: "default" } } };
   const typo = "acme: The action must be warn or block, not 'blok'. This command has no cap until the row is fixed.";
-  const broken = "budgets.json could not be read; every head runs with no budget";
-  const read = async (budgets: unknown) => {
+  s.answers["GET /api/budgets"] = { unreadable: null, budgets: [], wrong_rows: [{ command: "acme", reason: typo }] };
+  const page = await at();
+  const edited = async (budgets: unknown) => {
     s.answers["GET /api/budgets"] = budgets;
-    const page = await at();
-    await page.locator('[data-part="limits"]').click();
-    return { page, row: glass(page).locator('[data-item="budgetDefaultAction"]') };
+    await page.evaluate(() => window.dispatchEvent(new Event("splice:signed-in")));
   };
   try {
-    const wrong = await read({ unreadable: null, budgets: [], wrong_rows: [{ command: "acme", reason: typo }] });
-    await expect(wrong.row).toContainText(typo);
-    await wrong.page.close();
+    await page.locator('[data-part="limits"]').click();
+    const row = glass(page).locator('[data-item="budgetDefaultAction"]');
+    await expect(row).toContainText(typo);
 
-    const none = await read({ unreadable: broken, budgets: [], wrong_rows: [] });
-    await expect(none.row).toContainText(broken);
-    await none.page.close();
-  } finally { delete s.answers["GET /api/budgets"]; }
+    await edited({ unreadable: "/home/you/.splice/state/budgets.json could not be read", budgets: [], wrong_rows: [] });
+    await expect(row).toContainText("no budget applies until the file is fixed");
+    await expect(row).not.toContainText(typo);
+
+    await edited({ unreadable: null, budgets: [], wrong_rows: [] });
+    await expect(row).not.toContainText("no budget applies");
+  } finally {
+    await page.close();
+    delete s.answers["GET /api/budgets"];
+  }
 }, 30_000);
 
 test("every live daemon setting has an enabled control in a Settings panel", async () => {

@@ -9,6 +9,7 @@
 // start time moved since the registration, is GONE.
 package splice.sessions.registry
 
+import kotlinx.serialization.json.JsonArray
 import splice.core.json.SpliceJson
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.HandledFailures
@@ -98,6 +99,7 @@ public data class SessionClient(
     val peerProtocol: Int? = null,
     /** Non-null only for rows backed by a serving launch instead of a registration. */
     val launchLabels: Map<String, String>? = null,
+    val peerFeatures: List<String> = emptyList(),
 )
 
 public data class SessionRecord(
@@ -291,6 +293,7 @@ public class SessionRegistry(
                 kind = JsonScalars.str(obj, "kind"),
                 version = JsonScalars.str(obj, "version"),
                 peerProtocol = JsonScalars.int(obj, "peerProtocol"),
+                peerFeatures = (obj["peerFeatures"] as? JsonArray)?.map(JsonScalars::strIfString).orEmpty(),
             ),
         )
     }

@@ -30,6 +30,7 @@ private const val MAX_DETAIL_CHARS = 200
 
 // why: the wire version every Claude Code sender from 2.1.282 writes beside its message id (1.1).
 private const val WIRE_VERSION = 1
+private const val PEER_MESSAGE_ID = "msg_id"
 
 // why: the `peerProtocol` value a registration writes when it speaks this wire (1.4).
 private const val PEER_PROTOCOL = 1
@@ -134,11 +135,18 @@ public object PeerWire {
     /** A peer's message to the session [sessionId], from [sender]: `from` and `from-name` both come from the sender.
      *  The frame's `from` takes the receipts and the envelope's `from` takes the replies (spec, Facts). A sender on
      *  another machine has no inbox here, and its frame names none: only its `from-name`, `<peer>@<machine>`. */
-    public fun encodeMessage(msgId: String, sessionId: String?, text: String, sender: PeerSender): String =
+    public fun encodeMessage(
+        msgId: String,
+        sessionId: String?,
+        text: String,
+        sender: PeerSender,
+        journalAck: Boolean = false,
+    ): String =
         buildJsonObject {
             put("msgV", WIRE_VERSION)
-            put("msg_id", msgId)
+            put(PEER_MESSAGE_ID, msgId)
             put("type", "user")
+            if (journalAck) put("splice_ack", true)
             sessionId?.let { put("session_id", it) }
             put("priority", "next")
             sender.frameFrom?.let { put("from", it) }
@@ -151,6 +159,15 @@ public object PeerWire {
             )
         }.toString() + "\n"
 
+    /** Exact, one-line reply to a single Splice send. This is not a peer delivery receipt. */
+    internal fun journalAck(id: String): ByteArray {
+        val reply = buildJsonObject {
+            put("type", "splice_journaled")
+            put(PEER_MESSAGE_ID, id)
+        }
+        return "$reply\n".encodeToByteArray()
+    }
+
     /** The receipt for the message [origMsgId], from [sender]. [detail] is cut to 200 characters. */
     internal fun encodeReceipt(
         msgId: String,
@@ -160,7 +177,7 @@ public object PeerWire {
         sender: PeerSender,
     ): String = buildJsonObject {
         put("msgV", WIRE_VERSION)
-        put("msg_id", msgId)
+        put(PEER_MESSAGE_ID, msgId)
         put("type", "control")
         put("action", "peer_message_status")
         put("status", status.wire)
@@ -203,12 +220,13 @@ public object PeerWire {
         val envelope = unwrap(content)
         val from = JsonScalars.str(obj, "from")
         return InboundFrame.Message(
-            msgId = JsonScalars.str(obj, "msg_id"),
+            msgId = JsonScalars.str(obj, PEER_MESSAGE_ID),
             claimedAddress = from ?: envelope.fromAddress,
             claimedName = envelope.fromName,
             text = envelope.text,
             sessionId = JsonScalars.str(obj, "session_id"),
             replyAddress = envelope.fromAddress ?: from,
+            journalAck = obj["splice_ack"] == JsonPrimitive(true),
         )
     }
 

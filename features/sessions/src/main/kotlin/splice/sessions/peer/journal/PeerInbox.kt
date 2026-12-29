@@ -16,6 +16,7 @@ import splice.sessions.peer.store.ConnectionInbox
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
+import splice.sessions.peer.store.JournalAck
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SenderCheck
@@ -55,9 +56,9 @@ public class PeerInbox(
     private data class Verdict(val status: DeliveryStatus, val detail: String?)
 
     /** This inbox for one connection, with the `auth` label its messages are journaled under. */
-    private inner class Labeled(private val auth: String) : InboxHandler {
+    private inner class Labeled(private val auth: String, private val saved: JournalAck) : InboxHandler {
         override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? =
-            receive(frame, sender, auth)
+            receive(frame, sender, auth, saved)
 
         override suspend fun onReceipt(frame: InboundFrame.Receipt, sender: SenderCheck) {
             this@PeerInbox.onReceipt(frame, sender)
@@ -72,8 +73,8 @@ public class PeerInbox(
      * The handler for one connection: `auth: token` in the journal when [tokenPresented], `auth: none` when the
      * connection sent no auth line. The inbox itself journals no `auth`, because the contract's frames do not carry it.
      */
-    override fun forConnection(tokenPresented: Boolean): InboxHandler =
-        Labeled(if (tokenPresented) PEER_AUTH_TOKEN else PEER_AUTH_NONE)
+    override fun forConnection(tokenPresented: Boolean, saved: JournalAck): InboxHandler =
+        Labeled(if (tokenPresented) PEER_AUTH_TOKEN else PEER_AUTH_NONE, saved)
 
     override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? =
         receive(frame, sender, null)
@@ -101,8 +102,22 @@ public class PeerInbox(
         if (!sent) note("a denied receipt could not be sent")
     }
 
-    private suspend fun receive(frame: InboundFrame.Message, sender: SenderCheck, auth: String?): DeliveryStatus? {
+    private suspend fun receive(
+        frame: InboundFrame.Message,
+        sender: SenderCheck,
+        auth: String?,
+        saved: JournalAck? = null,
+    ): DeliveryStatus? {
         val verdict = decide(frame, sender, auth)
+        // Only a committed append or an exact duplicate can acknowledge. Don't wait for a separate
+        // receipt socket: a Project or Codex driver may not finish delivery until a later turn.
+        if (frame.journalAck && verdict.status == DeliveryStatus.DELIVERED) {
+            frame.msgId?.let { saved?.invoke(it) }
+        }
+        return receipt(frame, verdict)
+    }
+
+    private suspend fun receipt(frame: InboundFrame.Message, verdict: Verdict): DeliveryStatus? {
         val to = frame.claimedAddress
         val id = frame.msgId
         val waitForDriver = !receiptOnJournal && verdict.status == DeliveryStatus.DELIVERED

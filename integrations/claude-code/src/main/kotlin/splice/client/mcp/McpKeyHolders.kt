@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.client.ClaudeArgv
 import splice.client.Keys
 import splice.core.mcp.MCP_CONFIG_FLAG
 import splice.core.mcp.MCP_HEAD_HEADER
@@ -67,15 +68,10 @@ public class McpKeyHolders(stateDir: Path) {
         return started?.isBefore(published)
     }
 
-    /** The `--mcp-config` files among [arguments] that a launch of splice's wrote: those in its state. A value of
-     *  inline JSON, or a file anywhere else, is the person's own. */
-    private fun launchFiles(arguments: List<String>): List<Path> = arguments.mapIndexedNotNull { at, argument ->
-        when {
-            argument == MCP_CONFIG_FLAG -> arguments.getOrNull(at + 1)
-            argument.startsWith("$MCP_CONFIG_FLAG=") -> argument.removePrefix("$MCP_CONFIG_FLAG=")
-            else -> null
-        }
-    }.mapNotNull(::inState)
+    /** The `--mcp-config` files among [arguments] that a launch of splice's wrote: those in its state. One option takes
+     *  several. A value of inline JSON, or a file anywhere else, is the person's own. */
+    private fun launchFiles(arguments: List<String>): List<Path> =
+        ClaudeArgv.placed(arguments).filter { it.name == MCP_CONFIG_FLAG }.flatMap { it.values }.mapNotNull(::inState)
 
     private fun inState(value: String): Path? = try {
         Path.of(value).takeIf { it.isAbsolute }?.normalize()?.takeIf { it.startsWith(state) }

@@ -16,9 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ManifestLifecycleOnlyTest {
-    private class HookOnlyMode : Mode, ModeHooks {
-        override fun hook(call: ModeHookCall): ModeHookAnswer = ModeHookAnswer.Pass
-    }
+    private class HookOnlyMode : Mode, ModeHooks
 
     private class RouteOnlyMode : Mode {
         override val routes: List<ModeRoute> = listOf(
@@ -130,6 +128,26 @@ class ManifestLifecycleOnlyTest {
 
         assertNull(mode)
         assertTrue(faults.any { "an mcp mode needs at least one tool or resource" in it }, faults.joinToString("\n"))
+
+        for (uri in listOf("ui://", "ui://demo/", "ui://demo/a page", "https://demo/page")) {
+            val (unnamed, why) = check(
+                tmp,
+                """
+                name = "demo"
+                summary = "A page with no address."
+                server = "demo"
+                handler = "${handler.javaClass.name}"
+                kind = "mcp"
+
+                [[resources]]
+                uri = "$uri"
+                mimeType = "text/html;profile=mcp-app"
+                """.trimIndent(),
+                handler,
+            )
+            assertNull(unnamed, uri)
+            assertTrue(why.any { "resources[].uri is not a ui:// uri" in it }, "$uri: $why")
+        }
     }
 
     @Test

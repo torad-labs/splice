@@ -1,5 +1,6 @@
 package splice.codemode.probes
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +45,8 @@ internal class CodeModeParityProtocol(
                 val id = frame.getValue("id")
                 try {
                     operation(id, frame.getValue("request").jsonObject)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: CodeModeWorkerLostException) {
                     failed(id, error.message.orEmpty(), "splice.upstream.failure.CodeModeWorkerLostException")
                 } catch (error: CodeModeInfrastructureException) {

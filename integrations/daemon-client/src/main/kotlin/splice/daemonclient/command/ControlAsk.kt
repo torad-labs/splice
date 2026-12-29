@@ -4,8 +4,8 @@ package splice.daemonclient.command
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.util.FormEncoding
 import splice.core.wire.HttpStatus
-import java.net.URLEncoder
 
 /** The exit codes a control-plane verb leaves (docs/specs/peer-messaging.md 5); 0, 1 and 2 mean the same across the
  *  CLI. */
@@ -63,6 +63,6 @@ public class ControlAsk(private val call: ControlCall, private val out: Terminal
         }
     }
 
-    /** [name] as it goes into a path or a query: an email's `@` and `+` arrive as they were typed. */
-    public fun segment(name: String): String = URLEncoder.encode(name, Charsets.UTF_8)
+    /** [name] as it goes into a path or a query: an email's `@` and `+`, and a space, arrive as they were typed. */
+    public fun segment(name: String): String = FormEncoding.percentEncode(name)
 }

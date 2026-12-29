@@ -10,9 +10,6 @@ import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.diagnostics.CodeModeGatewayBridgeSink
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
-import splice.core.turn.RoundHandoffs
-import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 import splice.core.util.JsonWire
 import splice.upstream.RoundResult
 import splice.upstream.codemode.NativeCodeModeLifecycle
@@ -40,21 +37,9 @@ internal class CodeModeGatewaySearchProbe(
                 ).intercept(JsonWire.string(request.requestBody), sink) { body ->
                     val input = fixture.json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray
                     posted += input
-                    val call = plan.next()
-                    RoundResult.Outcome(
-                        TurnOutcome.Success(
-                            false,
-                            false,
-                            noRequestUsage,
-                            handoffs = RoundHandoffs(customCalls = listOfNotNull(call)),
-                        ),
-                    )
+                    RoundResult.Outcome(CodeModeGatewayCalls.response(plan.next()))
                 }
-                outcomes += when (result) {
-                    is RoundResult.Outcome -> (result.outcome as? TurnOutcome.Failure)?.evidence?.message
-                        ?: result.outcome::class.simpleName.orEmpty()
-                    is RoundResult.Ended -> "Ended"
-                }
+                outcomes += CodeModeGatewayCalls.outcome(result)
                 callbacks += callbackRecords(sink, stage)
             }
             return buildJsonObject {

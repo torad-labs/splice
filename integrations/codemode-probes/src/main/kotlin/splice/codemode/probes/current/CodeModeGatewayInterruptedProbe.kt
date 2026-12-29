@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.diagnostics.CodeModeGatewayBridgeSink
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
 import splice.codemode.probes.CodeModeInterruptControl
 import splice.core.turn.TurnOutcome
@@ -33,14 +34,17 @@ internal class CodeModeGatewayInterruptedProbe(
     private val interruptControl: CodeModeInterruptControl,
 ) {
     suspend fun run(bytes: ByteArray, specification: JsonObject): JsonObject = coroutineScope {
-        val manager = CodexCodeModeBridge(CodeModeBridgeConfig({ runtime }, fixture.location, log = fixture.log))
         val plan = CodeModeGatewayScenarioPlan(specification, fixture.json)
         val requests = CodeModeGatewayScenarioRequests(fixture, specification)
         val interruption = specification.getValue("interruption").jsonObject
-        val sink = CodeModeGatewayInterruptedSink(checkNotNull(JsonScalars.str(interruption, "notification")))
+        val notification = checkNotNull(JsonScalars.str(interruption, "notification"))
+        val prompt = checkNotNull(JsonScalars.str(interruption, "resumePrompt"))
+        val client = CodeModeGatewayBridgeSink()
+        val sink = CodeModeGatewayInterruptedSink(notification, client)
         val post = CodeModeGatewayInterruptedPost(fixture, plan, interruption)
-        val first = requests.prepare(manager, emptyList())
+        val manager = CodexCodeModeBridge(CodeModeBridgeConfig({ runtime }, fixture.location, log = fixture.log))
         try {
+            val first = requests.prepare(manager, emptyList())
             val interrupted = async { intercept(first, sink, post) }
             withTimeout(INTERRUPTED_PROBE_READY_MS) {
                 post.held.await()
@@ -49,10 +53,10 @@ internal class CodeModeGatewayInterruptedProbe(
             interrupted.cancelAndJoin()
             check(interrupted.isCancelled) { "The owned request did not actually cancel" }
             val controlled = interruptControl.interrupt(manager, "session-${fixture.nonce}", fixture.key)
-            val prompt = checkNotNull(JsonScalars.str(interruption, "resumePrompt"))
             val resumed = requests.prepare(manager, emptyList(), prompt)
             val result = intercept(resumed, sink, post)
             plan.checkComplete()
+            check(client.callbackIds.isEmpty()) { "The interruption scenario handed the client a tool callback" }
             JsonObject(
                 report(bytes, interruption, post, result) + mapOf(
                     "interruptControl" to controlled,

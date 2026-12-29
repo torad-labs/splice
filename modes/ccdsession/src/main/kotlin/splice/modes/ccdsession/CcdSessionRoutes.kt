@@ -46,10 +46,7 @@ internal class CcdSessionRoutes(
         val body = request.body as? JsonObject
         val surface = JsonScalars.str(body?.get("surface"))?.takeIf(String::isNotBlank) ?: "unknown"
         return when (val result = store.claim(request.store, taskId, surface)) {
-            is ClaimOutcome.Claimed -> ModeResponse(
-                HttpStatus.OK,
-                buildJsonObject { put("task", codec.taskJson(result.task)) },
-            )
+            is ClaimOutcome.Claimed -> ModeResponse(HttpStatus.OK, codec.claimedJson(result.task))
             ClaimOutcome.InFlight -> errorResponse(HttpStatus.CONFLICT, "in_flight")
             ClaimOutcome.NotPending -> errorResponse(HttpStatus.CONFLICT, "not_pending")
             ClaimOutcome.NotFound -> errorResponse(HttpStatus.NOT_FOUND, "not_found")
@@ -63,12 +60,15 @@ internal class CcdSessionRoutes(
             ?: return errorResponse(HttpStatus.BAD_REQUEST, "body_required")
         val outcome = JsonScalars.str(body, "outcome")?.trim().orEmpty()
         val startedSessionId = JsonScalars.str(body, "session_id")?.takeIf(String::isNotBlank)
-        return when (val result = store.resolve(request.store, taskId, outcome, startedSessionId)) {
+        val claimId = JsonScalars.str(body, "claim_id")?.takeIf(String::isNotBlank)
+        val asked = TaskResolution(outcome, startedSessionId, claimId)
+        return when (val result = store.resolve(request.store, taskId, asked)) {
             is ResolveOutcome.Resolved -> ModeResponse(
                 HttpStatus.OK,
                 buildJsonObject { put("task", codec.taskJson(result.task)) },
             )
             is ResolveOutcome.BadRequest -> errorResponse(HttpStatus.BAD_REQUEST, result.error)
+            ResolveOutcome.ClaimNotHeld -> errorResponse(HttpStatus.CONFLICT, "claim_not_held")
             ResolveOutcome.NotFound -> errorResponse(HttpStatus.NOT_FOUND, "not_found")
         }
     }

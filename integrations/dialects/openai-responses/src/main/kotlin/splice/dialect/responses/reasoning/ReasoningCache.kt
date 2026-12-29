@@ -267,7 +267,9 @@ internal class ReasoningCache(
         synchronized(lock) {
             val conversation = convos[conversationKey] ?: ReasoningCacheConvo()
             val moved = positions.promote(conversation, update.aliases)
-            val admitted = proofs.merge(conversation, update.proofs, maxTotalBytes - totalBytes)
+            // A conversation past its share still records a conflict: its own reserve pays for that.
+            val room = conversationBound.available(conversation, maxTotalBytes - totalBytes).coerceAtLeast(0L)
+            val admitted = proofs.merge(conversation, update.proofs, room)
             if (moved || admitted.changed) {
                 convos[conversationKey] = conversation
                 totalBytes += admitted.bytes

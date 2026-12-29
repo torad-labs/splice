@@ -1,6 +1,7 @@
 import {expect,test} from 'bun:test';
-import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname,join} from 'node:path';
 import {layout} from '../src/lib/repo.ts';
 import { macMatrix, splitJourneys } from '../src/ci/journey-shards.ts';
 import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts';
@@ -31,6 +32,34 @@ test("every check main requires reports on every pull request", () => {
       : [job.name ?? id]);
     for (const name of names) expect(reported, file).toContain(name);
   }
+});
+test("a pull request is excused from the Kotlin analysis only when it changes nothing that analysis compiles", () => {
+  const { jobs } = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows/codeql.yml"), "utf8")) as { jobs: { analyze: { steps: { id?: string; if?: string; run?: string }[] } } };
+  const look = jobs.analyze.steps.find((step) => step.id === "kotlin")!;
+  expect(look.if).toContain("github.event_name == 'pull_request'");
+  const scratch = mkdtempSync(join(tmpdir(), "codeql-paths-")), root = join(scratch, "repo"), output = join(scratch, "output");
+  mkdirSync(root);
+  const git = (...args: string[]) => {
+    const ran = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: root });
+    if (ran.exitCode !== 0) throw new Error(ran.stderr.toString());
+  };
+  const excused = (...paths: string[]) => {
+    git("checkout", "-q", "-B", "feature", "main");
+    for (const path of paths) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), "changed\n"); }
+    git("add", "-A"); git("commit", "-qm", "change");
+    git("checkout", "-q", "-B", "merge", "main"); git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+    writeFileSync(output, "");
+    const ran = Bun.spawnSync(["bash", "-eo", "pipefail", "-c", look.run!], { cwd: root, env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: "/dev/null" } });
+    expect(ran.exitCode, ran.stderr.toString()).toBe(0);
+    return readFileSync(output, "utf8") === "unchanged=true\n";
+  };
+  try {
+    git("init", "-qb", "main"); git("commit", "-q", "--allow-empty", "-m", "base");
+    expect(excused("README.md", "docs/a.md", "tools/gate/index.ts", "app/src/test/kotlin/A.kt", "app/src/main/resources/console/a.js")).toBe(true);
+    for (const path of ["app/src/main/kotlin/A.kt", "gradle/libs.versions.toml", "build.gradle.kts", "features/desktop/mods/desktoppeers/src/A.kt", ".github/workflows/codeql.yml", "new/x"]) {
+      expect(excused("README.md", path), path).toBe(false);
+    }
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
   const { concurrency } = workflow as unknown as { concurrency: Record<string, string> };

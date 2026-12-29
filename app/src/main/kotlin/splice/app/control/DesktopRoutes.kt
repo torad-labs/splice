@@ -108,6 +108,7 @@ internal class DesktopRoutes(
         route.get("/api/desktop/steer/{id}") { guard.guarded(call) { steerStatus(call) } }
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
         route.post("/hooks/steer/receipt") { guard.guarded(call, Door.SESSION) { steerReceipt(call) } }
+        route.post("/hooks/steer/project") { guard.guarded(call, Door.SESSION) { projectEvent(call) } }
         route.post("/hooks/steer/idle") { guard.guarded(call, Door.SESSION) { steerIdle(call) } }
         route.get("/api/desktop/policy") { guard.guarded(call) { policy.read(call) } }
         route.patch("/api/desktop/policy") { guard.guarded(call) { policy.patch(call) } }
@@ -246,6 +247,21 @@ internal class DesktopRoutes(
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
             }.toString(),
         ).send(call)
+    }
+
+    private suspend fun projectEvent(call: ApplicationCall) {
+        val desktop = opened(call) ?: return
+        val steer = desktop.steer
+        val projects = steer?.projects ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val body = jsonBody.parse(call) ?: return JsonReply(
+            HttpStatusCode.BadRequest,
+            ControlBodies.errorJson("a Project event is required"),
+        ).send(call)
+        val route = projects.event(steer, body)
+        JsonReply(HttpStatusCode.OK, buildJsonObject { put("route", route) }.toString()).send(call)
     }
 
     private suspend fun steerNext(call: ApplicationCall) {

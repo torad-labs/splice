@@ -9,11 +9,15 @@ declare module 'claude-code' {
     isError?: boolean
     context?: readonly string[]
   }
-  type SessionInfo = { transcriptPath?: string; state?: { status?: string } }
+  type SessionInfo = { transcriptPath?: string; promptId?: string; state?: { status?: string } }
   type AgentEvent = { agentId?: string }
   type Engine = {
-    session: { info(): Promise<SessionInfo> }
-    prompt: { submit(options: { text: string; asUser: boolean; wait: false }): Promise<unknown> }
+    session: {
+      info(): Promise<SessionInfo>
+      id(): Promise<string>
+      messages(options: { last: number }): Promise<{ uuid?: string }[]>
+    }
+    prompt: { submit(options: { text: string; asUser: boolean; wait: boolean }): Promise<{ drop?: string }> }
     tool: {
       register(spec: {
         name: string
@@ -47,10 +51,18 @@ declare module 'claude-code' {
     surface: 'terminal' | 'desktop' | 'vscode' | 'mobile'
     props: { tool: string; tool_use_id: string; input: unknown; isRunning: boolean; isErrored: boolean; isExpanded?: boolean }
   }
+  type Prompt = { origin: { kind: string }; text: string; attachments?: readonly unknown[] }
+  type Notice = { message: { type: string; content: { type: string; text?: string }[] } }
   type Next = ((e: unknown) => Promise<unknown>) & { signal: AbortSignal; origin: { plugin: string } }
   export type Register = (on: {
     (event: 'session.start', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
-    (event: 'turn.start', hook: ($: Engine, e: AgentEvent & { turnId?: string }, next: Next) => unknown): unknown
+    (event: 'prompt.submit', hook: ($: Engine, e: Prompt, next: Next) => unknown): unknown
+    (event: 'session.append', matcher: { door: 'notice' }, hook: ($: Engine, e: Notice, next: Next) => unknown): unknown
+    (event: 'session.append', matcher: { door: 'prompt' }, hook: ($: Engine, e: AgentEvent & { origin: { kind: string }; uuid: string }, next: Next) => unknown): unknown
+    (event: 'session.stop', hook: ($: Engine, e: { source?: string }, next: Next) => unknown): unknown
+    (event: 'session.state', hook: ($: Engine, e: { status: string }, next: Next) => unknown): unknown
+    (event: 'session.end', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
+    (event: 'turn.start', hook: ($: Engine, e: AgentEvent & { turnId?: string; text: string }, next: Next) => unknown): unknown
     (event: 'tool.call', hook: ($: Engine, e: AgentEvent, next: Next) => unknown): unknown
     (event: 'turn.complete', hook: ($: Engine, e: AgentEvent & { isAborted?: boolean }, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown

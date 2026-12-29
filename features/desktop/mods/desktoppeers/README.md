@@ -1,11 +1,14 @@
 # Desktop Project mail (Linux)
 
 An optional, single-operator door mod for the Linux Claude-3p gateway profile.
-It does not patch Desktop, change Claude permissions or create a seat.
+It does not patch Desktop or change Claude permissions.
 A chat registers on its first eligible request or when someone sends to its exact
 `dp-` ID. The daemon offers new mail to an active turn without user attribution.
-Otherwise it stays in the Project inbox, including when the chat program has ended.
-The next request signals unread mail. Read it with `inbox` and acknowledge the page.
+For an idle or ended chat Splice asks Seatd to resume the same transcript. The managed
+CLI delivers peer messages as plugin input, not user input. If another CLI already
+loaded older history, its mod forwards typed text to the owner. The complete reply
+is available when the chat reopens; a stale open view may show only a send receipt.
+Unread mail remains available through `inbox` until delivery or explicit acknowledgement.
 Gemini Project chats use the same JAR through the gateway's ACP bridge. Do not install
 a second copy as a Desktop or agy MCP server.
 

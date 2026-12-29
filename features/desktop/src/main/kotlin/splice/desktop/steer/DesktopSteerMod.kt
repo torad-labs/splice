@@ -54,13 +54,21 @@ public class DesktopSteerMod(
     private val compactJson = SpliceJson.ignoreUnknown
     private val skippedAccountDirs = setOf("skills-plugin", "plugin-cache", "plugin-command")
 
-    /** Installs/refreshes the `splice-steer` mod when `torad-code.pub` is present on disk. */
+    /** The private worker serves authenticated peers too. Only install the host mod with a pinned phone key. */
     public fun lay(port: Int) {
-        if (!steerPaths.hasPublicKey()) return
         val values = mapOf(
             "@mailbox@" to "http://127.0.0.1:$port/hooks/steer",
+            "@runs@" to paths.stateDir.resolve("project-runs").toAbsolutePath().toString(),
             "@auth_file@" to TurnKey(MgmtKey(paths)).headerFile().toAbsolutePath().toString(),
         )
+        val owner = paths.stateDir.resolve("project-owner")
+        val hooks = Files.createDirectories(owner.resolve("hooks"))
+        val metadata = Files.createDirectories(owner.resolve(CLAUDE_PLUGIN_DIR))
+        writeIfChanged(metadata.resolve("plugin.json"), """{"name":"splice-project-owner","version":"1.0.0"}""")
+        writeIfChanged(hooks.resolve("hooks.json"), """{"modules":["./owner.ts"]}""")
+        writeIfChanged(hooks.resolve("owner.ts"), rendered("owner.ts", values))
+        writeIfChanged(owner.resolve("project-cli.sh"), rendered("project-cli.sh", values))
+        if (!steerPaths.hasPublicKey()) return
         for (orgDir in orgDirs()) {
             layInOrg(orgDir, values)
         }
@@ -73,14 +81,14 @@ public class DesktopSteerMod(
             .resolve("uploads")
             .resolve("local-desktop-app-uploads")
             .resolve(STEER_MOD_NAME)
+        val hooks = pluginDir.resolve("hooks")
         val targets = mapOf(
             "plugin.json" to pluginDir.resolve(CLAUDE_PLUGIN_DIR).resolve("plugin.json"),
-            "hooks.json" to pluginDir.resolve("hooks").resolve("hooks.json"),
-            "register.ts" to pluginDir.resolve("hooks").resolve("register.ts"),
+            "hooks.json" to hooks.resolve("hooks.json"),
+            "register.ts" to hooks.resolve("register.ts"),
         )
         targets.forEach { (name, file) ->
-            val asset = checkNotNull(Thread.currentThread().contextClassLoader.getResource("splice-steer/$name"))
-            val text = values.entries.fold(asset.readText()) { body, (mark, value) -> body.replace(mark, word(value)) }
+            val text = rendered(name, values)
             Files.createDirectories(file.parent)
             if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
         }
@@ -189,6 +197,11 @@ public class DesktopSteerMod(
     private fun writeIfChanged(file: Path, text: String) {
         Files.createDirectories(file.parent)
         if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
+    }
+
+    private fun rendered(name: String, values: Map<String, String>): String {
+        val resource = checkNotNull(Thread.currentThread().contextClassLoader.getResource("splice-steer/$name"))
+        return values.entries.fold(resource.readText()) { body, (mark, value) -> body.replace(mark, word(value)) }
     }
 
     private fun word(value: String): String = value.replace("\\", "\\\\").replace("'", "\\'")

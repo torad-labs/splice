@@ -29,7 +29,7 @@ Follow this channel hierarchy in order so messages always carry truthful provena
 
 1. **Work, questions, blockers, handoffs and anything needing attention go straight to the session.** A busy session can take mail during its turn; Antigravity queues it until its current answer ends:
    - **Claude Code to Claude Code (Claude Desktop's Code sessions included):** `SendMessage` to the session's **name** from `ListAgents`.
-   - **Desktop Project chat:** send once to its full `dp-` ID, even when unlisted. Splice offers mail to an active turn or holds it in the Project inbox for the next turn. Never use the Desktop window to deliver mail. Check the original send ID with `peer_status`; `reason` explains a hold.
+   - **Desktop Project chat:** send once to its full `dp-` ID, even when unlisted. Splice offers earlier unread mail first and resumes idle or ended chats through Seatd when their transcript and CLI are available. Never use the Desktop window to deliver mail. Check the original send ID with `peer_status`; `reason` explains a hold.
    - **Anything else, or when you want a receipt:** the Splice peer tools below, which take a name, a seat or any id.
    - **MCP (`splice-peers`):** `list_peers`, `post_peer_update`, `read_peer_updates`, `send_peer_message`, `peer_status`
    - **CLI:** `splice peer list`, `splice peer send`, `splice peer inbox`, `splice peer status`

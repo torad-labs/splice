@@ -24,7 +24,55 @@ type SleepFn = (ms: number) => Promise<unknown>
 type SubmitFn = (opts: { text: string; asUser: boolean; wait: false }) => Promise<unknown>
 type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
 
+const ROUTE = MAILBOX + '/project'
+const SENT = 'Sent to the running reply.'
+const UNSENT = 'Message not sent. Here is the text: '
+const PREFIX = 'Prompt dropped by a hook: '
+
 export const register: Register = on => {
+  // HostLoop loads its history before session.start, so check ownership at each SDK submission.
+  let active = false
+  let ordinal = 0
+  let send: (action: string, values?: object) => Promise<string>
+  const notices = new Set<string>()
+
+  on('prompt.submit', async ($, e, next) => {
+    if (!active || e.origin.kind !== 'sdk') return next(e)
+    const id = (await $.session.info()).promptId ?? String(++ordinal)
+    const tip = (await $.session.messages({ last: 1 }))[0]?.uuid
+    const route = await send('prompt', { id, tip, text: e.text, attachments: !!e.attachments?.length })
+    if (route === 'local' || route === 'other') return next(e)
+    const confirmation = route === 'sent' ? SENT : UNSENT + e.text
+    notices.add(confirmation)
+    return { drop: confirmation }
+  })
+
+  // Rewrite only our own consumed prompt. Other hook diagnostics stay intact.
+  on('session.append', { door: 'notice' }, (_, e, next) => {
+    const row = e.message
+    const block = row.content[0]
+    if (row.type !== 'system' || row.content.length !== 1 || block?.type !== 'text' ||
+        !block.text?.startsWith(PREFIX)) return next(e)
+    const text = block.text.slice(PREFIX.length)
+    if (!notices.delete(text)) return next(e)
+    return next({ ...e, message: { ...row, content: [{ type: 'text', text }] } })
+  })
+
+  on('session.state', async (_, e, next) => {
+    if (active) await send('state', { status: e.status })
+    return next(e)
+  })
+
+  on('session.stop', async (_, e, next) => {
+    if (active && e.source === 'user') await send('stop')
+    return next(e)
+  })
+
+  on('session.end', async (_, e, next) => {
+    if (active) await send('close')
+    return next(e)
+  })
+
   let activeTurnId: string | null = null
   let generation = 0
   let sessionId: string | null = null
@@ -187,6 +235,26 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const answer = await next(e)
     const info = await $.session.info()
+    if (info.transcriptPath?.includes('/local-agent-mode-sessions/')) {
+      const session = await $.session.id()
+      const host = String(Date.now())
+      send = async (action, values) => {
+        try {
+          const header = await $.fs.read(AUTH_FILE)
+          const response = await $.http.fetch(ROUTE, {
+            method: 'POST', timeoutMs: 8_000,
+            headers: { authorization: header.slice(header.indexOf(':') + 1).trim(), 'content-type': 'application/json' },
+            body: JSON.stringify({ session, host, action, ...values }),
+          })
+          if (response.ok) return JSON.parse(response.text).route
+        } catch {
+          // An unreachable gateway cannot authorize a stale local write.
+        }
+        return 'failed'
+      }
+      active = true
+      active = await send('open', { status: info.state?.status }) !== 'other'
+    }
     sessionId = sessionIdFromPath(info?.transcriptPath)
     if (sessionId && info?.state?.status === 'busy' && activeTurnId === null) {
       activeTurnId = `busy-${Date.now()}`

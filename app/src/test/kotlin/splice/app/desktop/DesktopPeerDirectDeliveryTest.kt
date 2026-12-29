@@ -150,24 +150,34 @@ class DesktopPeerDirectDeliveryTest {
     }
 
     @Test
-    fun `an earlier inbox message cannot be skipped when a live listener arrives`() = testApplication {
+    fun `a live listener receives older unread mail before the new send in journal order`() = testApplication {
         val fx = peerFixture("ordered")
         fx.writeJournal(1L, "older", "worker", "older")
         fx.writeJournal(2L, "newer", "worker", "newer")
         val steer = desktopSteer(fx, AtomicLong(10_000L))
-        val held = CompletableDeferred<DeliveryStatus>()
+        val delivered = CompletableDeferred<DeliveryStatus>()
         val delivery = DesktopPeerDirectDelivery(steer = { steer }, mail = { fx.mailbox }, log = LogSink {})
         delivery.use {
             coroutineScope {
-                val poll = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
+                val first = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
                 while (!steer.isListening(fx.cliId)) yield()
-                val receipt = DesktopPeerReceipt { status, _ -> held.complete(status) }
+                val receipt = DesktopPeerReceipt { status, _ -> delivered.complete(status) }
                 delivery.deliver(fx.dpPeer, "newer", "worker", "newer", receipt)
-                assertEquals(DeliveryStatus.HELD, withTimeout(5_000L) { held.await() })
-                steer.markIdle(fx.cliId)
-                assertEquals(null, poll.await())
+                val older = requireNotNull(first.await())
+                assertEquals("Message from the session worker (mail older):\n\nolder", older.text)
+                assertEquals(false, older.asUser)
+                assertEquals(0L, fx.mailbox.readCursor(fx.dpPeer))
+                val second = async { steer.takeNext(fx.cliId, timeoutMs = 5_000L) }
+                while (!steer.isListening(fx.cliId)) yield()
+                steer.recordReceipt(older.id, SteerDelivery.ENTERED)
+                val newer = requireNotNull(second.await())
+                assertEquals("Message from the session worker (mail newer):\n\nnewer", newer.text)
+                assertEquals(1L, fx.mailbox.readCursor(fx.dpPeer))
+                steer.recordReceipt(newer.id, SteerDelivery.ENTERED)
+                assertEquals(DeliveryStatus.DELIVERED, withTimeout(5_000L) { delivered.await() })
+                withTimeout(5_000L) { while (fx.mailbox.readCursor(fx.dpPeer) != 2L) yield() }
             }
-            assertEquals(2L, fx.mailbox.counts(fx.dpPeer).unread)
+            assertEquals(0L, fx.mailbox.counts(fx.dpPeer).unread)
         }
     }
 

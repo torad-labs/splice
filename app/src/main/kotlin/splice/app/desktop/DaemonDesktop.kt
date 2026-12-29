@@ -71,6 +71,7 @@ import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.ProjectOwners
 import splice.desktop.steer.SignedSteerPaths
 import splice.desktop.steer.SignedSteerVerifier
 import splice.head.HeadModels
@@ -239,6 +240,7 @@ internal class DaemonDesktop(
             statePaths.desktopSteerFile,
             SignedSteerVerifier(steerPaths.keyPaths()),
             steerPaths,
+            projects = ProjectOwners(statePaths, steerPaths, door),
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

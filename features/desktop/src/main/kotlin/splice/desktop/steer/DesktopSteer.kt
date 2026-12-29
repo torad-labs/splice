@@ -93,7 +93,7 @@ public sealed class SteerSubmission {
  *
  * Torad Code submits signed messages to `POST /api/desktop/steer`. Splice verifies the signature and one-time ID,
  * waits briefly for a live mod waiter (covering the gap between polls), and either hands the message to the active
- * mod (`handed`) or forgets it and returns `not_active` so the caller can retry later or use the window route.
+ * mod (`handed`) or its independent Project owner. Only a running client may acknowledge entry.
  * The mod reports `entered`, `missed`, or `unknown` via `POST /hooks/steer/receipt`; a `handed` message stays
  * `handed` as long as the mod continues polling, and transitions to `unknown` only once polls stop without a receipt
  * for [pollSilenceUnknownMs]. Only IDs and payload digests are persisted (never message text).
@@ -105,6 +105,7 @@ public class DesktopSteer(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val waitForModMs: Long = DEFAULT_WAIT_FOR_MOD_MS,
     private val pollSilenceUnknownMs: Long = DEFAULT_POLL_SILENCE_UNKNOWN_MS,
+    public val projects: ProjectOwners? = null,
 ) {
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
@@ -154,21 +155,29 @@ public class DesktopSteer(
         asUser: Boolean,
         onReceipt: SteerReceiptListener?,
     ): SteerSubmission {
-        val normalizedText = text.trim()
-        val digest = payloadDigest(target, normalizedText)
-        val aliases = paths?.resolveAliases(target) ?: setOf(target)
-        val precheck = checkExisting(id, target, digest)
-        if (precheck != null) return precheck
+        val item = DeliveredSteer(id, text.trim(), asUser)
+        val precheck = checkExisting(id, target, payloadDigest(target, item.text))
+        val retry = !asUser && precheck is SteerSubmission.Duplicate && precheck.delivery == SteerDelivery.MISSED
+        if (precheck != null && !retry) return precheck
+        val submission = ProjectOffer(target, item, onReceipt)
+        val managed = projects?.hand(this, submission)
+        return managed ?: offer(submission, paths?.resolveAliases(target) ?: setOf(target))
+    }
 
-        val waiter = takeWaiterOrWait(aliases) ?: return SteerSubmission.NotActive(id, target)
-        val recorded = recordHanded(id, target, digest, aliases)
-        if (recorded is SteerSubmission.Handed) {
-            if (onReceipt != null) {
-                synchronized(lock) { receiptCallbacks[id] = onReceipt }
-            }
-            waiter.complete(DeliveredSteer(id, normalizedText, asUser = asUser))
-        } else {
-            waiter.complete(null)
+    internal suspend fun offer(submission: ProjectOffer, aliases: Set<String>): SteerSubmission {
+        val waiter = takeWaiterOrWait(aliases)
+            ?: return SteerSubmission.NotActive(submission.item.id, submission.target)
+        val recorded = reserve(submission, aliases)
+        waiter.complete(submission.item.takeIf { recorded is SteerSubmission.Handed })
+        return recorded
+    }
+
+    internal fun reserve(submission: ProjectOffer, aliases: Set<String>): SteerSubmission {
+        val (id, text) = submission.item
+        val target = submission.target
+        val recorded = recordHanded(id, target, payloadDigest(target, text), aliases, submission.item.asUser)
+        if (recorded is SteerSubmission.Handed && submission.onReceipt != null) {
+            synchronized(lock) { receiptCallbacks[id] = submission.onReceipt }
         }
         return recorded
     }
@@ -323,11 +332,13 @@ public class DesktopSteer(
         target: String,
         digest: String,
         aliases: Set<String>,
+        asUser: Boolean,
     ): SteerSubmission {
         val now = clock()
         synchronized(lock) {
             val existing = state.accepted[id]
-            if (existing != null) {
+            val retry = !asUser && existing?.delivery == SteerDelivery.MISSED.wire && existing.digest == digest
+            if (existing != null && !retry) {
                 return if (existing.digest == digest) {
                     SteerSubmission.Duplicate(id, target, resolveDeliveryLocked(existing, now))
                 } else {

@@ -55,6 +55,7 @@ import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.Utf8Digest
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.steer.DesktopPeerDirectDelivery
@@ -367,6 +368,107 @@ internal class DesktopSteerHttpTest {
             }
         }
 
+    @Test
+    fun `ended Project resumes once, redirects stale prompts and returns a fresh host to local input`() =
+        UserHome.within(tempDir.resolve("owner-home")) {
+            testApplication {
+                val state = tempDir.resolve("owner-state")
+                val xdg = tempDir.resolve("owner-xdg")
+                val keys = generateEd25519()
+                val cli = UUID.randomUUID().toString()
+                val local = managedChat(xdg, cli)
+                val rig = steerRig(state, keys, xdg, controlPort = 3096)
+                routing { rig.routes.register(this) }
+
+                suspend fun event(fields: String, token: String = rig.turnToken) =
+                    client.post("/hooks/steer/project") {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"$cli","host":"h",$fields}""")
+                    }
+
+                val open = """"action":"open","status":"idle""""
+                assertEquals(HttpStatusCode.Unauthorized, event(open, "wrong").status)
+                val id = "phone-first"
+                val text = "From the phone"
+                suspend fun send() = client.post("/api/desktop/steer") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                    contentType(ContentType.Application.Json)
+                    setBody(steerPayload(local, id, text, sign(keys, local, id, text)))
+                }
+                assertTrue(send().bodyAsText().contains("handed"))
+                assertTrue(send().bodyAsText().contains("duplicate"))
+                val launch = Json.parseToJsonElement(Files.readString(state.resolve("project-runs/$cli.json")))
+                    .jsonObject.getValue("launch").jsonPrimitive.content
+                suspend fun entered() {
+                    val input = Json.parseToJsonElement(Files.readString(xdg.resolve("input.json")))
+                        .jsonObject.getValue("action").jsonObject
+                    val uuid = input.getValue("id").jsonPrimitive.content
+                    val receipt = """"action":"receipt","launch":"$launch","id":"$uuid","status":"entered""""
+                    assertEquals(HttpStatusCode.OK, event(receipt).status)
+                }
+                entered()
+                val status = client.get("/api/desktop/steer/$id") {
+                    header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+                }
+                assertTrue(status.bodyAsText().contains("entered"))
+                assertTrue(event(open).bodyAsText().contains("ok"))
+                val typed = """"action":"prompt","id":"typed","text":"Also typed","tip":"old""""
+                assertTrue(event(typed).bodyAsText().contains("sent"))
+                entered()
+                assertTrue(Files.readString(xdg.resolve("input.json")).contains("Also typed"))
+                val idle = """"action":"idle","launch":"$launch","tip":"latest""""
+                assertEquals(HttpStatusCode.OK, event(idle).status)
+                val fresh = typed.replace("old", "latest")
+                assertTrue(event(fresh).bodyAsText().contains("local"))
+                assertFalse(Files.readString(state.resolve("desktop-steer.json")).contains(text))
+            }
+        }
+
+    private fun managedChat(xdg: Path, cli: String): String {
+        val profile = xdg.resolve("Claude-3p")
+        val org = profile.resolve("local-agent-mode-sessions/12345678/01234567")
+        val local = "local_${UUID.randomUUID()}"
+        val dir = org.resolve(local.removePrefix("local_").take(8))
+        Files.createDirectories(dir.resolve("host-cwd"))
+        val transcript = Files.createDirectories(dir.resolve(".claude/projects/session"))
+        Files.writeString(transcript.resolve("$cli.jsonl"), """{"type":"user","uuid":"old"}""")
+        Files.writeString(org.resolve("spaces.json"), """{"spaces":[{"id":"space"}]}""")
+        Files.writeString(
+            org.resolve("$local.json"),
+            """{"sessionId":"$local","cliSessionId":"$cli","spaceId":"space","hostLoopMode":true,"model":"test"}""",
+        )
+        Files.writeString(
+            dir.resolve("audit.jsonl"),
+            """{"subtype":"init","session_id":"$cli","claude_code_version":"2.1.358"}""",
+        )
+        val runtime = Files.createDirectories(profile.resolve("claude-code/2.1.358/build"))
+        val script = "#!/bin/sh\nexit 1\n"
+        Files.writeString(runtime.resolve("claude"), script).toFile().setExecutable(true)
+        val hash = Utf8Digest().of(script)
+        Files.writeString(runtime.resolve(".payload"), """{"size":${script.length},"sha256":"$hash"}""")
+        val bin = Files.createDirectories(xdg.resolve("bin"))
+        Files.writeString(bin.resolve("seatd-pipe"), script).toFile().setExecutable(true)
+        Files.writeString(xdg.resolve("journal.ndjson"), "")
+        Files.writeString(bin.resolve("seatd"), managedClient(xdg)).toFile().setExecutable(true)
+        return local
+    }
+
+    private fun managedClient(xdg: Path): String = """
+        #!/bin/sh
+        set -eu
+        req=${'$'}(cat)
+        case "${'$'}req" in
+          *'"op":"action"'*)
+            case "${'$'}req" in *'"kind":"input"'*) printf %s "${'$'}req" > '$xdg/input.json';; esac
+            echo '{"ok":true,"result":{"receipt":{"outcome":"accepted"}}}';;
+          *'"op":"retire"'*) echo '{"ok":true,"result":{"status":"settled"}}';;
+          *)
+            echo '{"ok":true,"result":{"launchKey":"key","session":"project","seat":"worker","status":"ready",
+            "source":"stream","child":12,"generation":1,"episode":"test","directory":"$xdg"}}';;
+        esac
+    """.trimIndent()
+
     private data class DesktopPeerFixture(
         val stateDir: Path,
         val xdg: Path,
@@ -433,7 +535,13 @@ internal class DesktopSteerHttpTest {
             Files.writeString(stateDir.resolve("torad-code.pub"), pubPem)
         }
 
-        val env = EnvReader { name -> if (name == "XDG_CONFIG_HOME") xdgConfigHome?.toString() else null }
+        val env = EnvReader { name ->
+            when (name) {
+                "XDG_CONFIG_HOME" -> xdgConfigHome?.toString()
+                "PATH" -> xdgConfigHome?.resolve("bin")?.toString()
+                else -> null
+            }
+        }
         val statePaths = StatePaths(baseOverride = stateDir, envReader = env)
         Files.writeString(statePaths.desktopFile, """{"on":true}""")
         val log = LogSink {}

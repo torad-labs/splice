@@ -49,8 +49,7 @@ internal class ModeLines(private val client: HttpClient = HttpClients().jdk()) {
         return parsed(reply.body())?.map(::line) ?: unreadable("the daemon's /api/modes answered something else")
     }
 
-    /** `  mode  <name>  <on, or on for callers>  <kind>  <tools>[  not for <callers>][  not served: ...]`. A caller is
-     *  named when the mode is on for it while it is off for everyone else, as `on_for` makes it. */
+    /** `  mode  <name>  <on>  <kind>  <tools>[  not for <callers>][  not served: ...]`, `<on>` as [onText] says it. */
     private fun line(mode: JsonObject): String {
         val on = onText(mode)
         val tools = list(mode["tools"]).mapNotNull { JsonScalars.str(it as? JsonObject, "offered_as") }
@@ -74,20 +73,25 @@ internal class ModeLines(private val client: HttpClient = HttpClients().jdk()) {
 
     private fun list(value: JsonElement?): List<JsonElement> = (value as? JsonArray).orEmpty()
 
-    /** `on`, `on for <callers>` or `off`: what a session through the gateway gets (Nov 30, 2026). Its turns run on
-     *  the provider's own key, which no mode's per-head table names, so the mode's every-head value decides it. */
+    /** `on`, `off`, `on <providers>`, `on for <callers>` or the last two together. A provider's own `heads` entry
+     *  wins over the every-head value for its sessions, so the providers that get the mode are named wherever that is
+     *  not all or none of them. A caller is named when the mode is on for it while its every-head value is off, as
+     *  `on_for` makes it. */
     private fun onText(mode: JsonObject): String {
-        val on = ((mode["on"] as? JsonObject)?.get("value") as? JsonPrimitive)?.booleanOrNull == true
-        val callers = onIn(mode["callers"]).joinToString(", ")
-        return when {
-            on -> "on"
-            callers.isEmpty() -> "off"
-            else -> "on for $callers"
-        }
+        val every = ((mode["on"] as? JsonObject)?.get("value") as? JsonPrimitive)?.booleanOrNull == true
+        val providers = (mode["heads"] as? JsonObject).orEmpty()
+        val here = onIn(providers)
+        if (every && here.size == providers.size) return "on"
+        val callers = if (every) emptyList() else onIn((mode["callers"] as? JsonObject).orEmpty())
+        val said = listOfNotNull(
+            here.takeIf { it.isNotEmpty() }?.let { "on ${it.joinToString(", ")}" },
+            callers.takeIf { it.isNotEmpty() }?.let { "on for ${it.joinToString(", ")}" },
+        )
+        return said.joinToString(", ").ifEmpty { "off" }
     }
 
     /** The keys of a `{<key>: {on, from}}` table whose `on` is true, in its order. */
-    private fun onIn(value: JsonElement?): List<String> = (value as? JsonObject).orEmpty()
+    private fun onIn(table: Map<String, JsonElement>): List<String> = table
         .filter { (_, state) -> ((state as? JsonObject)?.get("on") as? JsonPrimitive)?.booleanOrNull == true }
         .keys.toList()
 

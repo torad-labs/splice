@@ -127,12 +127,14 @@ public class OAuthLoginFlow(
         val server = createServer(port, account) ?: return null
         val pool = Executors.newSingleThreadExecutor()
         try {
-            val spec = signInAt(server.address.port)
             server.executor = pool
+            // Started before the sign-in is built: the JDK's server frees its port only once it has run, so stopping
+            // one that never started would leave the port taken.
+            server.start()
+            val spec = signInAt(server.address.port)
             server.createContext(spec.callback.path) { ex ->
                 handleCallback(ex, spec, race)
             }
-            server.start()
             // The wait parks its thread for up to five minutes. Interruptible, so a cancelled sign-in leaves it at
             // once and the listener's port is free for the next one; until Nov 11, 2026 nothing could end it early.
             return runInterruptible { awaitCode(spec, race, observer, account) }

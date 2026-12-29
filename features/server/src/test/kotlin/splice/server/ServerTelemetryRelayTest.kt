@@ -10,6 +10,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -112,10 +113,8 @@ internal class ServerTelemetryRelayTest {
         assertNull(headers["content-encoding"], "the collector gets the body as it reads it")
         assertEquals(null, headers["authorization"])
         val entry = Json.parseToJsonElement(got.decodeToString()).jsonObject.getValue("resourceLogs").jsonArray.single()
-        val attributes = entry.jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray.associate {
-            it.jsonObject.getValue("key").jsonPrimitive.content to
-                it.jsonObject.getValue("value").jsonObject.getValue("stringValue").jsonPrimitive.content
-        }
+        val attributes =
+            jsonStamps(entry.jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray)
         val stamped = mapOf(
             "service.name" to "claude-code",
             "splice.person" to "ann@team.example",
@@ -144,7 +143,7 @@ internal class ServerTelemetryRelayTest {
             val fields = UnknownFieldSet.parseFrom(entry)
             assertArrayEquals(scope.toByteArray(), fields.getField(2).lengthDelimitedList.single().toByteArray())
             val resource = UnknownFieldSet.parseFrom(fields.getField(1).lengthDelimitedList.single())
-            val attributes = resource.getField(1).lengthDelimitedList.map(::readKeyValue).toMap()
+            val attributes = byKey(resource.getField(1).lengthDelimitedList.map(::readKeyValue))
             val person = "ann@team.example"
             assertEquals(mapOf("splice.person" to person, "user.email" to person, "splice.team" to "core"), attributes)
         }
@@ -167,11 +166,7 @@ internal class ServerTelemetryRelayTest {
         val entry = Json.parseToJsonElement(next().second.decodeToString()).jsonObject
             .getValue("resourceSpans").jsonArray.single()
         val attributes = entry.jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray
-        val jsonStamp = attributes.associate {
-            it.jsonObject.getValue("key").jsonPrimitive.content to
-                it.jsonObject.getValue("value").jsonObject.getValue("stringValue").jsonPrimitive.content
-        }
-        assertEquals(expected, jsonStamp)
+        assertEquals(expected, jsonStamps(attributes))
 
         val protoResource = message(
             1 to keyValue("org.actor", "claimed"),
@@ -184,7 +179,7 @@ internal class ServerTelemetryRelayTest {
         val resource = (1..2).fold(stamped) { value, _ ->
             UnknownFieldSet.parseFrom(value.getField(1).lengthDelimitedList.single())
         }
-        assertEquals(expected, resource.getField(1).lengthDelimitedList.map(::readKeyValue).toMap())
+        assertEquals(expected, byKey(resource.getField(1).lengthDelimitedList.map(::readKeyValue)))
     }
 
     @Test
@@ -295,11 +290,22 @@ internal class ServerTelemetryRelayTest {
     private fun jsonAttributes(envelope: String, body: ByteArray): Map<String, String> {
         val attrs = Json.parseToJsonElement(body.decodeToString()).jsonObject.getValue(envelope).jsonArray.single()
             .jsonObject.getValue("resource").jsonObject.getValue("attributes").jsonArray
-        val values = attrs.associate {
+        return jsonStamps(attrs)
+    }
+
+    /** The string attributes of a JSON resource by key. */
+    private fun jsonStamps(attributes: JsonArray): Map<String, String> = byKey(
+        attributes.map {
             it.jsonObject.getValue("key").jsonPrimitive.content to
                 it.jsonObject.getValue("value").jsonObject.getValue("stringValue").jsonPrimitive.content
-        }
-        assertEquals(attrs.size, values.size, "resource attribute keys must be unique")
+        },
+    )
+
+    /** [attributes] by key. A key that comes twice fails the test: a map keeps only its last value, so a claim the
+     *  server left beside its own stamp would go unseen. */
+    private fun byKey(attributes: List<Pair<String, String>>): Map<String, String> {
+        val values = attributes.toMap()
+        assertEquals(attributes.size, values.size, "resource attribute keys must be unique: $attributes")
         return values
     }
 
@@ -307,10 +313,7 @@ internal class ServerTelemetryRelayTest {
         val resource = (1..2).fold(UnknownFieldSet.parseFrom(body)) { fields, _ ->
             UnknownFieldSet.parseFrom(fields.getField(1).lengthDelimitedList.single())
         }
-        val attrs = resource.getField(1).lengthDelimitedList.map(::readKeyValue)
-        val values = attrs.toMap()
-        assertEquals(attrs.size, values.size, "resource attribute keys must be unique")
-        return values
+        return byKey(resource.getField(1).lengthDelimitedList.map(::readKeyValue))
     }
 
     @Test
@@ -331,11 +334,13 @@ internal class ServerTelemetryRelayTest {
             assertEquals(setOf(camelKey), got.keys, "top-level envelope must canonicalize to $camelKey")
             val attrs = got.getValue(camelKey).jsonArray.single().jsonObject
                 .getValue("resource").jsonObject.getValue("attributes").jsonArray
-            val values = attrs.associate { attr ->
-                val valueObj = attr.jsonObject.getValue("value").jsonObject
-                val text = (valueObj["stringValue"] ?: valueObj.getValue("string_value")).jsonPrimitive.content
-                attr.jsonObject.getValue("key").jsonPrimitive.content to text
-            }
+            val values = byKey(
+                attrs.map { attr ->
+                    val valueObj = attr.jsonObject.getValue("value").jsonObject
+                    val text = (valueObj["stringValue"] ?: valueObj.getValue("string_value")).jsonPrimitive.content
+                    attr.jsonObject.getValue("key").jsonPrimitive.content to text
+                },
+            )
             assertEquals(
                 mapOf(
                     "service.name" to "claude-code",

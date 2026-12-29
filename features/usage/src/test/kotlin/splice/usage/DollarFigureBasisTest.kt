@@ -48,7 +48,7 @@ class DollarFigureBasisTest {
 
     @Test
     fun `the budget refusal and the budget warning say the day's spend is an estimate`() {
-        val tally = DayTally(day = 0L).apply { add(2.5) }
+        val tally = DayTally(day = 0L).apply { add(2.5) }.figures()
         val refusal = BudgetText.refusal("codex", tally, limit = 2.0, resetsAt = Instant.EPOCH).message
         val warning = BudgetText.warning("codex", spent = 1.0, limit = 1.0)
 

@@ -16,10 +16,6 @@
 // is the upstream's headers and lands before the first frame has reached the client.
 package splice.head
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
@@ -49,12 +45,7 @@ import splice.core.head.GatePhase
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.head.turn.LiveTurns
-import splice.head.turn.LiveTurnsByHead
-import splice.head.turn.LiveTurnsRoutes
-import splice.head.turn.LiveTurnsSource
 import splice.head.wire.WireTap
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
@@ -99,16 +90,8 @@ class HeadServerTurnStopTest {
         val gate = InflightGate(maxInflight = { 4 }, maxQueued = { 4 })
         val turns = LiveTurns()
         val journal = CopyOnWriteArrayList<String>()
-        val routes = LiveTurnsRoutes(
-            heads = TurnsHeadLookup { name ->
-                if (name == "codex") listOf(TurnsHead("codex", NoCompaction)) else emptyList()
-            },
-            registry = LiveTurnsSource { LiveTurnsByHead().apply { put("codex", turns) } },
-        )
-        private val client = HttpClient(CIO) {
-            defaultRequest { bearerAuth("test-inference-token") }
-            expectSuccess = false
-        }
+        val routes = codexLiveRoutes(turns)
+        private val client = sessionClient()
         val head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
@@ -196,10 +179,6 @@ class HeadServerTurnStopTest {
         }
 
         fun perfRows(): String = tmp.resolve("perf.jsonl").takeIf(Files::exists)?.let(Files::readString).orEmpty()
-    }
-
-    private object NoCompaction : HeadCompactSource {
-        override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
     }
 
     private fun json(body: String) = Json.parseToJsonElement(body).jsonObject

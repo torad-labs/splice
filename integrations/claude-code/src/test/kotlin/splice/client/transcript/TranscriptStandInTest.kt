@@ -2,12 +2,9 @@
 package splice.client.transcript
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.session.transcript.TranscriptLookup
 import splice.core.session.transcript.TranscriptRole
-import java.nio.file.Files
 import java.nio.file.Path
 
 private const val SESSION_ID = "3f2a9c1e-0000-4000-8000-0000000000aa"
@@ -17,14 +14,8 @@ class TranscriptStandInTest {
     @TempDir
     lateinit var home: Path
 
-    private fun texts(vararg lines: String): List<Pair<TranscriptRole, String>> {
-        val file = home.resolve("projects/-w-repo/$SESSION_ID.jsonl")
-        Files.createDirectories(file.parent)
-        Files.writeString(file, lines.joinToString("\n", postfix = "\n"))
-        val found = TranscriptReader().page(SESSION_ID, listOf(home), null, 100)
-        assertTrue(found is TranscriptLookup.Found, found.toString())
-        return (found as TranscriptLookup.Found).page.messages.map { it.role to it.text }
-    }
+    private fun texts(vararg lines: String): List<Pair<TranscriptRole, String>> =
+        WrittenTranscript(home, SESSION_ID).read(*lines).map { it.role to it.text }
 
     @Test
     fun `a row a move left holding only the stand-in says nothing`() {

@@ -42,29 +42,26 @@ internal class SseRoundDriver(
         // Per-ROUND baselines (code-review 2026-07-24): drive.perf is one cumulative TurnPerf
         // shared across re-anchor rounds — the global FIRST_FRAME mark and EVENTS_IN counter go
         // permanently stale after round 1, which (a) denied continuation rounds the safe
-        // pre-frame reissue and (b) skipped the G2 zero-event reclassifier for them. Frame/event
-        // facts for reissue and zero-event classification are judged against THIS round only.
+        // pre-frame reissue and (b) skipped the G2 zero-event reclassifier for them. Frame facts for
+        // reissue are judged against THIS round only, and the reclassifier's events against its attempt
+        // (SseRoundConsume).
         // CONTENT frames, not all frames: message_start now lands at upstream-handoff, so keying
         // G5 off FRAMES_OUT would report "client saw output" before a single token existed and
         // silently kill pre-content reissue (HeadServerReviewTest: torn-before-client must stay a
         // retryable overloaded_error, not a raw api_error).
-        val framesBase = drive.perfCounter(PerfKeys.CONTENT_FRAMES_OUT)
-        // DR-90: this capture feeds the WS overlay only (at most one ws attempt per round, always
-        // first); the SSE consume re-baselines per ATTEMPT internally, because UpstreamClient
-        // reuses these inputs across G5 stream reissues.
-        val eventsBase = drive.perfCounter(PerfKeys.EVENTS_IN)
+        val framesBase = drive.perf.count(PerfKeys.CONTENT_FRAMES_OUT)
         // V4-67: the same per-round discipline for the upstream BYTES this round read. Only the
         // 2xx body path adds to this counter (SseReader.onBytes, inside consume), so a round whose
         // count moved is a round the upstream handed a stream to — the fact [tearOutcome] needs and
         // the one the connect phase must not be confused with.
-        val bytesInBase = drive.perfCounter(PerfKeys.SSE_BYTES_IN)
-        val frameEmittedThisRound = ClientFrameEmitted { drive.perfCounter(PerfKeys.CONTENT_FRAMES_OUT) > framesBase }
+        val bytesInBase = drive.perf.count(PerfKeys.SSE_BYTES_IN)
+        val frameEmittedThisRound = ClientFrameEmitted { drive.perf.count(PerfKeys.CONTENT_FRAMES_OUT) > framesBase }
         // ws-transport WS-3: try the WebSocket overlay first. It returns null for "ride SSE" on
         // EVERY failure, and WsRoundNeedsSse when a round failed before the client saw content —
         // both land on the unchanged post() below, so SSE keeps sole ownership of retry, the
         // single-flight 401 refresh and the shared 429 cooldown (L5). With the quirk off,
         // provider.wsRunner is null and not one line of this executes.
-        val inputs = WsRoundInputs(drive, body, sink, self, turnJob, frameEmittedThisRound, eventsBase)
+        val inputs = WsRoundInputs(drive, body, sink, self, turnJob, frameEmittedThisRound)
         wsDriver.run(inputs)?.let { return RoundResult.Outcome(it) }
         val posted = try {
             ssePost.post(inputs)
@@ -112,7 +109,7 @@ internal class SseRoundDriver(
      *
      * CANCELLATION IS NOT A TEAR and cannot reach this method: CancellationException is an
      * IllegalStateException, neither an [IOException] nor a [StreamTornBeforeClient] cause, so it
-     * propagates past both catch clauses exactly as TurnFailures already orders it.
+     * propagates past both catch clauses exactly as SealedDrive already orders it.
      */
     private fun tearOutcome(
         e: Throwable,
@@ -120,8 +117,8 @@ internal class SseRoundDriver(
         framesBase: Long,
         bytesInBase: Long,
     ): TurnOutcome.Failure? {
-        val contentEmitted = drive.perfCounter(PerfKeys.CONTENT_FRAMES_OUT) > framesBase
-        val streamRead = drive.perfCounter(PerfKeys.SSE_BYTES_IN) > bytesInBase
+        val contentEmitted = drive.perf.count(PerfKeys.CONTENT_FRAMES_OUT) > framesBase
+        val streamRead = drive.perf.count(PerfKeys.SSE_BYTES_IN) > bytesInBase
         if (contentEmitted || !streamRead) return null
         // The same detail TurnConnEnd would have printed, so the ending a declined continuation
         // still reaches names the same failure (V4-164: one describer for both).

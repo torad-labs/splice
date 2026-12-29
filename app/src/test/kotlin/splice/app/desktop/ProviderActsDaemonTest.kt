@@ -11,16 +11,6 @@
 // cut, so these run while one streams, and it has to finish.
 package splice.app.desktop
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.delete
-import io.ktor.client.request.get
-import io.ktor.client.request.header
-import io.ktor.client.request.patch
-import io.ktor.client.request.post
-import io.ktor.client.request.put
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -35,7 +25,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
 import splice.app.DaemonStartup
@@ -51,29 +40,17 @@ import splice.core.testing.TestPorts
 import splice.core.topology.AuthKind
 import splice.head.awaitListening
 import splice.oauth.OAuthAccountFiles
-import splice.storage.config.FileHeldKey
-import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration.Companion.milliseconds
 
-class ProviderActsDaemonTest {
-    private val client = HttpClient(CIO)
-    private val json = Json { ignoreUnknownKeys = true }
-    private val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
-    private val controlPort = TestPorts.reserve()
+internal class ProviderActsDaemonTest : ProviderDaemonSupport("provider-acts") {
     private val headPort = TestPorts.reserve()
     private val solo = FormatProvider(Format.CHAT, "solo-1", "solo-ok")
     private val gamma = FormatProvider(Format.RESPONSES, "gamma-1", "gamma-ok")
 
-    @TempDir
-    lateinit var tmp: Path
-
-    private val statePaths by lazy { StatePaths(baseOverride = tmp.resolve("state")) }
-    private val terminal by lazy { FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get() }
     private val primaryFile by lazy { tmp.resolve("gamma-oauth.json") }
     private val poolDir by lazy { tmp.resolve("chatgpt-oauth").resolve(primaryFile.fileName.toString()) }
 
@@ -171,7 +148,7 @@ class ProviderActsDaemonTest {
             val before = Files.readString(primaryFile)
             val start = post("/api/auth/gamma/login", """{"intent":"add"}""")
             assertEquals(200, start.first)
-            awaitLogin("gamma", json.parseToJsonElement(start.second).jsonObject.str("id"))
+            assertEquals("signed_in", awaitLogin("gamma", json.parseToJsonElement(start.second).jsonObject.str("id")))
             assertTrue(before == Files.readString(primaryFile), "Add must preserve the primary")
             assertEquals(4, OAuthAccountFiles().discover(AuthKind.ChatgptOAuth, primaryFile) { }.size)
             val again = post("/api/auth/gamma/login", "{}")
@@ -303,12 +280,8 @@ class ProviderActsDaemonTest {
                 assertEquals("pool", target.str("kind"))
                 assertEquals("work", target.str("id"))
                 val path = "/api/auth/$CLAUDE/accounts/work?target_kind=pool&target_id=work"
-                val renamed = client.patch("http://127.0.0.1:$controlPort$path") {
-                    bearer()
-                    header("Content-Type", "application/json")
-                    setBody("""{"name":"Office"}""")
-                }
-                assertEquals(200, renamed.status.value, renamed.bodyAsText())
+                val renamed = patch(path, """{"name":"Office"}""")
+                assertEquals(200, renamed.first, renamed.second)
                 val changed = savedClaudeLogin()
                 assertEquals("Office", changed.str("display_name"))
                 assertEquals("work", changed.getValue("edit_target").jsonObject.str("id"))
@@ -333,34 +306,6 @@ class ProviderActsDaemonTest {
         return json.parseToJsonElement(body).jsonObject.str("retention_days")
     }
 
-    private suspend fun awaitLive(key: String, done: (List<JsonObject>) -> Boolean): List<JsonObject> =
-        withTimeout(WAIT_MS) {
-            var turns = live(key)
-            while (!done(turns)) {
-                delay(POLL)
-                turns = live(key)
-            }
-            turns
-        }
-
-    private suspend fun live(key: String): List<JsonObject> {
-        val (status, body) = get("/api/heads/$key/turns/live")
-        assertEquals(200, status, "a provider's live turns read by its key: $body")
-        return json.parseToJsonElement(body).jsonObject.getValue("turns").jsonArray.map { it.jsonObject }
-    }
-
-    /** The state sign-in [id] on [key] ends in. */
-    private suspend fun awaitLogin(key: String, id: String): String = withTimeout(WAIT_MS) {
-        var state = ""
-        while (state !in setOf("signed_in", "live_after_restart", "restarting", "failed")) {
-            delay(POLL)
-            val (status, body) = get("/api/auth/$key/login/$id")
-            assertEquals(200, status, body)
-            state = json.parseToJsonElement(body).jsonObject.str("state")
-        }
-        state
-    }
-
     /** The newest trace hit for [text] on [key], once the turn's record is written. */
     private suspend fun awaitHit(key: String, text: String): JsonObject = withTimeout(WAIT_MS) {
         var hit: JsonObject? = null
@@ -379,59 +324,6 @@ class ProviderActsDaemonTest {
         return listOf(PRIMARY_TOKEN_AGAIN, PRIMARY_TOKEN, SPARE_TOKEN, WORK_TOKEN).firstOrNull { it in auth }
     }
 
-    private fun orderBody(labels: List<String>) = labels.joinToString(",", "{\"order\":[", "]}") { "\"$it\"" }
-
-    private fun JsonObject.labels(key: String): List<String> = getValue(key).jsonArray.map { it.jsonPrimitive.content }
-
-    private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content
-
-    private suspend fun door(
-        selector: String,
-        stream: Boolean = false,
-        session: String = "provider-acts",
-    ): Pair<Int, String> {
-        val response = client.post("http://127.0.0.1:$controlPort/door/v1/messages") {
-            header("Authorization", "Bearer $terminal")
-            header("Content-Type", "application/json")
-            header("x-claude-code-session-id", session)
-            val messages = """[{"role":"user","content":"hello"}]"""
-            setBody("""{"model":"$selector","stream":$stream,"max_tokens":64,"messages":$messages}""")
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun get(path: String): Pair<Int, String> {
-        val response = client.get("http://127.0.0.1:$controlPort$path") { bearer() }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun delete(path: String): Pair<Int, String> {
-        val response = client.delete("http://127.0.0.1:$controlPort$path") { bearer() }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun post(path: String, body: String): Pair<Int, String> {
-        val response = client.post("http://127.0.0.1:$controlPort$path") {
-            bearer()
-            header("Content-Type", "application/json")
-            setBody(body)
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private suspend fun put(path: String, body: String): Pair<Int, String> {
-        val response = client.put("http://127.0.0.1:$controlPort$path") {
-            bearer()
-            header("Content-Type", "application/json")
-            setBody(body)
-        }
-        return response.status.value to response.bodyAsText()
-    }
-
-    private fun io.ktor.client.request.HttpRequestBuilder.bearer() {
-        header("Authorization", "Bearer ${MgmtKey(statePaths).get()}")
-    }
-
     private suspend fun <T> running(
         toml: String = toml(),
         accounts: ConsoleAccounts? = null,
@@ -444,10 +336,10 @@ class ProviderActsDaemonTest {
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
             startup = DaemonStartup(accounts = accounts, traceStores = gatewayTraceStores(statePaths)),
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
         try {
+            daemon.start()
+            runCatching { awaitListening(controlPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
             return checks()
         } finally {
             solo.holding?.countDown()

@@ -36,12 +36,18 @@ import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRoundTripQuirks
+import splice.dialect.responses.reasoning.RunToolHistory.OPENING
+import splice.dialect.responses.reasoning.RunToolHistory.TOOLS
+import splice.dialect.responses.reasoning.RunToolHistory.afterCall
+import splice.dialect.responses.reasoning.RunToolHistory.ev
+import splice.dialect.responses.reasoning.RunToolHistory.opening
+import splice.dialect.responses.reasoning.RunToolHistory.signals
+import splice.dialect.responses.reasoning.RunToolHistory.toolRound
 import splice.storage.io.SecureFile
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.ReanchorRound
-import splice.upstream.TurnSignals
 import splice.upstream.sse.WireSink
 import java.nio.file.Files
 import java.nio.file.Path
@@ -141,21 +147,7 @@ private class RestartHeads(private val state: Path) {
     fun stopAll() = started.forEach(RestartProbe::stopPersisted)
 }
 
-private object QuietSink : WireSink {
-    private var next = 0
-    override suspend fun openText(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openThinking(): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun openTool(id: String, name: String): WireBlockIndex = WireBlockIndex(next++)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
-    override suspend fun addRedactedThinking(data: String) = Unit
-}
-
-private class PositionTextSink : WireSink by QuietSink {
+private class PositionTextSink : WireSink by NullSink() {
     val text = StringBuilder()
     var opaqueBlocks = 0
         private set
@@ -168,30 +160,6 @@ private class PositionTextSink : WireSink by QuietSink {
         opaqueBlocks++
     }
 }
-
-private const val OPENING = "fix the failing build"
-private const val TOOLS =
-    """"tools":[{"name":"run","description":"run","input_schema":{"type":"object","properties":{}}}]"""
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-
-/** The upstream stream of one tool round: its reasoning item, then the call it planned. */
-private fun toolRound(callId: String, cipher: String) = listOf(
-    ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}"""),
-    ev(
-        """{"type":"response.output_item.done","output_index":0,""" +
-            """"item":{"type":"reasoning","id":"rs_$callId","encrypted_content":"$cipher","summary":[]}}""",
-    ),
-    ev(
-        """{"type":"response.output_item.added","output_index":1,""" +
-            """"item":{"type":"function_call","call_id":"$callId","name":"run"}}""",
-    ),
-    ev("""{"type":"response.function_call_arguments.done","output_index":1,"arguments":"{}"}"""),
-    ev(
-        """{"type":"response.completed",""" +
-            """"response":{"id":"r_$callId","usage":{"input_tokens":100,"output_tokens":7}}}""",
-    ),
-)
 
 /** A compaction's answer: text, completed. */
 private val summaryAnswer = listOf(
@@ -212,21 +180,6 @@ private fun afterCalls(first: String, second: String) = AnthropicParse.parseAnth
     ],$TOOLS}""",
 )
 
-/** The client's request after the round's tool ran: the opening, the call, its result. */
-private fun afterCall(callId: String) = AnthropicParse.parseAnthropicBody(
-    """{"model":"gpt-5.6-sol","max_tokens":1000,"messages":[
-        {"role":"user","content":"$OPENING"},
-        {"role":"assistant","content":[{"type":"tool_use","id":"$callId","name":"run","input":{}}]},
-        {"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId","content":"ok"}]}
-    ],$TOOLS}""",
-)
-
-private val opening = AnthropicParse.parseAnthropicBody(
-    """{"model":"gpt-5.6-sol","max_tokens":1000,"messages":[{"role":"user","content":"$OPENING"}],$TOOLS}""",
-)
-
-private val signals = TurnSignals(watchdogFired = { null }, clientGone = { false })
-
 /** Drive one upstream round through [provider] exactly as the head does: build, then translate. */
 private suspend fun drive(
     provider: ResponsesProvider,
@@ -236,7 +189,7 @@ private suspend fun drive(
     body: splice.core.parse.AnthropicTurnBody = opening,
 ): TurnOutcome {
     val built = provider.buildTurn(body, compact = compact, sessionId = session)
-    return provider.streamTranslator(built.meta, signals).driveTurn(frames.asFlow(), QuietSink)
+    return provider.streamTranslator(built.meta, signals).driveTurn(frames.asFlow(), NullSink())
 }
 
 /** The ciphertext of the reasoning item the built request carries right before [callId]'s
@@ -250,12 +203,7 @@ private fun reasoningBefore(
 ): String? {
     val input = provider.buildTurn(body.copy(agentId = agentId), compact = false, sessionId = session)
         .requestBody.getValue("input").jsonArray.map { it.jsonObject }
-    val at = input.indexOfFirst {
-        it["type"]?.jsonPrimitive?.content == "function_call" && it["call_id"]?.jsonPrimitive?.content == callId
-    }
-    check(at >= 0) { "the request carries no function_call $callId: $input" }
-    val before = input.getOrNull(at - 1)?.takeIf { it["type"]?.jsonPrimitive?.content == "reasoning" }
-    return before?.get("encrypted_content")?.jsonPrimitive?.content
+    return RunToolHistory.reasoningBefore(input, callId)
 }
 
 class ReasoningCacheRestartTest(@param:TempDir private val state: Path) {
@@ -789,21 +737,14 @@ class ReasoningPositionRestartTest(@param:TempDir private val state: Path) {
         val final =
             ev("""{"type":"response.completed","response":{"status":"completed","output":[$r1,$r2,$message]}}""")
         val result = daemon.streamTranslator(built.meta, signals)
-            .driveTurn((reasoning("rs_second") + final).asFlow(), QuietSink) as TurnOutcome.Success
+            .driveTurn((reasoning("rs_second") + final).asFlow(), NullSink()) as TurnOutcome.Success
         val decoded = result.handoffs.reasoningEnvelopes.mapNotNull {
             splice.core.reasoning.ReasoningReplay.decodeReasoningEnvelope(it)
         }
         assertEquals(listOf("rs_first", "rs_second"), ids(decoded))
-        daemon.streamTranslator(built.meta, signals).driveTurn((reasoning("rs_next") + terminal).asFlow(), QuietSink)
-        val next = AnthropicParse.parseAnthropicBody(
-            """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"$OPENING"},
-                {"role":"assistant","content":"Done."},{"role":"user","content":"Continue."}],$TOOLS}""",
-        )
-        val replay = input(next)
-        assertEquals(listOf("rs_first", "rs_second", "rs_next"), ids(replay))
-        val answerAt = replay.indexOfFirst { it["role"]?.jsonPrimitive?.content == "assistant" }
-        val nextAt = replay.indexOfFirst { it["id"]?.jsonPrimitive?.content == "rs_next" }
-        assertTrue(nextAt > answerAt, "terminal-only prose did not advance the continuation cursor")
+        daemon.streamTranslator(built.meta, signals).driveTurn((reasoning("rs_next") + terminal).asFlow(), NullSink())
+        val replay = input(proseFollowup("Done."))
+        assertEquals(listOf("user", "rs_first", "rs_second", "assistant", "rs_next", "user"), replayOrder(replay))
         val kept = reasoning("rs_kept").single().getValue("item")
         val partialFinal = ev("""{"type":"response.completed","response":{"status":"completed","output":[$kept]}}""")
         val partial = drive(
@@ -897,7 +838,7 @@ class ReasoningCacheFilesTest(@TempDir tempDir: Path) {
     )
 
     /** Land every record the caches built so far have queued. */
-    private fun land() = lanes.forEach { it.drain(LAND_MS) }
+    private fun land() = lanes.forEach { assertTrue(it.drain(LAND_MS), "records were still queued") }
 
     @AfterEach
     fun landAll() = land()

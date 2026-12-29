@@ -68,7 +68,7 @@ internal class CodeModeRecordChanges(
             )
         }
         record.live.cellStartedAt = null
-        cells.remove(record.id)?.close()
+        cleanup.dispose(cells.remove(record.id))
         store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
     }
 
@@ -77,7 +77,7 @@ internal class CodeModeRecordChanges(
             startup.entries.remove(record.id)
             record.live.cellStartedAt = null
             CodeModeRecordErrors.replace(record, message, config.clock.millis())
-            cleanup.rejected(cells.remove(record.id))
+            cleanup.dispose(cells.remove(record.id))
             try {
                 store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
             } catch (error: CodeModePersistenceException) {
@@ -158,8 +158,8 @@ internal class CodeModeRecordChanges(
         access.withKey(key) {
             CodeModeRecordKeys.of(records, key).filter { it.phase != CodeModePhase.COMPLETED && !it.terminal() }
                 .filter { it.phase != CodeModePhase.STARTING }.forEach { record ->
-                    cells.remove(record.id)?.close()
-                    close(record)
+                    cleanup.dispose(cells.remove(record.id))
+                    cleanup.dispose { close(record) }
                     record.live.cellStartedAt = null
                     CodeModeRecordErrors.replace(
                         record,

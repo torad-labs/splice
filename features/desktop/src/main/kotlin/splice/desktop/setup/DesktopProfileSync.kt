@@ -88,7 +88,7 @@ public class DesktopProfileSync(
     ): JsonObject {
         val additions = mutableMapOf<String, JsonElement>()
         val upstreamServers = (upstreamDesktop?.get(KEY_MCP_SERVERS) as? JsonObject).orEmpty()
-        val missing = JsonObject(upstreamServers)
+        val missing = JsonObject(upstreamServers.filterKeys { it !in wanted.excluded })
         // A server the person set up in the 1P Desktop keeps that setup.
         val bridged = wanted.bridged.filter { it !in upstreamServers }
         servers(current, missing, bridged, bridge)?.let { additions[KEY_MCP_SERVERS] = it }

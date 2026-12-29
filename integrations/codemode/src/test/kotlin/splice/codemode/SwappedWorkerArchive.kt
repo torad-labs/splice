@@ -26,13 +26,18 @@ internal class SwappedWorkerArchive(root: Path, classpath: String, archiveName: 
             // leaves the shipped jar alone, as an install leaves the file a running daemon has open, and the JVM reads
             // the pathname as given (a symbolic link is resolved to the shipped jar's own path, so a swap would show
             // nothing). The packaged jar is some 490 MB, and a copy per test was most of what these tests did on a
-            // busy machine; a copy is only for a temp folder on another filesystem, which cannot link.
-            try {
+            // busy machine; a copy is only for a temp folder that cannot link to it.
+            val linked = try {
                 Files.createLink(jar, archive)
+                true
             } catch (failure: IOException) {
                 HandledFailures.record("codemode.test.swappedWorkerArchiveLink", failure)
-                Files.copy(archive, jar)
+                false
+            } catch (failure: UnsupportedOperationException) {
+                HandledFailures.record("codemode.test.swappedWorkerArchiveLinkUnsupported", failure)
+                false
             }
+            if (!linked) Files.copy(archive, jar)
             this.classpath = (listOf(jar) + entries.filterNot { it == archive })
                 .joinToString(File.pathSeparator)
         } else {

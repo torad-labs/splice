@@ -34,7 +34,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** What the agent answered a request with. */
 internal sealed class AcpAnswer {
-    /** Its result. */
     data class Result(val result: JsonObject) : AcpAnswer()
 
     /** Its error, as the agent gave it: `-32000` is ACP's "authentication required". */

@@ -19,16 +19,25 @@ public class ResponsesPriorReasoning {
      *  new prompt, so the turn in flight lost its own reasoning and the input changed from its first reasoning
      *  item, a prompt-cache miss over the whole turn on the next round. */
     public fun withoutPriorTurns(input: List<JsonElement>): List<JsonElement> {
-        val prompt = input.indices.lastOrNull { prompt(input, it) } ?: return input
+        val prompt = lastPrompt(input) ?: return input
         if ((0 until prompt).none { isReasoning(input[it]) }) return input
         return input.filterIndexed { at, item -> at >= prompt || !isReasoning(item) }
     }
 
-    private fun prompt(input: List<JsonElement>, at: Int): Boolean {
-        if (!isUserMessage(input[at])) return false
-        val before = (at - 1 downTo 0).firstOrNull { !isUserMessage(input[it]) } ?: return true
-        return !JsonScalars.str(input[before] as? JsonObject, ITEM_TYPE_KEY).orEmpty().endsWith(TOOL_OUTPUT_SUFFIX)
+    /** The end of the last run of user messages that does not start right after a tool output. A run that does is
+     *  stepped over whole, so each item is read once however many reminders a tool's round carries. */
+    private fun lastPrompt(input: List<JsonElement>): Int? {
+        var at = input.lastIndex
+        while (at >= 0) {
+            val before = (at downTo 0).firstOrNull { !isUserMessage(input[it]) } ?: return at
+            if (before < at && !isToolOutput(input[before])) return at
+            at = before - 1
+        }
+        return null
     }
+
+    private fun isToolOutput(item: JsonElement): Boolean =
+        JsonScalars.str(item as? JsonObject, ITEM_TYPE_KEY).orEmpty().endsWith(TOOL_OUTPUT_SUFFIX)
 
     private fun isUserMessage(item: JsonElement): Boolean {
         val obj = item as? JsonObject ?: return false

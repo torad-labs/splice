@@ -18,7 +18,6 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -85,7 +84,7 @@ class RuntimeNotAnsweringStatusTest {
     fun `the reach check sends the provider's bearer key and static headers`() {
         val seenAuth = AtomicReference<String?>()
         val seenHeader = AtomicReference<String?>()
-        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/v1/models") { exchange ->
                 seenAuth.set(exchange.requestHeaders.getFirst("Authorization"))
                 seenHeader.set(exchange.requestHeaders.getFirst("X-Team-Tag"))

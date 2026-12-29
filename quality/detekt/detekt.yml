@@ -1,6 +1,4 @@
 # Lineage: copied verbatim from .rules/kotlin/detekt.yml (torad kit) 2026-07-16 (P1-KONSIST); prune with the reason in the commit message.
-# Torad Kotlin Detekt Configuration
-# Install: copy to project root as detekt.yml
 # Builds on detekt defaults; warnings fail the build (warningsAsErrors).
 # Structural ceilings are idiomatic Kotlin values (Wave 1-B, 2026-12-19): they still name monsters
 # without pushing collaborators into new packages or mutable late-wired vars. The architectural

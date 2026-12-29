@@ -76,11 +76,16 @@ internal class PerfEvidenceFileSource(
         val head = query.head
         require(head == null || evidenceHeadPattern.matches(head)) { "invalid evidence head" }
         if (!reading.tryAcquire()) return unavailable(query, "evidence_query_busy")
-        val lease = PerfWorkBudget.acquire(EVIDENCE_READ_RESERVE, PerfWorkBudget.Kind.EVIDENCE_READ)
-        if (lease == null) {
+        return try {
+            admitted(query)
+        } finally {
             reading.release()
-            return unavailable(query, "evidence_memory_busy")
         }
+    }
+
+    private fun admitted(query: PerfEvidenceQuery): PerfEvidenceRead {
+        val lease = PerfWorkBudget.acquire(EVIDENCE_READ_RESERVE, PerfWorkBudget.Kind.EVIDENCE_READ)
+            ?: return unavailable(query, "evidence_memory_busy")
         return readHeld(query, lease)
     }
 
@@ -113,7 +118,6 @@ internal class PerfEvidenceFileSource(
                 population?.work?.bytes ?: 0L,
                 (MonoClock.nowMs() - started).coerceAtLeast(0L),
             )
-            reading.release()
         }
     }
 
@@ -138,7 +142,7 @@ internal class PerfEvidenceFileSource(
             return unavailable(query, "evidence_metadata_limit")
         }
         return PerfEvidenceRead(
-            scan.observations.values.toList(),
+            scan.observations.toList(),
             coverage,
             asOf,
             proof != null && issues.isEmpty(),

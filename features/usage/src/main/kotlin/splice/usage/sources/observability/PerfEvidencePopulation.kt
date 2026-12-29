@@ -60,10 +60,11 @@ internal class PerfEvidencePopulation(
     private fun certify(prefix: PerfEvidencePrefix): Boolean = try {
         val path = inventory.resolve(prefix.fileName)
         if (inventory.reaches(path, query.fromMs)) {
-            if (inventory.fingerprints.digest(path, prefix.end, work) != prefix.digest) {
+            // The file held is the file checked: one put at this path later is never read under this digest.
+            val segment = hold(path, prefix.end)
+            if (inventory.fingerprints.digest(segment.channel, prefix.end, work) != prefix.digest) {
                 throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_CHANGED)
             }
-            hold(path, prefix.end)
         }
         true
     } catch (failure: NoSuchFileException) {
@@ -71,10 +72,10 @@ internal class PerfEvidencePopulation(
         false
     }
 
-    private fun hold(path: Path, end: Long) {
+    private fun hold(path: Path, end: Long): PerfEvidenceSegment {
         val head = RequestEvidenceFormat.headOf(path.fileName.toString())
             ?: throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_INVALID)
-        held += PerfEvidenceSegment(head, FileChannel.open(path, StandardOpenOption.READ), end)
+        return PerfEvidenceSegment(head, FileChannel.open(path, StandardOpenOption.READ), end).also { held += it }
     }
 
     override fun close() {

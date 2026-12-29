@@ -8,17 +8,21 @@ import splice.usage.sources.observability.cursor.PERF_CURSOR_MAX_LINE_BYTES
 import splice.usage.sources.observability.cursor.PerfReadIssue
 import splice.usage.sources.observability.cursor.PerfReadRefusal
 
-/** Bounded exact facts for summaries; callers use the event cursor when the returned work limit is reached. */
+/**
+ * Bounded exact facts for summaries; callers use the event cursor when the returned work limit is reached.
+ * Dedup/conflicts precede event-time filtering, over the same events a streamed read compares.
+ */
 internal class PerfEvidenceReadScan(
     private val query: PerfEvidenceQuery,
     private val population: PerfEvidencePopulation,
 ) {
-    val observations = LinkedHashMap<String, PerfObservation>()
+    val observations = ArrayList<PerfObservation>()
     val issues = ArrayList<PerfIssue>()
     var retainedBytes = EVIDENCE_READ_OVERHEAD
         private set
     var scannedRows = 0L
         private set
+    private val seen = PerfEvidenceMemorySeen()
 
     fun scan() {
         population.segments.forEach(::read)
@@ -39,26 +43,28 @@ internal class PerfEvidenceReadScan(
         val value = PerfEvidenceCodec.decode(raw)
         if (value == null || value.scope.head != head) {
             issue("evidence_malformed")
-        } else if (PerfEvidenceCodec.matches(value, query)) {
-            retain(value, raw.length.toLong())
+        } else {
+            accept(value, raw.length.toLong())
+        }
+    }
+
+    private fun accept(value: PerfObservation, bytes: Long) {
+        when (seen.add(PerfEvidenceCodec.identity(value), PerfEvidenceCodec.fingerprint(value))) {
+            PerfEvidenceDuplicate.CONFLICT -> issue("evidence_duplicate_conflict")
+            PerfEvidenceDuplicate.SAME -> Unit
+            PerfEvidenceDuplicate.NEW -> if (PerfEvidenceCodec.matches(value, query)) retain(value, bytes)
         }
     }
 
     private fun retain(value: PerfObservation, bytes: Long) {
-        val id = PerfEvidenceCodec.identity(value)
-        val prior = observations[id]
-        if (prior == null) {
-            val charge = PerfEvidenceCodec.charge(bytes)
-            if (retainedBytes + charge > EVIDENCE_READ_OUTPUT) {
-                throw PerfReadRefusal(
-                    PerfReadIssue.EVIDENCE_MEMORY_LIMIT,
-                )
-            }
-            retainedBytes += charge
-            observations[id] = value
-        } else if (prior != value) {
-            issue("evidence_duplicate_conflict")
+        val charge = PerfEvidenceCodec.charge(bytes)
+        if (retainedBytes + charge > EVIDENCE_READ_OUTPUT) {
+            throw PerfReadRefusal(
+                PerfReadIssue.EVIDENCE_MEMORY_LIMIT,
+            )
         }
+        retainedBytes += charge
+        observations += value
     }
 
     private fun issue(code: String) {

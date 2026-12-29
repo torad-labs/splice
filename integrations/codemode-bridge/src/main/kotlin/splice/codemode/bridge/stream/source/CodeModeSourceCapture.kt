@@ -71,6 +71,7 @@ internal class CodeModeSourceCapture(
     fun deliveredNative(record: CodeModeRecord) = items[record.origin.outerCallId]?.deliveredNative
 
     fun delivered(witness: CodeModeDeliveredText) {
+        admissions.flush()
         items.values.forEach { it.delivered(witness) }
     }
 
@@ -86,6 +87,7 @@ internal class CodeModeSourceCapture(
                 observe(CustomToolSource.Completed(it, outcome))
             }
             admissions.capture(outcome)
+            admissions.flush()
         }
         items.forEach { (id, item) ->
             val bill = id == record?.origin?.outerCallId

@@ -117,11 +117,14 @@ export const register: Register<"serve"> = (on) => {
     if (typeof review !== "string" || (verdict !== "approved" && verdict !== "changes")) {
       throw new Error("Choose a review and a verdict.");
     }
+    const given = e.arguments["reason"];
+    const reason = typeof given === "string" ? given.trim() : "";
+    if (verdict === "changes" && !reason) throw new Error("Say what should change; the review stays open.");
     if (!isReview(await $.store.get(`review/${review}`))) throw new Error("This review is no longer open.");
     await $.store.delete(`review/${review}`);
     $.sessions.invalidate();
-    const reason = typeof e.arguments["reason"] === "string" ? `: ${e.arguments["reason"]}` : "";
-    return { content: [{ type: "text", text: `Review ${review} closed as ${verdict}${reason}.` }] };
+    const why = reason ? `: ${reason}` : "";
+    return { content: [{ type: "text", text: `Review ${review} closed as ${verdict}${why}.` }] };
   });
 
   // A tool the model calls, answering in words and a declared view.

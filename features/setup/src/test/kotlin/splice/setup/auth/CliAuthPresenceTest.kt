@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.status.CredentialPresence
 import splice.core.config.UserHome
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
@@ -82,23 +83,14 @@ class CliAuthPresenceTest {
         val configured = capturingStdout {
             assertTrue(
                 withDenied(dir) {
-                    CliSignIn(
-                        TestHost.out,
-                        TestHost.err,
-                        TestHost.env,
-                    ).credentialConfigured("codex", oauthProvider(credential), none)
+                    CredentialPresence(TestHost.out).configured("codex", oauthProvider(credential), none)
                 },
                 "unreadable-but-present must count as configured",
             )
         }
         assertTrue(configured.contains("fix access, not login"), configured)
-        assertFalse(
-            CliSignIn(
-                TestHost.out,
-                TestHost.err,
-                TestHost.env,
-            ).credentialConfigured("codex", oauthProvider(tmp.resolve("absent.json")), none),
-        )
+        val absent = oauthProvider(tmp.resolve("absent.json"))
+        assertFalse(CredentialPresence(TestHost.out).configured("codex", absent, none))
     }
 
     @Test

@@ -45,7 +45,8 @@ import java.time.ZoneId
 import kotlin.time.Duration.Companion.minutes
 
 // why: the stamp every record carries, found without parsing the object around it. A 385 MB scan
-// that reads one number per line is a fraction of the same scan through a JSON parser.
+// that reads one number per line is a fraction of the same scan through a JSON parser. The writer puts
+// it first (PerfStats.record), so the walk to it ends at the row's second character.
 private const val STAMP_KEY = "\"${PerfRowWire.TS}\":"
 private const val LOCAL_STEP_KEY = "\"${PerfKeys.LOCAL_STEP}\":1"
 
@@ -153,10 +154,44 @@ public class HistoryDays(private val zone: ZoneId = ZoneId.systemDefault()) {
  *  tally that counts what a cut would take, and the prune that takes it. A stamp read one way here
  *  and another way there is a count that promises what the deletion does not do. */
 internal class RecordLine {
-    /** The millisecond a record was written at, or null when its stamp is not there to read. */
+    /**
+     * The millisecond a record was written at, or null when its stamp is not there to read. The stamp is the row's
+     * own and whole: a `ts` inside a nested object is that object's, and the digits a damaged stamp begins with are
+     * not the moment it was written. Either would date the row in 1970, and every cut would count and take it.
+     */
     fun stampOf(line: String): Long? {
-        val at = line.indexOf(STAMP_KEY).takeIf { it >= 0 } ?: return null
-        return line.drop(at + STAMP_KEY.length).takeWhile { it.isDigit() }.toLongOrNull()
+        val from = stampAt(line) ?: return null
+        var end = from
+        while (end < line.length && line[end] in '0'..'9') end += 1
+        // Whole only when the row goes on after it: a line torn inside the number holds the start of one.
+        val next = line.getOrNull(end)
+        return if (next == ',' || next == '}') line.substring(from, end).toLongOrNull() else null
+    }
+
+    /** Where the value under the row's own stamp key begins. Strings are stepped over, so no text reads as a key. */
+    private fun stampAt(line: String): Int? {
+        if (!line.startsWith('{')) return null
+        var depth = 1
+        var at = 1
+        while (at < line.length && depth > 0) {
+            when (line[at]) {
+                '"' -> {
+                    if (depth == 1 && line.startsWith(STAMP_KEY, at)) return at + STAMP_KEY.length
+                    at = closingQuote(line, at)
+                }
+                '{', '[' -> depth += 1
+                '}', ']' -> depth -= 1
+            }
+            at += 1
+        }
+        return null
+    }
+
+    /** The quote that closes the string opened at [open], or the line's end when nothing closes it. */
+    private fun closingQuote(line: String, open: Int): Int {
+        var at = open + 1
+        while (at < line.length && line[at] != '"') at += if (line[at] == '\\') 2 else 1
+        return at
     }
 
     /** The minute a record belongs to, which is the grain a cut is counted at. */

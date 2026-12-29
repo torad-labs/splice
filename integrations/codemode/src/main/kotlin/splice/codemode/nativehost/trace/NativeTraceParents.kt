@@ -42,17 +42,15 @@ private const val NATIVE_TRACE_WHITESPACE =
 
 /** Matches the pinned Rust 0.31 propagator, including its numeric widths and version-zero option rules. */
 internal object NativeTraceParents {
-    fun context(value: String): Context? = parts(value)?.let(::remote)
-
-    private fun parts(value: String): List<String>? {
+    fun context(value: String): Context? {
         val parts = value.trim { it in NATIVE_TRACE_WHITESPACE }.removeSuffix(
             "-",
         ).split('-', limit = NATIVE_TRACE_PARTS + 1)
         if (parts.size < NATIVE_TRACE_PARTS) return null
-        return byte(parts[0])?.takeIf { it <= NATIVE_MAX_TRACE_VERSION }?.let { version ->
-            val options = byte(parts[NATIVE_TRACE_OPTIONS_INDEX])
-            parts.takeIf { options != null && validVersion(version, parts.size, options) }
-        }
+        val version = byte(parts[0])?.takeIf { it <= NATIVE_MAX_TRACE_VERSION }
+        val options = byte(parts[NATIVE_TRACE_OPTIONS_INDEX])
+        val valid = version != null && options != null && validVersion(version, parts.size, options)
+        return if (valid) remote(parts, options) else null
     }
 
     private fun validVersion(version: Int, size: Int, options: Int): Boolean {
@@ -60,10 +58,9 @@ internal object NativeTraceParents {
         return size == NATIVE_TRACE_PARTS && options <= NATIVE_TRACE_SUPPORTED_OPTIONS
     }
 
-    private fun remote(parts: List<String>): Context? {
+    private fun remote(parts: List<String>, options: Int): Context? {
         val trace = identifier(parts[1], NATIVE_TRACE_ID_HEX_DIGITS) ?: return null
         val span = identifier(parts[2], NATIVE_SPAN_ID_HEX_DIGITS) ?: return null
-        val options = checkNotNull(byte(parts[NATIVE_TRACE_OPTIONS_INDEX]))
         val flags = if (options and NATIVE_TRACE_SAMPLED_MASK == NATIVE_TRACE_SAMPLED_MASK) {
             TraceFlags.getSampled()
         } else {

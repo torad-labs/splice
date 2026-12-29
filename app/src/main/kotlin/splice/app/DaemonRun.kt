@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.daemon.ContainerWorker
 import splice.app.daemon.DaemonLock
+import splice.core.util.HandledFailures
 import splice.storage.io.AsyncFileIo
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -117,16 +118,20 @@ internal class DaemonRun(
     // exactly STOP_DEADLINE_MS must still get its drain() + lock.close() tail before the watchdog fires
     // (orchestrator review 2026-07-24 — equal deadlines raced the tail).
     private suspend fun shutdown(daemon: Daemon, lock: DaemonLock, startup: Job, stopDeadlineMs: Long) {
-        val cooperative = withTimeoutOrNull(stopDeadlineMs) { boundary.runCatchingDaemonBoundary { daemon.stop() } }
+        val cooperative = withTimeoutOrNull(stopDeadlineMs) { stopSaid(daemon) }
         // The lock is the last thing released: a startup still unwinding may yet touch what it acquired. The wait has
         // no bound of its own; the halt watchdog this runs under is the bound.
         startup.join()
         // A stop the deadline cut short left a head start holding the gate, and that start may have finished since:
-        // with startup over and the fences set nothing more can open, so the second pass stops what it opened. A
-        // stop that finished is `stopped`, and this pass does nothing.
-        if (cooperative == null) boundary.runCatchingDaemonBoundary { daemon.stop() }
+        // with startup over and the fences set nothing more can open, so the second pass stops what it opened. A stop
+        // that failed partway is finished by it too. One that finished is `stopped`, and needs no second pass.
+        if (cooperative?.isSuccess != true) stopSaid(daemon)
         release(lock)
     }
+
+    private suspend fun stopSaid(daemon: Daemon): Result<Unit> =
+        boundary.runCatchingDaemonBoundary { daemon.stop() }
+            .also { HandledFailures.recordResult(it, "daemon.stop") }
 
     /** #523: this daemon hands over to the next one and finishes what it was answering. Startup is waited for first:
      *  the request arrives over the control server, which startup opens last, so the wait is over or nearly so. The
@@ -175,7 +180,10 @@ internal class DaemonRun(
         process.runBoundedTeardown(finishCap, hardHalt) {
             coroutineScope {
                 val finishing = launch {
-                    boundary.runCatchingDaemonBoundary { daemon.finish(finishMs) }
+                    HandledFailures.recordResult(
+                        boundary.runCatchingDaemonBoundary { daemon.finish(finishMs) },
+                        "daemon.finish",
+                    )
                 }
                 select<Unit> {
                     shutdownSignal.onAwait { }

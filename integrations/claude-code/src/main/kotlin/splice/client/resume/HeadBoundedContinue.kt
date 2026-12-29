@@ -8,11 +8,13 @@
 // untouched, and so is one from a shim too old to send its cwd: that shim is named as the fix.
 package splice.client.resume
 
+import splice.client.ClaudeArgv
+import splice.client.PlacedOption
 import java.nio.file.Path
 
-private const val CONTINUE_SHORT = "-c"
-private const val CONTINUE_LONG = "--continue"
 private const val RESUME_LONG = "--resume"
+private val CONTINUES = setOf("-c", "--continue")
+private val RESUMES = setOf("-r", RESUME_LONG)
 
 public data class ContinueResolution(val args: List<String>, val warning: String?)
 
@@ -23,23 +25,30 @@ public data class ContinueResolution(val args: List<String>, val warning: String
  */
 public class HeadBoundedContinue {
     public fun resolve(ownTree: Path, args: List<String>, cwd: String?): ContinueResolution {
-        val index = args.indexOfFirst { it == CONTINUE_SHORT || it == CONTINUE_LONG }
+        val options = ClaudeArgv.placed(args)
         return when {
-            index < 0 || args.any(::namesResume) -> ContinueResolution(args, null)
+            // with a resume beside it, `-c` is the client's own conflict
+            options.none { it.name in CONTINUES } || options.any { it.name in RESUMES } ->
+                ContinueResolution(args, null)
             cwd.isNullOrBlank() -> ContinueResolution(
                 args,
                 "this launch shim sent no cwd, so -c is not bounded to this head's own sessions; " +
                     "run `splice install` to refresh app/src/main/dist/bin/splice-launch",
             )
-            else -> bounded(ownTree, args.filterIndexed { position, _ -> position != index }, cwd)
+            else -> bounded(ownTree, args, options, cwd)
         }
     }
 
-    private fun bounded(ownTree: Path, rest: List<String>, cwd: String): ContinueResolution {
+    private fun bounded(
+        ownTree: Path,
+        args: List<String>,
+        options: List<PlacedOption>,
+        cwd: String,
+    ): ContinueResolution {
         val owned = SessionOwnership(ownTree)
         val newest = owned.newestFor(cwd)
             ?: return ContinueResolution(
-                rest,
+                resumingInPlace(args, options, emptyList()),
                 if (owned.newestEmptyFor(cwd) != null) {
                     "this head's transcript is empty in $cwd, so a new session starts " +
                         "(choose another session by name with -r <id>)"
@@ -48,46 +57,48 @@ public class HeadBoundedContinue {
                         "(join another head's session by name with -r <id>)"
                 },
             )
-        return ContinueResolution(rest + listOf(RESUME_LONG, newest.id), null)
+        return ContinueResolution(resumingInPlace(args, options, listOf(RESUME_LONG, newest.id)), null)
+    }
+
+    /** [args] with every continue option among its [options] taken out, and [resume] where the first one was, so it
+     *  stays an option before any `--`. The other letters of a cluster (`-cp`) stay. */
+    private fun resumingInPlace(args: List<String>, options: List<PlacedOption>, resume: List<String>): List<String> {
+        val continues = options.filter { it.name in CONTINUES }.map { it.index }
+        return args.flatMapIndexed { index, word ->
+            if (index !in continues) return@flatMapIndexed listOf(word)
+            val others = options.filter { it.index == index && it.name !in CONTINUES }
+                .joinToString("") { it.name.drop(1) + it.attached.orEmpty() }
+            resume.takeIf { index == continues.first() }.orEmpty() + listOf("-$others").filter { others.isNotEmpty() }
+        }
     }
 
     /** The session id a launch asked to resume BY NAME, or null. Every spelling the client accepts for a named
      *  resume is admitted: `-r <id>`, `--resume <id>`, `-r=<id>`, `--resume=<id>`, and the glued short form `-r<id>`.
      *  A bare `-r` with a following flag is the PICKER, not a name, and resolves to null so nothing here can widen
      *  it. */
-    public fun requestedSessionId(args: List<String>): String? {
-        val index = args.indexOfFirst(::namesResume)
-        if (index < 0) return null
-        val value = resumeValue(args[index], args.getOrNull(index + 1))
-        return value.takeIf { it.isNotEmpty() && !it.startsWith("-") }
-    }
+    public fun requestedSessionId(args: List<String>): String? = namedResume(args)?.let(::sessionOf)
 
     /** [args] with the session id its named resume carries replaced by [id], in the spelling it was given: what the
      *  client is handed when the resume goes on as a copy (ResumeAcrossHeads). With no [id], or with [args] naming no
      *  session, [args] are as given. */
     public fun resumingAs(args: List<String>, id: String?): List<String> {
-        val index = args.indexOfFirst(::namesResume)
-        if (id == null || requestedSessionId(args) == null) return args // a named resume has its index
-        val arg = args[index]
+        val resume = namedResume(args)
+        if (id == null || resume == null) return args
         val replaced = args.toMutableList()
-        when {
-            arg == "-r" || arg == RESUME_LONG -> replaced[index + 1] = id
-            "=" in arg -> replaced[index] = arg.substringBefore('=') + "=" + id
-            else -> replaced[index] = "-r$id"
+        if (resume.attached == null) {
+            replaced[resume.index + 1] = id
+        } else {
+            replaced[resume.index] = args[resume.index].removeSuffix(sessionOf(resume)) + id
         }
         return replaced
     }
 
-    /** The session id a resume spelling carries: the NEXT argument for the spaced forms, after `=` for the equals
-     *  forms, and `substring(2)` for the glued `-r<id>` form only. */
-    private fun resumeValue(arg: String, next: String?): String = when {
-        arg == "-r" || arg == RESUME_LONG -> next.orEmpty()
-        "=" in arg -> arg.substringAfter('=')
-        else -> arg.substring(2) // glued -r<id>: -r followed by a non-flag character
-    }
+    /** The resume option among [args] when it names a session: a `-r` that is another option's value, or after `--`, is
+     *  prompt text. */
+    private fun namedResume(args: List<String>): PlacedOption? =
+        ClaudeArgv.placed(args).firstOrNull { it.name in RESUMES }
+            ?.takeIf { sessionOf(it).isNotEmpty() && !sessionOf(it).startsWith("-") }
 
-    /** Any resume spelling the client admits; with one present, `-c` is the client's own conflict. */
-    private fun namesResume(arg: String): Boolean =
-        arg == "-r" || arg == RESUME_LONG || arg.startsWith("-r=") || arg.startsWith("$RESUME_LONG=") ||
-            (arg.startsWith("-r") && arg.length > 2 && arg[2] != '-')
+    /** The session a resume option names, past the `=` of `-r=<id>`; empty for the picker's bare `-r`. */
+    private fun sessionOf(resume: PlacedOption): String = resume.value.orEmpty().removePrefix("=")
 }

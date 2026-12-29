@@ -3,8 +3,6 @@ package splice.codemode.probes.current
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
 import splice.core.util.JsonScalars
@@ -12,7 +10,6 @@ import splice.upstream.BuiltTurn
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeResultDisposition
-import splice.upstream.codemode.CodeModeToolOutputs
 import java.nio.file.Path
 
 /** Pair the actual freeform permission callback with a real local tool effect and its source-defined value. */
@@ -51,16 +48,7 @@ internal class CodeModeGatewayFreeformRequests(
             "freeformEffects" to effect.report(),
             "toolResults" to JsonArray(
                 manager.registry.records.toList().flatMap { record ->
-                    record.results.values.map { result ->
-                        buildJsonObject {
-                            put("id", result.id); put("origin", result.origin.name)
-                            put("disposition", result.disposition.name); put("isError", result.isError)
-                            put(
-                                "payload",
-                                checkNotNull(result.payload),
-                            ); put("value", CodeModeToolOutputs.value(result))
-                        }
-                    }
+                    record.results.values.map(CodeModeGatewayRetainedResult()::item)
                 },
             ),
         ),

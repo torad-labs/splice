@@ -78,7 +78,8 @@ class AddedLoginHeadersTest {
         val declared = DeclaredHeads { mapOf(HEAD to DeclaredHead("anthropic", null)) }
         val headers = AddedLoginHeaders(tmp, declared, WallClock { NOW })
         assertEquals(listOf("Bearer live-token"), tried(headers, "anthropic"))
-        assertEquals(headers.watched(HEAD), headers.watched("anthropic"), "the same account, watched under both keys")
+        val watched = requireNotNull(headers.watched(HEAD)) { "the head's live account is watched" }
+        assertEquals(watched, headers.watched("anthropic"), "the same account, watched under both keys")
     }
 
     @Test

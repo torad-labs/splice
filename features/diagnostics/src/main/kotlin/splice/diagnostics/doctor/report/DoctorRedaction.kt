@@ -1,14 +1,8 @@
-// NEW: v0.4.0 FEATURES.md §6 — the one redaction pass every free-text field of `splice doctor
-// --json` goes through, and the two allowlists that make prose impossible to smuggle: a daemon
-// log line is emitted as its STRUCTURE only — timestamp, tags, one of the daemon's own EVENT
-// HEADS, and the key=value pairs whose KEYS are the daemon's own telemetry vocabulary (the perf
-// keys plus a short list) and whose values are numbers, booleans or safe tokens; the free-form
-// words after the head, where prose would ride — key=value shaped or not — are never emitted,
-// and a line with no event head (conversation text
-// appended to a log, a stack frame, a foreign writer) is dropped and counted; a path survives
-// only under splice's own directories or the system's. What remains still passes the shape pass:
-// credential shapes (bearer and JWT tokens, key=value secrets, provider keys, long opaque tokens),
-// e-mail addresses and UUID-shaped ids are masked, the home directory reads as ~.
+// The one redaction pass every free-text field of `splice doctor --json` goes through, the log tail included. Text is
+// kept except for what it masks: credential shapes (bearer and JWT tokens, key=value secrets, provider keys, long
+// opaque tokens), e-mail addresses, UUID-shaped ids and any path outside splice's own directories and the system's; the
+// home directory reads as ~. What a person or a model wrote into a log line is masked before this pass
+// (DoctorLogPayloads).
 package splice.diagnostics.doctor.report
 
 import splice.core.config.UserHome
@@ -51,11 +45,14 @@ internal class DoctorRedaction(private val home: Path, spliceDirs: List<Path> = 
     private val jwt = Regex("eyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}")
     private val bearer = Regex("(?i)\\bbearer\\s+\\S+")
 
-    // The key may be JSON-quoted ("refresh_token": "...") and the value quoted; the quotes and the
-    // separator are kept, the value is masked up to the next whitespace or quote (review 2026-09-14).
+    // The key may be quoted and so may the value, in JSON inside a string too (\"key\": \"a b\"). The quotes and the
+    // separator are kept; a quoted value is masked to its closing quote, or to the end of a text cut off before it, and
+    // an unquoted one up to the next whitespace or quote.
     private val keyValue = Regex(
         "(?i)\\b([a-z0-9_-]*(?:key|token|secret|password|passwd|pwd|cookie|signature|credential|authorization)" +
-            "[a-z0-9_-]*)(\"?\\s*[=:]\\s*\"?)[^\\s\"']+",
+            "[a-z0-9_-]*)(\\\\*[\"']?\\s*[=:]\\s*)" +
+            "(?:(\\\\+[\"'])(?:(?!\\\\+[\"'])[\\s\\S])+|(\")(?:\\\\[\\s\\S]|[^\"\\\\])+|" +
+            "(')(?:\\\\[\\s\\S]|[^'\\\\])+|[^\\s\"']+)",
     )
     private val providerKey = Regex("\\b(sk|xai|gsk|xoxb|ghp|github_pat)[-_][A-Za-z0-9_-]{8,}")
     private val email = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
@@ -70,12 +67,14 @@ internal class DoctorRedaction(private val home: Path, spliceDirs: List<Path> = 
         "(?<=^|[\\s\"'(=:,\\[])((?:~|/)[^\\s\"'),;\\]]*)((?:\\s+[^\\s\"'),;\\]/~][^\\s\"'),;\\]]*)*)",
     )
 
+    /** [value] with the home directory shown as `~` and nothing else changed. */
+    fun home(value: String): String = value.replace(home.toString(), "~")
+
     /** Free text: home shown as `~`, every credential shape, e-mail, UUID id and foreign path masked. */
-    fun text(value: String): String = value
-        .replace(home.toString(), "~")
+    fun text(value: String): String = home(value)
         .replace(jwt, "<redacted:jwt>")
         .replace(bearer, "Bearer <redacted>")
-        .replace(keyValue) { it.groupValues[1] + it.groupValues[2] + "<redacted>" }
+        .replace(keyValue) { it.groupValues.drop(1).joinToString("") + "<redacted>" }
         .replace(providerKey, "<redacted:key>")
         .replace(email, "<redacted:email>")
         .replace(uuid, "<redacted:id>")

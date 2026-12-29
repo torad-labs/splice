@@ -27,8 +27,6 @@ internal class GrokResponsesArm(
     private val tuning = ResponsesTuning(statePaths)
     private val quirksOverlay = QuirksOverlay()
 
-    // grok via the SuperGrok/X-Premium+ browser OAuth (~/.grok/auth.json, Bearer + refresh) — the
-    // same Responses dialect + grok quirks, only the auth differs from the api-key path.
     internal fun grokOAuthProvider(ctx: ProviderBuild, label: String): Wired {
         val providerCfg = ctx.providerCfg
         val cfg = ctx.cfg

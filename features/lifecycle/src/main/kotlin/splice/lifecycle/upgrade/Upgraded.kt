@@ -7,7 +7,9 @@ package splice.lifecycle.upgrade
 internal sealed class Upgraded<out T> {
     class Ok<out T>(val value: T) : Upgraded<T>()
 
-    class Refused(val reason: String, val choice: UpgradeOption? = null) : Upgraded<Nothing>()
+    /** [changed] when the install may no longer be what it was before: putting it back failed. */
+    class Refused(val reason: String, val choice: UpgradeOption? = null, val changed: Boolean = false) :
+        Upgraded<Nothing>()
 
     /** Runs [next] on the value, or passes the refusal on untouched. */
     inline fun <R> then(next: (T) -> Upgraded<R>): Upgraded<R> = when (this) {

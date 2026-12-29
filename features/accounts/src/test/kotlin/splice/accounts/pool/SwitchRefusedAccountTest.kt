@@ -6,11 +6,13 @@
 // route itself, over a pool double that records every pin.
 package splice.accounts.pool
 
+import io.ktor.client.request.delete
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -35,6 +37,7 @@ private const val REFUSED = "'linked' is a symbolic link, and splice does not lo
 /** The pool the route discovers by checked cast: its view and its pin on one object, recording every pin. */
 private class RecordingPool(private val accounts: List<HeadAccountView>) : HeadAccountPoolSource, HeadAccountPinSource {
     val pins = mutableListOf<String>()
+    val unpins = mutableListOf<String?>()
 
     override fun view(sessionId: String?) =
         HeadAccountPoolView(selectedLabel = "primary", accounts = accounts, lastSwitch = null)
@@ -42,7 +45,9 @@ private class RecordingPool(private val accounts: List<HeadAccountView>) : HeadA
     override fun pin(label: String, sessionId: String?): Boolean =
         (label in accounts.map { it.label }).also { if (it) pins += label }
 
-    override fun unpin(sessionId: String?) = Unit
+    override fun unpin(sessionId: String?) {
+        unpins += sessionId
+    }
 }
 
 class SwitchRefusedAccountTest {
@@ -96,7 +101,12 @@ class SwitchRefusedAccountTest {
 
     private fun ApplicationTestBuilder.route(withDescriptions: Boolean = true) {
         val switch = SwitchRoute(AccountHeadResolver { _, _ -> head(withDescriptions) })
-        application { routing { post("/api/auth/{head}/switch") { switch.switchAccount(call) } } }
+        application {
+            routing {
+                post("/api/auth/{head}/switch") { switch.switchAccount(call) }
+                delete("/api/auth/{head}/switch") { switch.unpinAccount(call) }
+            }
+        }
     }
 
     private suspend fun ApplicationTestBuilder.switchTo(label: String): HttpResponse =
@@ -164,5 +174,24 @@ class SwitchRefusedAccountTest {
         assertEquals(HttpStatusCode.OK, second.status, second.bodyAsText())
         assertEquals("true", field(second.bodyAsText(), "ok"))
         assertEquals(listOf("primary", "cooling"), pool.pins)
+    }
+
+    @Test
+    fun `a session id that names no session never moves the whole head's pin`() = testApplication {
+        route()
+
+        for (session in listOf("7", "true", "null", "[]", "\"\"", "\"  \"")) {
+            val response = client.post("/api/auth/claudex/switch") {
+                setBody("""{"label":"primary","session":$session}""")
+            }
+            val body = response.bodyAsText()
+            assertEquals(HttpStatusCode.BadRequest, response.status, "$session: $body")
+            assertTrue("'session'" in field(body, "error").orEmpty(), body)
+        }
+        val unpinned = client.delete("/api/auth/claudex/switch?session=")
+
+        assertEquals(HttpStatusCode.BadRequest, unpinned.status, unpinned.bodyAsText())
+        assertEquals(emptyList<String>(), pool.pins)
+        assertEquals(emptyList<String?>(), pool.unpins)
     }
 }

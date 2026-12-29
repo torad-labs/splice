@@ -24,10 +24,12 @@ private const val LIVE_REFRESH_INTERVAL_MS = 10_000L
 /** When the roster timer beats and which heads each beat asks: every head once per refresh interval, local opt-ins
  *  and explicit live defaults on the short beat, and a head whose endpoint did not answer ([missing], a live view of
  *  the heads whose last ask missed at the endpoint) again one short beat after its miss, then twice as long after each
- *  miss that follows, never less often than the refresh would. An endpoint that comes back joins within a beat or two;
- *  one that stays down is asked a handful of times and then once per refresh. A head that asking again cannot help is
- *  not among [missing]: the refresh asks it, and the credential recheck when its credential changes. With nothing
- *  live and nothing missing, the timer sleeps until the refresh, unless a head newly misses (EndpointMisses). */
+ *  miss that follows, never less often than the refresh would. A local runtime that is down keeps the short beat: the
+ *  person starts it when they need it, and asking costs nothing. An endpoint that comes back joins within a beat or
+ *  two; one that stays down is asked a handful of times and then once per refresh. A head that asking again cannot
+ *  help is not among [missing]: the refresh asks it, and the credential recheck when its credential changes. With
+ *  nothing live and nothing missing, the timer sleeps until the refresh, unless a head newly misses
+ *  (EndpointMisses). */
 public class RosterRefreshSchedule(
     private val providers: Map<String, ProviderConfig>,
     firstModels: Set<String>,
@@ -47,7 +49,7 @@ public class RosterRefreshSchedule(
         retries.keys.retainAll(missed)
         missed.filterNot(retries::containsKey).forEach { retries[it] = Retry() }
         val untilRefresh = REFRESH_INTERVAL_MS - elapsed
-        val beat = if (live.isEmpty()) untilRefresh else LIVE_REFRESH_INTERVAL_MS
+        val beat = if (followed(missed).isEmpty()) untilRefresh else LIVE_REFRESH_INTERVAL_MS
         return minOf(untilRefresh, beat, retries.values.minOfOrNull(Retry::left) ?: untilRefresh).coerceAtLeast(0L)
     }
 
@@ -67,10 +69,14 @@ public class RosterRefreshSchedule(
         val refresh = elapsed >= REFRESH_INTERVAL_MS
         val due = retries.filterValues { refresh || it.due }
         due.values.forEach(Retry::asked)
-        if (!refresh) return live + providers.filterKeys(due::containsKey)
+        if (!refresh) return followed(missed()) + providers.filterKeys(due::containsKey)
         elapsed = 0L
         return providers
     }
+
+    /** The live heads the short beat asks: all but the hosted ones among [missed], which their own retries ask. */
+    private fun followed(missed: Set<String>): Map<String, ProviderConfig> =
+        live.filter { (key, provider) -> provider.isLocal || key !in missed }
 
     /** The heads whose endpoint missed their last ask, read from [missing] as it stands now. */
     private fun missed(): Set<String> = missing.filterTo(HashSet()) { it in providers }

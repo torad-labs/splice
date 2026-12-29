@@ -99,6 +99,15 @@ public class DesktopAppLibrary(
     /** Whether the library applies splice's configuration [id] now. */
     public fun applies(id: String): Boolean = files.read(config.meta)?.let(config::applied) == id
 
+    /** Whether the configuration the library applies now is splice's: listed under an id splice writes, or with
+     *  splice's own program for its credential. */
+    public fun appliesSplice(): Boolean {
+        val id = files.read(config.meta)?.let(config::applied) ?: return false
+        if (id == SIDE_BY_SIDE_CONFIG_ID || id == LEGACY_SIDE_BY_SIDE_ID) return true
+        val helper = DesktopConfigId.safeFile(config, id)?.let(files::read)?.let(config::credentialHelper)
+        return helper?.substringAfterLast('/') == CREDENTIAL_FILE
+    }
+
     /** The configuration the library applies now, by its name, when it is not [id]; null when it applies [id] or
      *  none. */
     public fun appliedOther(id: String?): String? {

@@ -121,7 +121,8 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
         client.close()
     }
 
-    private suspend fun upstreamMessages(messages: String): List<JsonObject> {
+    /** The body the vendor was sent for one turn of [messages]. */
+    private suspend fun upstreamBody(messages: String): String {
         val before = received.size
         val reply = client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
@@ -132,9 +133,11 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
             )
         }.bodyAsText()
         assertTrue(reply.contains("message_stop"), "the turn completed: $reply")
-        val body = Json.parseToJsonElement(received.drop(before).single()).jsonObject
-        return body.getValue("messages").jsonArray.map { it.jsonObject }
+        return received.drop(before).single()
     }
+
+    private fun messagesOf(body: String): List<JsonObject> =
+        Json.parseToJsonElement(body).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
 
     private fun JsonObject.text() = getValue("content").jsonPrimitive.content
 
@@ -146,7 +149,7 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
 
     @Test
     fun `the layers are system messages in order after the client's and before the first user message`() = runBlocking {
-        val messages = upstreamMessages(first)
+        val messages = messagesOf(upstreamBody(first))
 
         assertEquals(listOf("system", "system", "system", "system", "user"), messages.map { it.role() })
         assertEquals(listOf("client rules") + RULES, messages.take(4).map { it.text() })
@@ -154,9 +157,12 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
 
     @Test
     fun `the prompts sit at the same place on every turn so the prefix holds`() = runBlocking {
-        val one = upstreamMessages(first)
-        val two = upstreamMessages(second)
+        val one = upstreamBody(first)
+        val two = upstreamBody(second)
 
-        assertEquals(one.take(5), two.take(5), "system messages and the first user message are byte-identical")
+        assertEquals(messagesOf(one).take(5), messagesOf(two).take(5), "the same messages open both turns")
+        val prefix = one.substringBefore("\"carry on\"")
+        assertTrue(RULES.all { it in prefix }, "every prompt sits before the first user message: $prefix")
+        assertTrue(two.startsWith(prefix), "the vendor's cached prefix is byte-identical on the next turn: $two")
     }
 }

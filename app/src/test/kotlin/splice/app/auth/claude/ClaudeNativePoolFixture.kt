@@ -250,7 +250,34 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         val config = configuration(probes)
         val key = MgmtKey(paths)
         val plane = plane(file, topology, config, key)
-        plane.performance.start()
+        var started: ManagedHead? = null
+        var rig: Rig? = null
+        try {
+            plane.performance.start()
+            val head = managedHead(plane, topology, config, key, probes)
+            started = head
+            head.head.start()
+            val heads = mapOf(NATIVE_HEAD to head)
+            val services = splice.app.ControlStart(books = providerBooks(heads))
+            val server = requireNotNull(plane.start(0, heads, { 0 }, 1, SilentHeadProbes, services))
+            return Rig(plane, head, server, key).also { rig = it }
+        } finally {
+            // No caller holds a rig that never came up, so what did start is stopped here.
+            if (rig == null) {
+                started?.head?.stop()
+                plane.cancelProbes()
+                plane.performance.close()
+            }
+        }
+    }
+
+    private fun managedHead(
+        plane: ControlPlane,
+        topology: Topology,
+        config: ConfigService,
+        key: MgmtKey,
+        probes: QuotaProbes?,
+    ): ManagedHead {
         val model = ModelEntry("synthetic-model", contextWindow = 4_000)
         // A second model, as a session's helpers ask for: no login has a week of its own for it.
         val helper = ModelEntry("small-helper", contextWindow = 4_000)
@@ -263,12 +290,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
             config.getConfig(NATIVE_HEAD),
             UpstreamFaultPlan(WatchdogBudget(60.seconds, 60.seconds, 600.seconds), "synthetic login"),
         )
-        val head = factory.assembleHead(ctx, 0)
-        head.head.start()
-        val heads = mapOf(NATIVE_HEAD to head)
-        val services = splice.app.ControlStart(books = providerBooks(heads))
-        val server = requireNotNull(plane.start(0, heads, { 0 }, 1, SilentHeadProbes, services))
-        return Rig(plane, head, server, key)
+        return factory.assembleHead(ctx, 0)
     }
 
     fun nativeUpstream(

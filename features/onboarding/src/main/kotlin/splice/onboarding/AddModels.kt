@@ -1,5 +1,5 @@
-// NEW: v0.4.0 FEATURES.md §1 — the model rows `splice add` writes: `--model id:window` specs, the
-// profile's own rows, or what the operator types in (TTY only), and what makes a row set refusable
+// NEW: v0.4.0 FEATURES.md §1 — the model rows `splice add` writes: `--model id:window` specs, or
+// what the operator types in (TTY only), and what makes a row set refusable
 // (empty, quotes, a non-positive window, a repeated id). Split from AddPrepare.kt (concentration,
 // 2026-09-14).
 package splice.onboarding
@@ -31,10 +31,10 @@ internal class AddModelRows(private val output: TerminalOutput, private val prom
         }
     }
 
-    /** `--model id:window` rows, else empty for API-discovered cloud profiles, else the profile's own, else what the
-     *  operator types in (TTY only) for custom/local endpoints. */
+    /** `--model id:window` rows, else empty for API-discovered cloud profiles, else what the operator types in (TTY
+     *  only) for custom/local endpoints. */
     fun resolve(args: AddArgs, profile: AddProfile): AddRows {
-        val resolved = given(args, profile).ifEmpty { profile.models }
+        val resolved = given(args)
         if (resolved.isNotEmpty() || profile.policy.discoverModels) return AddRows.Resolved(resolved)
         val typed = mutableListOf<AddModel>()
         while (typed.size < MAX_PROMPTED_MODELS) {
@@ -47,20 +47,18 @@ internal class AddModelRows(private val output: TerminalOutput, private val prom
     }
 
     /** The `--model` rows alone. */
-    fun given(args: AddArgs, profile: AddProfile): List<AddModel> =
-        args.models.map { spec -> given(spec, profile, args.undeclaredWindows) }
+    fun given(args: AddArgs): List<AddModel> =
+        args.models.map { spec -> given(spec, args.undeclaredWindows) }
 
-    /** One `--model` spec as a row: the profile's own when it names one, with the window given. */
-    private fun given(spec: String, profile: AddProfile, undeclaredWindows: Set<String>): AddModel {
+    /** One `--model` spec as a row, at the window given or [DEFAULT_WINDOW]. */
+    private fun given(spec: String, undeclaredWindows: Set<String>): AddModel {
         // A model id may itself carry colons (ollama: qwen3:4b), so the window is the LAST segment
         // and only when it is a number; a non-positive number is refused below, never defaulted.
         val tail = spec.substringAfterLast(':', "")
         val window = parsePlainDigits(tail)
         val id = if (window == null) spec else spec.substringBeforeLast(':')
         val declared = window != null && id !in undeclaredWindows
-        val own = profile.models.firstOrNull { it.id == id }
-            ?: return AddModel(id, id, window ?: DEFAULT_WINDOW, windowDeclared = declared)
-        return if (window == null) own else own.copy(contextWindow = window, windowDeclared = declared)
+        return AddModel(id, id, window ?: DEFAULT_WINDOW, windowDeclared = declared)
     }
 
     /** A blank answer takes the default (the prompter returns it); shorthand like "32k", "1m", "128,000" or "128_000"

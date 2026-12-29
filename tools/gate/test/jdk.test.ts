@@ -249,5 +249,7 @@ describe("`gate run --java-home-only`", () => {
     expect(lines).toHaveLength(1);
     const javaHome = lines[0]!;
     expect(javaMajor(join(javaHome, "bin", "java"))).toBe("21");
+    const compiler = Bun.spawnSync([join(javaHome, "bin", "javac"), "-version"], { stdout: "pipe", stderr: "pipe" });
+    expect(compiler.stdout.toString()).toMatch(/^javac 21\b/);
   });
 });

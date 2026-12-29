@@ -47,16 +47,12 @@ internal class ClaudeCodeSetup(private val claudeDir: Path) {
      *  local directories and sparse-path repositories are omitted because Desktop cannot express them faithfully, and
      *  an address carrying a credential because Desktop's configuration is readable and is no place for one. */
     fun marketplaces(): List<JsonObject> {
-        val fromKnown = held(KNOWN_MARKETPLACES_FILE)?.values.orEmpty()
-            .mapNotNull { known -> named((known as? JsonObject)?.get(MARKETPLACE_SOURCE)) }
-        val fromSettings = extraMarketplaces(DESKTOP_SETTINGS_FILE)
-        val fromLocal = extraMarketplaces(CLAUDE_LOCAL_SETTINGS_FILE)
-        return fromKnown + fromSettings + fromLocal
-    }
-
-    private fun extraMarketplaces(file: String): List<JsonObject> {
-        val extraObj = held(file)?.get(EXTRA_KNOWN_MARKETPLACES) as? JsonObject
-        return extraObj?.values.orEmpty()
+        val held = listOf(
+            held(KNOWN_MARKETPLACES_FILE),
+            held(DESKTOP_SETTINGS_FILE)?.get(EXTRA_KNOWN_MARKETPLACES),
+            held(CLAUDE_LOCAL_SETTINGS_FILE)?.get(EXTRA_KNOWN_MARKETPLACES),
+        )
+        return held.flatMap { (it as? JsonObject)?.values.orEmpty() }
             .mapNotNull { entry -> named((entry as? JsonObject)?.get(MARKETPLACE_SOURCE)) }
     }
 
@@ -114,8 +110,12 @@ private const val KNOWN_MARKETPLACES_FILE = "plugins/known_marketplaces.json"
 /** A marketplace's kind, in Claude Code's file and in Desktop's configuration alike. */
 internal const val MARKETPLACE_SOURCE: String = "source"
 
+/** The kind of marketplace that is a repository on GitHub. */
+internal const val GITHUB_SOURCE: String = "github"
+
 /** The key each kind of marketplace Desktop can reach has its address under, in both files. */
-internal val marketplaceAddressOf: Map<String, String> = mapOf("github" to "repo", "git" to "url", "url" to "url")
+internal val marketplaceAddressOf: Map<String, String> =
+    mapOf(GITHUB_SOURCE to "repo", "git" to "url", "url" to "url")
 
 // The branch, tag or commit, and the folder inside the repository, where Claude Code keeps either.
 internal const val MARKETPLACE_REF: String = "ref"

@@ -13,16 +13,11 @@
 // thinking config to survive the trip. `PassthroughQuirksDefaults.kimi(tag)` is the one definition
 // of Kimi's set, and its bytes are frozen by PassthroughGoldenTest.
 //
-// Invariants that hold for every head: a thinking block that rides passes VERBATIM (signature
-// included), and the effort ladder never emits "medium" (Kimi vocab is low|high|max). A head whose
+// A thinking block that rides keeps its text and signature verbatim (its `estimated_tokens` counter is
+// dropped), and an effort is sent on the head's own rungs (Kimi's are low|high|max). A head whose
 // upstream verifies signatures drops the thinking that upstream did not mint (V4-455).
 //
-// SPLIT (2026-08-17, concentration campaign): the JSON-shaping and turn-metadata responsibilities
-// that used to live here now ride dedicated collaborators in this package (PassthroughQuirks,
-// PassthroughWireKeys, PassthroughCacheControl, PassthroughFieldCopier, PassthroughMessageScrubber,
-// PassthroughToolSanitizer, PassthroughThinking, PassthroughEffortLadder,
-// BuiltPassthroughRequest, PassthroughTurnMeta). This file keeps only the public entry point and
-// the fixed emission order of build().
+// build() fixes the order the fields are emitted in, and that order is part of the frozen bytes.
 package splice.dialect.anthropic
 
 import kotlinx.serialization.json.buildJsonObject

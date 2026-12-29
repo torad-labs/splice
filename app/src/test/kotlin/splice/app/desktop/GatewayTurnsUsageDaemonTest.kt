@@ -62,7 +62,11 @@ class GatewayTurnsUsageDaemonTest {
                 repeat(ACME_TURNS) { turn("claude-acme--acme-1", "acme-ok") }
                 repeat(SOLO_TURNS) { turn("claude-solo--solo-1", "solo-ok") }
 
-                val summary = awaitRows("/api/perf/summary?window=24h") { it.count("acme") == ACME_TURNS.toLong() }
+                // Each turn's row is written after its answer, so either provider's can be the last to land.
+                val written = { rows: Rows ->
+                    rows.count("acme") == ACME_TURNS.toLong() && rows.count("solo") == SOLO_TURNS.toLong()
+                }
+                val summary = awaitRows("/api/perf/summary?window=24h", written)
                 assertEquals(SOLO_TURNS.toLong(), summary.count("solo"), "a provider with no head: $summary")
                 assertEquals(ACME_TURNS.toLong(), summary.count("acme"), "two heads on one provider: $summary")
                 assertEquals(PROVIDERS, summary.keys, "one row per provider and none per head: $summary")
@@ -70,7 +74,7 @@ class GatewayTurnsUsageDaemonTest {
                 assertEquals((ACME_TURNS + SOLO_TURNS).toLong(), summary.values.sum(), "every turn counted once")
                 assertEquals("solo", summary.provider("solo"), "the row says its provider")
 
-                val economics = awaitRows("/api/economics") { it.count("solo") == SOLO_TURNS.toLong() }
+                val economics = awaitRows("/api/economics", written)
                 assertEquals(ACME_TURNS.toLong(), economics.count("acme"), "economics: $economics")
                 assertEquals(SOLO_TURNS.toLong(), economics.count("solo"), "economics: $economics")
                 assertEquals(0L, economics.count("idle"), "economics reads the untouched provider at zero")
@@ -124,12 +128,17 @@ class GatewayTurnsUsageDaemonTest {
                 val before = solo.turns.size
                 val refused = post("claude-solo--solo-1")
                 assertTrue(refused.first != 200, "the provider's block budget refuses its turn: ${refused.second}")
+                assertTrue("reached its daily budget" in refused.second, "and it is the budget: ${refused.second}")
                 assertEquals(before, solo.turns.size, "a refused turn never reaches the provider")
                 turn("claude-acme--acme-1", "acme-ok")
 
                 val put = put("""{"budgets":[{"head":"acme-fast","daily_usd":1.0,"action":"warn"}]}""")
                 assertEquals(400, put.first, "a budget naming no provider is refused: ${put.second}")
                 assertTrue("acme" in put.second && "solo" in put.second, "naming the providers: ${put.second}")
+
+                val lifted = put("""{"budgets":[]}""")
+                assertEquals(200, lifted.first, lifted.second)
+                turn("claude-solo--solo-1", "solo-ok")
             }
         } finally {
             listOf(acme, solo, idle).forEach(FormatProvider::stop)
@@ -167,6 +176,8 @@ class GatewayTurnsUsageDaemonTest {
         val (status, body) = get(path)
         assertEquals(200, status, "$path: $body")
         val heads = json.parseToJsonElement(body).jsonObject.getValue("heads").jsonArray.map { it.jsonObject }
+        // Two rows of one key would fold into one below, and an idle provider's second row changes no total.
+        assertEquals(heads.map { it.str("key") }.distinct(), heads.map { it.str("key") }, "$path: one row per key")
         return Rows(
             heads.associate { row -> row.str("key")!! to countOf(row) },
             heads.associate { row -> row.str("key")!! to row.str("provider") },
@@ -228,10 +239,10 @@ class GatewayTurnsUsageDaemonTest {
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
         try {
+            daemon.start()
+            runCatching { awaitListening(controlPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
             checks()
         } finally {
             daemon.stop()
@@ -240,9 +251,9 @@ class GatewayTurnsUsageDaemonTest {
 
     private fun toml(): String = buildString {
         appendLine("[daemon]\ncontrol_port = $controlPort\n")
-        appendLine(provider("acme", acme))
-        appendLine(provider("solo", solo))
-        appendLine(provider("idle", idle))
+        appendLine(chatProviderToml(tmp, "acme", acme))
+        appendLine(chatProviderToml(tmp, "solo", solo))
+        appendLine(chatProviderToml(tmp, "idle", idle))
         appendLine(head("claude-acme"))
         appendLine(head("acme-fast"))
     }
@@ -256,19 +267,6 @@ class GatewayTurnsUsageDaemonTest {
         pinned_model = "acme-1"
         claude = { command = "$key" }
     """.trimIndent()
-
-    private fun provider(name: String, server: FormatProvider): String {
-        val file = tmp.resolve("$name.json").also { Files.writeString(it, """{"api_key":"fixture-$name"}""") }
-        return """
-            [providers.$name]
-            dialect = "openai-chat"
-            base_url = "${server.baseUrl}"
-            auth = { kind = "api-key", file = "${file.toString().replace("\\", "/")}" }
-            [[providers.$name.models]]
-            id = "$name-1"
-            context_window = 200000
-        """.trimIndent()
-    }
 }
 
 private const val ACME_TURNS = 3

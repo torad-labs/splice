@@ -141,7 +141,8 @@ internal class RestartAtOnceTest {
                     listOf(CompactionSlot("open", 600), CompactionSlot("pinned", 600)),
                     stopWhole,
                 ),
-                InflightRead.Count(1, listOf(CompactionSlot("open", 700)), stopWhole),
+                InflightRead.Count(1, listOf(CompactionSlot("pinned", 700)), stopWhole),
+                InflightRead.Count(1, listOf(CompactionSlot("open", 800)), stopWhole),
             ),
         )
         val inflight = object : UpgradeInflight {
@@ -153,7 +154,7 @@ internal class RestartAtOnceTest {
         }
         CompactionWait(TerminalOutput { lines += it }, inflight, pollMs = 1).await(CompactionWaitMode.STOPS_WHOLE_ONLY)
         assertEquals(listOf<Collection<String>?>(setOf("pinned")), heldHeads)
-        assertTrue(lines.any { it.contains("waiting first for the compactions running on pinned") }, "$lines")
+        assertEquals(1, lines.count { it.contains("waiting first for the compactions running on pinned") }, "$lines")
         assertTrue(lines.any { it.contains("waiting for 1 compaction (pinned,") }, "$lines")
     }
 

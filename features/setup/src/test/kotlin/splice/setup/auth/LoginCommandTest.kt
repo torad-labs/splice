@@ -15,6 +15,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
+import splice.lifecycle.CapturedStdout
 import splice.oauth.codex.LoginCodex
 import splice.setup.TestHost
 import splice.storage.config.MgmtKey
@@ -225,19 +226,13 @@ class LoginCommandTest {
         val config = tmp.resolve(".config").resolve("splice").resolve("splice.toml")
         Files.createDirectories(config.parent)
         Files.writeString(config, toml)
-        val out = java.io.ByteArrayOutputStream()
-        val savedOut = System.out
-        System.setOut(java.io.PrintStream(out))
-        try {
+        return CapturedStdout.of {
             UserHome.within(tmp) {
                 assertEquals(config, TopologyLoader.configPath(TestHost.env), "the redirected config path is login()'s")
                 val signedIn = runBlocking { LoginCommand(TestHost.host, env).login(word, label, discard) }
                 assertFalse(signedIn, "a login that signed no one in must say so")
             }
-        } finally {
-            System.setOut(savedOut)
         }
-        return out.toString()
     }
 }
 
@@ -260,9 +255,7 @@ discovery_prefix = "claude-codex--"
 pinned_model = "gpt-test"
 """
 
-/** A head whose key and command differ from its provider's key, with no explicit auth.env: neither names the
- *  provider. */
-private const val FAST_HEAD_TOML = """
+private const val OPENROUTER_TOML = """
 [daemon]
 control_port = 3096
 
@@ -275,7 +268,11 @@ auth = { kind = "api-key" }
 id = "m"
 label = "M"
 context_window = 200000
+"""
 
+/** A head whose key and command differ from its provider's key, with no explicit auth.env: neither names the
+ *  provider. */
+private const val FAST_HEAD_TOML = OPENROUTER_TOML + """
 [heads.fast]
 provider = "openrouter"
 port = 3101
@@ -287,20 +284,7 @@ command = "claude-fast"
 """
 
 /** A splice.toml that declares providers and no head: the gateway serves them alone. */
-private const val GATEWAY_ONLY_TOML = """
-[daemon]
-control_port = 3096
-
-[providers.openrouter]
-dialect = "openai-chat"
-base_url = "https://example.invalid"
-auth = { kind = "api-key" }
-
-[[providers.openrouter.models]]
-id = "m"
-label = "M"
-context_window = 200000
-
+private const val GATEWAY_ONLY_TOML = OPENROUTER_TOML + """
 [providers.anthropic]
 dialect = "anthropic-passthrough"
 base_url = "https://api.anthropic.com"

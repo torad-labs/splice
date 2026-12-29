@@ -5,6 +5,7 @@ import { acquireRunSentinel, describeOpenRun } from "../../lib/sentinel.ts";
 import { APP_CHECK, PACKAGED_TEST, packagedTestReason } from "../../lib/packaged-worker.ts";
 import { readProfile } from "../../lib/prepush-timing.ts";
 import { hasConsoleJvm } from "../../lib/console-assets.ts";
+import { namesRunner } from "../../lib/elsewhere.ts";
 import { isoSeconds } from "../../lib/slot.ts";
 import { impactClause, impactLines, testArgs } from "../../lib/test-impact.ts";
 import { narrowBunTest } from "../../lib/test-select.ts";
@@ -21,6 +22,7 @@ import {
 import {
   type HookDeps, type Judged, judgedRun, redNote, failureLines, absentMachine, keptOffHere, slotRunner,
 } from "./gradle.ts";
+import { lintLeg } from "./lint-leg.ts";
 import { seconds, readLadder, runDirectLegs, runLegsElsewhere, errorText } from "./legs.ts";
 
 /** How often the branch is looked at while gradle runs: a push whose branch moved is refused at the end, so its run stops. */
@@ -107,11 +109,15 @@ export async function judgeIn(
   // Publication needs the history and policy checks, not a local reconstruction of the CI build graph.
   if (featurePush(lay.repoRoot, refs[0])) {
     const checks = publicationLegs(legs, changed);
-    const failed = await runDirectLegs(root, checks);
+    // The commits of a machine that names a runner were not linted there (commitGate), so the push is. Any other push has gradle
+    // lint every module in scope.
+    const lint = namesRunner({ buildRoot: lay.repoRoot, env: Bun.env }) ? lintLeg(lay.repoRoot, root, changed) : undefined;
+    const judged = lint === undefined ? checks : [...checks, lint];
+    const failed = await runDirectLegs(root, judged);
     const moved = movedRefs(lay.repoRoot, refs);
     const errors = failed.map(leg => leg.task);
     if (moved.length) errors.push("moved");
-    const scope = `publication: prTitle${checks.map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
+    const scope = `publication: prTitle${judged.map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
     deps.timings?.({
       at: isoSeconds(new Date()), sha: head, scope, gradleS: null, cancelled: null, configS: null, tasks: [],
       verdict: errors.length ? `fail:${errors.join(",")}` : "sent:pr-ci",

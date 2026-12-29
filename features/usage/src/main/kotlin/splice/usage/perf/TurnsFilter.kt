@@ -57,8 +57,8 @@ internal data class TurnsAttribution(
     val model: String? = null,
     val account: String? = null,
     val session: String? = null,
-    /** Every session tag of the project a request asked for: a row outside them is left out. */
-    val sessions: Set<String>? = null,
+    /** The sessions of the project a request asked for: a row outside them is left out. */
+    val sessions: ProjectSessionTags? = null,
     /** Set when a request asks for a group no session tag names: the requests no project holds, or the Compare sends. */
     val group: ProjectGroup? = null,
     val unattributed: Unattributed? = null,
@@ -110,7 +110,7 @@ internal data class TurnsFilter(
         null -> this
         NO_PROJECT -> copy(attribution = attribution.copy(group = ProjectGroup.NoProject(tags)))
         COMPARE_SENDS -> copy(attribution = attribution.copy(group = ProjectGroup.CompareSends))
-        else -> copy(attribution = attribution.copy(sessions = tags.tagsOf(id)))
+        else -> copy(attribution = attribution.copy(sessions = ProjectSessionTags(id, tags)))
     }
 
     // A Compare send has no session and is no project's work: it is never "no project" (its own group names it).
@@ -162,8 +162,8 @@ internal class TurnsFilterReader {
                 .takeIf { unattributedText != null && unattributed == null },
             "test must be one of ${TurnsTest.entries.joinToString { it.wire }}, got '$testText'"
                 .takeIf { testText != null && test == null },
-            "local must be 0 or 1, got '$localText'".takeIf { localText != null && switch(localText) == null },
-            "compact must be 0 or 1, got '$compactText'".takeIf { compactText != null && switch(compactText) == null },
+            switchProblem(params, "local"),
+            switchProblem(params, "compact"),
             waitProblem(params),
         ).firstOrNull()
         val filter = TurnsFilter(
@@ -204,7 +204,7 @@ internal class TurnsFilterReader {
         return "$name must be a non-negative whole number of milliseconds, got '$text'".takeIf { floor(text) == null }
     }
 
-    /** The sentence naming [name] when it is given as something other than a 0-or-1 switch. */
+    /** The sentence naming [name] when it is given as something [switch] does not read. */
     private fun switchProblem(params: Parameters, name: String): String? {
         val text = params[name] ?: return null
         return "$name must be 0 or 1, got '$text'".takeIf { switch(text) == null }
@@ -213,7 +213,8 @@ internal class TurnsFilterReader {
     /** A floor in milliseconds, or null when it is absent or is not a whole number at or above zero. */
     private fun floor(text: String?): Long? = text?.toLongOrNull()?.takeIf { it >= 0 }
 
-    /** A 0-or-1 switch as the boolean it names, or null when it is absent or spelled any other way. */
+    /** A switch as the boolean it names, `1` or `true` and `0` or `false`; null when it is absent or spelled any
+     *  other way. */
     private fun switch(text: String?): Boolean? = when (text) {
         "1", "true" -> true
         "0", "false" -> false
@@ -231,4 +232,17 @@ internal sealed class ProjectGroup {
 
     /** Keeps only the Compare models sends, which belong to no project and have their own group. */
     data object CompareSends : ProjectGroup()
+}
+
+/** Every session tag of the project [id], asked of [tags] the first time a row needs them: a request that reads no
+ *  row never asks the session registry. */
+internal class ProjectSessionTags(id: String, tags: ProjectTags) {
+    private val held by lazy { tags.tagsOf(id) }
+
+    /** Reads the tags now, so no row lock is held while they are read. */
+    fun take() {
+        held
+    }
+
+    operator fun contains(session: String?): Boolean = session in held
 }

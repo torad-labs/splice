@@ -57,15 +57,12 @@ internal class RoundStrategy(
     /** The rounds this turn posted with no interceptor, in order. */
     private val directRounds = mutableListOf<TurnOutcome>()
 
-    suspend fun run(requestBody: JsonObject, fold: FoldPolicy?, reanchor: ReanchorPolicy?): UpstreamEnding? =
-        run(requestBody, fold, reanchor, null)
-
     /** Null when the turn finished; the ending of a round that never had an outcome, for the turn's boundary. */
     suspend fun run(
         requestBody: JsonObject,
         fold: FoldPolicy?,
         reanchor: ReanchorPolicy?,
-        perf: TurnPerf?,
+        perf: TurnPerf? = null,
     ): UpstreamEnding? {
         val recovery = observedReanchor(reanchor)
         // a request that asked for silence keeps it: its empty round is never carried on into an answer

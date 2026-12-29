@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { preDispatchDurableNotices, preDispatchSourceNotice } from "./current-pre-dispatch-proof";
+import { artifact } from "./qualification";
 import { assertPreDispatchFacts, preDispatchControl, preDispatchInputSha256, preDispatchScenario, type PreDispatchFacts } from "./current-pre-dispatch-contract";
 
 function observedFacts(): PreDispatchFacts {
@@ -31,10 +36,22 @@ function observedFacts(): PreDispatchFacts {
 }
 const changed = (change: (facts: PreDispatchFacts) => void) => { const facts = observedFacts(); change(facts); return facts; };
 describe("dedicated pre-dispatch evidence boundary", () => {
-  test("the stable contract is independent of a fresh nonce", () => {
+  test("the stable contract is independent of a fresh nonce, and its notice is found in every recorded shape", async () => {
     const first = preDispatchScenario("1".repeat(32)), second = preDispatchScenario("2".repeat(32));
     expect(first.scripts.map(source => source.replaceAll(first.nonce, "@NONCE@"))).toEqual(second.scripts.map(source => source.replaceAll(second.nonce, "@NONCE@")));
     expect(() => assertPreDispatchFacts(observedFacts())).not.toThrow();
+    const row = (output: unknown, call_id = "probe-pre-ready-1") => [{ type: "response_item", payload: { type: "custom_tool_call_output", call_id, output } }];
+    for (const output of [first.notice, [{ type: "input_text", text: first.notice }], [{ type: "input_text", text: first.notice.slice(0, 9) }, { type: "input_text", text: first.notice.slice(9) }]]) expect(preDispatchSourceNotice(row(output), first.notice)).toBe(true);
+    expect(preDispatchSourceNotice(row("aborted"), first.notice)).toBe(false); expect(preDispatchSourceNotice(row(first.notice, "another-call"), first.notice)).toBe(false);
+    const directory = await mkdtemp(resolve(tmpdir(), "splice-pre-dispatch-journal-"));
+    try {
+      const notices = async (...rows: unknown[]) => { const path = resolve(directory, "journal.jsonl"); await writeFile(path, rows.map(value => JSON.stringify(value) + "\n").join("")); return preDispatchDurableNotices([await artifact(path)], first.nonce); };
+      const quiet = { version: 2, records: [{ id: "cell", output: "ok", nativeNotifications: [] }], expired: [] }, patch = (fields: unknown) => ({ key: "k", patches: [{ id: "cell", fields }], expired: [] });
+      expect(await notices(quiet)).toBe(0); expect(await notices(quiet, patch({ nativeNotifications: [{ text: first.notice }] }))).toBe(1);
+      await expect(notices(quiet, patch({ output: [{ text: first.forbidden }] }))).rejects.toThrow();
+      await expect(notices({})).rejects.toThrow("neither records nor patches");
+      await expect(preDispatchDurableNotices([], first.nonce)).rejects.toThrow("retained no durable cell record");
+    } finally { await rm(directory, { recursive: true, force: true }); }
   });
   const invalid: Array<[string, (facts: PreDispatchFacts) => void]> = [
     ["profile belongs to a different process", facts => { facts.profilePid++; }],
@@ -47,6 +64,8 @@ describe("dedicated pre-dispatch evidence boundary", () => {
     ["the source function was never entered", facts => { facts.sourceCount = 0; }],
     ["source control happened in the wrong order", facts => { facts.sourceEvents[3]!.at = 2; }],
     ["same-timestamp control rows were reordered", facts => { facts.sourceEvents[2]!.at = facts.sourceEvents[3]!.at; [facts.sourceEvents[2], facts.sourceEvents[3]] = [facts.sourceEvents[3]!, facts.sourceEvents[2]!]; }],
+    ["no source control has a time", facts => { for (const event of facts.sourceEvents) delete event.at; }],
+    ["the owner was observed only after ownership was claimed", facts => { const [observed] = facts.candidateEvents.splice(0, 1); observed!.atMs = 2; facts.candidateEvents.splice(2, 0, observed!); }],
     ["a tool packet replaced genuine Ctrl-C", facts => { facts.sourceEvents[2]!.value.raw_base64 = Buffer.from("terminate").toString("base64"); }],
     ["candidate observed a different owner", facts => { facts.candidateEvents[0]!.value.cellId = "another-cell"; }],
     ["callback cancellation belongs to another call", facts => { facts.candidateEvents[4]!.value.callId = "another-call"; }],

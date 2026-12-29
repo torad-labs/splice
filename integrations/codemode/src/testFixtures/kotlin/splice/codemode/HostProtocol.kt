@@ -6,7 +6,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import splice.upstream.codemode.CodeModeLimits
+import splice.upstream.codemode.CodeModeProtocol
 import java.io.IOException
+
+// why: HostReplyAddresses writes its HmacSHA256 as hexadecimal.
+private const val REPLY_KEY_CHARS: Int = 64
+
+// why: the measured address holds an empty object, "{}", where the payload goes.
+private const val EMPTY_PAYLOAD_BYTES: Int = 2
 
 internal data class HostFrame(
     val cell: Long,
@@ -22,6 +30,11 @@ internal object HostProtocol {
     private const val PAYLOAD = "payload"
     private const val SESSION = "session"
     private const val REPLY_KEY = "reply_key"
+
+    /** What a payload may take of a frame once the longest address is around it. */
+    val maxPayloadBytes: Int = CodeModeLimits.MAX_FRAME_BYTES - CodeModeProtocol.encodeFrame(
+        frame(Long.MAX_VALUE, Long.MAX_VALUE, JsonObject(emptyMap()), Long.MAX_VALUE, "0".repeat(REPLY_KEY_CHARS)),
+    ).size + EMPTY_PAYLOAD_BYTES
 
     fun frame(
         cell: Long,

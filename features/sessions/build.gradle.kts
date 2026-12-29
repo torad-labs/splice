@@ -31,6 +31,9 @@ dependencies {
     api(libs.ktor.server.core)
     testImplementation(testFixtures(project(":core")))
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.server.test.host) {
+        exclude(group = "io.ktor", module = "ktor-client-apache5")
+    }
 }
 
 // Leave space for the control socket under Codex home on macOS, whose /tmp is a link the peer journal refuses.

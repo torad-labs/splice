@@ -83,7 +83,7 @@ internal class DesktopWrapper(
 
     private fun install(): Int = when (val result = installer.install(launch)) {
         is ManagedInstallResult.AlreadyCurrent -> {
-            out.line("splice: managed settings at ${result.file} already hold both Splice keys.")
+            out.line("splice: managed settings at ${result.files.joinToString(" and ")} already hold both Splice keys.")
             0
         }
         is ManagedInstallResult.Installed -> printInstalled(result)

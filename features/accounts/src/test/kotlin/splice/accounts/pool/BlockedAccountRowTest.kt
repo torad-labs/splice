@@ -14,12 +14,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.accounts.AccountHead
-import splice.accounts.claude.ClaudeAccountIdentity
-import splice.accounts.claude.ClaudeLoginCredential
-import splice.accounts.claude.ClaudeLoginIdentity
 import splice.accounts.claude.ClaudeLoginPlaceId
-import splice.accounts.claude.ClaudeLoginPlaceView
-import splice.accounts.claude.ClaudeLoginStanding
+import splice.accounts.claude.signedInNativeClaude
 import splice.accounts.signin.HeadRestart
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
@@ -34,7 +30,11 @@ class BlockedAccountRowTest {
 
     @Test
     fun `a pool login whose owner has terms to accept names where they are accepted`() = runBlocking {
-        val rows = poolRows(account("primary", HeadAccountCredential()), account("work", held(terms)))
+        val accounts = listOf(account("primary", HeadAccountCredential()), account("work", held(terms)))
+        val described = accounts.associate {
+            it.label to AuthDescription(true, "chatgpt-oauth", mapOf("auth_path" to "/pool/${it.label}.json"))
+        }
+        val rows = poolRows(accounts, described, NOW)
 
         assertEquals(
             "Blocked until its owner accepts the provider's updated terms in claude.ai",
@@ -59,36 +59,8 @@ class BlockedAccountRowTest {
         assertEquals("This login was refused; run claude to sign in again.", row["refusal"]?.jsonPrimitive?.content)
     }
 
-    private suspend fun poolRows(vararg accounts: HeadAccountView): Map<String, JsonObject> {
-        val head = AccountHead(
-            key = "claudex",
-            auth = object : AuthProvider {
-                override suspend fun credentials() = null
-                override suspend fun describe() = AuthDescription(true, "chatgpt-oauth", emptyMap())
-            },
-            restart = HeadRestart {},
-            pool = HeadAccountPoolSource { HeadAccountPoolView("primary", accounts.toList(), null) },
-            accountAuth = HeadAccountAuthSource {
-                accounts.associate {
-                    it.label to AuthDescription(true, "chatgpt-oauth", mapOf("auth_path" to "/pool/${it.label}.json"))
-                }
-            },
-        )
-        val body = Json.parseToJsonElement(AccountsRoute(mapOf(head.key to head)).accountsJson(NOW)).jsonObject
-        return body.getValue("accounts").jsonArray.map { it.jsonObject }
-            .associateBy { it.getValue("label").jsonPrimitive.content }
-    }
-
     /** The row of Claude Code's own login on a head whose pool holds it with [credential]. */
     private suspend fun nativeRow(credential: HeadAccountCredential): JsonObject {
-        val native = ClaudeLoginPlaceView(
-            ClaudeLoginPlaceId.NATIVE,
-            "claude-splice",
-            ClaudeLoginCredential("/synthetic/native/.credentials.json", true),
-            ClaudeLoginIdentity(ClaudeAccountIdentity("native-account", "native@synthetic.test")),
-            null,
-            ClaudeLoginStanding(null, null),
-        )
         val held = account("native:${ClaudeLoginPlaceId.NATIVE.wire}", credential)
         val head = AccountHead(
             key = "claude-splice",
@@ -102,7 +74,7 @@ class BlockedAccountRowTest {
         )
         val body = AccountsRoute(mapOf(head.key to head)).accountsJson(
             mapOf(head.key to "anthropic"),
-            listOf(native),
+            listOf(signedInNativeClaude()),
             mapOf(head.key to null),
             nowSeconds = NOW,
         )

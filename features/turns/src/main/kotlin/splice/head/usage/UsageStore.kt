@@ -59,7 +59,10 @@ public class UsageStore(
     private val rateLimitStore = RateLimitStore(RateLimitFile(ratelimitFile), RateLimitHeaders(clock), writeLock)
     private val writeScheduled = AtomicBoolean(false)
 
-    @Volatile private var frozen = false
+    // Guards [frozen] together with the append it admits (2026-12-29): a turn that had read `frozen` before the
+    // hand-over appended after it, and its write put this process's older window over the next daemon's.
+    private val admission = Any()
+    private var frozen = false
     private val answers = ProviderAnswers(
         RateLimitFile(ratelimitFile.resolveSibling("${ratelimitFile.fileName}.provider-answer"), log),
         log = log,
@@ -101,8 +104,9 @@ public class UsageStore(
     // minute-bucketed, serialized, and atomically replaced: completion bursts neither block turn
     // slots nor race older snapshots over newer ones.
     public fun appendOutputTokens(outputTokens: Long) {
-        if (frozen) return
-        if (ring.appendOutputTokens(clock(), outputTokens)) {
+        val now = clock()
+        val appended = synchronized(admission) { !frozen && ring.appendOutputTokens(now, outputTokens) }
+        if (appended) {
             CoalescedFlush.scheduleCoalesced(USAGE_FLUSH_DELAY_MS, writeScheduled, usageFile) { flushScheduled() }
         }
     }
@@ -133,10 +137,11 @@ public class UsageStore(
      *  After this flush a turn this process finishes adds nothing to the window and writes nothing for it. The
      *  rate-limit and provider-answer files are written as a response's headers arrive, which a turn already
      *  answering is past; one the transport sends again writes them once more, and the next daemon's next answer
-     *  replaces them whole. */
+     *  replaces them whole. An append is either in the ring before [frozen] is set, and so in this flush, or refused:
+     *  the flush a late one schedules finds its version already written and writes nothing. */
     public fun freeze() {
+        synchronized(admission) { frozen = true }
         flushNow()
-        frozen = true
     }
 
     private fun flushScheduled() {

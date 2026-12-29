@@ -6,5 +6,7 @@
     "reason": { "type": "string", "description": "What should change, when the verdict is changes." }
   },
   "required": ["review", "verdict"],
+  "if": { "properties": { "verdict": { "const": "changes" } } },
+  "then": { "properties": { "reason": { "minLength": 1 } }, "required": ["reason"] },
   "additionalProperties": false
 }

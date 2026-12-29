@@ -3,7 +3,7 @@
   The visual mode's view, ui://visual/reply.html (modes/visual): an MCP App
   (https://modelcontextprotocol.io/extensions/apps/overview) that draws a show_widget call's fragment or a html_render
   call's page in the host's sealed frame. It says ui/initialize, then ui/notifications/initialized, and draws from
-  ui/notifications/tool-input (a streaming call's tool-input-partial draws its fragment without running it). A host that
+  ui/notifications/tool-input (a streaming call's tool-input-partial shows its fragment with nothing in it that acts). A host that
   holds a page the call did not carry may send it as structuredContent.html in the tool result.
 
   It reaches nothing: its policy is the empty CSP (inline code only, no network), its origin opaque. The widget's own
@@ -72,9 +72,11 @@
     }
   });
 
-  /** The host tore the frame down: the feeds stop, what still waits for an answer is let go, and nothing is posted after. */
+  /** The host tore the frame down: the feeds, the waiting line and the measuring stop, what still waits for an answer is let go, and nothing is posted after. */
   function tearDown() {
     tornDown = true;
+    clearInterval(waitTimer);
+    sizes.disconnect();
     for (const stop of [...watching]) stop();
     const unanswered = [...waiting.values()];
     waiting.clear();
@@ -84,7 +86,6 @@
   // ---- The host's context: its light or dark, and its theme as the standard's variables.
   function applyContext(changed) {
     context = { ...context, ...(changed || {}) };
-    if (changed && changed.styles) context.styles = changed.styles;
     root.dataset.theme = context.theme === "light" ? "light" : "dark";
     const variables = (context.styles && context.styles.variables) || {};
     for (const [name, value] of Object.entries(variables)) {
@@ -132,16 +133,27 @@
     put(fresh);
   }
 
-  /** Puts `html` in the view; `live` runs its scripts (a finished call), otherwise it is only shown (a call still streaming). */
-  function place(html, live) {
+  /**
+   * What a streaming call has written so far, only to look at. It is taken apart in a template, where nothing loads or
+   * runs, so whatever could act is gone before the view holds it; `inert` keeps clicks and keys off what is left.
+   */
+  function preview(html) {
+    clearInterval(waitTimer);
+    const held = document.createElement("template");
+    held.innerHTML = html;
+    for (const node of held.content.querySelectorAll("script, iframe, object, embed, base, meta, link")) node.remove();
+    for (const node of held.content.querySelectorAll("*")) {
+      for (const name of node.getAttributeNames()) if (name.toLowerCase().startsWith("on")) node.removeAttribute(name);
+    }
+    view.inert = true;
+    view.replaceChildren(held.content);
+  }
+
+  /** Puts a finished call's fragment in the view and runs its scripts. */
+  function place(html) {
     clearInterval(waitTimer);
     view.innerHTML = html;
-    const scripts = [...view.querySelectorAll("script")];
-    if (!live) {
-      for (const script of scripts) script.remove();
-      return;
-    }
-    for (const script of scripts) run(script);
+    for (const script of [...view.querySelectorAll("script")]) run(script);
   }
 
   /** A whole page: its styles join this head, its body's look joins this body, and its content and scripts the view. */
@@ -185,8 +197,12 @@
     const sig = (final ? "1" : "0") + code;
     if (sig === drawn) return;
     drawn = sig;
-    if (isPage && final) placePage(code);
-    else place(code, final);
+    if (!final) preview(code);
+    else {
+      view.inert = false;
+      if (isPage) placePage(code);
+      else place(code);
+    }
     if (final && !ran) {
       ran = true;
       // The view's own scripts came after the document loaded; a page that waits for it to load is told it has.
@@ -275,7 +291,7 @@
   });
 
   window.addEventListener("message", (event) => {
-    if (event.source !== window.parent) return;
+    if (event.source !== window.parent || tornDown) return;
     const message = event.data;
     if (!message || message.jsonrpc !== "2.0") return;
     if (message.id !== undefined && !message.method) {
@@ -306,7 +322,8 @@
         applyContext(params);
         return;
       case "ui/notifications/tool-cancelled":
-        if (!drawn) wait(["This visual was cancelled."]);
+        // What a streaming call left half drawn goes too; a finished drawing stays.
+        if (!ran) wait(["This visual was cancelled."]);
         return;
       case "ping":
         if (message.id !== undefined) post({ id: message.id, result: {} });

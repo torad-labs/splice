@@ -159,10 +159,10 @@ internal class DaemonServer(
                 "${serving?.server?.listen} goes on serving"
         }
         closeLocked(drain = true)
-        val failure = serve(topology, attached)
-        if (failure == null || serving == null) return failure
+        val why = serve(topology, attached)
+        if (why == null || serving == null) return why
         val back = serve(serving, attached)?.let { "and the server before it did not start again: $it" }
-        return "$failure; ${back ?: "${serving.server.listen} serves again as before"}"
+        return "$why; ${back ?: "${serving.server.listen} serves again as before"}"
     }
 
     private fun serve(topology: Topology, attached: ServerAttachments): String? {

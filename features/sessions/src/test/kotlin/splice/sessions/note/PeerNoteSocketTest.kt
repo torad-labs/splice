@@ -71,7 +71,8 @@ class PeerNoteSocketTest {
         fun answer(reply: ByteArray) {
             server.configureBlocking(true)
             server.accept().use { channel ->
-                Channels.newInputStream(channel).readBytes()
+                val request = Channels.newInputStream(channel).readBytes().decodeToString()
+                assertTrue(request.contains("\"splice_ack\":true"))
                 Channels.newOutputStream(channel).write(reply)
             }
         }

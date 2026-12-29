@@ -292,6 +292,35 @@ ${o.after ?? ""}
 `;
 }
 
+/** A provider called with an API key, on another machine as the team's gateway is, and its head, both named `key`, serving
+ *  the team's model with a declared window of 65536. `provider` is more lines of the provider's table. */
+export function keyProvider(o: { key: string; url: string; port: number; provider?: string }): string {
+  return `
+[providers.${o.key}]
+dialect = "openai-chat"
+base_url = "${o.url}"
+auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
+local = false
+${o.provider ?? ""}
+
+[[providers.${o.key}.models]]
+id = "${MODEL}"
+context_window = 65536
+
+[heads.${o.key}]
+provider = "${o.key}"
+port = ${o.port}
+discovery_prefix = "claude-${o.key}--"
+pinned_model = "${MODEL}"
+`;
+}
+
+/** The model the upstream ran the turn carrying `marker` as, or null when it ran none. */
+export function ranAs(u: Upstream, marker: string): string | null {
+  const seen = u.completions().filter((c) => JSON.stringify(c.body?.messages ?? []).includes(marker));
+  return seen.length ? String(seen.at(-1)!.body?.model) : null;
+}
+
 /** A Messages request through the door with the launch's address and key, with a body and headers of the check's
  *  own, as the session's Claude Code sends it in Mantle mode. Read to its end. */
 export async function doorRaw(

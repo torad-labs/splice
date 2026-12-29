@@ -24,8 +24,8 @@ private const val IPC_MAX_PROJECTED_BYTES = 2_097_152
 // why: materialized metadata strings and field names stay small while unneeded large values are skipped by the parser.
 private const val IPC_MAX_RETAINED_STRING_CHARS = 1_024
 
-// why: cap recursive result copying and match the parser's structural nesting limit.
-internal const val IPC_MAX_NESTING: Int = 64
+// why: the parser ends a frame nested deeper than this, which also bounds the recursion that copies a result.
+private const val IPC_MAX_NESTING = 64
 
 // why: InputStream uses -1 to distinguish a clean frame boundary from a byte value.
 private const val IPC_END_OF_STREAM = -1
@@ -72,6 +72,28 @@ internal object CodexIpcProjection {
     }
 
     internal fun invalid(reason: String): Nothing = throw IOException(reason)
+
+    /** Writes the object [parser] stands at as the field [name], each of its fields as [field] projects it. A value that
+     *  is no object is skipped. */
+    internal inline fun projectObject(
+        parser: JsonParser,
+        generator: JsonGenerator,
+        name: String,
+        token: JsonToken,
+        field: (String, JsonToken) -> Unit,
+    ) {
+        if (token != JsonToken.START_OBJECT) {
+            skipValue(parser, token)
+            return
+        }
+        generator.writeObjectFieldStart(name)
+        while (parser.nextToken() == JsonToken.FIELD_NAME) {
+            val child = parser.currentName() ?: invalid("desktop IPC $name had an unnamed field")
+            field(child, parser.nextToken() ?: invalid("desktop IPC $name had an incomplete field"))
+        }
+        if (parser.currentToken() != JsonToken.END_OBJECT) invalid("desktop IPC $name ended early")
+        generator.writeEndObject()
+    }
 
     private fun projectRoot(parser: JsonParser, output: LimitedByteArrayOutputStream, context: ProjectionContext) {
         if (parser.nextToken() != JsonToken.START_OBJECT) invalid("a desktop IPC frame was not an object")
@@ -126,7 +148,7 @@ internal object CodexIpcProjection {
 
     internal fun writeSmallScalar(parser: JsonParser, generator: JsonGenerator, name: String, token: JsonToken) {
         when (token) {
-            JsonToken.VALUE_STRING -> writeTextScalar(parser, generator, name, token)
+            JsonToken.VALUE_STRING -> generator.writeStringField(name, parser.text)
             JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT -> writeNumberScalar(
                 parser,
                 generator,
@@ -142,10 +164,6 @@ internal object CodexIpcProjection {
             JsonToken.START_ARRAY, JsonToken.END_ARRAY, JsonToken.FIELD_NAME, JsonToken.VALUE_EMBEDDED_OBJECT,
             -> skipValue(parser, token)
         }
-    }
-
-    private fun writeTextScalar(parser: JsonParser, generator: JsonGenerator, name: String, token: JsonToken) {
-        scalarText(parser)?.let { generator.writeStringField(name, it) } ?: skipValue(parser, token)
     }
 
     private fun writeNumberScalar(parser: JsonParser, generator: JsonGenerator, name: String, token: JsonToken) {

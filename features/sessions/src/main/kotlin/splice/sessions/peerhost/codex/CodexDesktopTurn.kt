@@ -1,10 +1,8 @@
 package splice.sessions.peerhost.codex
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.TurnStart
@@ -39,19 +37,7 @@ internal class CodexDesktopTurn(private val rpc: CodexIpcRpc, private val thread
     private fun params(clientId: String, text: String): JsonObject = buildJsonObject {
         put("conversationId", thread)
         putJsonObject("turnStart") {
-            putJsonObject("request") {
-                put("threadId", thread)
-                put("clientUserMessageId", clientId)
-                putJsonArray("input") {
-                    add(
-                        buildJsonObject {
-                            put("type", "text")
-                            put("text", text)
-                            put("text_elements", buildJsonArray { })
-                        },
-                    )
-                }
-            }
+            put("request", CodexTurnRequest.params(thread, clientId, text))
             putJsonObject("context") { put("inheritThreadSettings", true) }
         }
     }

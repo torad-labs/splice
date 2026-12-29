@@ -12,10 +12,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.GATEWAY_VERSION
 import splice.core.util.HandledFailures
@@ -163,19 +161,7 @@ internal class CodexAppThread(private val rpc: CodexRpc, private val thread: Str
     }
 
     override suspend fun startTurn(clientId: String, text: String): TurnStart {
-        val params = buildJsonObject {
-            put(CODEX_THREAD_ID_FIELD, thread)
-            put("clientUserMessageId", clientId)
-            putJsonArray("input") {
-                add(
-                    buildJsonObject {
-                        put(TYPE, "text")
-                        put("text", text)
-                        put("text_elements", buildJsonArray { })
-                    },
-                )
-            }
-        }
+        val params = CodexTurnRequest.params(thread, clientId, text)
         return when (val answer = rpc.request("turn/start", params, TURN_TIMEOUT_MS)) {
             is CodexAnswer.Result -> {
                 val turn = (answer.value as? JsonObject)?.get("turn") as? JsonObject

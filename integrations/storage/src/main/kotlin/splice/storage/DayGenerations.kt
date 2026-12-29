@@ -33,7 +33,7 @@ public object DayGenerations {
     /** [file]'s rolled generations oldest first, `.2` up, then `.1`; `.1` is named whether or not it is there. */
     public fun oldestFirst(file: Path): List<Path> =
         numbers(file).map { file.resolveSibling("${file.fileName}.$it") } +
-            file.resolveSibling("${file.fileName}$NEWEST_ROLLED")
+            listOf(file.resolveSibling("${file.fileName}$NEWEST_ROLLED"))
 
     /** The numbers past `.1` that are on disk, oldest first. A cut that empties one generation ([DayLinesKept])
      *  leaves a gap in them. */

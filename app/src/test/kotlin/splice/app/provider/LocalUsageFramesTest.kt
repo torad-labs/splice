@@ -16,31 +16,16 @@ package splice.app.provider
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.topology.AuthConfig
-import splice.core.topology.Dialect
-import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirksConfig
 
 class LocalUsageFramesTest {
-
-    private val overlay = QuirksOverlay()
 
     private fun asks(
         baseUrl: String,
         authKind: String = "api-key",
         local: Boolean? = null,
         quirks: QuirksConfig = QuirksConfig(),
-    ): Boolean = overlay.chatQuirks(
-        ProviderConfig(
-            dialect = Dialect.OPENAI_CHAT,
-            baseUrl = baseUrl,
-            auth = AuthConfig(authKind),
-            quirks = quirks,
-            local = local,
-        ),
-        key = "head",
-        label = "head",
-    ).emitUsageInStream
+    ): Boolean = chatQuirksOf(baseUrl, authKind, local, quirks).emitUsageInStream
 
     @Test
     fun `a local runtime asks for usage frames, so its head can report tokens`() {

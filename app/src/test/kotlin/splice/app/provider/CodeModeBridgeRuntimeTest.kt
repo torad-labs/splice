@@ -31,7 +31,6 @@ import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.host.PoolLimits
 import splice.core.failure.ClientWire
 import splice.core.failure.PersistedCause
-import splice.core.index.WireBlockIndex
 import splice.core.turn.ErrorType
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.ResponseShape
@@ -41,7 +40,6 @@ import splice.core.turn.Usage
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.failure.CodeModeStartException
-import splice.upstream.sse.WireSink
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import splice.codemode.LegacyCodeModeRuntime as JvmCodeModeRuntime
@@ -76,7 +74,9 @@ class CodeModeBridgeRuntimeTest {
             ).copy(startTimeoutMs = 1_000),
         ).use { runtime ->
             val outcome = bridge(runtime).interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) { outer("/* private source marker */ return 1;") }
+                .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) {
+                    outer("/* private source marker */ return 1;")
+                }
             assertTrue(outcome is TurnOutcome.Failure)
             val failure = outcome as TurnOutcome.Failure
             assertEquals(upstreamUsage, failure.salvagedUsage)
@@ -87,7 +87,7 @@ class CodeModeBridgeRuntimeTest {
             runtime().use { recovered ->
                 var posted = ""
                 val retry = bridge(recovered).interceptor(turn(), disableParallel = false)
-                    .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) {
+                    .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) {
                         posted = it
                         TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
                     }
@@ -116,7 +116,7 @@ class CodeModeBridgeRuntimeTest {
             val manager = bridge(runtime)
             val pending = async {
                 val outcome = manager.interceptor(turn(), disableParallel = false)
-                    .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) { outer("return 'boot-recovered';") }
+                    .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) { outer("return 'boot-recovered';") }
                 outcome as TurnOutcome.Failure
             }
             val child = withTimeout(60_000) { spawned.await() }
@@ -128,18 +128,21 @@ class CodeModeBridgeRuntimeTest {
             assertFalse(first.cause.deterministic)
             var posted = ""
             val retry = manager.interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) {
+                .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) {
                     posted = it
                     TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
                 }
             assertTrue(retry is TurnOutcome.Success)
             assertEquals("boot-recovered", completedOutput(posted))
             assertEquals(2, spawns.get())
-            manager.interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) {
-                    assertEquals("boot-recovered", completedOutput(it))
+            var replayed = ""
+            val replay = manager.interceptor(turn(), disableParallel = false)
+                .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) {
+                    replayed = it
                     TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
                 }
+            assertTrue(replay is TurnOutcome.Success, "$replay")
+            assertEquals("boot-recovered", completedOutput(replayed))
             assertEquals(2, spawns.get())
         }
     }
@@ -149,7 +152,7 @@ class CodeModeBridgeRuntimeTest {
     fun `a long resumed script completes through the bridge without replaying source`() = runBlocking {
         runtime(timeoutMs = 1).use { runtime ->
             val bridge = bridge(runtime)
-            val sink = Sink()
+            val sink = RecordingToolSink()
             val first = bridge.interceptor(turn(), disableParallel = false)
                 .interceptOutcome(BRIDGE_BASE_REQUEST, sink) {
                     outer(
@@ -166,7 +169,7 @@ class CodeModeBridgeRuntimeTest {
             var upstream = ""
             var posts = 0
             val completed = bridge.interceptor(turn(id, "result"), disableParallel = false)
-                .interceptOutcome(requestWithResult(id, "result"), Sink()) {
+                .interceptOutcome(requestWithResult(id, "result"), RecordingToolSink()) {
                     posts++
                     upstream = it
                     TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
@@ -188,7 +191,7 @@ class CodeModeBridgeRuntimeTest {
             val bridge = bridge(runtime)
             val startup = async {
                 bridge.interceptor(turn(), disableParallel = false)
-                    .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) { outer("while (true) {}") }
+                    .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) { outer("while (true) {}") }
             }
             val child = withTimeout(60_000) { spawned.await() }
             yield()
@@ -208,7 +211,7 @@ class CodeModeBridgeRuntimeTest {
             assertEquals(65_536, source.encodeToByteArray().size)
             var posts = 0
             val outcome = bridge(runtime).interceptor(turn(), disableParallel = false)
-                .interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) {
+                .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) {
                     if (++posts == 1) {
                         outer(source)
                     } else {
@@ -248,13 +251,14 @@ class CodeModeBridgeRuntimeTest {
 
     private suspend fun script(bridge: CodexCodeModeBridge, source: String, callId: String): TurnOutcome {
         var posts = 0
-        return bridge.interceptor(turn(), disableParallel = false).interceptOutcome(BRIDGE_BASE_REQUEST, Sink()) {
-            if (++posts == 1) {
-                outer(source, callId)
-            } else {
-                TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
+        return bridge.interceptor(turn(), disableParallel = false)
+            .interceptOutcome(BRIDGE_BASE_REQUEST, RecordingToolSink()) {
+                if (++posts == 1) {
+                    outer(source, callId)
+                } else {
+                    TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
+                }
             }
-        }
     }
 
     @Test
@@ -264,7 +268,7 @@ class CodeModeBridgeRuntimeTest {
         for (bytes in listOf(65_536, 65_538)) {
             runtime().use { runtime ->
                 val bridge = bridge(runtime, "result-$bytes.json")
-                val sink = Sink()
+                val sink = RecordingToolSink()
                 bridge.interceptor(turn(), disableParallel = false)
                     .interceptOutcome(BRIDGE_BASE_REQUEST, sink) { outer("return await tools.call('Read', {});") }
                 val id = sink.ids.single()
@@ -272,7 +276,7 @@ class CodeModeBridgeRuntimeTest {
                 var posts = 0
                 var upstream = ""
                 val outcome = bridge.interceptor(turn(id, output), disableParallel = false)
-                    .interceptOutcome(requestWithResult(id, output), Sink()) {
+                    .interceptOutcome(requestWithResult(id, output), RecordingToolSink()) {
                         posts++
                         upstream = it
                         TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
@@ -288,48 +292,50 @@ class CodeModeBridgeRuntimeTest {
     fun `escaped parallel results are partitioned into bounded frames`() = runBlocking {
         runtime().use { runtime ->
             val bridge = bridge(runtime)
-            val sink = Sink()
+            val sink = RecordingToolSink()
             bridge.interceptor(turn(), disableParallel = false)
                 .interceptOutcome(BRIDGE_BASE_REQUEST, sink) { outer(threeCallsSource()) }
             assertEquals(3, sink.ids.size)
             val results = sink.ids.map { CodeModeResult(it, 0.toChar().toString().repeat(65_536)) }
-            var upstream = ""
-            val completed = bridge.interceptor(turn().copy(toolResults = results), disableParallel = false)
-                .interceptOutcome(requestWithResults(results), Sink()) {
-                    upstream = it
-                    TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
-                }
-            assertTrue(completed is TurnOutcome.Success)
-            assertEquals("65536,65536,65536", completedOutput(upstream))
+            assertThreeWholeResults(bridge, results, disableParallel = false)
         }
+    }
+
+    /** The script reads each of its three [results] whole and finishes. */
+    private suspend fun assertThreeWholeResults(
+        bridge: CodexCodeModeBridge,
+        results: List<CodeModeResult>,
+        disableParallel: Boolean,
+    ) {
+        var upstream = ""
+        val completed = bridge.interceptor(turn().copy(toolResults = results), disableParallel)
+            .interceptOutcome(requestWithResults(results), RecordingToolSink()) {
+                upstream = it
+                TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
+            }
+        assertTrue(completed is TurnOutcome.Success)
+        assertEquals("65536,65536,65536", completedOutput(upstream))
     }
 
     @Test
     fun `escaped sequential results are partitioned into bounded frames`() = runBlocking {
         runtime().use { runtime ->
             val bridge = bridge(runtime)
-            val initial = Sink()
+            val initial = RecordingToolSink()
             bridge.interceptor(turn(), disableParallel = true)
                 .interceptOutcome(BRIDGE_BASE_REQUEST, initial) { outer(threeCallsSource()) }
             var nextId = initial.ids.single()
             val accepted = mutableListOf<CodeModeResult>()
             repeat(2) {
                 accepted += CodeModeResult(nextId, 0.toChar().toString().repeat(65_536))
-                val next = Sink()
+                val next = RecordingToolSink()
                 val exposed = bridge.interceptor(turn().copy(toolResults = accepted.toList()), disableParallel = true)
                     .interceptOutcome(requestWithResults(accepted), next) { error("worker is still waiting") }
                 assertTrue(exposed is TurnOutcome.Success)
                 nextId = next.ids.single()
             }
             val complete = accepted + CodeModeResult(nextId, 0.toChar().toString().repeat(65_536))
-            var upstream = ""
-            val completed = bridge.interceptor(turn().copy(toolResults = complete), disableParallel = true)
-                .interceptOutcome(requestWithResults(complete), Sink()) {
-                    upstream = it
-                    TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
-                }
-            assertTrue(completed is TurnOutcome.Success)
-            assertEquals("65536,65536,65536", completedOutput(upstream))
+            assertThreeWholeResults(bridge, complete, disableParallel = true)
         }
     }
 
@@ -414,26 +420,6 @@ class CodeModeBridgeRuntimeTest {
         )
     }
 
-    private fun requestWithResult(id: String, output: String): String {
-        val encoded = Json.encodeToString(output)
-        return """{"input":[{"role":"developer","content":"s"},{"type":"function_call","call_id":"$id",""" +
-            """"name":"Read","arguments":"{}"},{"type":"function_call_output","call_id":"$id","output":$encoded}]}"""
-    }
-
-    private class Sink : WireSink {
-        val ids = mutableListOf<String>()
-        override suspend fun openText() = WireBlockIndex(0)
-        override suspend fun openThinking() = WireBlockIndex(0)
-        override suspend fun openTool(id: String, name: String): WireBlockIndex {
-            ids += id
-            return WireBlockIndex(ids.lastIndex)
-        }
-        override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-        override suspend fun closeBlock(index: WireBlockIndex) = Unit
-        override suspend fun closeAll() = Unit
-        override suspend fun addTextBlock(text: String) = Unit
-        override suspend fun addRedactedThinking(data: String) = Unit
-    }
+    private fun requestWithResult(id: String, output: String): String =
+        requestWithResults(listOf(CodeModeResult(id, output)))
 }

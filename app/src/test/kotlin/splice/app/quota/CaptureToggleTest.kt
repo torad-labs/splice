@@ -45,6 +45,9 @@ discovery_prefix = "claude-local--"
 pinned_model = "m"
 """
 
+/** [BASE] with no command on the provider. */
+private val HEADLESS = BASE.substringBefore("[heads.")
+
 private const val PROVIDER_TABLE = "[providers.local.overrides]\n"
 
 class CaptureToggleTest {
@@ -61,9 +64,9 @@ class CaptureToggleTest {
         fun table(): Map<String, String> = current().providers.getValue("local").overrides
     }
 
-    private fun fixture(root: Path, extra: String = ""): Fixture {
+    private fun fixture(root: Path, extra: String = "", base: String = BASE): Fixture {
         val file = root.resolve("splice.toml")
-        val initial = BASE.trimIndent() + "\n" + extra
+        val initial = base.trimIndent() + "\n" + extra
         Files.writeString(file, initial)
         val boot = TopologyLoader.parse(initial)
         val writer = TopologyWriter(file, root.resolve("backups"), TopologyParse(TopologyLoader::parse))
@@ -75,8 +78,8 @@ class CaptureToggleTest {
         }
         val lookup = TurnsHeadLookup { name ->
             when (name) {
-                "claude-local" -> listOf(TurnsHead("claude-local", compact, trace = head))
-                "local" -> listOf(TurnsHead("local", compact, trace = provider))
+                in boot.heads -> listOf(TurnsHead(name, compact, trace = head))
+                in boot.providers -> listOf(TurnsHead(name, compact, trace = provider))
                 else -> emptyList()
             }
         }
@@ -120,7 +123,8 @@ class CaptureToggleTest {
 
     @Test
     fun `a provider with no head is switched by its own key, and an unknown name is refused`(@TempDir root: Path) {
-        val f = fixture(root)
+        val f = fixture(root, base = HEADLESS)
+        assertEquals(emptySet<String>(), f.boot.heads.keys)
         assertEquals(HttpStatusCode.OK, f.route.write("local", """{"enabled":false}""").status)
         assertEquals("false", f.table()[Knob.TRACE.key])
         assertFalse(f.provider.on)
@@ -137,8 +141,13 @@ class CaptureToggleTest {
         val sized = f.route.write("claude-local", """{"enabled":true,"retention_days":3}""")
         assertTrue("\"restart_required\":true" in sized.body, "a size is read when the store is built: ${sized.body}")
 
+        val before = Files.readString(f.file)
         val refused = f.route.write("claude-local", """{"enabled":false,"retention_days":-5}""")
-        if (refused.status != HttpStatusCode.OK) assertTrue(f.provider.on, "a refused write leaves it recording")
+        assertEquals(HttpStatusCode.BadRequest, refused.status, refused.body)
+        assertTrue(Knob.TRACE_RETENTION_DAYS.key in refused.body, "it names the setting it refuses: ${refused.body}")
+        assertEquals(before, Files.readString(f.file), "a refused write leaves splice.toml as it was")
+        assertTrue(f.provider.on, "a refused write leaves it recording")
+        assertTrue(f.head.on, "and the head's own switch with it")
     }
 
     @Test

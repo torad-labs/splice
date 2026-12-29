@@ -24,11 +24,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -38,24 +38,11 @@ import splice.codemode.WORKER_START_TIMEOUT_MS
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
-import splice.codemode.bridge.CodexCodeModeWiring
-import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
-import splice.core.turn.WatchdogBudget
-import splice.core.util.LogSink
-import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.headDeps
-import splice.provider.codex.CodexProvider
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.WsRound
 import splice.upstream.WsRoundAbort
 import splice.upstream.WsRoundRunner
@@ -67,7 +54,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.seconds
 
 // why: the scenario boots a real code-mode worker JVM and then streams a short script.
 private const val LIVE_TEST_SECONDS = 90L
@@ -105,7 +91,7 @@ class CodeModeLiveScriptTest {
             ),
         )
         val head = HeadServer(
-            provider(upstream.url, bridge) { line -> logs += line },
+            codexCodeModeProvider("live-script-test", upstream.url, bridge, log = { line -> logs += line }),
             0,
             headDeps(tmp, log = { line -> logs += line }, gate = InflightGate({ 4 }, maxQueued = { 4 })),
         )
@@ -119,8 +105,11 @@ class CodeModeLiveScriptTest {
             }
             reader(client, url, resumedRequest(assistant), upstream.keepalives)
             booted.join()
-            upstream.scriptDone.await(WORKER_BOUND_MS, TimeUnit.MILLISECONDS)
+            val written = upstream.scriptDone.await(WORKER_BOUND_MS, TimeUnit.MILLISECONDS)
             val lateness = upstream.timedLateness.toList()
+            assertTrue(written, diagnosis(upstream, runtime, lateness, logs))
+            assertEquals(upstream.chunks.size, lateness.size, diagnosis(upstream, runtime, lateness, logs))
+            assertFalse(LATE in lateness, diagnosis(upstream, runtime, lateness, logs))
             assertTrue(runtime.completed.isCompleted, diagnosis(upstream, runtime, lateness, logs))
             assertTrue(
                 seen.none { "piece" in it || "tools." in it },
@@ -153,9 +142,10 @@ class CodeModeLiveScriptTest {
             ),
         )
         // A model codex cuts, so its turns run round by round (CodexReplies); the fold's knobs are gone.
-        val codex = provider(upstream.url, bridge, FOLDING_MODEL) {}
+        val codex = codexCodeModeProvider("live-script-test", upstream.url, bridge, FOLDING_MODEL)
+        val draft = DraftThenFailure()
         val folding = object : Provider by codex {
-            override val wsRunner: WsRoundRunner = DraftThenFailure()
+            override val wsRunner: WsRoundRunner = draft
         }
         val head = HeadServer(folding, 0, headDeps(tmp, log = {}))
         val client = HttpClient(CIO)
@@ -166,6 +156,7 @@ class CodeModeLiveScriptTest {
                 headers.append("x-claude-code-session-id", "fold-draft-session")
                 setBody(REQUEST.replace("gpt-5.6-sol", FOLDING_MODEL))
             }.bodyAsText()
+            assertEquals(draft.events, draft.sent.toList(), "the head read the whole draft and its failure first")
             assertTrue(answer.contains("SSE ANSWER"), answer)
             assertFalse(answer.contains("WS DRAFT"), answer)
             assertTrue(answer.contains("message_stop") && !answer.contains("event: error"), answer)
@@ -202,7 +193,7 @@ class CodeModeLiveScriptTest {
         request: String,
         sawThinking: Semaphore,
     ): JsonArray? {
-        val replay = ReplayedBlocks()
+        val replay = StreamedBlocks()
         client.preparePost(url) {
             bearerAuth("test-inference-token")
             headers.append("x-claude-code-session-id", "live-script-session")
@@ -220,7 +211,7 @@ class CodeModeLiveScriptTest {
                 line = channel.readLine()
             }
         }
-        return replay.blocks().takeIf { blocks ->
+        return JsonArray(replay.blocks()).takeIf { blocks ->
             blocks.any { it.jsonObject["type"]?.jsonPrimitive?.content == "tool_use" }
         }
     }
@@ -234,67 +225,6 @@ class CodeModeLiveScriptTest {
             {"role":"user","content":[{"type":"tool_result","tool_use_id":"$callId","content":"read-result"}]}],
             "tools":[{"name":"Read","description":"Read a synthetic fixture","input_schema":{"type":"object"}}]}"""
     }
-
-    private fun provider(
-        url: String,
-        bridge: CodexCodeModeBridge,
-        model: String = "gpt-5.6-sol",
-        log: LogSink,
-    ): CodexProvider = CodexProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "live-script-test"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry(model, "Stream", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
-            pinnedModel = model,
-            auth = object : RefreshableAuthProvider {
-                override suspend fun credentials(): Credentials = Credentials.Bearer("test-token")
-                override suspend fun refresh(): Credentials = credentials()
-                override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-            },
-            locations = ProviderLocations(baseUrl = url),
-            watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, null, null),
-        codeMode = CodexCodeModeWiring(bridge = bridge, models = listOf(model)),
-        log = log,
-    )
-}
-
-/** Folds a response's stream events back into the content blocks a client replays in its next request. */
-private class ReplayedBlocks {
-    private val blocks = sortedMapOf<Int, MutableMap<String, JsonElement>>()
-    private val partial = mutableMapOf<Int, StringBuilder>()
-
-    fun take(event: JsonObject) {
-        val index = event["index"]?.jsonPrimitive?.content?.toInt() ?: return
-        when (event["type"]?.jsonPrimitive?.content) {
-            "content_block_start" -> blocks[index] = event.getValue("content_block").jsonObject.toMutableMap()
-            "content_block_delta" -> delta(index, event.getValue("delta").jsonObject)
-        }
-    }
-
-    private fun delta(index: Int, delta: JsonObject) {
-        val block = blocks[index] ?: return
-        when (delta["type"]?.jsonPrimitive?.content) {
-            "thinking_delta" -> {
-                val so = block["thinking"]?.jsonPrimitive?.content.orEmpty()
-                block["thinking"] = JsonPrimitive(so + delta.getValue("thinking").jsonPrimitive.content)
-            }
-            "signature_delta" -> block["signature"] = delta.getValue("signature")
-            "input_json_delta" -> partial.getOrPut(index) { StringBuilder() }
-                .append(delta.getValue("partial_json").jsonPrimitive.content)
-        }
-    }
-
-    fun blocks(): JsonArray = JsonArray(
-        blocks.map { (index, block) ->
-            partial[index]?.let { block["input"] = Json.parseToJsonElement(it.toString().ifEmpty { "{}" }) }
-            JsonObject(block)
-        },
-    )
 }
 
 /** A model whose reasoning codex's backend cuts, so a turn on it is a folding one. */
@@ -305,10 +235,22 @@ private const val REQUEST =
         "messages":[{"role":"user","content":"go"}],
         "tools":[{"name":"Read","description":"Read a synthetic fixture","input_schema":{"type":"object"}}]}"""
 
-/** An upstream whose exec script streams one delta at a time. The first leaves at once; each after it leaves only
- *  after the client has read a keepalive for the one before it, or after [LIVE_BOUND_MS] without one. Then the round
- *  completes, and the head runs the whole script. */
+/** An upstream whose exec script streams one delta at a time. The first leaves at once; each after it, and the end of
+ *  the round, leaves only after the client has read a keepalive that came after the delta before it, or after
+ *  [LIVE_BOUND_MS] without one. Then the head runs the whole script. */
 private class TimedScriptUpstream {
+    /** The script, one delta each. */
+    val chunks = listOf(
+        "text ('piece 0');\n",
+        "text ('piece 1');\n",
+        "text ('piece 2');\n",
+        "text ('piece 3');\n",
+        "await tools.Read({});\ntext (",
+        "'piece 4');\n",
+        "text ('piece 5');\n",
+        "text ('piece 6');\n",
+    )
+
     /** Counted down when the scripted response has left the upstream, written or not. */
     val scriptDone = CountDownLatch(1)
 
@@ -317,7 +259,7 @@ private class TimedScriptUpstream {
     /** One permit per keepalive the client read. */
     val keepalives = Semaphore(0)
 
-    /** For each timed delta, ms from its flush to the client's next keepalive; null when none came in time. */
+    /** For each delta, ms from its flush to the client's next keepalive; [LATE] when none came in time. */
     val timedLateness = ConcurrentLinkedQueue<Long>()
     private val pool = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -356,30 +298,16 @@ private class TimedScriptUpstream {
     }
 
     private fun script(output: java.io.OutputStream) {
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"custom_tool_call","id":"script-item","call_id":"script-call","name":"exec","input":""}}""",
         )
-        val chunks = listOf(
-            "text ('piece 0');\n",
-            "text ('piece 1');\n",
-            "text ('piece 2');\n",
-            "text ('piece 3');\n",
-            "await tools.Read({});\ntext (",
-            "'piece 4');\n",
-            "text ('piece 5');\n",
-            "text ('piece 6');\n",
-        )
-        delta(output, chunks.first())
-        mark("first")
-        chunks.drop(1).forEachIndexed { index, chunk ->
-            delta(output, chunk)
-            mark("c${index + 1}")
+        chunks.forEachIndexed { index, chunk ->
+            output.execDelta(chunk)
+            mark("c$index")
             timedLateness += awaitClient(keepalives)
         }
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"script-response","status":"completed",
                 "usage":{"input_tokens":100,"output_tokens":7},"output":[{
                 "type":"custom_tool_call","id":"script-item","call_id":"script-call","name":"exec",
@@ -388,36 +316,24 @@ private class TimedScriptUpstream {
     }
 
     private fun awaitClient(sawThinking: Semaphore): Long {
+        // Keepalives read before this delta say nothing about the stream after it.
+        sawThinking.drainPermits()
         val sentAt = System.nanoTime()
         val seen = sawThinking.tryAcquire(LIVE_BOUND_MS, TimeUnit.MILLISECONDS)
         return if (seen) (System.nanoTime() - sentAt) / NANOS_PER_MS else LATE
     }
 
     private fun answer(output: java.io.OutputStream) {
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.output_item.added","output_index":0,"item":{
                 "type":"message","id":"answer-item","role":"assistant","content":[]}}""",
         )
-        event(
-            output,
+        output.responsesEvent(
             """{"type":"response.completed","response":{"id":"answer-response","status":"completed",
                 "usage":{"input_tokens":11,"output_tokens":3},"output":[{
                 "type":"message","id":"answer-item","role":"assistant",
                 "content":[{"type":"output_text","text":"done"}]}]}}""",
         )
-    }
-
-    private fun delta(output: java.io.OutputStream, text: String) {
-        event(
-            output,
-            """{"type":"response.custom_tool_call_input.delta","output_index":0,"delta":${JsonPrimitive(text)}}""",
-        )
-    }
-
-    private fun event(output: java.io.OutputStream, json: String) {
-        output.write(("data: " + json.lineSequence().joinToString("") + "\n\n").toByteArray())
-        output.flush()
     }
 
     fun close() {
@@ -430,6 +346,14 @@ private class TimedScriptUpstream {
 /** A websocket round that writes a text draft and then fails, before the fold buffer lets any of it reach the client. */
 private class DraftThenFailure : WsRoundRunner {
     private var attempted = false
+    val events = listOf(
+        """{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"draft-item"}}""",
+        """{"type":"response.output_text.delta","output_index":0,"delta":"WS DRAFT"}""",
+        """{"type":"response.failed","response":{"status":"failed"}}""",
+    )
+
+    /** The events the head has taken off the socket, in order. */
+    val sent = ConcurrentLinkedQueue<String>()
 
     override suspend fun attempt(
         bodyJson: String,
@@ -439,12 +363,13 @@ private class DraftThenFailure : WsRoundRunner {
     ): WsRound? {
         if (attempted) return null
         attempted = true
-        val events = listOf(
-            """{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"draft-item"}}""",
-            """{"type":"response.output_text.delta","output_index":0,"delta":"WS DRAFT"}""",
-            """{"type":"response.failed","response":{"status":"failed"}}""",
-        )
-        return WsRound(flow { events.forEach { emit(Json.parseToJsonElement(it).jsonObject) } }, WsRoundAbort {})
+        val round = flow {
+            events.forEach {
+                sent += it
+                emit(Json.parseToJsonElement(it).jsonObject)
+            }
+        }
+        return WsRound(round, WsRoundAbort {})
     }
 
     override fun isFailureTerminal(event: JsonObject): Boolean =

@@ -46,6 +46,7 @@ class PerfRowsFileSourceTest {
             repeat(2) {
                 val read = source.window(3_600_000L)
                 assertEquals(0, read.skipped, "the original pre-cutoff proof still excludes this rejection")
+                assertEquals(listOf(4_000_000L, 4_500_000L), read.rows.map { it.ts }, "both rows in the window stand")
             }
         }
     }
@@ -61,27 +62,29 @@ class PerfRowsFileSourceTest {
                 releaseWorker.await()
             },
         )
-        assertTrue(workerStarted.await(5, TimeUnit.SECONDS), "the file lane must be held before recording")
-        val perf = TurnPerf { 0L }.apply { setCount(PerfKeys.IN_TOKENS, 7) }
-        val stats = PerfStats(file, clock = { 1_000L })
-        val stamped = stats.record(PerfRowMeta("m", "ok", compact = false), perf.snapshot())
-        val readerStarted = CountDownLatch(1)
-        val readFinished = CountDownLatch(1)
-        val read = CompletableFuture.supplyAsync {
-            readerStarted.countDown()
-            try {
-                PerfRowsFileSource(file).window(0)
-            } finally {
-                readFinished.countDown()
+        // The worker holds the lane every file write shares, so nothing after it may fail without letting it go.
+        val (stamped, read) = try {
+            assertTrue(workerStarted.await(5, TimeUnit.SECONDS), "the file lane must be held before recording")
+            val perf = TurnPerf { 0L }.apply { setCount(PerfKeys.IN_TOKENS, 7) }
+            val stats = PerfStats(file, clock = { 1_000L })
+            val stamped = stats.record(PerfRowMeta("m", "ok", compact = false), perf.snapshot())
+            val readerStarted = CountDownLatch(1)
+            val readFinished = CountDownLatch(1)
+            val read = CompletableFuture.supplyAsync {
+                readerStarted.countDown()
+                try {
+                    PerfRowsFileSource(file).window(0)
+                } finally {
+                    readFinished.countDown()
+                }
             }
-        }
-        try {
             assertTrue(readerStarted.await(5, TimeUnit.SECONDS), "the reader must begin")
             val unrelated = CompletableFuture.supplyAsync {
                 PerfRowsFileSource(dir.resolve("other-perf.jsonl")).window(0)
             }
             assertTrue(unrelated.get(30, TimeUnit.SECONDS).rows.isEmpty(), "an unrelated head must not wait")
             assertFalse(readFinished.await(250, TimeUnit.MILLISECONDS), "a queued row cannot read as absent")
+            stamped to read
         } finally {
             releaseWorker.countDown()
         }

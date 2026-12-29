@@ -48,20 +48,25 @@ public class DesktopThreadRelay internal constructor(
     private val journal = DesktopJournalMail()
     private val messages = setOf("message")
 
+    // Once both journal files have rolled, another message can legitimately reuse the caller's ID.
     internal fun prior(message: DesktopProjectMail): PeerThreadTicket? =
-        mail()?.threadTicket(message.peer)?.takeIf { it.message == message.steerId }
+        mail()?.threadTicket(message.peer)?.takeIf { it.message == message.steerId && it.seq == message.seq }
 
     internal fun offer(message: DesktopProjectMail, prior: PeerThreadTicket?, observe: ThreadObservation) {
         val item = Pending(message, observe, prior)
         synchronized(lock) {
-            if (pending.putIfAbsent(message.steerId, item) != null) return
+            val existing = pending[message.steerId]
+            if (existing != null && (message.seq == null || existing.message.seq == message.seq)) return
+            pending[message.steerId] = item
             if (item.claim == null) changes.update { it + 1 } else follow(item)
         }
     }
 
     internal fun remove(message: DesktopProjectMail) {
         synchronized(lock) {
-            pending.remove(message.steerId) ?: return
+            val item = pending[message.steerId] ?: return
+            if (item.message.seq != null && item.message.seq != message.seq) return
+            pending.remove(message.steerId)
             changes.update { it + 1 }
         }
     }
@@ -98,12 +103,16 @@ public class DesktopThreadRelay internal constructor(
 
     private fun claim(item: Pending, session: String, turn: String, thread: String): ThreadDispatch? {
         val message = item.message
-        val verified = head(message.peer)?.takeIf { it.formatted == message.formatted } ?: return null
-        val claim = PeerThreadTicket(message.steerId, session, turn, UUID.randomUUID().toString())
+        val verified = head(message.peer)?.takeIf {
+            it.formatted == message.formatted && (message.seq == null || it.seq == message.seq)
+        } ?: return null
+        val seq = checkNotNull(verified.seq)
+        val claim = PeerThreadTicket(message.steerId, seq, session, turn, UUID.randomUUID().toString())
         synchronized(lock) {
             if (pending[message.steerId] !== item || !item.available(turn)) return null
             // From this write onwards a lost HTTP response is ambiguous, even across a daemon handover.
             checkNotNull(mail()).recordThreadTicket(message.peer, claim)
+            message.seq = claim.seq
             item.claim = claim
         }
         follow(item)

@@ -240,7 +240,7 @@ public class DesktopPeerDirectDelivery(
     }
 
     private suspend fun processTask(task: DeliveryTask) {
-        waitForJournal(task.peer, task.msgId)
+        if (task.message.seq == null) task.message.seq = waitForJournal(task.peer, task.msgId)
         val active = steer()
         task.handoff = active?.acceptedPeer(task.message)
         if (waitingBehindEarlierMail(task)) return
@@ -385,12 +385,13 @@ public class DesktopPeerDirectDelivery(
         }
     }
 
-    private suspend fun waitForJournal(peer: String, msgId: String) {
-        val peerMail = mail() ?: return
+    private suspend fun waitForJournal(peer: String, msgId: String): Long? {
+        val peerMail = mail() ?: return null
         repeat(JOURNAL_WAIT_ATTEMPTS) {
-            if (peerMail.seqOfMessage(peer, msgId) != null) return
+            peerMail.seqOfMessage(peer, msgId)?.let { return it }
             waiter.wait(JOURNAL_WAIT_STEP_MS)
         }
+        return null
     }
 
     override fun close() {

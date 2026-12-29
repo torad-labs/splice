@@ -18,6 +18,7 @@ import java.nio.file.StandardCopyOption
 @Serializable
 public data class PeerThreadTicket(
     val message: String,
+    val seq: Long,
     val session: String,
     val turn: String,
     val id: String,

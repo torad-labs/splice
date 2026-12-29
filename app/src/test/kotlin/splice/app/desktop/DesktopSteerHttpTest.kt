@@ -20,6 +20,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
@@ -581,6 +582,40 @@ internal class DesktopSteerHttpTest {
                     val next = Json.parseToJsonElement(request().bodyAsText()).jsonObject
                     assertTrue(next.getValue("text").jsonPrimitive.content.contains("mail msg-idle"))
                     assertEquals(1L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                }
+            }
+        }
+
+    @Test
+    fun `a mail id reused after both journal files roll gets its own thread handoff`() =
+        UserHome.within(tempDir.resolve("thread-roll")) {
+            testApplication {
+                val fx = threadFixture()
+                val original = Files.readAllLines(fx.journal).first()
+                fx.delivery().use { delivery ->
+                    val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
+                    routing { rig.routes.register(this) }
+                    suspend fun dispatch() = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"same","timeout_ms":750}""")
+                    }.let { reply ->
+                        assertEquals(HttpStatusCode.OK, reply.status)
+                        Json.parseToJsonElement(reply.bodyAsText()).jsonObject
+                    }
+
+                    val queued = CompletableDeferred<Unit>()
+                    delivery.deliver(fx.peer.dpPeer, "msg-busy", "eli", "Please review PR #42", null)
+                    delivery.deliver(fx.peer.dpPeer, "msg-idle", "eli", "Wake up") { _, _ -> queued.complete(Unit) }
+                    withTimeout(5_000L) { queued.await() }
+                    val old = dispatch()
+                    // Neither journal file retains the original message, but the main never returned its ticket.
+                    Files.writeString(fx.journal, original.replace(""""seq":1""", """"seq":101""") + "\n")
+                    delivery.deliver(fx.peer.dpPeer, "msg-busy", "eli", "Please review PR #42", null)
+                    val fresh = dispatch()
+                    assertEquals(old["text"], fresh["text"])
+                    assertTrue(old.getValue("id") != fresh.getValue("id"))
+                    assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
                 }
             }
         }

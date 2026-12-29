@@ -10,9 +10,7 @@
 // kt-no-system-getenv (`ignores: core/**/config/**`) and kt-no-println's inline AsyncFileIo
 // carve-out: convert every site, exempt exactly the edge, say so in the header.
 //
-// The three types are stateless and their constructors are EMPTY — the daemon's carry-forward risk
-// about "constructed collaborator per invocation" being safe only while collaborator constructors
-// do no work applies here, and is satisfied by construction.
+// Every type here is stateless with an empty constructor, so constructing one per call costs nothing; keep it so.
 package splice.upstream.codemode
 
 import kotlinx.coroutines.CoroutineDispatcher

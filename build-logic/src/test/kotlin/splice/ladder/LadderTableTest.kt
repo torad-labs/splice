@@ -12,25 +12,21 @@ class LadderTableTest {
         mapOf("task" to "leg", "command" to listOf("bun", "x"), "why" to "because") + extra
 
     @Test
-    fun `a complete row reads with its optional fields absent`() {
+    fun `a complete row reads with its optional fields absent, and with fresh when it is given`() {
         val leg = LadderTable.parse(row())
         assertEquals(listOf("bun", "x"), leg.command)
         assertEquals(emptyList<String>(), leg.dependsOn)
         assertEquals(emptyList<String>(), leg.files.inputs)
         assertEquals(false, leg.fresh)
-    }
-
-    @Test
-    fun `fresh is read from a boolean and refused as anything else`() {
         assertEquals(true, LadderTable.parse(row("fresh" to true)).fresh)
-        val failure = assertThrows(IllegalStateException::class.java) { LadderTable.parse(row("fresh" to "true")) }
-        assertTrue(failure.message.orEmpty().contains("leg: `fresh` is not true or false"), failure.message)
     }
 
     @Test
-    fun `a command that is not a list is refused by task and field`() {
+    fun `a command that is not a list and a fresh that is not a boolean are refused by task and field`() {
         val failure = assertThrows(IllegalStateException::class.java) { LadderTable.parse(row("command" to "bun x")) }
         assertTrue(failure.message.orEmpty().contains("leg: `command` is not a list"), failure.message)
+        val fresh = assertThrows(IllegalStateException::class.java) { LadderTable.parse(row("fresh" to "true")) }
+        assertTrue(fresh.message.orEmpty().contains("leg: `fresh` is not true or false"), fresh.message)
     }
 
     @Test

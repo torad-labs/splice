@@ -200,7 +200,7 @@ class TestDiscoveryTest {
     }
 
     @Test
-    fun `annotation names and unrelated qualified annotations cannot invent tests`() {
+    fun `annotation names, unrelated qualified annotations and nested comments cannot invent tests`() {
         for (annotation in listOf(
             "@TestExtra",
             "@ParameterizedTestExtra",
@@ -216,6 +216,19 @@ class TestDiscoveryTest {
             """.trimIndent()
             assertTrue(classes(source).isEmpty(), annotation)
         }
+        val commentedOut = """
+            class RealTest {
+                @Test
+                fun `a real test`() {}
+            }
+            /* outer /* inner */
+            class Ghost {
+                @Test
+                fun fake() {}
+            }
+            */
+        """.trimIndent()
+        assertEquals(listOf("RealTest"), classes(commentedOut).map { it.name })
     }
 
     // ── one test per --selftest arm of the original checker ──
@@ -307,32 +320,10 @@ class TestDiscoveryTest {
     fun `no XML anywhere refuses to pass even with a real denominator`() {
         val problems = audit(classes(SOURCE_OK), emptyMap())
         assertTrue(problems.any { "no JUnit XML found" in it }, "expected a no-XML-anywhere problem, got: $problems")
-    }
 
-    @Test
-    fun `modules whose report directories are all empty read as no XML anywhere`() {
-        val problems = audit(classes(SOURCE_OK), mapOf(MODULE to emptyMap(), ":other" to emptyMap()))
-        assertTrue(problems.single().contains("no JUnit XML found"), problems.toString())
-    }
-
-    @Test
-    fun `a class that never ran is red though one of its name in another package did`() {
-        val source = """
-            class Sample {
-                @Test
-                fun works() {}
-            }
-        """.trimIndent()
-        val xml = """<testsuite name="p.Sample" tests="1"><testcase name="works()"/></testsuite>"""
-        val problems = audit(classes("package p\n$source") + classes("package q\n$source"), mapOf(MODULE to row(xml)))
-        assertTrue(problems.single().contains("q.Sample"), problems.toString())
-    }
-
-    @Test
-    fun `a Test task that ran fewer cases than the class declares is red though another ran them all`() {
-        val merged = XmlRow(1, setOf("a discovered test", "a second discovered test"))
-        val problems = audit(classes(SOURCE_OK), mapOf(MODULE to mapOf("head.SampleTest" to merged)))
-        assertTrue(problems.single().contains("one task ran fewer"), problems.toString())
+        // Every report directory is there and holds nothing.
+        val empty = audit(classes(SOURCE_OK), mapOf(MODULE to emptyMap(), ":other" to emptyMap()))
+        assertTrue(empty.single().contains("no JUnit XML found"), empty.toString())
     }
 
     // ── new in this port: the XML reader's die-loudly contract ──
@@ -388,70 +379,18 @@ class TestDiscoveryTest {
                     fun `inner test`() {
                         assertTrue(true)
                     }
-                }
-            }
-        """.trimIndent()
-        val found = classesIn(source, MODULE, PATH).associateBy { it.name }
-        assertEquals(listOf("outer test"), found.getValue("app.SetupCommandTest").methods)
-        assertEquals(listOf("inner test"), found.getValue("app.SetupCommandTest\$Heads").methods)
-    }
 
-    @Test
-    fun `a class nested three deep is named by every class around it`() {
-        val source = """
-            package app
-
-            class Outer {
-                inner class Middle {
-                    inner class Inner {
+                    inner class Accounts {
                         @Test
                         fun `deep test`() {}
                     }
                 }
             }
         """.trimIndent()
-        assertEquals(listOf("app.Outer\$Middle\$Inner"), classes(source).map { it.name })
-    }
-
-    @Test
-    fun `a class commented out inside a nested block comment declares nothing`() {
-        val source = """
-            class RealTest {
-                @Test
-                fun `a real test`() {}
-            }
-            /* outer /* inner */
-            class Ghost {
-                @Test
-                fun fake() {}
-            }
-            */
-        """.trimIndent()
-        assertEquals(listOf("RealTest"), classes(source).map { it.name })
-    }
-
-    @Test
-    fun `a raw string inside an interpolation may close on a run of four quotes`() {
-        val source = """
-            class InterpolatedRawTest {
-                private val body = "${'$'}{RAW{"a":"bRAW"}"
-
-                @Test
-                fun `a test after it`() {}
-            }
-        """.trimIndent().replace("RAW", "\"\"\"")
-        assertEquals(listOf("a test after it"), classes(source).flatMap { it.methods })
-    }
-
-    @Test
-    fun `a constructor default holding a lambda does not hide the class body`() {
-        val source = """
-            class DefaultLambdaTest(private val make: () -> Unit = {}) {
-                @Test
-                fun `a test`() {}
-            }
-        """.trimIndent()
-        assertEquals(listOf("a test"), classes(source).single().methods)
+        val found = classesIn(source, MODULE, PATH).associateBy { it.name }
+        assertEquals(listOf("outer test"), found.getValue("app.SetupCommandTest").methods)
+        assertEquals(listOf("inner test"), found.getValue("app.SetupCommandTest\$Heads").methods)
+        assertEquals(listOf("deep test"), found.getValue("app.SetupCommandTest\$Heads\$Accounts").methods)
     }
 
     @Test
@@ -484,6 +423,16 @@ class TestDiscoveryTest {
         val found = classesIn(source, MODULE, PATH).associateBy { it.name }
         assertEquals(setOf("app.NativeUsageTruthTest", "app.NativeUsageTruthTest\$SessionAccounts"), found.keys)
         assertEquals(listOf("inner test"), found.getValue("app.NativeUsageTruthTest\$SessionAccounts").methods)
+
+        val interpolated = """
+            class InterpolatedRawTest {
+                private val body = "${'$'}{RAW{"a":"bRAW"}"
+
+                @Test
+                fun `a test after it`() {}
+            }
+        """.trimIndent().replace("RAW", "\"\"\"")
+        assertEquals(listOf("a test after it"), classes(interpolated).flatMap { it.methods })
     }
 
     @Test
@@ -524,6 +473,15 @@ class TestDiscoveryTest {
         assertEquals(1, found.size, "the body-less data class must not be read as holding SampleTest's tests")
         assertEquals("app.SampleTest", found.single().name)
         assertEquals(listOf("a discovered test"), found.single().methods)
+
+        // The braces of a constructor default are not the class body.
+        val defaultLambda = """
+            class DefaultLambdaTest(private val make: () -> Unit = {}) {
+                @Test
+                fun `a test`() {}
+            }
+        """.trimIndent()
+        assertEquals(listOf("a test"), classes(defaultLambda).single().methods)
     }
 
     // ── the boring case: the File-based wrappers, through @TempDir ──
@@ -561,6 +519,14 @@ class TestDiscoveryTest {
         var problems = audit(discoveredClasses, mapOf(":boring" to scanModuleXml(listOf(xmlDir))))
         assertTrue(problems.isEmpty(), "one declared, one observed must be green, got: $problems")
 
+        // A class of the same name in another package never ran, and the row above is not its own.
+        File(sourceDir, "other").mkdirs()
+        File(sourceDir, "other/OneMethodTest.kt")
+            .writeText(File(sourceDir, "OneMethodTest.kt").readText().replace("package boring", "package other"))
+        val withNamesake = scanModuleSources(sourceDir, ":boring")
+        problems = audit(withNamesake, mapOf(":boring" to scanModuleXml(listOf(xmlDir))))
+        assertTrue(problems.single().contains("other.OneMethodTest"), problems.toString())
+
         xmlFile.writeText(
             """<?xml version="1.0" encoding="UTF-8"?>
             <testsuite name="boring.OneMethodTest" tests="0" skipped="0" failures="0" errors="0">
@@ -593,5 +559,9 @@ class TestDiscoveryTest {
         val sampleRow = merged.getValue("head.SampleTest")
         assertEquals(1, sampleRow.count, "the lower of the two producers' counts must win")
         assertEquals(setOf("a discovered test", "a second discovered test"), sampleRow.names)
+
+        // The rerun lost a test, so the class is red though the full run named them all.
+        val problems = audit(classes(SOURCE_OK), mapOf(MODULE to merged))
+        assertTrue(problems.single().contains("one task ran fewer"), problems.toString())
     }
 }

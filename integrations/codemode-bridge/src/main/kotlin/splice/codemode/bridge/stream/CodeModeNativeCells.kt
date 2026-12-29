@@ -2,6 +2,7 @@ package splice.codemode.bridge.stream
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
+import splice.codemode.bridge.CodeModeExtra
 import splice.codemode.bridge.CodeModeToolPolicy
 import splice.codemode.bridge.stream.interrupt.CodeModeNativeInterrupts
 import splice.codemode.bridge.stream.session.CodeModeNativeServices
@@ -114,6 +115,7 @@ internal class CodeModeNativeObservation(
     private var deferred: CodeModeStep.Yielded? = null
     private val bufferedYield = NativeYieldBuffer()
     private var reobservingDeferred = false
+    private var steering = false
     private var deliveredCount = 0
     val cellId: String get() = cell.cellId
 
@@ -129,6 +131,10 @@ internal class CodeModeNativeObservation(
         initial = false
         val queued = deferred
         deferred = null
+        if (steering) {
+            steering = false
+            if (queued == null) cell.yieldObservation()
+        }
         val step = queued ?: observeCell()
         return observed(step)
     }
@@ -176,8 +182,11 @@ internal class CodeModeNativeObservation(
         deferred = step
     }
 
-    /** Once every pending callback has its result, absorb any deferred pre-callback yield and observe again. */
-    fun reobserveDeferred() {
+    /** Codex steers the observation, not the script. Submit results first, then take the host's
+     *  completion or yield. An existing deferred yield already gives the prompt its turn. */
+    fun resume(extra: CodeModeExtra) {
+        steering = extra == CodeModeExtra.STEERING
+        if (steering) return
         val stale = deferred ?: return
         deferred = null
         bufferedYield.append(stale)

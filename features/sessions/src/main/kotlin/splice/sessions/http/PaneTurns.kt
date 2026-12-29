@@ -88,7 +88,7 @@ internal class PaneTurns(
             }
         }
         held(pane, session, again, join) {
-            exit.check() ?: run {
+            refused(exit) ?: run {
                 leaving[pane.id] = mark
                 exit.keys()
             }
@@ -100,6 +100,9 @@ internal class PaneTurns(
         if (exit.asks()) leaving.remove(pane.id, mark)
         return exit.stayed()
     }
+
+    /** Why [exit]'s keys do not go now, or null; its screen is read last, closest to the keys. */
+    private fun refused(exit: Exit): JsonReply? = exit.check() ?: exit.blocked()
 
     /** [act] in [pane]'s turn once [again] still finds [session] there; [beingLeft] instead while the pane is being
      *  left by [session]'s client. */
@@ -157,6 +160,10 @@ internal class PaneTurns(
 
         /** The refusal that keeps the keys from going, read inside the turn; null lets them go. */
         fun check(): JsonReply?
+
+        /** The refusal when the screen shows a question the keys would answer, read last before they go; null lets them
+         *  go. Not asked in a pane already being left, where nothing is typed and the wait goes on. */
+        fun blocked(): JsonReply? = null
 
         /** `/exit` and what empties the prompt before it; the refusal when the terminal did not take them. */
         fun keys(): JsonReply?

@@ -15,57 +15,22 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.app.control.api.HeadResolver
-import splice.core.head.Head
-import splice.core.head.HeadHealth
 import splice.core.head.RefusingReading
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.setup.testing.StatusRows
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 
 private const val REASON = "claudex cannot carry top_k sampling for this request, so the turn was not sent"
 
-private class RefusingHead(override val key: String, private val reading: RefusingReading?) : Head {
-    override val label = key
-    override val port = 0
-    override suspend fun start() = Unit
-    override suspend fun stop() = Unit
-    override fun healthSnapshot() = HeadHealth(ok = true, running = true, port = 0, version = "kt-1")
+private class RefusingHead(key: String, private val reading: RefusingReading?) : StandInHead(key) {
     override fun refusing(): RefusingReading? = reading
 }
 
 class RefusingHeadSurfacesTest {
-    private fun managed(head: Head) = ManagedHead(
-        head = head,
-        auth = object : splice.core.auth.AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = splice.core.auth.AuthDescription(false, "x", emptyMap())
-        },
-        sources = HeadSources(
-            usage = object : HeadUsageSource {
-                override fun snapshot() = UsageView(0L, 0, RateLimitView(0, 0, "0s"))
-            },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int) = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int) = ""
-                override fun path() = "/tmp/x.log"
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-        authSurface = HeadAuthSurface(authKind = "x"),
-    )
-
     private val heads = listOf(
         RefusingHead("claudex", RefusingReading(REASON, 7, 1_000L)),
         RefusingHead("grok", null),
-    ).associate { it.key to managed(it) }
+    ).associate { it.key to managedStandIn(it) }
 
     private val signals = signalsFor(heads)
 

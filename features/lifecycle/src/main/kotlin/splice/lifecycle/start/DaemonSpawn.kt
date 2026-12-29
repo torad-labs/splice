@@ -10,6 +10,7 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonHealth
+import splice.lifecycle.LastLines
 import splice.storage.config.RunningJar
 import splice.storage.process.ProcessRunner
 import splice.storage.process.SpawnRequest
@@ -65,7 +66,7 @@ internal open class DaemonSpawn(
         // DR-68: a boot log that EXISTS but cannot be read is diagnosis gold going missing —
         // say so; only proven absence stays quiet.
         Cancellables.runCatchingCancellable {
-            Files.readAllLines(bootLog).takeLast(BOOT_LOG_TAIL_LINES)
+            LastLines(BOOT_LOG_TAIL_LINES).read(bootLog)
         }.onSuccess { tail ->
             // V4-353: a header over an empty tail read as a reason that was cut off; say there is none there.
             if (tail.all(String::isBlank)) {

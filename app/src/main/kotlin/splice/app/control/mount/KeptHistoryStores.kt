@@ -42,20 +42,23 @@ internal class KeptHistoryStores(
         CodeModeKept(paths, liveCodeMode).trimBefore(momentMs),
     ).firstOrNull()
 
-    private fun summariesCleared(momentMs: Long): String? =
-        Cancellables.runCatchingCancellable { summaries().forEach { it.deleteBefore(momentMs) } }
-            .exceptionOrNull()?.let { "$COMPACTION_SUMMARIES: ${SafeFailureText.render(it)}" }
+    private fun summariesCleared(momentMs: Long): String? {
+        val listed = Cancellables.runCatchingCancellable { summaries() }
+            .getOrElse { return "$COMPACTION_SUMMARIES: ${SafeFailureText.render(it)}" }
+        return cleared(COMPACTION_SUMMARIES, listed, momentMs).firstOrNull()
+    }
 
     private fun filedCleared(momentMs: Long): String? {
         val listed = Cancellables.runCatchingCancellable { filed() }
             .getOrElse { return "the kept stores: ${SafeFailureText.render(it)}" }
-        return listed.flatMap { (key, dirs) ->
-            dirs.mapNotNull { dir ->
-                Cancellables.runCatchingCancellable { dir.deleteBefore(momentMs) }.exceptionOrNull()?.let {
-                    "$key: ${SafeFailureText.render(it)}"
-                }
-            }
-        }.firstOrNull()
+        return listed.flatMap { (key, dirs) -> cleared(key, dirs, momentMs) }.firstOrNull()
+    }
+
+    /** Clears each of [dirs] whatever an earlier one did, and names each that could not be. */
+    private fun cleared(key: String, dirs: List<AgedFiles>, momentMs: Long): List<String> = dirs.mapNotNull { dir ->
+        Cancellables.runCatchingCancellable { dir.deleteBefore(momentMs) }.exceptionOrNull()?.let {
+            "$key: ${SafeFailureText.render(it)}"
+        }
     }
 
     /** Each head's parked compaction summaries (`compactions/<head>`), including a head that has left splice.toml. */

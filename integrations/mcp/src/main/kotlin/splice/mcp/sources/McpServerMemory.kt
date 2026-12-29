@@ -16,14 +16,11 @@ internal class McpServerMemory(
 
     public val bytesNow: Long = copies.sumOf { it.bytes }
 
-    /** The hosted copy's RSS where splice hosts the server, else the median copy's: zero with no copy running.
+    /** One copy's RSS, the median of those splice hosts or else of all of them: zero with no copy running.
      *  Never more than [bytesNow]: one copy shared costs what it costs now, and a copy's RSS counts pages its PSS
      *  splits with others, so a lone copy read 107.5 MB shared against 98 MB now. */
-    public val bytesIfShared: Long = when {
-        hosted.isNotEmpty() -> hosted.sumOf { it.rss }
-        copies.isEmpty() -> 0L
-        else -> copies.map { it.rss }.sorted()[copies.size / 2]
-    }.coerceAtMost(bytesNow)
+    public val bytesIfShared: Long = hosted.ifEmpty { copies }.map { it.rss }.sorted()
+        .let { it.getOrElse(it.size / 2) { 0L } }.coerceAtMost(bytesNow)
 
     public fun into(out: JsonObjectBuilder) {
         out.put("name", server.name)

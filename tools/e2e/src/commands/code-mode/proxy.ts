@@ -36,6 +36,18 @@ export class Budget {
     ]);
   }
 
+  private settled: Promise<void> = Promise.resolve();
+
+  /** Reserves a paid call once every earlier one is accounted: an open call's spend is unknown, so two that overlap would
+   *  both be admitted against the same remaining allowance. Disposing the answer lets the next call in. */
+  async admit(size: number): Promise<Disposable & { granted: boolean }> {
+    const earlier = this.settled;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.settled = promise;
+    await earlier;
+    return { granted: this.reserve(size), [Symbol.dispose]: resolve };
+  }
+
   reserve(size: number): boolean {
     if (this.error || this.requests >= MAX_REQUESTS || this.input_tokens >= BigInt(INPUT_BUDGET)
       || this.output_tokens >= BigInt(OUTPUT_BUDGET)) {
@@ -192,7 +204,8 @@ export function proxyHandler(budget: Budget): Methods & { GET(h: ProxyRequest): 
         h.sendError(400, "invalid probe model or JSON");
         return;
       }
-      if (!budget.reserve(body.length)) {
+      using admission = await budget.admit(body.length);
+      if (!admission.granted) {
         h.sendError(429, "probe budget exhausted or halted");
         return;
       }
@@ -227,6 +240,7 @@ export function proxyHandler(budget: Budget): Methods & { GET(h: ProxyRequest): 
           budget.response_bytes += chunk.length;
           pending = Buffer.concat([pending, chunk]);
           for (let nl = pending.indexOf(0x0a); nl >= 0; nl = pending.indexOf(0x0a)) {
+            if (nl > MAX_BODY) throw new ValueError("oversized upstream frame");
             const line = pending.subarray(0, nl);
             pending = pending.subarray(nl + 1);
             if (!startsWith(line, "data: ") || Buffer.from(bytesStrip(line.subarray(6))).toString("latin1") === "[DONE]") continue;

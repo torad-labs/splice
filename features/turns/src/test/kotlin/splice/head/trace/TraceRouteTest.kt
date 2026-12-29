@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -402,7 +403,9 @@ class TraceSearchPageTest {
 class TraceRouteTest {
 
     @Test
-    fun `both transcript readers select the newest captured request across the two routes`(@TempDir dir: Path) {
+    fun `both transcript readers select the session's own newest captured request across the two routes`(
+        @TempDir dir: Path,
+    ) {
         val sent = TraceSessionSent(split(dir))
         writeTrace(dir)
         writeTrace(dir, "providers.$HEAD", DAY_ONE + 10, "direct")
@@ -416,6 +419,12 @@ class TraceRouteTest {
         assertEquals("again-2", sent.newest(HEAD, "beta-session")?.turnId)
         assertEquals("again-2", sent.open(HEAD, "beta-session")?.use { it.turnId })
         assertEquals("direct-2", sent.newest("providers.$HEAD", "beta-session")?.turnId)
+        // A newer turn of a session whose id only begins with this one is another session's conversation.
+        refusal(dir, HEAD, 40, "beta-session-2")
+        assertEquals("again-2", sent.newest(HEAD, "beta-session")?.turnId)
+        assertEquals("again-2", sent.open(HEAD, "beta-session")?.use { it.turnId })
+        assertNull(sent.newest(HEAD, "beta"), "a prefix names no session")
+        assertNull(sent.open(HEAD, "beta"), "a prefix names no session")
     }
 
     @Test

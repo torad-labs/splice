@@ -33,6 +33,7 @@ class SideBySideAftercareTest {
             val env = EnvReader { null }
             val share = Files.createDirectories(home.resolve(".local/share/splice"))
             val shim = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            shim.toFile().setExecutable(true)
             val lines = mutableListOf<String>()
 
             CapabilityAftercare(
@@ -60,7 +61,7 @@ class SideBySideAftercareTest {
         UserHome.within(home) {
             val env = EnvReader { null }
             val share = Files.createDirectories(home.resolve(".local/share/splice"))
-            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
             val bin = Files.createDirectories(home.resolve(".local/bin"))
             val foreign = Files.writeString(bin.resolve("claude-splice"), "#!/bin/sh\necho mine\n")
 
@@ -100,7 +101,7 @@ class SideBySideAftercareTest {
         UserHome.within(home) {
             val env = EnvReader { null }
             val share = Files.createDirectories(home.resolve(".local/share/splice"))
-            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+            Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
             val stateDir = StatePaths(envReader = env).stateDir
             CommandRetirements(stateDir).retire(
                 CommandRetirement("claude-splice", "claude-splice", null, backup = "backup-1"),

@@ -18,12 +18,15 @@ describe("2-way pairwise covering-array generator", () => {
     const isValid = (row: { readonly a: string; readonly b: string; readonly c: string }) =>
       !(row.a === "a3" && row.b === "b3");
 
+    // By hand: 27 rows less the 3 with a3 and b3; 8 pairs of a and b, 9 of a and c, 9 of b and c.
     const allValid = enumerateValidRows(axes, isValid);
+    expect(allValid).toHaveLength(24);
     expect(allValid.some((r) => r.a === "a3" && r.b === "b3")).toBe(false);
 
     const matrix = generatePairwiseMatrix(axes, isValid);
     const verified = verifyPairwiseCoverage(axes, matrix, isValid);
-    expect(verified.coveredPairCount).toBe(verified.reachablePairCount);
+    expect(verified.coveredPairCount).toBe(26);
+    expect(verified.reachablePairCount).toBe(26);
 
     // Dropping the first row leaves uncovered pairs and must throw.
     expect(() => verifyPairwiseCoverage(axes, matrix.slice(1), isValid)).toThrow(/missed/);

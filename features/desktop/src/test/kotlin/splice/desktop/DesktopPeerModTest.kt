@@ -48,6 +48,32 @@ internal class DesktopPeerModTest {
         assertEquals(0, check.waitFor(), result)
     }
 
+    private fun program(file: Path, script: String) {
+        Files.writeString(file, "#!/bin/sh\n$script\n")
+        check(file.toFile().setExecutable(true))
+    }
+
+    @Test
+    fun `building the mod by hand leaves its jar and nothing else, and nothing when it cannot compile`(
+        @TempDir dir: Path,
+    ) {
+        val mod = Files.createDirectories(dir.resolve("features/desktop/mods/desktoppeers"))
+        Files.copy(Path.of("mods/desktoppeers/build.sh"), mod.resolve("build.sh"))
+        Files.createSymbolicLink(dir.resolve("tools"), Path.of("../../tools").toRealPath())
+        val programs = Files.createDirectory(dir.resolve("programs"))
+        program(programs.resolve("jar"), "if [ \"\$1\" = --create ]; then : >\"\$3\"; fi")
+        program(programs.resolve("java"), "exit 0")
+        for ((compiler, left) in listOf(1 to emptyList<String>(), 0 to listOf("desktoppeers.jar"))) {
+            program(programs.resolve("kotlinc"), "exit $compiler")
+            val build = ProcessBuilder("bash", mod.resolve("build.sh").toString()).redirectErrorStream(true)
+                .apply { environment()["PATH"] = "$programs:/usr/bin:/bin" }
+                .start()
+            val said = build.inputStream.bufferedReader().readText()
+            assertEquals(compiler, build.waitFor(), said)
+            assertEquals(left, mod.resolve("build").toFile().list()?.toList(), said)
+        }
+    }
+
     @Test
     fun `the archive carries a Cowork command that starts, and offers chats mail alone`(@TempDir dir: Path) {
         unpack(dir)

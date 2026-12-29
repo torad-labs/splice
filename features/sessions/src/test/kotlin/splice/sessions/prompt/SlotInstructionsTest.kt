@@ -99,6 +99,8 @@ class SlotInstructionsTest {
         assertFalse(slots.changed(BUILDER, a))
         assertTrue(slots.changed(BUILDER, SlotPrompt("b", "slot:t/x")))
         assertFalse(slots.changed(BUILDER, SlotPrompt("b", "slot:t/x")))
+        assertTrue(slots.changed(BUILDER, SlotPrompt("reply in Aa", "slot:t/x")))
+        assertTrue(slots.changed(BUILDER, SlotPrompt("reply in BB", "slot:t/x")), "two texts of one String.hashCode")
         assertTrue(slots.changed(BUILDER, null), "an unbind changes the prefix too")
         assertFalse(slots.changed(LEAD, null), "another session is its own history")
     }

@@ -184,14 +184,25 @@ private class RecordingProvider(models: List<String>) : AutoCloseable {
 
     init {
         val listing = models.joinToString(",", """{"data":[""", "]}") { """{"id":"$it"}""" }
-        val reply = """{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],""" +
-            """"model":"m","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
+        val events = listOf(
+            """{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m",""" +
+            """"content":[],"usage":{"input_tokens":1,"output_tokens":0}}}""",
+            """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
+            """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}""",
+            """{"type":"content_block_stop","index":0}""",
+            """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
+            """{"type":"message_stop"}""",
+        )
+        val reply = events.joinToString("") { data ->
+            val type = Json.parseToJsonElement(data).jsonObject.getValue("type").jsonPrimitive.content
+            "event: $type\ndata: $data\n\n"
+        }
         server.createContext("/") { exchange ->
             val body = exchange.requestBody.readBytes().decodeToString()
             val turn = exchange.requestMethod == "POST"
             if (turn) turns += body
             val answer = (if (turn) reply else listing).toByteArray()
-            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.responseHeaders.add("Content-Type", if (turn) "text/event-stream" else "application/json")
             exchange.sendResponseHeaders(200, answer.size.toLong())
             exchange.responseBody.use { it.write(answer) }
         }

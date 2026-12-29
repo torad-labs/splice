@@ -343,7 +343,7 @@ class GatewayNoHeadsDaemonTest {
     /** A provider is called with its own key, and nothing of the gateway's or of another provider's reaches it. */
     private fun assertCredentials(provider: FormatProvider, seen: Seen) {
         val own = keys.entries.first { (name, _) -> providerOf(name) === provider }
-        assertTrue(own.value in seen.everything, "${own.key} is called with its own key")
+        seen.assertAuthorizedWith(own.value, own.key)
         assertFalse(terminal in seen.everything, "the caller's door key never reaches a provider")
         for ((name, key) in keys) if (name != own.key) assertFalse(key in seen.everything, "$name key reached it")
     }
@@ -394,10 +394,10 @@ class GatewayNoHeadsDaemonTest {
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
             startup = DaemonStartup(traceStores = gatewayTraceStores(statePaths)),
         )
-        daemon.start()
-        runCatching { awaitListening(controlPort) }
-            .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
         try {
+            daemon.start()
+            runCatching { awaitListening(controlPort) }
+                .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }
             return checks()
         } finally {
             daemon.stop()

@@ -47,6 +47,9 @@ import java.nio.file.StandardOpenOption
 // Longer than a refresh waits for the lock before it runs without it, with room for its last poll.
 private const val PAST_REFRESH_WAIT_MS = CredentialLock.CREDENTIAL_LOCK_WAIT_MS + 3_000L
 
+// Long enough for two requests to look at the label and reach the lock.
+private const val BOTH_ASKED_MS = 1_000L
+
 class OAuthAccountEditRoutesTest {
     @TempDir
     lateinit var dir: Path
@@ -116,6 +119,29 @@ class OAuthAccountEditRoutesTest {
         assertFalse(Files.exists(work), "the renewal must not bring the old label back")
         val renamed = Files.readString(pool.resolve("job.json"))
         assertTrue("work-rotated" in renamed, "the renamed login holds the renewed token: $renamed")
+    }
+
+    @Test
+    fun `two logins renamed to one free label at the same moment both survive`() = testApplication {
+        val first = signIn("first")
+        val second = signIn("second")
+        routes()
+        RenewalElsewhere(first, second).use { renewal ->
+            withContext(Dispatchers.IO) {
+                val edits = listOf(async { relabel("first", "job") }, async { relabel("second", "job") })
+                assertNull(withTimeoutOrNull(BOTH_ASKED_MS) { edits.awaitAll() }, "both renames wait for the renewal")
+                renewal.finish()
+                val answers = edits.awaitAll().map { it.status }.toSet()
+                assertEquals(setOf(HttpStatusCode.OK, HttpStatusCode.BadRequest), answers)
+            }
+        }
+
+        val tokens = Files.list(pool).use { files ->
+            files.filter { it.toString().endsWith(".json") }.map { Files.readString(it) }.toList()
+        }
+        assertEquals(2, tokens.size, "one login took the label and the other kept its own")
+        assertTrue(tokens.any { "first-rotated" in it }, "the first login is still there")
+        assertTrue(tokens.any { "second-rotated" in it }, "the second login is still there")
     }
 }
 

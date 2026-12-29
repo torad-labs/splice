@@ -60,9 +60,6 @@ import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.SESSION_HEADER
 import splice.core.failure.FailureCause
-import splice.core.failure.FailureEvidence
-import splice.core.failure.Moment
-import splice.core.failure.Position
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -92,7 +89,6 @@ import splice.head.headDeps
 import splice.head.headStores
 import splice.head.solCatalog
 import splice.head.solDrive
-import splice.head.turn.ZeroEventClassifier
 import splice.head.wire.BufferingWireSink
 import splice.head.wire.TurnTerminal
 import splice.provider.codex.failure.CodexReplies
@@ -206,9 +202,6 @@ private val WS_ANSWER = listOf(
     """{"type":"response.completed","response":{"status":"completed",""" +
         """"usage":{"input_tokens":10,"output_tokens":3}}}""",
 )
-
-/** The evidence of a failure a test's own zero-event classifier hands back. */
-private const val RECLASSIFIED = "the classifier reclassified this round as failed"
 
 private const val LATE_ERROR_SENTENCE = "Synthetic access check failed. Please try again."
 
@@ -475,7 +468,6 @@ private class WsDriverFixture(private val tmp: Path, private val baseUrl: String
             scope = scope,
             turnJob = Job(),
             frameEmittedThisRound = ClientFrameEmitted { false },
-            eventsBase = 0,
         )
     }
 }
@@ -628,7 +620,7 @@ class WatchdogProgressRoundTest {
         channel: ByteChannel?,
     ): TurnOutcome? {
         if (channel == null) {
-            return WsRoundDriver(provider, {}, ZeroEventClassifier { _, outcome, _, _ -> outcome }).run(inputs)
+            return WsRoundDriver(provider, {}).run(inputs)
         }
         val events = TearAwareEvents(provider, {}).run(
             inputs.drive,
@@ -1213,7 +1205,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
         var thrown: CancellationException? = null
         try {
@@ -1335,7 +1326,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
             val result = WsRoundDriver(
                 provider(runner),
                 log = {},
-                classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
                 answerObserver = StreamAnswerObserver { accepted, at, _, _ -> answers += accepted to at },
                 clock = { testScheduler.currentTime },
             ).run(inputs)
@@ -1369,7 +1359,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
             answerObserver = selectedAnswers(inputs, answers),
             clock = { 999L },
         )
@@ -1405,7 +1394,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
         try {
             assertNull(driver.run(inputs), "the round is re-served over SSE")
@@ -1484,7 +1472,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
 
         val outcome = try {
@@ -1519,7 +1506,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
 
         val round = launch { driver.run(inputs) }
@@ -1560,7 +1546,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = { lines += it },
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
         val round = launch { driver.run(inputs) }
         runCurrent()
@@ -1584,7 +1569,6 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
 
         val outcome = driver.run(inputs)
@@ -1598,32 +1582,25 @@ class WsRoundDriverTest(@TempDir tmp: Path) {
     /** DR-7, THE SECOND DEFECT ON THIS PATH and one nothing pointed at: WsRoundDrive reported
      *  `roundEnded(ok = true)` for ANY return, a FAILURE outcome included. `ok` means "a clean,
      *  fully-consumed terminal" in the seam's own words, and anything else must CLEAR the chaining
-     *  state — so a round that ended in a failure terminal, or that the zero-event classifier
-     *  reclassified into one, still committed its chain and the next turn anchored onto a response
-     *  the server never finished building. The one caller of that flag always said yes. */
+     *  state — so a round that ended in a failure terminal still committed its chain and the next
+     *  turn anchored onto a response the server never finished building. The one caller of that flag
+     *  always said yes. */
     @Test
-    fun `a ws round reclassified as failed ends as a failure`() = runTest {
-        val runner = ScriptedRunner(WS_ANSWER)
+    fun `a ws round that fails after the client saw text ends as a failure`() = runTest {
+        val runner = ScriptedRunner(TEXT_ROUND + """{"type":"response.failed","response":{"id":"r1"}}""")
         val inputs = coldFlowInputs(NoopTerminal(), this)
+            .copy(frameEmittedThisRound = ClientFrameEmitted { true })
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, _, _, _ ->
-                TurnOutcome.Failure(
-                    cause = FailureCause.Provider.Unrecognized(clientError = false),
-                    at = Position(Moment.MID_CONTENT, streamBegan = true),
-                    evidence = FailureEvidence(RECLASSIFIED),
-                )
-            },
         )
 
         val result = driver.run(inputs)
         inputs.drive.slot.release()
 
-        val failure = result as TurnOutcome.Failure
-        assertEquals(RECLASSIFIED, failure.evidence.message, "the round ends as what the classifier read")
-        assertEquals(1, runner.endedNotOk, "a round read as failed must clear its chaining state")
-        assertEquals(0, runner.endedOk, "though its stream reached a completed response")
+        assertTrue(result is TurnOutcome.Failure, "a round that failed must end as a failure: $result")
+        assertEquals(0, runner.endedOk, "a failed round must not commit its chain")
+        assertEquals(1, runner.endedNotOk, "and says so once")
     }
 }
 
@@ -1859,7 +1836,6 @@ class WsPlanHoldTest(@TempDir tmp: Path) {
     private fun driver(runner: WsRoundRunner): WsRoundDriver = WsRoundDriver(
         rig.fixture.provider(runner),
         log = {},
-        classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         clock = { 999L },
     )
 

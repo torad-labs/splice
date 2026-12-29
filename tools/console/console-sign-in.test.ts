@@ -148,3 +148,44 @@ test("a browser that kept the management key before Oct 26 forgets it when a pag
     await context.close();
   }
 }, 40_000);
+
+test("a browser that blocks site data clears the code from the address, reads with its key, and without one says what to allow", async () => {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Access is denied", "SecurityError"); } });
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${origin}/#c=${mint()}`);
+    await page.waitForLoadState("networkidle");
+    expect(page.url()).toBe(`${origin}/accounts.html`);
+    expect(bearers.length).toBeGreaterThan(0);
+    expect(refused).toBe(0);
+    await page.goto(`${origin}/accounts.html`);
+    await page.locator("body.locked").waitFor({ timeout: 15_000 });
+    expect(await page.locator(".lock-glass").innerText()).toContain("blocks site data");
+  } finally {
+    await context.close();
+  }
+}, 40_000);
+
+test("a read refused for a key another tab has since replaced goes again with the new key, and nothing locks", async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    await page.goto(`${origin}/no-page-here`);
+    await page.evaluate((store) => localStorage.setItem(store, "stale"), STORE);
+    let replaced = () => {};
+    const held = new Promise<void>((resolve) => { replaced = resolve; });
+    await page.route("**/api/**", async (route) => { await held; await route.continue(); });
+    await page.goto(`${origin}/accounts.html`);
+    await page.evaluate(([store, key]) => localStorage.setItem(store, key), [STORE, consoleKey] as const);
+    replaced();
+    await page.waitForLoadState("networkidle");
+    expect(bearers).toContain("Bearer stale");
+    expect(bearers).toContain(`Bearer ${consoleKey}`);
+    expect(await page.locator("body.locked").count()).toBe(0);
+  } finally {
+    await context.close();
+  }
+}, 40_000);

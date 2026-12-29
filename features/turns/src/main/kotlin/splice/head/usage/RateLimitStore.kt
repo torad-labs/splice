@@ -27,6 +27,11 @@ internal class RateLimitStore(
     private val pendingRateLimit = AtomicReference<PendingRateLimit?>(null)
     private val rlWriteScheduled = AtomicBoolean(false)
 
+    // The time of the newest payload on disk, set before the flush clears pending: a round that finds nothing pending
+    // is weighed against it.
+    @Volatile
+    private var writtenAt = 0L
+
     // Guarded by [writeLock], like UsageRingFile.persistFailureLogged: one line per failure
     // STREAK, reset by the next successful flush — never one per 1s-lane tick (DR-127).
     private var flushFailureLogged = false
@@ -70,6 +75,7 @@ internal class RateLimitStore(
                 // UsageRingFile.persistSnapshot idiom.
                 val failure = Cancellables.runCatchingCancellable { file.write(pending.encoded) }.exceptionOrNull()
                 if (failure == null) {
+                    writtenAt = pending.parsed.updatedAt ?: 0L
                     pendingRateLimit.compareAndSet(pending, null)
                     flushFailureLogged = false
                 } else if (!flushFailureLogged) {
@@ -83,8 +89,8 @@ internal class RateLimitStore(
         }
     }
 
-    /** Freshness-gated install: keep [candidate] unless the current pending is strictly fresher
-     *  — accumulateAndGet is the atomic-max idiom UpstreamClient.rateLimitedUntilMs already uses
+    /** Freshness-gated install: keep [candidate] unless the current pending, or with none pending
+     *  the payload on disk, is strictly fresher — accumulateAndGet is the atomic-max idiom UpstreamClient.rateLimitedUntilMs already uses
      *  for the same shape of problem (USG-003). Ties favor [candidate], matching the original
      *  persist-path behavior. The accumulator's second arg is typed PendingRateLimit? (the
      *  AtomicReference's nullable T) and no null-guard smart-casts it, so [candidate] — the same
@@ -92,11 +98,8 @@ internal class RateLimitStore(
      *  of !!-asserting it. */
     private fun keepFresher(candidate: PendingRateLimit) {
         pendingRateLimit.accumulateAndGet(candidate) { current, _ ->
-            if (current == null || (candidate.parsed.updatedAt ?: 0L) >= (current.parsed.updatedAt ?: 0L)) {
-                candidate
-            } else {
-                current
-            }
+            val newest = if (current == null) writtenAt else current.parsed.updatedAt ?: 0L
+            if ((candidate.parsed.updatedAt ?: 0L) >= newest) candidate else current
         }
     }
 

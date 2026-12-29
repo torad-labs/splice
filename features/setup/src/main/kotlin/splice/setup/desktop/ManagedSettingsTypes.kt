@@ -3,6 +3,7 @@ package splice.setup.desktop
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.SafeFailureText
+import splice.setup.capability.AFTER_CHANGE
 import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.file.Files
@@ -69,7 +70,23 @@ public sealed class ManagedUninstallResult {
         public val usedSudo: Boolean,
         public val dropIn: Boolean,
         public val restoredPrior: Boolean = false,
-    ) : ManagedUninstallResult()
+    ) : ManagedUninstallResult() {
+        /** What was done, a line each, as `splice desktop wrapper --uninstall` and `splice uninstall` say it. */
+        internal fun said(): List<String> {
+            val how = if (usedSudo) "using sudo" else "directly"
+            val kind = if (dropIn) "drop-in " else ""
+            val verb = when {
+                removedFile -> "removed"
+                restoredPrior -> "restored previous"
+                else -> "stripped Splice keys from"
+            }
+            return listOfNotNull(
+                "splice: $verb managed settings ${kind}at $file ($how).",
+                backup?.let { "splice: backed up previous managed settings to $it." },
+                "splice: $AFTER_CHANGE.",
+            )
+        }
+    }
 
     public data class ManualRequired(
         public val file: Path,

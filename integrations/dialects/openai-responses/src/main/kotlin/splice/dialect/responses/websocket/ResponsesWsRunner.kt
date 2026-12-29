@@ -25,8 +25,10 @@
 package splice.dialect.responses.websocket
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.Credentials
 import splice.core.client.LocalLaunchHeaders
@@ -65,12 +67,12 @@ internal class ResponsesWsRunner(
     private val identity = ResponsesWsIdentity(session, log)
     private val requestMetadata = ResponsesWsRequestMetadata()
     private val prefiller = ResponsesWsPrefiller(
-        webSocketPrefill,
         transport,
         session,
         identity,
         requestMetadata,
         wssUrl,
+        frameLimit,
         log,
     )
 
@@ -109,9 +111,11 @@ internal class ResponsesWsRunner(
         val headers = (handshakeHeaders(creds) + localFree).filterKeys { !LocalLaunchHeaders.privateHeader(it) }
         val key = identity.connectionKey(chain, meta, headers)
         val seed = ResponsesWsPrefiller.PrefillSeed(request, chain, key, headers, meta, perf)
-        val prefillContext = if (webSocketPolicy.acceptsPrefill(request)) prefiller.context(seed) else null
+        val prefillContext = if (mayPrefill(request)) prefiller.context(seed) else null
         return if (prefillContext == null || prefiller.run(prefillContext)) serve(seed, localFree) else null
     }
+
+    private fun mayPrefill(request: JsonObject): Boolean = webSocketPrefill && webSocketPolicy.acceptsPrefill(request)
 
     private suspend fun serve(
         seed: ResponsesWsPrefiller.PrefillSeed,
@@ -123,13 +127,10 @@ internal class ResponsesWsRunner(
         try {
             val round = serveObserved(seed, turnHeaders, timing) ?: return null
             handedOff = true
+            val outcome = RoundOutcome()
             return round.copy(
-                events = round.events.onEach { event ->
-                    val type = JsonScalars.str(event[FIELD_TYPE])
-                    if (type in ResponsesRoundEnd.SUCCESS) ending = OutcomeTag.OK.wire
-                    if (type in ResponsesRoundEnd.FAILED) ending = OutcomeTag.UPSTREAM_FAILED.wire
-                }.onCompletion { cause ->
-                    timing?.finish(if (cause is CancellationException) OutcomeTag.CANCELLED.wire else ending)
+                events = round.events.onEach(outcome::see).onCompletion { cause ->
+                    timing?.finish(outcome.of(cause, currentCoroutineContext().isActive))
                 },
             )
         } catch (cancelled: CancellationException) {
@@ -257,6 +258,25 @@ internal class ResponsesWsRunner(
      *  is nothing of the sort — a silent context loss, not a miss. */
     override fun roundBypassed(meta: TurnMeta) {
         identity.chainKey(meta)?.let { session.cleared(it) }
+    }
+}
+
+/** How a round ended, read from its terminal event. */
+private class RoundOutcome {
+    private var terminal: String? = null
+
+    fun see(event: JsonObject) {
+        val type = JsonScalars.str(event[FIELD_TYPE])
+        if (type in ResponsesRoundEnd.SUCCESS) terminal = OutcomeTag.OK.wire
+        if (type in ResponsesRoundEnd.FAILED) terminal = OutcomeTag.UPSTREAM_FAILED.wire
+    }
+
+    /** A translator stops reading at the terminal, which arrives here as a cancellation while the turn's job is still
+     *  [active]: that round ended as its terminal says. A cancelled turn's job is not active. */
+    fun of(cause: Throwable?, active: Boolean): String {
+        val readToTerminal = active && terminal != null
+        if (cause is CancellationException && !readToTerminal) return OutcomeTag.CANCELLED.wire
+        return terminal ?: OutcomeTag.UPSTREAM_FAILED.wire
     }
 }
 

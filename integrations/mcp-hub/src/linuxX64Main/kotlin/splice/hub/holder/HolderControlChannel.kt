@@ -75,13 +75,12 @@ internal class HolderControlChannel(
         val current = client ?: return
         if (!settlement.controlHealthy) return drop(current)
         if (output.size > sent) {
-            val n = current.writeFrom(output.tail(sent))
+            val n = current.writeFrom(output, sent)
             if (n < 0) return drop(current)
             sent += n
             val whole = output.wholeLines(sent)
             output.drop(whole)
             sent -= whole
-            settlement.controlDelivered()
         }
         val n = current.readInto(scratch)
         if (n == 0) {

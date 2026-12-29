@@ -394,11 +394,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             effects = SetupEffects(
                 TestHost.host,
                 env,
-                add = object : ProfileAdd {
-                    override suspend fun invoke(name: String): Boolean = error("unused")
-
-                    override fun checkup(env: EnvReader) = Unit
-                },
+                add = ProfileAdd { error("unused") },
                 seatd = installer,
                 desktop = DesktopEffects(on = DesktopOn { true }, managed = managed),
             ),

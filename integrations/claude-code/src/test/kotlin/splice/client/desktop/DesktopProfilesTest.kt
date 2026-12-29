@@ -4,16 +4,10 @@ package splice.client.desktop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
 
 class DesktopProfilesTest {
-    private fun envOf(vararg entries: Pair<String, String>): EnvReader {
-        val map = entries.toMap()
-        return EnvReader { map[it] }
-    }
-
     @Test
     fun `the cap keeps the first eligible profiles by name, not the first the directory lists`(@TempDir tmp: Path) {
         val root = Files.createDirectories(tmp.resolve("config"))

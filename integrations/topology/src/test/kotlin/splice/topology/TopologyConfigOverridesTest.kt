@@ -359,8 +359,6 @@ class TopologyConfigOverridesTest {
         )
     }
 
-    // The single-head fixture keeps seeding (the `topology seeds every legacy management knob it
-    // owns` pin above) — this adds the solo-keys fact the resolve side gates on.
     @Test
     fun `codex rows compact at audited headroom for every client selector window`() {
         val provider = topology.providers.getValue("codex").copy(
@@ -442,5 +440,11 @@ class QuirksConfigRetiredKnobTest {
         val ex = assertThrows(IllegalArgumentException::class.java) { QuirksConfig(compactEffort = "low") }
         assertTrue("compact_effort" in ex.message!! && "retired" in ex.message!!, ex.message)
         assertNull(QuirksConfig().compactEffort, "absent stays absent")
+
+        val file = "[providers.box]\ndialect = \"openai-chat\"\nbase_url = \"https://box.invalid/v1\"\n" +
+            "auth = { kind = \"api-key\", env = \"BOX_KEY\" }\nquirks = { compact_effort = \"low\" }\n"
+        val off = TopologyLoader.parse(file).off.single()
+        assertEquals("providers.box", off.part)
+        assertTrue("compact_effort is retired" in off.text(), off.text())
     }
 }

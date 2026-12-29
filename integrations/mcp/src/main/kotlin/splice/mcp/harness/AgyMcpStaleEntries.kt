@@ -8,7 +8,7 @@
 //        (b) `command` is a known script runner (node, bun, deno, python, python3, sh, bash, zsh,
 //            ruby, perl, php, tsx, ts-node) and its first script argument is an explicit absolute
 //            local file path (no `$` template, no preceding inline-eval/stdin shell flag such as
-//            `-e`, `-c`, `-lc`, `-ec`, `--command`, `-s`) that is positively confirmed absent.
+//            `-e`, `-c`, `-lc`, `-ec`, `--command`, `-s`, or `-` for stdin) that is positively confirmed absent.
 //      Relative paths (e.g. `ide.js`), bare package names (e.g. `uvx ast-grep-server`), inline
 //      shell commands, inaccessible paths, and existing scripts are never pruned.
 //   3. HTTP entries are never pruned: a service that is down is not a deleted service.
@@ -40,6 +40,9 @@ private val SCRIPT_RUNNERS = POSIX_SHELL_RUNNERS + setOf(
 private val INLINE_EVAL_FLAGS = setOf("-e", "--eval", "-c", "-m", "-p", "--print")
 
 private val POSIX_INLINE_CLUSTER = Regex("^-[A-Za-z]*[cs][A-Za-z]*$")
+
+// A runner reads its program from stdin here; a POSIX shell only ends its options at it.
+private const val STDIN_SCRIPT = "-"
 
 private val POSIX_VALUE_FLAGS = setOf("-o", "+o")
 
@@ -110,7 +113,7 @@ public class AgyMcpStaleEntries {
         arg.startsWith("-") || (posixShell && arg.startsWith("+"))
 
     private fun isInlineOrStdinFlag(arg: String, posixShell: Boolean): Boolean =
-        arg in INLINE_EVAL_FLAGS || (posixShell && isPosixInlineOrStdin(arg))
+        arg in INLINE_EVAL_FLAGS || if (posixShell) isPosixInlineOrStdin(arg) else arg == STDIN_SCRIPT
 
     private fun isPosixInlineOrStdin(arg: String): Boolean =
         arg == "--command" || arg.startsWith("--command=") || POSIX_INLINE_CLUSTER.matches(arg)

@@ -26,8 +26,9 @@ internal class RetiredTurns(
     private fun count(row: RetiredRow) {
         val model = row.model
         if (model != null) {
-            row.session?.let { perfStats.totals?.add(it, model, row.counters, row.ts) }
-            spend.retiredEconomics(row.ts, PerfSnapshot(emptyMap(), row.counters), model, row.account, row.outcome)
+            (row.sessionId ?: row.session)?.let { perfStats.totals?.add(it, model, row.counters, row.ts) }
+            val turn = SnapshotEconomics().of(PerfSnapshot(emptyMap(), row.counters), model)
+            spend.economics(row.ts, turn, row.account, row.outcome)
             spend.spend(row.ts, model, row.counters, row.account, row.outcome)
         }
         events.turnEnded(row.ts.toString(), row.outcome, row.sessionId)

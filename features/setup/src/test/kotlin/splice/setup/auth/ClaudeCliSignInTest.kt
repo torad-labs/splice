@@ -280,14 +280,13 @@ class ClaudeCliSignInTest {
         val stubClient = object : ClaudeCliSignInClient {
             override fun mgmtKey(file: Path): String = "mgmt-key"
 
-            override fun getJson(url: String, key: String): JsonObject {
+            override fun get(url: String, key: String): CliHttpResponse {
                 polls++
-                return if (postedCodes.size >= 2) signedInStatus else waitingStatus
+                return CliHttpResponse(HttpStatus.OK, if (postedCodes.size >= 2) signedInStatus else waitingStatus)
             }
 
-            override fun postJson(url: String, key: String, body: String): JsonObject = waitingStatus
-
             override fun post(url: String, key: String, body: String): CliHttpResponse {
+                if (!url.endsWith("/code")) return CliHttpResponse(HttpStatus.OK, waitingStatus)
                 val code = Json.parseToJsonElement(body).jsonObject.getValue("code").jsonPrimitive.content
                 postedCodes += code
                 return if (postedCodes.size == 1) {
@@ -352,8 +351,8 @@ class ClaudeCliSignInTest {
         }
         val daemon = object : ClaudeCliSignInClient {
             override fun mgmtKey(file: Path): String = "mgmt-key"
-            override fun getJson(url: String, key: String): JsonObject? = answers.next()
-            override fun postJson(url: String, key: String, body: String): JsonObject = waiting
+            override fun get(url: String, key: String) =
+                answers.next()?.let { CliHttpResponse(HttpStatus.OK, it) } ?: CliHttpResponse(0, null, "no answer")
             override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, waiting)
         }
         return ClaudeCliSignIn(
@@ -367,8 +366,8 @@ class ClaudeCliSignInTest {
 
     private fun offlineClient(): ClaudeCliSignInClient = object : ClaudeCliSignInClient {
         override fun mgmtKey(file: Path): String? = null
-        override fun getJson(url: String, key: String): JsonObject? = null
-        override fun postJson(url: String, key: String, body: String): JsonObject? = null
-        override fun post(url: String, key: String, body: String): CliHttpResponse = CliHttpResponse(0, null, "offline")
+        override fun get(url: String, key: String) = CliHttpResponse(0, null, "offline", sent = false)
+        override fun post(url: String, key: String, body: String) =
+            CliHttpResponse(0, null, "offline", sent = false)
     }
 }

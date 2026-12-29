@@ -7,6 +7,9 @@ import java.time.Clock
 
 // why: task IDs are `task_` followed by 8 lowercase hex digits (4 random bytes).
 private const val TASK_ID_BYTES = 4
+
+// why: a claim's id only has to differ from the claims the same task had before it.
+private const val CLAIM_ID_BYTES = 8
 private const val INDEX_KEY = "_index"
 
 internal class CcdSessionStore(
@@ -86,7 +89,8 @@ internal class CcdSessionStore(
         if (activeIdx >= 0) {
             val task = bucket.active[activeIdx]
             if (task.state == TaskState.IN_FLIGHT) return ClaimOutcome.InFlight
-            val claimed = task.copy(state = TaskState.IN_FLIGHT, claim = TaskClaim(surface, clock.instant()))
+            val claim = TaskClaim(surface, clock.instant(), randomHex(CLAIM_ID_BYTES))
+            val claimed = task.copy(state = TaskState.IN_FLIGHT, claim = claim)
             bucket.active[activeIdx] = claimed
             save(store, sessionId, bucket, index)
             return ClaimOutcome.Claimed(claimed)
@@ -94,7 +98,7 @@ internal class CcdSessionStore(
         if (bucket.resolved.any { it.taskId == taskId }) ClaimOutcome.NotPending else ClaimOutcome.NotFound
     }
 
-    fun resolve(store: ModeStore, taskId: String, outcome: String, startedSessionId: String?): ResolveOutcome =
+    fun resolve(store: ModeStore, taskId: String, asked: TaskResolution): ResolveOutcome =
         synchronized(lock) {
             val index = codec.decodeIndex(store.read(INDEX_KEY))
             val sessionId = index.taskToSession[taskId] ?: return ResolveOutcome.NotFound
@@ -102,8 +106,12 @@ internal class CcdSessionStore(
             val bucket = codec.decodeBucket(store.read(sessionId))
             val activeIdx = bucket.active.indexOfFirst { it.taskId == taskId }
             if (activeIdx < 0) return ResolveOutcome.NotFound
-            val updated = queue.resolveActive(bucket, activeIdx, outcome, startedSessionId)
-                ?: return ResolveOutcome.BadRequest("unknown outcome '$outcome'")
+            // A release gives back one claim. The task may be held under a newer one by now, which stays.
+            val held = bucket.active[activeIdx].claim
+            val namesAnotherClaim = held != null && held.id != asked.claimId
+            if (asked.outcome == "released" && namesAnotherClaim) return ResolveOutcome.ClaimNotHeld
+            val updated = queue.resolveActive(bucket, activeIdx, asked.outcome, asked.startedSessionId)
+                ?: return ResolveOutcome.BadRequest("unknown outcome '${asked.outcome}'")
             save(store, sessionId, bucket, index)
             ResolveOutcome.Resolved(updated)
         }
@@ -133,11 +141,12 @@ internal class CcdSessionStore(
     }
 
     private fun newTaskId(index: GlobalIndex): String {
-        val bytes = ByteArray(TASK_ID_BYTES)
         while (true) {
-            random.nextBytes(bytes)
-            val id = "task_" + bytes.joinToString("") { "%02x".format(it) }
+            val id = "task_" + randomHex(TASK_ID_BYTES)
             if (id !in index.taskToSession) return id
         }
     }
+
+    private fun randomHex(bytes: Int): String =
+        ByteArray(bytes).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 }

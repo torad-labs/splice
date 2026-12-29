@@ -177,6 +177,14 @@ internal class GatherPolicy {
         null
     }
 
+    /** The canonical path of [candidate] when the brief may show it: inside [root], with no secret or skipped directory
+     *  behind a harmless link name. */
+    fun shownPath(root: Path, candidate: Path): Path? = confinedPath(root, candidate)?.takeIf { real ->
+        val parts = root.relativize(real).map(Path::toString)
+        val folders = if (Files.isDirectory(real)) parts else parts.dropLast(1)
+        parts.none(::isSensitiveName) && folders.none(::skipDir)
+    }
+
     /** True when [name] is a build, VCS, dependency, or secret directory that must not be walked. */
     fun skipDir(name: String): Boolean {
         val lower = name.lowercase()
@@ -203,7 +211,7 @@ internal class GatherPolicy {
         val name = path.fileName?.toString()
         val readable = name != null && !isSensitiveName(name)
         val real = if (readable && !isBinaryName(name)) {
-            confinedPath(root, path)?.takeIf { Files.isRegularFile(it) }
+            shownPath(root, path)?.takeIf { Files.isRegularFile(it) && !isBinaryName(it.fileName.toString()) }
         } else {
             null
         }

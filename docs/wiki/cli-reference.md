@@ -432,7 +432,7 @@ splice desktop wrapper --check
 
 **`--install` writes the two keys and keeps every other key.**
 - If both keys are already right, it prints that and exits 0.
-- If the main file is readable, it merges the two keys into it after a timestamped backup `<file>.splice-backup-YYYYMMDD-HHMMSS` (UTC).
+- If the main file is readable, it merges the two keys into it after a timestamped backup `<file>.splice-backup-YYYYMMDD-HHMMSS-<id>` (UTC, and an id of its own).
 - If the main file is missing, it creates it.
 - If the main file cannot be read, or a drop-in overrides splice's keys, it writes `managed-settings.d/99-splice.json` instead. That fallback only happens when the `managed-settings.d` folder exists; otherwise it prints the manual steps.
 - It writes directly when it can. Otherwise, on Linux and macOS, it runs `sudo sh -c 'mkdir -p … && install -m 0644 …'` on a staged copy in the state folder. On Windows it prints the manual steps.

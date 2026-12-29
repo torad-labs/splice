@@ -128,6 +128,21 @@ class ForegroundHookTest {
         )
     }
 
+    private fun syntheticSpec(head: Path) = MaterializeSpec(
+        configDir = head,
+        policy = ClaudePolicy(share = setOf("settings"), isolate = emptySet()),
+        statuslineCommand = "",
+        signIn = MaterializeSignIn(headKey = "synthetic"),
+    )
+
+    /** The head's settings written over the person's global ones as they are, and again once those are [next]. */
+    private fun materializeAcross(home: Path, head: Path, next: String) {
+        val materializer = ClaudeConfigMaterializer(home)
+        materializer.materialize(syntheticSpec(head))
+        Files.writeString(home.resolve(".claude/settings.json"), next)
+        materializer.materialize(syntheticSpec(head))
+    }
+
     @Test
     fun `a global hook replacement never leaves the old inherited command running`(@TempDir home: Path) {
         val global = Files.createDirectories(home.resolve(".claude"))
@@ -135,18 +150,7 @@ class ForegroundHookTest {
         val first = """{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"global-old"}]}]}}"""
         val next = """{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"global-new"}]}]}}"""
         Files.writeString(global.resolve("settings.json"), first)
-        val materializer = ClaudeConfigMaterializer(home)
-        val spec = MaterializeSpec(
-            configDir = head,
-            policy = ClaudePolicy(share = setOf("settings"), isolate = emptySet()),
-            statuslineCommand = "",
-            signIn = MaterializeSignIn(
-                headKey = "synthetic",
-            ),
-        )
-        materializer.materialize(spec)
-        Files.writeString(global.resolve("settings.json"), next)
-        materializer.materialize(spec)
+        materializeAcross(home, head, next)
         val hooks = Json.parseToJsonElement(Files.readString(head.resolve("settings.json"))).jsonObject["hooks"]
         assertEquals(Json.parseToJsonElement(next).jsonObject["hooks"], hooks)
     }
@@ -161,18 +165,7 @@ class ForegroundHookTest {
         val next = """{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"global-new"}]}]}}"""
         Files.writeString(global.resolve("settings.json"), inherited)
         Files.writeString(head.resolve("settings.json"), first)
-        val materializer = ClaudeConfigMaterializer(home)
-        val spec = MaterializeSpec(
-            configDir = head,
-            policy = ClaudePolicy(share = setOf("settings"), isolate = emptySet()),
-            statuslineCommand = "",
-            signIn = MaterializeSignIn(
-                headKey = "synthetic",
-            ),
-        )
-        materializer.materialize(spec)
-        Files.writeString(global.resolve("settings.json"), next)
-        materializer.materialize(spec)
+        materializeAcross(home, head, next)
         val hooks = Json.parseToJsonElement(Files.readString(head.resolve("settings.json"))).jsonObject["hooks"]!!
         val expected = Json.parseToJsonElement(first).jsonObject["hooks"]!!.jsonObject["PreToolUse"]!!.jsonArray +
             Json.parseToJsonElement(next).jsonObject["hooks"]!!.jsonObject["PreToolUse"]!!.jsonArray
@@ -198,14 +191,7 @@ class ForegroundHookTest {
         Files.writeString(head.resolve("settings.json"), localHooks)
         val materializer =
             ClaudeConfigMaterializer(home, resumeHook = ResumeHookTarget(3096) { home.resolve("synthetic-header") })
-        val spec = MaterializeSpec(
-            configDir = head,
-            policy = ClaudePolicy(share = setOf("settings"), isolate = emptySet()),
-            statuslineCommand = "",
-            signIn = MaterializeSignIn(
-                headKey = "synthetic",
-            ),
-        )
+        val spec = syntheticSpec(head)
         materializer.materialize(spec)
         val first = Json.parseToJsonElement(
             Files.readString(head.resolve("settings.json")),

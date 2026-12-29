@@ -335,6 +335,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
     "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
         mapOf("writeAtomic0600(" to 2),
+    // An added account's hold file, renamed once from the name an earlier splice gave it.
+    "features/auth/src/main/kotlin/splice/auth/ProviderHoldMigration.kt" to mapOf("Files.move(" to 1),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountFolders.kt" to mapOf("writeAtomic0600(" to 4),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountMigration.kt" to mapOf(
         "Files.move(" to 1,
@@ -363,7 +365,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteerMod.kt" to mapOf("writeAtomic0600(" to 2),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
-    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
+    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsWrite.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
         "writeAtomic0600(" to 1,
     ),
@@ -571,7 +573,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/ConfigForTarget.kt" to mapOf("writeAtomic0600(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeActivation.kt" to mapOf("Files.copy(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeCommand.kt" to mapOf("Files.move(" to 1),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeHub.kt" to mapOf(
+    // The launcher's and the hub programs' one replace, by a temp sibling and a rename.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/LiveFile.kt" to mapOf(
         "Files.copy(" to 1,
         "Files.move(" to 1,
     ),
@@ -593,7 +596,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdStage.kt" to mapOf(
         "Files.createFile(" to 1,
         "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 2,
+        "Files.move(" to 3,
         "Files.writeString(" to 1,
     ),
     // A release asset streamed into its `.part` sibling in the stage and renamed onto its own name once its sha256
@@ -616,10 +619,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.move(" to 1,
         "Files.writeString(" to 1,
     ),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf(
-        "Files.copy(" to 2,
-        "Files.move(" to 1,
-    ),
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf("Files.copy(" to 1),
     "features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt" to mapOf("writeAtomic0600(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/activity/ActivityStores.kt" to mapOf("ActivityDays(" to 2),
     "features/sessions/src/main/kotlin/splice/sessions/teams/TeamStore.kt" to mapOf("writeAtomic0600(" to 2),
@@ -760,7 +760,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 3,
+        "Files.move(" to 1,
+    ),
+    // A copy made whole in its stage: its subdir and transcript take their names, a held subdir is kept beside them,
+    // and both are put back when the transcript cannot be placed.
+    "integrations/claude-code/src/main/kotlin/splice/client/resume/StagedCopy.kt" to mapOf(
+        "Files.move(" to 5,
     ),
     // The retagged copy of a resumed session, in the same disk page row as ResumeAcrossHeads.
     "integrations/claude-code/src/main/kotlin/splice/client/resume/SessionIdRetag.kt" to

@@ -18,6 +18,13 @@ class TerminalModeTest {
             removeHook = hooks::remove,
         )
         assertEquals("ok", mode.raw { "ok" })
+        // What an interrupted session is left to: the hook alone puts the terminal back.
+        val interrupted = RecordingStty()
+        val installed = HookLog()
+        TerminalMode(interrupted, { true }, installed::add, installed::remove).raw {
+            checkNotNull(installed.hook).run()
+            assertEquals(listOf("stty", "SAVED"), interrupted.calls.last())
+        }
         assertEquals(
             listOf(
                 listOf("stty", "-g"),
@@ -83,13 +90,14 @@ class TerminalModeTest {
     private class HookLog {
         var added = 0
         var removed = 0
+        var hook: Thread? = null
         fun add(hook: Thread) {
             added += 1
-            check(hook.threadId() >= 0)
+            this.hook = hook
         }
         fun remove(hook: Thread) {
             removed += 1
-            check(hook.threadId() >= 0)
+            check(hook === this.hook) { "another hook was taken off" }
         }
     }
 }

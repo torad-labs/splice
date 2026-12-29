@@ -1806,7 +1806,7 @@ The `/health` body uses these fields; the ones marked optional appear only when 
       "ready_models": [],
       "held_models": [{ "model": "claude-grok--grok-4", "resets_at_epoch_seconds": 1796940000 }],
       "earliest_reset_epoch_seconds": 1796940000,
-      "reason": "0 of 1 login open · provider limit, resets Nov 29, 2:00 PM CST",
+      "reason": "0 of 1 login open · provider limit, resets Dec 10, 4:00 PM CST",
       "accounts": []
     }
   ],
@@ -1816,7 +1816,7 @@ The `/health` body uses these fields; the ones marked optional appear only when 
       "provider": "grok",
       "status": "exhausted",
       "earliest_reset_epoch_seconds": 1796940000,
-      "reason": "0 of 1 login open · provider limit, resets Nov 29, 2:00 PM CST"
+      "reason": "0 of 1 login open · provider limit, resets Dec 10, 4:00 PM CST"
     }
   ]
 }
@@ -2186,8 +2186,8 @@ The snapshot:
 {
   "object": "list",
   "data": [
-    { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "description": "…", "created_at": "…",
-      "type": "model", "object": "model", "created": …, "owned_by": "claude" },
+    { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "description": "…", "created_at": "2026-10-01T00:00:00Z",
+      "type": "model", "object": "model", "created": 1790812800, "owned_by": "claude" },
     { "id": "claude-grok-4", "display_name": "Grok 4", "description": "…", "type": "model", "object": "model",
       "created": 1795046400, "created_at": "2026-11-19T00:00:00Z", "owned_by": "xai" }
   ],

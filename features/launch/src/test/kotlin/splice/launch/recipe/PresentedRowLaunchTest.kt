@@ -1,7 +1,3 @@
-// A presented row uses the named model's own window: 200k for an ordinary model, or 1M for a native-million
-// model. The launch's compaction cap must leave room for that window so the scaled usage can fill the row.
-// The head's rows reach its OWN settings.json only: a launch through the wrapped `claude` writes the
-// operator's ~/.claude, and that file keeps exactly the overrides the operator wrote.
 package splice.launch.recipe
 
 import kotlinx.serialization.json.Json

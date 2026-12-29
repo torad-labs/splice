@@ -106,10 +106,10 @@ class UpgradeProcessTest {
         val started = tmp.resolve("java-argv.log")
         val spawned = { Files.exists(started) && Files.readString(started).lines().any { " daemon" in it } }
         val appears = thread(isDaemon = true) {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CHILD_SECONDS)
-            val waiting = { !unit && !spawned() }
-            while (waiting() && System.nanoTime() < deadline) {
+            // Ended by the interrupt below, once the child is gone; no server then starts for a run that is over.
+            while (!unit && !spawned()) {
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(POLL_MS))
+                if (Thread.currentThread().isInterrupted) return@thread
             }
             health.set(healthServer(port))
         }
@@ -140,6 +140,7 @@ class UpgradeProcessTest {
         } finally {
             process.destroyForcibly()
             appears.interrupt()
+            appears.join()
             health.get()?.stop(0)
         }
         return Ran(process.exitValue(), Files.readString(output))

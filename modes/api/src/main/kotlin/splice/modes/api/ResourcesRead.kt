@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+/** A ui:// address that names something: each part between slashes is there, with no space in it. */
+private val APP_URI = Regex("ui://[^/\\s]+(/[^/\\s]+)*")
 private val RESOURCE_KEYS = setOf("uri", "name", "mimeType", "file", "_meta")
 
 /** Reads the resources of [folder]; [fault] hears every fault, named by its key or file. */
@@ -45,7 +47,7 @@ internal class ResourcesRead(private val folder: ModeFolder, private val fault: 
     }
 
     private fun isApp(uri: String): Boolean =
-        uri.startsWith("ui://") || false.also { fault.report("resources[].uri is not a ui:// uri") }
+        APP_URI.matches(uri) || false.also { fault.report("resources[].uri is not a ui:// uri that names a page") }
 
     private fun content(file: String): String? =
         folder.read("resources/$file") ?: null.also { fault.report("resources/$file is missing") }

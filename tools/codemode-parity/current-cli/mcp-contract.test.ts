@@ -122,7 +122,9 @@ describe("typed MCP delegation evidence", () => {
     const rows = transcript([mcpFixtureCall("echo", { value: "alpha" })]), ask = { direction: "received", request: { jsonrpc: "2.0", id: "discover", method: "server/discover" } };
     const answer = (fields: ObjectValue) => [ask, { direction: "sent", response: { jsonrpc: "2.0", id: "discover", ...fields } }].map(row => JSON.stringify(row)).join("\n") + "\n" + rows;
     expect(parseMcpTranscript(answer({ error: { code: -32601, message: "Method not found" } })).calls).toHaveLength(1);
-    expect(() => parseMcpTranscript(answer({ result: {} }))).toThrow("did not refuse");
+    expect(() => parseMcpTranscript(answer({ error: { code: -32601, message: "Method not found" }, result: {} }))).toThrow("cannot also claim");
+    expect(() => parseMcpTranscript(answer({ result: {} }))).toThrow("cannot also claim");
+    expect(() => parseMcpTranscript(answer({ error: { code: -32600, message: "Method not found" } }))).toThrow("did not refuse");
     expect(() => parseMcpTranscript(JSON.stringify(ask) + "\n" + rows)).toThrow("has no result");
   });
 

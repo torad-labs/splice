@@ -13,6 +13,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
 import splice.core.util.EnvReader
 import splice.lifecycle.SafeOverrideUrl
+import splice.lifecycle.release.ReleaseDirectories
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -106,6 +107,7 @@ public class UpgradeRelease internal constructor(
             stageAsset(Fetching(base, staging, String(sums)), Published(SHIM_ASSET)).then {
                 val version = Files.readAllLines(staging.resolve(SHIM_ASSET))
                     .firstNotNullOfOrNull { launchVersion.matchEntire(it)?.groupValues?.get(1) }
+                    ?.takeIf(ReleaseDirectories::isVersion)
                 version?.let { Upgraded.Ok(it) } ?: Upgraded.Refused("no version line in the published $SHIM_ASSET")
             }
         }

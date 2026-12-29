@@ -1,12 +1,3 @@
-# HD-22 wave 4b (2026-08-17): the promoted wall's red/green pins.
-#
-# Carried forward from the dormant pack's HD-21 test, which pinned BOTH sides of the inline-parameter
-# exemption, plus the two cases that pin the carve-outs DROPPED at promotion. The exemption exists
-# because converting an inline higher-order utility's `block` into a `fun interface` breaks inlining
-# AND forbids non-local return — it would damage working code to satisfy a matcher. What must NOT
-# happen is the exemption quietly swallowing ordinary seams, so every `valid` case is a shape that
-# must stay silent and every `invalid` case is a shape the rule must still catch even with an
-# `inline` keyword somewhere nearby.
 id: kt-no-lambda-seam
 valid:
   # THE COMPLIANT FORM — the whole point of the rule. Three roles, three types, no raw shapes.
@@ -22,15 +13,8 @@ valid:
         private val clientGone: ClientGone,
         private val clientFrameEmitted: ClientFrameEmitted,
     )
-  # DROPPED CARVE-OUT 2, and a GRAMMAR FINDING — an @Composable-annotated slot. The dormant rule
-  # carried a `@Composable` exemption; it was unreachable IN PRINCIPLE, not merely unused here.
-  # Measured 2026-08-17 against tree-sitter-kotlin: an annotated function type does not parse to a
-  # `function_type` node at all — the annotated type becomes an ERROR node (probe: 0 function_type,
-  # 1 type_modifiers, 1 annotation, 1 ERROR). So the rule cannot fire on this shape whatever the
-  # exemption says, and the clause was describing a protection it never provided. It is pinned HERE
-  # rather than deleted so this stays a tripwire: if the grammar ever learns to parse annotated
-  # function types, this case starts reporting and goes red, and the exemption question gets a
-  # deliberate answer instead of a silent one.
+  # Not an exemption: an annotated function type parses to an ERROR node, never a `function_type`, so
+  # the rule cannot fire here. If the grammar learns this shape, the case goes red and needs a decision.
   - 'class Screen(private val content: @Composable () -> Unit)'
   # THE EXEMPTION. Cancellables.runCatchingCancellable — `inline` is load-bearing and documented
   # in-file; a fun interface parameter here costs an allocation and forbids `return` from the lambda.

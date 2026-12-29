@@ -84,8 +84,7 @@ class StatusAccountsLineTest {
 
         val line = printed.lines().single { it.contains("on work") }
         assertTrue(line.contains("on work (1 of 2 open)"), line)
-        val plain = line.replace(Regex("\u001B\\[[0-9;]*m"), "").trimStart()
-        assertTrue(plain.startsWith("accounts  codex on work"), line)
+        assertTrue(line.trimStart().startsWith("accounts  codex on work"), line)
         assertTrue(line.contains("switched from primary to work 3m ago: 7d window exhausted"), line)
         // the line that names the console says the word too ("opens accounts, models and usage"), so a provider's
         // line is told by where the word stands; the head the pool is kept under is not named

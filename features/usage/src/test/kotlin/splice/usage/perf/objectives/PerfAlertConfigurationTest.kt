@@ -47,14 +47,24 @@ class PerfAlertConfigurationTest {
     fun `history retention expires old incidents explicitly and survives restart`(@TempDir tmp: Path) {
         ObjectiveFixture(tmp).use { fixture ->
             fixture.configure(objectiveSettings(hold = 0).replace("\"hold_ms\":10000", "\"hold_ms\":0"))
-            repeat(160) { index ->
+            // Each evaluation is a transition: a breach fires at once and the next healthy window resolves it.
+            val transitions = (0 until 160).map { index ->
                 fixture.duration = if (index % 2 == 0) 200.0 else 10.0
-                fixture.evaluate(120_000L + index * 61_000L)
+                fixture.evaluate(120_000L + index * 61_000L).event()
             }
             fixture.restart()
             val retained = takeReply(fixture.engine.history(0, 20_000_000))
-            assertTrue((retained["events"] as JsonArray).size <= 128)
-            assertTrue(requireNotNull(retained.long("expired_events")) > 0)
+            val events = (retained.getValue("events") as JsonArray).map { it.jsonObject }
+            val expired = requireNotNull(retained.long("expired_events"))
+            assertTrue(events.size in 1..128, "a bounded, nonempty history: ${events.size}")
+            assertTrue(expired > 0)
+            assertEquals(160L, events.size + expired, "every transition is either kept or counted as expired")
+            assertEquals("resolved", events.last().text("state"))
+            assertEquals(
+                transitions.takeLast(events.size).map { it.text("dedup_key") },
+                events.map { it.text("dedup_key") },
+                "the newest transitions, in order, the latest one last",
+            )
         }
     }
 }

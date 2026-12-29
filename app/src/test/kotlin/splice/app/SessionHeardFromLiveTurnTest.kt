@@ -148,9 +148,9 @@ class SessionHeardFromLiveTurnTest {
         val head = head(root, mock, publisher, turns)
         val client = HttpClient(CIO) { expectSuccess = false }
         mock.resetHold()
-        head.start()
-        awaitListening(head.port)
         try {
+            head.start()
+            awaitListening(head.port)
             val held = async(Dispatchers.IO) { heldTurn(client, head.port) }
             until("the turn is live") { turns.list().any { it.session == SESSION } }
             assertEquals(T0, publisher.sessionsHeard()[SESSION], "heard when the turn started")

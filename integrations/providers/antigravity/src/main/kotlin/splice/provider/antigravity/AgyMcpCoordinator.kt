@@ -86,7 +86,7 @@ internal class AgyMcpCoordinator(
         }
         val declared = files.load(target.strictMcp)
         val merged = mergeSpecs(declared.person + desktopSpecs + declared.project)
-        agyStarts = AgyOwnServers(target.env).names() - declared.project.map(AgyMcpSpec::name).toSet()
+        agyStarts = AgyOwnServers(target.env, target.log).names() - declared.project.map(AgyMcpSpec::name).toSet()
         val handed = handedOver(merged)
         registerSdk(handed)
         val encoded = encoder.encode(handed, bridge)
@@ -105,8 +105,8 @@ internal class AgyMcpCoordinator(
         return LiveOpenResult(agySession, opened.resumed, mcpApplied, unusable, modelRefusal)
     }
 
-    /** Handles `mcp_set_servers`: adds any new servers via `session/resume` while reporting dropped servers as errors
-     *  (agy cannot stop servers it already started). */
+    /** Handles `mcp_set_servers`: adds any new servers via `session/resume` while reporting dropped and changed servers
+     *  as errors (agy cannot stop or restart servers it already started). */
     suspend fun setServers(
         session: AgySession?,
         request: JsonObject,
@@ -114,19 +114,15 @@ internal class AgyMcpCoordinator(
     ): JsonObject {
         val diff = mcpState.diffForSet(mergeSpecs(readSetSpecs(request)))
         if (diff.added.isEmpty()) {
-            return mcpState.setServersResponse(emptyList(), diff.dropped, addError = null)
+            return mcpState.setServersResponse(diff, addError = null)
         }
-        val agy = session ?: return mcpState.setServersResponse(
-            diff.added.map(AgyMcpSpec::name),
-            diff.dropped,
-            addError = "agy is not running",
-        )
+        val agy = session ?: return mcpState.setServersResponse(diff, addError = "agy is not running")
         registerSdk(handedOver(diff.added))
         val encoded = encoder.encode(handedOver(diff.nextAll), bridge)
         val resumeJob = io.scope.async { agy.resumeWithMcp(target.cwd.toString(), encoded) }
         val refusal = awaitWhilePumping(resumeJob, io.started.connection, onAgy)
         if (refusal == null) mcpState.commitAdded(diff.added)
-        return mcpState.setServersResponse(diff.added.map(AgyMcpSpec::name), diff.dropped, addError = refusal)
+        return mcpState.setServersResponse(diff, addError = refusal)
     }
 
     /** One of each name in [specs] and splice's own, the last one of a name winning. */

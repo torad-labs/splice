@@ -211,8 +211,7 @@ internal class McpPostHandler(
     ): McpReply {
         val id = msg.getValue("id")
         // The child's ToolsListCache must only ever see the original, unrestricted response.
-        val raw = server.call(session.id, id, msg)
-        sessions.touch(session)
+        val raw = server.call(session.server, session.id, id, msg)
         val answer = if (gate != null && codec.method(msg) == "tools/list") gate.listing(raw) else raw
         return McpReply(HttpStatus.OK, codec.encode(answer), session.id)
     }

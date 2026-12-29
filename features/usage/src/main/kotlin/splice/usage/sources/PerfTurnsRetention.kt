@@ -11,8 +11,21 @@ internal class PerfTurnsRetention : PerfLineKeep {
             if (!names.contains(it)) textBytes += PERF_STRING_OVERHEAD_BYTES + it.length * PERF_CHAR_BYTES
             shared
         }
-        // Request and trace identities are not interned: one-off values cannot crowd repeated descriptions out.
-        listOf(row.turn, row.turnId, row.transcript.responseMessageId, row.transcript.messagesHash).forEach {
+        // Text of a row's own is not interned, so one-off values cannot crowd the repeated descriptions out.
+        listOf(
+            row.turn,
+            row.turnId,
+            row.facts.providerMessage,
+            row.transcript.responseMessageId,
+            row.transcript.messagesHash,
+            row.transcript.door,
+            row.transcript.held.on,
+            row.transcript.held.skipped,
+            row.transcript.held.failed,
+            row.transcript.workedFor,
+            row.transcript.agent.id,
+            row.transcript.agent.parent,
+        ).forEach {
             if (it != null) textBytes += PERF_STRING_OVERHEAD_BYTES + it.length * PERF_CHAR_BYTES
         }
         return line.copy(

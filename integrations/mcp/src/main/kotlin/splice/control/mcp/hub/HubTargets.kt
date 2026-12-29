@@ -79,6 +79,12 @@ internal class HubTargets(
     fun error(status: Int, words: String): McpHubReply =
         McpHubReply(status, JsonWire.string(buildJsonObject { put("error", words) }))
 
+    /** An action with nothing to tell: 204 once done, 503 with the words when it was refused. */
+    fun settled(result: McpResult<Unit>): McpHubReply = when (result) {
+        is McpResult.Served -> McpHubReply(HubResponses.NO_CONTENT, null)
+        is McpResult.Refused -> error(HttpStatus.SERVICE_UNAVAILABLE, result.reason)
+    }
+
     private fun shared(plan: McpPlan, server: String): HubTarget {
         val spec = plan.hosted.getValue(server)
         val digest = tuple.digest(spec)

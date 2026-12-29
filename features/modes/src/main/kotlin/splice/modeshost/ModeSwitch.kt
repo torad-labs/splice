@@ -54,11 +54,14 @@ public class ModeSwitch(private val modes: DaemonModes) {
     }
 
     /** The daemon follows mode [name]'s table as splice.toml holds it after the write, every key in it, an operator's
-     *  edit since boot included; a table boot would refuse is followed as none, so it opens no route. */
+     *  edit since boot included; a table boot would refuse is followed as none, so it opens no route. A file
+     *  written again meanwhile is followed again, so the last table written is the one followed. */
     private fun follow(name: String, writer: TopologyWriter) {
-        val tables = CapabilityToml.split(Files.readString(writer.path), MODE_TABLES).tables.filter { it.name == name }
-        val now = ModeSettingsReader(modes.providers.toSet(), null).read(tables).settings[name]
-        modes.follow(if (now == null) modes.settings - name else modes.settings + (name to now))
+        do {
+            val text = Files.readString(writer.path)
+            val tables = CapabilityToml.split(text, MODE_TABLES).tables.filter { it.name == name }
+            modes.follow(name, ModeSettingsReader(modes.providers.toSet(), null).read(tables).settings[name])
+        } while (Files.readString(writer.path) != text)
     }
 
     private fun parse(mode: FoundMode, body: JsonObject): Change {

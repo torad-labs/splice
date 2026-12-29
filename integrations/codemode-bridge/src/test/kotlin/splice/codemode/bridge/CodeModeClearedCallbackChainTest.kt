@@ -18,10 +18,9 @@ import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.TurnOutcome
 import splice.core.turn.TurnScope
 import splice.core.util.JsonScalars
-import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 
-class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
+class CodeModeClearedCallbackChainTest : CodeModeClearedChainSupport() {
     private data class Chain(
         val manager: CodexCodeModeBridge,
         val history: List<JsonObject>,
@@ -48,8 +47,7 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
             results.forEach { result ->
                 assertTrue(result in sent, "${JsonScalars.str(result, "call_id")} goes out cleared")
             }
-            val calls = chain.canonical.filter { JsonScalars.str(it, "type") == "custom_tool_call" }
-            val gpts = calls.mapNotNull { JsonScalars.str(it, "call_id") }.toSet()
+            val gpts = scriptIds(chain.canonical)
             assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
             assertEquals(next, sent.last())
         }
@@ -126,13 +124,7 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
                 ),
             ),
         )
-        val sink = RecordingSink()
-        var sent = emptyList<JsonObject>()
-        checkNotNull(request.roundInterceptor).intercept(request.requestBody.toString(), sink) { posted ->
-            sent = Json.parseToJsonElement(posted).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
-            RoundResult.Outcome(outcome)
-        }
-        return sink to sent
+        return post(request, outcome)
     }
 
     private fun clientMessage(item: JsonObject): JsonObject = when (JsonScalars.str(item, "type")) {
@@ -186,10 +178,6 @@ class CodeModeClearedCallbackChainTest : CodeModeBridgeTestSupport() {
             put("output", text)
         },
     )
-    private fun message(text: String): JsonObject = buildJsonObject {
-        put("role", "user")
-        put("content", text)
-    }
 
     private fun reasoning(n: Int): String = checkNotNull(
         ReasoningReplay.encodeReasoningEnvelope(

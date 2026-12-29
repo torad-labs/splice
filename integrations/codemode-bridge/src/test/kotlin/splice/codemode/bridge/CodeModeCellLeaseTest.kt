@@ -27,9 +27,6 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import java.nio.file.Path
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.hours
@@ -183,7 +180,7 @@ class CodeModeResumeLeaseTest : CodeModeBridgeTestSupport() {
     @Test
     fun `an arriving callback protects its own over-age cell without pool pressure`() = runTest {
         val clock = MutableClock(1_000)
-        val runtime = completingRuntime()
+        val runtime = readThenDone()
         val manager = bridge(runtime, clock = clock)
         try {
             val sink = RecordingSink()
@@ -243,7 +240,7 @@ class CodeModeResumeLeaseTest : CodeModeBridgeTestSupport() {
     @Test
     fun `callback application holds a lease across a capacity reap race`() = runTest {
         val clock = MutableClock(1_000)
-        val runtime = completingRuntime()
+        val runtime = readThenDone()
         val manager = bridge(runtime, clock = clock)
         val reached = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -293,14 +290,10 @@ class CodeModeResumeLeaseTest : CodeModeBridgeTestSupport() {
             manager.onHeadStop()
         }
     }
-
-    private fun completingRuntime() = ScriptedRuntime(
-        ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))),
-    )
 }
 
 private class LeaseFixture(dir: Path) {
-    val wall = LeaseClock(0)
+    val wall = CodeModeBridgeTestSupport.MutableClock(0)
     var elapsed = 0L
     val alive = mutableMapOf<String, Boolean?>()
 
@@ -336,10 +329,4 @@ private class LeaseFixture(dir: Path) {
 private class LeaseCell : CodeModeCell {
     override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = CodeModeStep.Completed("done")
     override fun close() = Unit
-}
-
-private class LeaseClock(var now: Long) : Clock() {
-    override fun instant(): Instant = Instant.ofEpochMilli(now)
-    override fun getZone(): ZoneId = ZoneId.of("UTC")
-    override fun withZone(zone: ZoneId): Clock = this
 }

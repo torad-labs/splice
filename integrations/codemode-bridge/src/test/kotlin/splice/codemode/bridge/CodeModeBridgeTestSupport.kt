@@ -362,6 +362,11 @@ abstract class CodeModeBridgeTestSupport {
         override fun close() = Unit
     }
 
+    /** A script that asks for one Read, then finishes with "done". */
+    protected fun readThenDone() = ScriptedRuntime(
+        ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))),
+    )
+
     protected class ScriptedCell(private val steps: ArrayDeque<CodeModeStep>) : CodeModeCell {
         var advances = 0
         var closed = false
@@ -378,7 +383,7 @@ abstract class CodeModeBridgeTestSupport {
         }
     }
 
-    protected class MutableClock(var now: Long) : Clock() {
+    class MutableClock(var now: Long) : Clock() {
         override fun instant(): Instant = Instant.ofEpochMilli(now)
         override fun withZone(zone: ZoneId): Clock = this
         override fun getZone(): ZoneId = ZoneId.of("UTC")

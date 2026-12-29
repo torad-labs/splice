@@ -44,7 +44,7 @@ private const val ANSWER = "The timeout is 10 s."
 class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a finished script's preface is placed once and its result goes back to it`() = runTest {
-        val runtime = runtime()
+        val runtime = readThenDone()
         val manager = bridge(runtime)
         val read = finish(manager)
 
@@ -57,10 +57,10 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a finished record written before continuity carried a phase is folded once, its preface sent once`() =
         runTest {
-            val read = finish(bridge(runtime()))
+            val read = finish(bridge(readThenDone()))
             writtenByV3()
 
-            val upstream = next(bridge(runtime()), answered(read))
+            val upstream = next(bridge(readThenDone()), answered(read))
 
             assertEquals(1, prefaces(upstream), upstream)
             assertFalse(read in upstream, "the script's call went upstream as a client call: $upstream")
@@ -86,7 +86,7 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a preface the client replays as the answer is still the script's own, not new content`() =
         runTest {
-            val runtime = runtime()
+            val runtime = readThenDone()
             val manager = bridge(runtime)
             val sink = RecordingSink()
             manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
@@ -105,11 +105,6 @@ class CodeModeContinuityPhaseTest : CodeModeBridgeTestSupport() {
             assertEquals(2, runtime.cell.advances, "the script got its result")
             assertEquals(1, prefaces(upstream), upstream)
         }
-
-    /** A script that asks for one Read, then finishes. */
-    private fun runtime() = ScriptedRuntime(
-        ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))),
-    )
 
     /** The model says [PREFACE] and starts the script; the client answers its Read. The Read's id. */
     private suspend fun finish(manager: CodexCodeModeBridge): String {

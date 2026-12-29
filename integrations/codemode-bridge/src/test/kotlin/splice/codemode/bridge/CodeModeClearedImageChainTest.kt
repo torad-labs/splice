@@ -5,7 +5,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,27 +13,21 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.parse.AnthropicParse
 import splice.core.reasoning.ReasoningReplay
-import splice.core.turn.TurnOutcome
 import splice.core.turn.TurnScope
 import splice.core.util.JsonScalars
 import splice.dialect.responses.buildResponsesTestRequest
 import splice.provider.codex.CodexQuirks
 import splice.upstream.BuiltTurn
-import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 
 /** Uses the ordinary dialect renderer: its image output text differs from the script's annotated text. */
-class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
+class CodeModeClearedImageChainTest : CodeModeClearedChainSupport() {
     private data class Chain(
         val manager: CodexCodeModeBridge,
         val ids: List<String>,
         val canonical: List<JsonObject>,
     )
 
-    /** Fix 2, goal item 3: a result Claude Code cleared, as its context management clears old tool results, is a part
-     *  of the history Claude Code changed, so it goes out as Claude Code sent it: the client's tool call with the
-     *  cleared text, never GPT's script with the content Claude Code cleared. Replaces the Oct 2026 rule that kept
-     *  GPT's canonical script for a verified clear. */
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `cleared image callbacks go out as the client's tool calls with the cleared text`(restart: Boolean) = runTest {
@@ -51,8 +44,7 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
             assertTrue(IMAGE_CHAIN_CLEAR in result.toString(), "$id goes out cleared: $result")
         }
         assertFalse(sent.any { DARK_PNG in it.toString() })
-        val calls = chain.canonical.filter { JsonScalars.str(it, "type") == "custom_tool_call" }
-        val gpts = calls.mapNotNull { JsonScalars.str(it, "call_id") }.toSet()
+        val gpts = scriptIds(chain.canonical)
         assertFalse(sent.any { JsonScalars.str(it, "call_id") in gpts })
     }
 
@@ -131,16 +123,6 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
         )
     }
 
-    private suspend fun post(request: BuiltTurn, outcome: TurnOutcome): Pair<RecordingSink, List<JsonObject>> {
-        val sink = RecordingSink()
-        var sent = emptyList<JsonObject>()
-        checkNotNull(request.roundInterceptor).intercept(request.requestBody.toString(), sink) { posted ->
-            sent = Json.parseToJsonElement(posted).jsonObject.getValue("input").jsonArray.map { it.jsonObject }
-            RoundResult.Outcome(outcome)
-        }
-        return sink to sent
-    }
-
     private fun callback(id: String, parts: List<JsonObject>): List<JsonObject> = listOf(
         buildJsonObject {
             put("role", "assistant")
@@ -185,11 +167,6 @@ class CodeModeClearedImageChainTest : CodeModeBridgeTestSupport() {
     private fun image(data: String): List<JsonObject> = text("same caption") + Json.parseToJsonElement(
         """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$data"}}""",
     ).jsonObject
-
-    private fun message(value: String): JsonObject = buildJsonObject {
-        put("role", "user")
-        put("content", value)
-    }
 
     private fun reasoning(n: Int): String = checkNotNull(
         ReasoningReplay.encodeReasoningEnvelope(

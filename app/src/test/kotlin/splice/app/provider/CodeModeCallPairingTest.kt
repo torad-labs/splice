@@ -89,7 +89,10 @@ class CodeModeCallPairingTest {
             repeat(PROPERTY_RUNS) { run ->
                 val random = Random(run)
                 val rig = if (random.nextBoolean()) socket else http
-                stories += "run $run: " + GeneratedSession(rig, gpt, random, run).play()
+                val before = ledger.requestCount()
+                val story = "run $run: " + GeneratedSession(rig, gpt, random, run).play()
+                assertTrue(ledger.requestCount() > before, "$story, and sent nothing to check")
+                stories += story
             }
             ledger.assertPaired("generated sessions:\n${stories.joinToString("\n")}", http, socket)
         }

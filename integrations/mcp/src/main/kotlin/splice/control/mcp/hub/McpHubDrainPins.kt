@@ -33,7 +33,7 @@ internal class McpHubDrainPins(
         val request = parsed.request ?: return targets.error(HttpStatus.BAD_REQUEST, parsed.error.orEmpty())
         val claim = parsed.claim?.takeIf { it.isNotEmpty() }
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the drain ownership claim names no claim")
-        return result(holders.confirmPin(request, claim, claims()))
+        return targets.settled(holders.confirmPin(request, claim, claims()))
     }
 
     fun release(body: String): McpHubReply {
@@ -41,13 +41,8 @@ internal class McpHubDrainPins(
         val request = parsed.request ?: return targets.error(HttpStatus.BAD_REQUEST, parsed.error.orEmpty())
         val claim = parsed.claim?.takeIf { it.isNotEmpty() }
             ?: return targets.error(HttpStatus.BAD_REQUEST, "the drain ownership claim names no claim")
-        return result(holders.releasePin(request, claim))
+        return targets.settled(holders.releasePin(request, claim))
     }
 
     private fun claims(): Set<HubDrainClaim> = front.report()?.claims.orEmpty()
-
-    private fun result(value: McpResult<Unit>): McpHubReply = when (value) {
-        is McpResult.Served -> McpHubReply(HubResponses.NO_CONTENT, null)
-        is McpResult.Refused -> targets.error(HttpStatus.SERVICE_UNAVAILABLE, value.reason)
-    }
 }

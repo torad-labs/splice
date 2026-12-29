@@ -17,23 +17,12 @@ import splice.core.topology.ProviderConfig
 import splice.models.discovery.Discovery
 import splice.models.list.RosterMiss
 import splice.storage.config.StatePaths
-import splice.upstream.Ticker
 import java.nio.file.Path
 
-private class ControlledTick : Ticker {
-    val asked = Channel<Long>(Channel.UNLIMITED)
-    val next = Channel<Boolean>(Channel.UNLIMITED)
-    override suspend fun awaitTick(intervalMs: Long): Boolean {
-        asked.send(intervalMs)
-        return next.receive()
-    }
-}
-
 class RosterRefreshTimerTest {
-    private suspend fun refresh(asked: Channel<Unit>, tick: ControlledTick) {
-        tick.next.send(true)
+    private suspend fun refresh(asked: Channel<Unit>, tick: HeldBeat) {
+        tick.beat() // publication precedes asking for the next tick
         asked.receive()
-        tick.asked.receive() // publication precedes asking for the next tick
     }
 
     @Test
@@ -44,7 +33,7 @@ class RosterRefreshTimerTest {
                 "https://synthetic.example.test/v1",
                 AuthConfig("api-key", env = "SYNTHETIC_KEY"),
             )
-            val tick = ControlledTick()
+            val tick = HeldBeat()
             var models = listOf(DiscoveredModel("synthetic-first"))
             var fail = false
             val asked = Channel<Unit>(Channel.UNLIMITED)
@@ -66,7 +55,7 @@ class RosterRefreshTimerTest {
             val job = rosters.start(this, mapOf("synthetic" to provider))
             try {
                 withTimeout(5_000) {
-                    assertEquals(900_000L, tick.asked.receive())
+                    assertEquals(900_000L, tick.waiting())
                     assertTrue(asked.tryReceive().isFailure, "no immediate duplicate request after startup")
                     models = models + DiscoveredModel("synthetic-second")
                     refresh(asked, tick) // publication precedes asking for the next tick

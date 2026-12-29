@@ -143,7 +143,7 @@ internal class NativeGrpcExecutionDriver(
                 run.span.outcome("bad")
                 if (!run.accepted) {
                     executions.abandon(run.operation)?.let { abandoned ->
-                        scope.launch { NativeGrpcAbandonedCells.terminate(channel, abandoned) }
+                        scope.launch { NativeGrpcAbandonedCells.terminate(channel, sink, abandoned) }
                     }
                 }
                 sink.emit(

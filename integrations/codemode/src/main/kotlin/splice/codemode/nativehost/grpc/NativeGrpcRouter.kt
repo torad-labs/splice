@@ -63,6 +63,8 @@ internal class NativeGrpcRouter(
 
     override fun withdraw(session: NativeGrpcSession): Unit = sessions.withdraw(session)
 
+    override fun offers(session: NativeGrpcSession): Boolean = sessions.get(session.localId) === session
+
     /** A failure on a session already lost or closed on purpose is no second loss: it only ends what still waits. */
     override fun invalidate(session: NativeGrpcSession, error: Throwable) {
         if (sessions.holds(session)) {

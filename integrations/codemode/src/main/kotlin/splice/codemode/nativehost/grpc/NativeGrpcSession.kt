@@ -21,6 +21,9 @@ internal interface NativeGrpcRunSink {
      *  hears of it may ask again at once and must then get a new session. [invalidate] comes after the report, because
      *  it answers everything still waiting with "session closed" instead of what went wrong. */
     fun withdraw(session: NativeGrpcSession)
+
+    /** Whether [session] still takes requests: it is neither lost, withdrawn nor closing. */
+    fun offers(session: NativeGrpcSession): Boolean
     fun invalidate(session: NativeGrpcSession, error: Throwable)
 
     /** The session was closed on purpose. */

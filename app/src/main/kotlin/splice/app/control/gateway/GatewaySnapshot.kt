@@ -15,6 +15,7 @@ import splice.client.ManagedFile
 import splice.client.ManagedSettings
 import splice.core.config.Knob
 import splice.core.config.KnobWords
+import splice.core.config.SpliceConfig
 import splice.core.util.EnvReader
 import splice.desktop.DesktopService
 import splice.desktop.GatewayModels
@@ -52,7 +53,7 @@ internal class GatewaySnapshot {
             put("switched_off", JsonArray(daemon.off().map { it.json() }))
             put("terminal", terminalJson(opened, lineup, catalog))
             put("desktop", desktopJson(daemon, opened, lineup, catalog))
-            put("defaults", defaultsJson(config))
+            put("defaults", defaultsJson(effective))
             put("providers", JsonArray(providers.map { it.json }))
             // Nov 30, 2026: a provider splice.toml declares that the gateway could not build, with why.
             putJsonArray("unbuilt_providers") {
@@ -166,8 +167,7 @@ internal class GatewaySnapshot {
                 "Code-tab wrapper is not installed; run `splice desktop wrapper --install` to install it"
     }
 
-    private fun defaultsJson(config: ConfigService): JsonObject {
-        val effective = config.getConfig()
+    private fun defaultsJson(effective: SpliceConfig): JsonObject {
         return buildJsonObject {
             put("effort", effective.effort)
             putJsonArray("effort_options") { KnobWords.EFFORT.forEach { add(JsonPrimitive(it)) } }

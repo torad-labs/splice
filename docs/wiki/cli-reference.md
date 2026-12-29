@@ -1731,7 +1731,7 @@ The `/health` body uses these fields; the ones marked optional appear only when 
 | `POST /api/topology/remove-lines` | `{"parts":["daemon.typo"]}` removes only unknown or retired lines. Returns `backup_path` and `switched_off`. Known or changed parts are refused. | [TopologyRoutes.kt](../../features/configuration/src/main/kotlin/splice/configuration/topology/TopologyRoutes.kt) |
 | `GET /api/topology`, `PUT /api/topology` | Reads or saves the topology through the one `splice.toml` writer. | [ConfigurationMount.kt](../../app/src/main/kotlin/splice/app/control/mount/ConfigurationMount.kt); [TopologyRoutes.kt](../../features/configuration/src/main/kotlin/splice/configuration/topology/TopologyRoutes.kt) |
 | `GET /api/heads/retired` | Removed heads whose data is retained. | [ConfigurationMount.kt](../../app/src/main/kotlin/splice/app/control/mount/ConfigurationMount.kt); [HeadRemoval.kt](../../app/src/main/kotlin/splice/app/head/HeadRemoval.kt) |
-| `GET /api/heads/{key}/removal`, `DELETE /api/heads/{key}` | Preview, or perform, a head's removal. | same |
+| `GET /api/heads/{key}/removal`, `DELETE /api/heads/{key}` | Preview, or perform, a head's removal. A head a session runs on answers 409 `{"error": "in use", "live_sessions": [...], "anyway": string}`; `?anyway=true` removes it, and those sessions lose it when splice next restarts. | same |
 | `GET /api/add/profiles` | Provider setup profiles. | [AddMount.kt](../../app/src/main/kotlin/splice/app/control/mount/AddMount.kt); [AddRoutes.kt](../../features/onboarding/src/main/kotlin/splice/onboarding/AddRoutes.kt) |
 | `POST /api/add` | Opens a setup draft. | same |
 | `GET /api/add/{id}`, `DELETE /api/add/{id}` | Polls, or discards, the draft. | same |

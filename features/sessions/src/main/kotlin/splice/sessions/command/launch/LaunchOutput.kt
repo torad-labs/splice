@@ -76,8 +76,8 @@ internal object LaunchOutput {
     }
 
     fun unreadableConfigMessage(profile: String, failure: Throwable): String =
-        "splice launch: splice.toml could not be read, so launch profile '$profile' was not found: " +
-            "${SafeFailureText.render(failure)}\nWithout --profile, or with --model <model>, this launch starts anyway"
+        "splice launch: splice.toml could not be read, so launch profile '$profile' was not looked up; " +
+            "leave out --profile to launch without one. ${SafeFailureText.render(failure)}"
 
     private fun peerStateLabel(peer: PeerLookupOutcome): String = when (peer) {
         is PeerLookupOutcome.Attached -> "attached"

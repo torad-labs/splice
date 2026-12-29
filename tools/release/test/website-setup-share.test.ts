@@ -56,7 +56,7 @@ describe("the share band's tabs", () => {
     const page = await open("/#share");
     const group = page.getByRole("radiogroup", { name: "More", exact: true });
     expect(await group.count()).toBe(1);
-    const names = await Promise.all((await group.getByRole("radio").all()).map((radio) => radio.evaluate<string>("(el) => el.labels[0].textContent")));
+    const names = await Promise.all((await group.getByRole("radio").all()).map((radio) => radio.evaluate((el) => el.labels[0].textContent)));
     expect(names).toEqual(["Options", "Status", "Network"]);
     await group.getByRole("radio", { name: "Status" }).focus();
     await page.keyboard.press("ArrowRight");

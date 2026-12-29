@@ -215,9 +215,12 @@ window.SETTINGS_LIVE = (() => {
     if (failures.length) return { state: 'refused', why: failures.join('; ') };
     return { state: 'applied', word: want ? 'All on' : 'All off' };
   };
-  /** MCP servers shared (one instance for all sessions) or one per session: [daemon] mcp_share, mcp_hosting cleared when on */
+  /** MCP servers shared (one instance for all sessions) or one per session: [daemon] mcp_share, mcp_hosting cleared when on.
+   *  The PUT writes the whole of splice.toml, so it starts from the file as it is now, never from this page's last read. */
   S.setShare = async on => {
-    const t = structuredClone(S.topology || {}); t.daemon = { ...(t.daemon || {}), mcp_share: on }; if (on) delete t.daemon.mcp_hosting;
+    const now = await API.get('/api/topology');
+    if (!now.ok) return { state: 'refused', why: why(now) };
+    const t = now.body.topology; t.daemon = { ...t.daemon, mcp_share: on }; if (on) delete t.daemon.mcp_hosting;
     const res = await API.put('/api/topology', { topology: t });
     if (!res.ok || (res.body && res.body.ok === false)) return { state: 'refused', why: (res.body && res.body.findings && res.body.findings.length) ? 'Config error' : why(res) };
     S.topology = t; S.mcp.shared = on;

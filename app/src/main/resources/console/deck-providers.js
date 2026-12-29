@@ -221,6 +221,7 @@
     ins.el.textContent = ''; providerLens(ins.el, p);
   }
   function openWith(anchor, fillBody, key) {
+    drop();
     $$('[aria-expanded="true"]', pv).forEach(x => x.setAttribute('aria-expanded', 'false'));
     anchor.setAttribute('aria-expanded', 'true'); openKey = key;
     ins.openBeside(anchor, el => { el.classList.remove('cmp-wide'); el.classList.add('wide'); fillBody(el); }, pv);
@@ -438,39 +439,53 @@
     };
     list();
   }
-  /** an add left open is ended on splice, so none waits there with nobody to finish it */
-  const drop = () => { if (adding && adding.id && !adding.saved) API.del('/api/add/' + enc(adding.id)); adding = null; };
+  const discard = a => { if (a.id && !a.saved) API.del('/api/add/' + enc(a.id)); };
+  /** an add left open is ended on splice, so none waits there with nobody to finish it; one whose save is sent goes on */
+  function drop() {
+    if (!adding) return;
+    const a = adding;
+    adding = null;
+    discard(a); a.left();
+  }
   async function runAdd(body, key, sv, say, clear) {
     drop();
-    const a = adding = { id: null, saved: false };
+    // left ends the wait for a sign-in when the add is dropped, which can happen while any answer below is on its way
+    const a = adding = { id: null, saved: false, left: () => {} };
     sv.set('saving', 'Adding'); saving++;
     try {
       const res = await API.post('/api/add', body);
+      if (adding !== a) { if (res.ok) { a.id = res.body.id; discard(a); } return; }
       if (!res.ok) { sv.set('refused', res.status === 409 ? 'Already added' : 'Not added'); say(why(res)); return; }
       a.id = res.body.id;
       if (res.body.sign_in_by === 'key' && key) {
         const put = await API.put('/api/keys/' + enc(res.body.key_env), { value: key });
+        if (adding !== a) return;
         if (!put.ok) { sv.set('refused', 'Key not saved'); say(why(put)); return; }
       }
       if (res.body.sign_in_by === 'login') {
         const add = '/api/add/' + enc(a.id), sg = { how: { start: `${add}/login`, body: {}, watch: add, end: `${add}/login` } };
         sv.set('saving', 'Signing in');
         const done = await new Promise(resolve => {
+          a.left = () => resolve(false);
           sg.on = {
             held: () => adding === a, draw: () => { if (sg.url) { say(''); const link = h('a', 'btn quiet press', 'Open the sign-in page'); link.href = sg.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; sv.closest('.lr').querySelector('.lr-why').replaceChildren(link); } },
             done: () => resolve(true), failed: () => resolve(false),
           };
           SIGNIN.start(sg, sg.on);
         });
+        if (adding !== a) return;
         if (!done) { sv.set('refused', sg.fail ? sg.fail.word : 'Not completed'); say(sg.why || ''); return; }
       }
       sv.set('saving', 'Verifying');
       const v = await API.post('/api/add/' + enc(a.id) + '/verify', {});
+      if (adding !== a) return;
       const failed = ((v.body && v.body.checks) || []).filter(c => !c.ok && c.name !== 'models');
       if (!v.ok || failed.length) { sv.set('refused', 'Not added'); say(failed.length ? failed.map(c => c.name + (c.detail ? ': ' + c.detail : '')).join(', ') : why(v)); return; }
+      a.saved = true;
       const s = await API.post('/api/add/' + enc(a.id) + '/save', {});
-      if (!s.ok) { sv.set('refused', 'Not added'); say(why(s)); return; }
-      a.saved = true; adding = null; clear();
+      if (!s.ok) { a.saved = false; if (adding !== a) discard(a); sv.set('refused', 'Not added'); say(why(s)); return; }
+      if (adding === a) adding = null;
+      clear();
       sv.set('applied', 'Added');
       await read();
     } finally { saving--; }

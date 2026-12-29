@@ -520,6 +520,7 @@ journal too.
 | `<settings dir>/peers/<name>/peer.key` | the peer's key, the only copy |
 | `<settings dir>/peers/<name>/webhook.secret` | the webhook signing secret |
 | `<settings dir>/peers/<name>/webhook.bearer` | the optional webhook bearer |
+| `<settings dir>/peers/<name>/webhook.secret.<id>` and `webhook.bearer.<id>` | the same two for one webhook, named in `peer.json` beside its URL, so a push to one receiver never carries another's; the ones before the last `set` stay until the next |
 | `<state dir>/peers/<name>/journal.jsonl` | what the peer received, rotated at 50 MiB |
 | `<state dir>/peers/<name>/outbox.jsonl` | one line per send, with its id, the size and the SHA-256 of the text, never the text |
 | `<state dir>/peers/<name>/codex.cursor` | a codex peer's last message handed to its thread |

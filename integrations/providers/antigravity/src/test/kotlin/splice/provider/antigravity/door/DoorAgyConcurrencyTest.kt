@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -77,6 +78,14 @@ class DoorAgyConcurrencyTest {
             }
         }
 
+    private fun withEnvironment(request: JsonObject): JsonObject {
+        val note = buildJsonObject {
+            put("role", "system")
+            put("content", "Current environment")
+        }
+        return JsonObject(request + ("messages" to JsonArray(request.getValue("messages").jsonArray + note)))
+    }
+
     @Test
     fun `late parallel tool call after pause window is delivered on follow-up turn without error or hang`() =
         runBlocking {
@@ -96,7 +105,7 @@ class DoorAgyConcurrencyTest {
 
                     val sink2 = RecordingSink()
                     val req2 = DoorTestFixtures.toolFollowUp(tools, "prices", listOf(first), listOf("$142.50"))
-                    val res2 = withTimeout(WAIT_MS) { engine.serve(req2, "gem-4-neon", sink2) }
+                    val res2 = withTimeout(WAIT_MS) { engine.serve(withEnvironment(req2), "gem-4-neon", sink2) }
                     assertTrue(res2 is DoorAgyTurnResult.Completed && res2.hasToolUse, "expected call2: $res2")
                     val second = sink2.tools.single()
                     assertEquals("""{"symbol":"AMD"}""", second.third)

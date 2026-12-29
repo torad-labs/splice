@@ -6,7 +6,7 @@
 // `commentDecoy()` below is the mutant that proves it every run.
 //
 // Bun.YAML.parse returns a DIFFERENT SHAPE per document count — a single mapping is an object, a
-// stream of two is an array (tools/gate/src/lib/ruledocs.ts:14). A workflow file is one document by
+// stream of two is an array (documents, tools/gate/src/lib/rules.ts). A workflow file is one document by
 // definition (actions/runner parses it as one), so a non-object parse is a refusal here rather than
 // an `Array.isArray` dance that would silently check document 0 of a file nobody meant to write.
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -3,12 +3,11 @@
 // what the edits are and why the output is verified.
 package splice.core.topology.toml
 
-// Key spelling: how a TOML key compares, renders and escapes, and the canonical JSON tree.
-
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.capability.TomlValueRead
 
 private const val CONTROL_LIMIT = ' '
 
@@ -19,13 +18,20 @@ public class TomlKeys(private val controls: Controls = Controls.UNICODE) {
 
     private val bare = Regex("[A-Za-z0-9_-]+")
 
-    /** One layer of TOML quoting removed. ktoml hands a quoted key back WITH its quotes (see
-     *  ProviderConfig.staticHeaders), so both spellings of one key must compare equal. */
+    /** One layer of TOML quoting removed: a literal (single-quoted) key as it stands, a basic (double-quoted) one with
+     *  its escapes read, and a basic one with an escape TOML does not have as it stands. ktoml hands a quoted key back
+     *  WITH its quotes (see ProviderConfig.staticHeaders), so every spelling of one key must compare equal. */
     public fun unquote(raw: String): String {
-        val wrapped = raw.length > 1 && raw.first() in "\"'"
-        val quoted = wrapped && raw.last() == raw.first()
-        return if (quoted) raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\\\", "\\") else raw
+        val quote = raw.firstOrNull()
+        val inner = if (raw.length > 1 && raw.last() == quote) raw.substring(1, raw.length - 1) else raw
+        return when (quote) {
+            '\'' -> inner
+            '"' -> if ('\\' in inner) read(raw) ?: inner else inner
+            else -> raw
+        }
     }
+
+    private fun read(quoted: String): String? = (TomlValueRead(quoted).read() as? JsonPrimitive)?.content
 
     public fun render(key: String): String = if (bare.matches(key)) key else "\"${escape(key)}\""
 

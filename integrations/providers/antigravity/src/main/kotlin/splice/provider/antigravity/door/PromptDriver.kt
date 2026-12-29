@@ -115,10 +115,6 @@ internal class PromptDriver(
     private suspend fun deliverLocal(call: BridgedToolCall, answer: DoorToolAnswer) {
         val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(answer.text)), answer.error)
         tools.journal.finish(listOf(result))
-        val status = if (answer.error) "reported an error" else "finished"
-        val receipt = "\n[Splice] ${call.name} $status.\n"
-        said.append(receipt)
-        sink.onText(receipt)
         bridge.supplyResults(mailbox, listOf(result))
     }
 

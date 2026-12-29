@@ -8,6 +8,7 @@ import { GATE_TREE, PRE_PUSH_TREE, prePushHome, prePushTreesHome, preparePrePush
 
 const sh = (root: string, ...args: string[]): string => {
   const proc = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+  if (proc.status !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
   return proc.stdout.toString().trim();
 };
 

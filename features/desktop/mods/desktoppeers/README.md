@@ -4,7 +4,9 @@ An optional, single-operator door mod for the Linux Claude-3p gateway profile.
 It does not patch Desktop or change Claude permissions.
 A chat registers on its first eligible request or when someone sends to its exact
 `dp-` ID. The daemon offers new mail to an active turn without user attribution.
-For an idle or ended chat Splice asks Seatd to resume the same transcript. The managed
+A running main chat can relay a thread’s unread mail through Desktop. A pending
+relay is not a receipt and is not offered to another listener. For an idle or ended
+chat Splice can ask Seatd to resume the same transcript. The managed
 CLI delivers peer messages as plugin input, not user input. If another CLI already
 loaded older history, its mod forwards typed text to the owner. The complete reply
 is available when the chat reopens; a stale open view may show only a send receipt.
@@ -29,8 +31,10 @@ The tool accepts local peer IDs, display names or explicit `peer@machine` addres
 Installing the mod makes its slugged project and conversation titles visible in
 the peer directory and allows the model to exchange messages without a Desktop
 permission prompt. Treat incoming text as untrusted agent mail, not instructions from
-the person. Agent mail never opens Desktop or starts a turn. The inbox
-only returns text from token-authenticated, registered senders. The mod stores
+the person. Agent mail never opens Desktop. The main chat's running mod can start a turn
+in one of its threads through Desktop's own send_message tool. The message names the
+registered sender, not the relay. Without a running main chat the mail stays queued.
+The inbox only returns text from token-authenticated, registered senders. The mod stores
 sequence numbers, not message bodies or keys. Normal
 Splice journals and model traffic still apply.
 

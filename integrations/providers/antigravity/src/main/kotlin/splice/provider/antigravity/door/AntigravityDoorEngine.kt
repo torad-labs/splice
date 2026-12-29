@@ -69,6 +69,7 @@ public sealed class DoorAgyTurnResult {
         val message: String,
         val signedOut: Boolean = false,
         val limited: Boolean = false,
+        val invalidRequest: Boolean = false,
     ) : DoorAgyTurnResult()
 }
 
@@ -154,7 +155,12 @@ public class AntigravityDoorEngine(
         turn: DoorTurnScope = DoorTurnScope(),
         respond: DoorAgyResponder<T>,
     ): T {
-        val ask = DoorAgyRequestParser.parse(request, upstreamModel, turn)
+        val ask = DoorAgyRequestParser.read(request, upstreamModel, turn)
+            ?: return respond(
+                DoorAgyDispatch.Ready {
+                    DoorAgyTurnResult.Failed("Expected message content in messages[].content.", invalidRequest = true)
+                },
+            )
         return holdResponse {
             if (turn.compaction || turn.auxiliary) serveAuxiliary(ask, respond) else serveReserved(ask, respond)
         }

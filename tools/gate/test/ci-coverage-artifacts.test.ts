@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { retainCoverage, collectCoverage } from "../src/ci-coverage/artifacts.ts";
 import { layout } from "../src/lib/repo.ts";
@@ -22,6 +22,13 @@ test("coverage merge accepts exactly the complete candidate's binaries and rejec
     expect(() => collectCoverage(root, input, "stale")).toThrow();
     const receipt = join(input, "0/receipt.json");
     const original = readFileSync(receipt, "utf8");
+    // Shard 0 again under a key that is not the number 0, in the place of shard 1.
+    const twice = join(root, "twice");
+    cpSync(input, twice, { recursive: true });
+    rmSync(join(twice, "1"), { recursive: true });
+    cpSync(join(input, "0"), join(twice, "1"), { recursive: true });
+    writeFileSync(join(twice, "1/receipt.json"), JSON.stringify({ ...JSON.parse(original), shard: "0" }));
+    expect(() => collectCoverage(root, twice, "candidate")).toThrow("Stale or duplicate coverage shard");
     rmSync(receipt);
     expect(() => collectCoverage(root, input, "candidate")).toThrow();
     writeFileSync(receipt, original);

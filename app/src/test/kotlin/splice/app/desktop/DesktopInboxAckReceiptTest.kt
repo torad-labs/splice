@@ -465,7 +465,7 @@ class DesktopInboxAckReceiptTest {
             register()
             letter(1L, "first")
             letter(2L, "second")
-            val daemon = Daemon(ReadyHelpers()) { mail.ackMessage(CHAT, "first") }
+            val daemon = Daemon(ReadyHelpers()) { mail.ackMessage(CHAT, 1L) }
             daemon.mount(this)
 
             assertEquals(HttpStatusCode.OK, ack(client, 2L))
@@ -568,7 +568,7 @@ class DesktopInboxAckReceiptTest {
             writerSent("first")
             letter(1L, "first")
             // The chat took the letter as a command, so the inbox never acknowledged it.
-            mail.ackMessage(CHAT, "first")
+            mail.ackMessage(CHAT, 1L)
             journalRolledTwice()
             val daemon = Daemon(ReadyHelpers())
             daemon.mount(this)

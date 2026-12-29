@@ -14,6 +14,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
@@ -29,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
 private const val JOURNAL_WAIT_ATTEMPTS: Int = 20
 private const val JOURNAL_WAIT_STEP_MS: Long = 25L
 private const val QUEUED_REASON = "Desktop queued the message; waiting for the command to start"
+private const val THREAD_REASON = "Queued in the Project inbox until its main chat can send to this thread"
+private const val THREAD_PENDING_REASON = "Waiting for the Project thread to confirm the handoff; not sending it again"
 private const val NEXT_TURN_REASON = "Waiting in the Project inbox for the chat’s next turn"
 private const val DEFAULT_RECEIPT_WAIT_MS: Long = 5_000L
 private const val DEFAULT_STEER_STATUS_POLL_MS: Long = 1_000L
@@ -61,9 +64,9 @@ public data class DesktopDeliveryTiming(
 )
 
 /**
- * The peer journal orders both live and recovered mail. An active HostLoop or its independent owner
- * accepts agent input. A later send can never advance the cursor over an uncertain earlier handoff.
- * Startup also returns outstanding receipts for mail the Project inbox explicitly acknowledged.
+ * The journal orders live and recovered mail. A live turn or Project owner can take the unread
+ * head directly. A running main chat can also dispatch its own thread's mail. An uncertain
+ * handoff blocks later entries. Only startup replays receipts owed for explicit inbox reads.
  */
 public class DesktopPeerDirectDelivery(
     private val steer: ActiveDesktopSteer,
@@ -91,8 +94,17 @@ public class DesktopPeerDirectDelivery(
         var command = MailCommand.ABSENT
         var lastReason: String? = null
 
-        fun entered(steer: DesktopSteer?): Boolean =
-            handoff != null && steer?.status(message.steerId)?.delivery == SteerDelivery.ENTERED
+        fun entered(active: ActiveDesktopSteer): Boolean =
+            handoff != null && active()?.status(message.steerId)?.delivery == SteerDelivery.ENTERED
+
+        suspend fun waitingForThread(ticket: PeerThreadTicket?) {
+            val reason = when {
+                command == MailCommand.SUBMITTED -> QUEUED_REASON
+                ticket == null || ticket.refused == true -> THREAD_REASON
+                else -> THREAD_PENDING_REASON
+            }
+            waiting(reason)
+        }
 
         suspend fun waiting(reason: String) {
             if (reason != lastReason) {
@@ -106,6 +118,9 @@ public class DesktopPeerDirectDelivery(
         val channel: Channel<Work> = Channel(Channel.UNLIMITED),
         val queuedIds: MutableSet<String> = ConcurrentHashMap.newKeySet(),
     )
+
+    /** Native thread delivery is carried by the main chat's mod, not by a new CLI. */
+    public val threads: DesktopThreadRelay = DesktopThreadRelay(store, mail, scope, timing, waiter)
 
     private val liveness = DesktopProjectChatLiveness()
     private val journalMail = DesktopJournalMail()
@@ -158,9 +173,10 @@ public class DesktopPeerDirectDelivery(
     override fun confirmedAt(peer: String, id: String, sender: String): Long? {
         val peerMail = mail() ?: return null
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
-        val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
-        val message = journalMail.read(peer, row)?.takeIf { it.id == id && it.sender == sender } ?: return null
-        val journaledAt = JsonScalars.long(row, "at") ?: 0L
+        val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull()
+        val journaledAt = JsonScalars.long(row, "at") ?: return null
+        val message = row?.let { journalMail.read(peer, it) }
+            ?.takeIf { it.seq == seq && it.id == id && it.sender == sender } ?: return null
         val handoff = steer()?.acceptedPeer(message)
         val audit = DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, journaledAt)
         // The audit goes before the wake, whose own look at the log does not know the handoff. Once the journal has
@@ -178,7 +194,10 @@ public class DesktopPeerDirectDelivery(
             val owed = inbox.acknowledged(peer).filter { !it.told && it.seq in (after + 1)..through }
             for (letter in owed) {
                 val row = letter.row
-                val receipt = journalMail.read(peer, row)?.let { receiptForRow(it, row) }
+                val receipt = journalMail.read(peer, row)?.let {
+                    threads.remove(it)
+                    receiptForRow(it, row)
+                }
                 val outcome = receipt?.send(DeliveryStatus.DELIVERED, "Acknowledged by the Project inbox")
                     ?: ReceiptOutcome.NO_RECIPIENT
                 if (outcome != ReceiptOutcome.FAILED) inbox.told(peer, letter.seq)
@@ -240,7 +259,7 @@ public class DesktopPeerDirectDelivery(
                 Cancellables.runCatchingCancellable {
                     when (task) {
                         Idle -> mail()?.let { enqueueUnread(peer, it, it.readCursor(peer)) }
-                        is DeliveryTask -> if (drainEarlier(task)) processTask(task) else task.waiting(NEXT_TURN_REASON)
+                        is DeliveryTask -> processTask(task)
                     }
                 }.onFailure { failure ->
                     if (task is DeliveryTask) task.waiting(NEXT_TURN_REASON)
@@ -256,36 +275,41 @@ public class DesktopPeerDirectDelivery(
     }
 
     private suspend fun processTask(task: DeliveryTask) {
+        if (task.message.seq == null) task.message.seq = waitForJournal(task.peer, task.msgId)
         val active = steer()
         task.handoff = active?.acceptedPeer(task.message)
+        if (!drainEarlier(task)) return hold(task)
         if (task.recovered && task.audit.deliveredWakeAt() != null) {
             finish(task, DeliveryStatus.DELIVERED)
             return
         }
         if (settled(task)) return
         if (tryHandoff(task, active)) return
-        task.waiting(if (task.command == MailCommand.SUBMITTED) QUEUED_REASON else NEXT_TURN_REASON)
-        followEntry(task)
+        hold(task)
     }
 
     private suspend fun tryHandoff(task: DeliveryTask, active: DesktopSteer?): Boolean {
         if (task.command == MailCommand.SUBMITTED) {
             task.waiting(QUEUED_REASON)
-            return confirmUnknown(task)
+            if (!task.audit.hasNativeCommand) return confirmUnknown(task)
+            // The host already took this input. A restart while the thread waits on a card must
+            // neither resend it nor abandon the matching command start when the card is answered.
+            while (!isAlreadyRead(task.peer, task.msgId) && !settled(task)) waiter.wait(timing.steerStatusPollMs)
+            return true
         }
-        if (active == null) return false
+        if (active == null || threads.owns(task.message)) return false
+        if (task.recovered && task.handoff == null && threads.destination(task.message) != null) return false
         return trySteer(task, active)
     }
 
     /** A live send is also a chance to drain older, still unread mail. Stop at the first uncertain entry. */
     private suspend fun drainEarlier(task: DeliveryTask): Boolean {
         val inbox = mail() ?: return true
-        waitForJournal(task.peer, task.msgId)
-        val seq = inbox.seqOfMessage(task.peer, task.msgId) ?: return false
+        val seq = task.message.seq ?: return false
         var cursor = inbox.readCursor(task.peer)
         while (cursor < seq) {
             val row = inbox.inbox(task.peer, cursor, 1, messageKinds).items.singleOrNull() ?: break
-            if (JsonScalars.str(row, "id") == task.msgId) return true
+            if (JsonScalars.long(row, "seq") == seq) return true
             if (!drainHead(task, row)) return false
             cursor = inbox.readCursor(task.peer)
         }
@@ -296,8 +320,28 @@ public class DesktopPeerDirectDelivery(
         // Startup recovery already queued every row in order.
         if (task.recovered) return false
         val older = parseRecoveredTask(task.peer, row) ?: return false
+        if (threads.owns(older.message)) return false
         processTask(older)
         return isAlreadyRead(task.peer, older.msgId)
+    }
+
+    private suspend fun hold(task: DeliveryTask) {
+        val status = steer()?.status(task.message.steerId)?.delivery
+        val canRelay = task.handoff == null || status == SteerDelivery.MISSED
+        when {
+            task.command == MailCommand.SUBMITTED -> task.waiting(QUEUED_REASON)
+            canRelay && threads.destination(task.message) != null -> {
+                val ticket = threads.prior(task.message)
+                task.waitingForThread(ticket)
+                threads.offer(task.message, ticket) { dispatch ->
+                    if (settled(task)) return@offer MailCommand.STARTED
+                    task.waitingForThread(dispatch)
+                    task.command
+                }
+            }
+            else -> task.waiting(NEXT_TURN_REASON)
+        }
+        followEntry(task)
     }
 
     private fun followEntry(task: DeliveryTask) {
@@ -354,7 +398,7 @@ public class DesktopPeerDirectDelivery(
     }
 
     private suspend fun settled(task: DeliveryTask): Boolean {
-        if (task.entered(steer())) {
+        if (task.entered(steer)) {
             finish(task, DeliveryStatus.DELIVERED)
             return true
         }
@@ -373,7 +417,10 @@ public class DesktopPeerDirectDelivery(
 
     private suspend fun finish(task: DeliveryTask, status: DeliveryStatus, detail: String? = null) {
         task.receipt?.send(status, detail)
-        markRead(task.peer, task.msgId)
+        // A late command can outlive both journal files and a later send may reuse its ID.
+        val seq = task.message.seq ?: waitForJournal(task.peer, task.msgId)
+        if (seq != null) mail()?.ackMessage(task.peer, seq)
+        threads.remove(task.message)
     }
 
     private fun isAlreadyRead(peer: String, msgId: String): Boolean {
@@ -382,20 +429,13 @@ public class DesktopPeerDirectDelivery(
         return seq <= peerMail.readCursor(peer)
     }
 
-    private suspend fun markRead(peer: String, msgId: String) {
-        val peerMail = mail() ?: return
+    private suspend fun waitForJournal(peer: String, msgId: String): Long? {
+        val peerMail = mail() ?: return null
         repeat(JOURNAL_WAIT_ATTEMPTS) {
-            if (peerMail.ackMessage(peer, msgId) != null) return
+            peerMail.seqOfMessage(peer, msgId)?.let { return it }
             waiter.wait(JOURNAL_WAIT_STEP_MS)
         }
-    }
-
-    private suspend fun waitForJournal(peer: String, msgId: String) {
-        val peerMail = mail() ?: return
-        repeat(JOURNAL_WAIT_ATTEMPTS) {
-            if (peerMail.seqOfMessage(peer, msgId) != null) return
-            waiter.wait(JOURNAL_WAIT_STEP_MS)
-        }
+        return null
     }
 
     override fun close() {

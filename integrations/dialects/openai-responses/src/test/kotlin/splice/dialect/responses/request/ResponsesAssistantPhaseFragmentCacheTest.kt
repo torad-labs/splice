@@ -1,5 +1,9 @@
 package splice.dialect.responses.request
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -7,9 +11,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
+import splice.core.wire.AnthropicMessage
+import splice.core.wire.TextBlock
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.reasoning.InjectPriorReasoning
+import splice.upstream.memory.MessageFragmentContext
+import splice.upstream.memory.MessageFragments
 
 class ResponsesAssistantPhaseFragmentCacheTest {
     @Test
@@ -20,6 +28,21 @@ class ResponsesAssistantPhaseFragmentCacheTest {
 
         assertEquals("final_answer", assistantPhase(builder, ANSWER_BODY))
         assertEquals("commentary", assistantPhase(builder, TOOL_BODY))
+
+        // A cache full of messages their requests still hold keeps serving them: one more message, which cannot be
+        // admitted until a request ends, used to empty it.
+        val fragments = MessageFragments()
+        val context = MessageFragmentContext.key(buildJsonObject {})
+        var built = 0
+        fun mapped(number: Int): JsonArray =
+            fragments.message(context, AnthropicMessage("user", listOf(TextBlock("message $number")))) {
+                built++
+                JsonArray(listOf(JsonObject(mapOf("text" to JsonPrimitive("message $number")))))
+            }
+        val held = (0..CACHE_ENTRIES).map(::mapped)
+        built = 0
+        assertEquals(held[CACHE_ENTRIES / 2], mapped(CACHE_ENTRIES / 2))
+        assertEquals(0, built, "a message the cache held was mapped again")
     }
 
     @Test
@@ -48,6 +71,9 @@ class ResponsesAssistantPhaseFragmentCacheTest {
         handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
     )
 }
+
+/** How many messages the fragment cache holds at once. */
+private const val CACHE_ENTRIES = 2048
 
 private fun contextBody(role: String): String = """{"model":"m","messages":[
     {"role":"user","content":"Go."},

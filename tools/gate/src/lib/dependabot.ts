@@ -46,7 +46,7 @@ export function fnmatchCase(name: string, pattern: string): boolean {
     } else if (c === "[") {
       let j = i;
       let negate = false;
-      if (j < pattern.length && (pattern[j] === "!" || pattern[j] === "^")) {
+      if (j < pattern.length && pattern[j] === "!") {
         negate = true;
         j += 1;
       }
@@ -65,7 +65,8 @@ export function fnmatchCase(name: string, pattern: string): boolean {
           closed = true;
           break;
         }
-        inner += pattern[j] === "\\" ? "\\\\" : pattern[j];
+        // A `^` is a member like any other here, and only JavaScript's class would read a leading one as "not".
+        inner += pattern[j] === "\\" || pattern[j] === "^" ? `\\${pattern[j]}` : pattern[j];
         j += 1;
       }
       if (closed) {

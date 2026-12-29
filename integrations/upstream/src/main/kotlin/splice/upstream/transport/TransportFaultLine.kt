@@ -49,6 +49,7 @@ public object TransportFaultLine {
         val named = headline(chain, where)
         val detail = chain.firstNotNullOfOrNull { t -> t.message?.trim()?.takeIf { it.isNotEmpty() } }
             ?.replace(KTOR_URL, "url=$where")
+            ?.replace(URL_PAST_HOST, "$1$2")
         return when {
             // V4-349: with nothing to name and no text, the line still says what failed in words; the class
             // rides as a parenthetical for whoever debugs it, never as the headline.
@@ -61,13 +62,13 @@ public object TransportFaultLine {
     /** V4-242: a torn stream named in the words of what tore it. A transport tears a stream with its own sentence
      *  ("websocket stream ended mid-round") and hangs the cause beneath it; after a websocket peer's close, that cause is
      *  the close itself. So the words are the deepest non-blank message in [tear]'s cause chain (the chain's own bound,
-     *  FailureChain), or null when no link says anything. A URL in it keeps its scheme and host only: an HTTP client's
-     *  timeout text carries the whole request URL, and a path or query can carry a key. */
+     *  FailureChain), or null when no link says anything. A URL in it keeps its scheme, host and port only: an HTTP
+     *  client's timeout text carries the whole request URL, and its user, path or query can carry a key. */
     public fun tear(tear: Throwable): String? =
         FailureChain.links(tear)
             .mapNotNull { link -> link.message?.trim()?.takeIf { it.isNotEmpty() } }
             .lastOrNull()
-            ?.replace(URL_PAST_HOST, "$1")
+            ?.replace(URL_PAST_HOST, "$1$2")
 
     private fun unnamed(where: String, root: Throwable): String =
         "the connection to $where failed, and it gave no reason (${root::class.simpleName})"
@@ -167,9 +168,17 @@ public object TransportFaultLine {
             "okio's timeouts stay off until splice restarts; splice's own caps still end a stalled turn",
     )
 
+    // The rest of a URL inside a sentence, up to the next space. A ',' or ']' is the sentence's own only where the URL's
+    // characters end with it: an IPv6 host, a path or a query can hold either.
+    private const val URL_REST = """(?:[^\s,\]]|[,\]]++(?=[^\s,\]]))*+"""
+
     // Ktor's HttpTimeout messages: "Connect timeout has expired [url=<request url>, connect_timeout=…]".
-    private val KTOR_URL = Regex("""url=[^,\]]*""")
-    private val URL_PAST_HOST = Regex("""([a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\s,\]]+)[^\s,\]]*""")
+    private val KTOR_URL = Regex("url=$URL_REST")
+
+    // A URL's scheme, then its user and password, which are dropped, then its host and port, then the rest.
+    private val URL_PAST_HOST = Regex(
+        """([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s]*@)?((?:\[[^\]\s]*]|[^/?#\s,\]\[:]*)(?::\d+)?)$URL_REST""",
+    )
 
     // why: a URL with no explicit port means the scheme's registered default (RFC 9110 §4.2.1/4.2.2),
     // and the message names the port the client actually dialled.

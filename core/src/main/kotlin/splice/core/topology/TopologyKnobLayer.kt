@@ -1,20 +1,5 @@
-// PORT-OF: splice/core/topology/Topology.kt (Topology.configOverrides,
-// Topology.putLegacyProviderOverrides, DaemonConfig.putFoldOverrides) @ a941c17 — invariants
-// unchanged: every knob key string, every value spelling and the LinkedHashMap insertion order that
-// decides which knob wins on conflict. Only the receiver moved, from `topology.configOverrides()` to
-// `TopologyKnobLayer(topology).configOverrides()`. Split out 2026-08-18 (HD-25).
-//
-// WHY IT IS A PASSENGER IN THE SCHEMA FILE: this is the one place :core.topology hardcodes ANOTHER
-// package's vocabulary. "controlPort", "pinnedModel", "chatgptApiBase", "grokPort" and the rest are
-// splice.core.config Knob key names, carried here as bare strings with no compile-time link to the
-// typed keys they must match — a coupling the schema types themselves do not have, and one that a
-// reader of Topology.kt has no reason to expect to find there.
-//
-// WHY NOT splice.core.config, where the typed Knob keys live and this coupling could be checked by
-// the compiler: ConfigService already reads Topology (it takes the headOverrides layer this
-// produces), so parking the projection there would make splice.core.config and splice.core.topology
-// mutually dependent. Trading a package cycle for a compile-time key check is the worse deal;
-// topology placement keeps the direction one-way.
+// splice.toml projected onto the knob layers ConfigService reads. It lives here and not in splice.core.config because
+// ConfigService already reads Topology: the projection knows both, and the config service knows only its result.
 package splice.core.topology
 
 import splice.core.config.HeadOverrideLayer

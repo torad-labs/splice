@@ -6,6 +6,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -114,8 +115,8 @@ class SentCredentialRedactionTest {
 
         assertNull(filtered.said, "filtered said must be null when only the secret was echoed")
         assertNull(whole.said, "whole said must be null when only the secret was echoed")
-        assertFalse(sentValue in ProviderErrors.of(filteredKey)?.message.orEmpty())
-        assertFalse(sentValue in ProviderErrors.of(wholeKey)?.message.orEmpty())
+        assertEquals("", ProviderErrors.of(filteredKey)?.message)
+        assertEquals("", ProviderErrors.of(wholeKey)?.message)
     }
 
     @Test
@@ -128,6 +129,9 @@ class SentCredentialRedactionTest {
         val plainCause = Replies(OpenAiReplies).recording(plainKey)
             .http(reply(HTTP_INTERNAL_ERROR, "Gateway refused credential $sentValue on backend node", creds))
         assertFalse(sentValue in plainCause.said?.text.orEmpty(), "${plainCause.said?.text}")
+        val shown = "${reply(HTTP_INTERNAL_ERROR, "Gateway refused credential $sentValue", creds)}"
+        assertTrue("Gateway refused credential" in shown, shown)
+        assertFalse(sentValue in shown, shown)
         assertFalse(sentValue in ProviderErrors.of(plainKey)?.message.orEmpty())
 
         val padding = "word ".repeat(BOUNDARY_WORDS)

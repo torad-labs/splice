@@ -59,7 +59,8 @@ internal enum class CountRule(val min: Long? = null, val max: Long? = null) : Kn
     override fun parse(text: String): Long? = when {
         this == STRICT_COUNT -> text.toLongOrNull()?.takeIf { it >= checkNotNull(min) }
         this == ADMISSION && text.lowercase() in UNLIMITED -> 0L
-        else -> text.lowercase().toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+        // A double holds whole numbers exactly only up to 2^53, so a whole number is read as one first.
+        else -> text.toLongOrNull() ?: text.lowercase().toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
     }
 
     fun minimum(testIdleFloor: Boolean): Long? = if (this == STREAM_IDLE && testIdleFloor) TEST_IDLE_MS else min

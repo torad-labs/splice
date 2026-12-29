@@ -120,7 +120,8 @@ splice peer updates build-47
 
 The MCP equivalents are `post_peer_update` and `read_peer_updates`. Use the local peer ID, a task ID of up to 128 letters, digits or `._:/-` starting with a letter or digit, a nonnegative decimal revision, and up to 1024 UTF-8 bytes of peer data. The reader returns the latest revision and count per sender session and task. Repeated revisions with identical content are idempotent and older revisions are superseded within retained history. A different result for the same revision requires a higher revision. Only the recipient session can read its records through this API. The private journal keeps two generations of about 256 KiB each and follows mailbox purge.
 
-Project mail (`dp-`) enters an active turn or resumes the same conversation through Seatd.
+Project mail (`dp-`) can enter an active turn, reach a thread through its running main chat,
+or resume an eligible conversation through Seatd.
 If an older message is unread, Splice offers it first. An uncertain receipt stays in the inbox.
 A held receipt means wait, not resend. The chat can read and acknowledge mail even after its
 program restarts. Its writer then gets a `delivered` receipt, also when the daemon stops first or the

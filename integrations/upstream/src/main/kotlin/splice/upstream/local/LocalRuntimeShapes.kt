@@ -32,12 +32,14 @@ internal class LocalRuntimeShapes {
     ): LocalModel {
         val max = ollamaCard(show)
         val numCtx = ollamaNumCtx(show)
+        val cap = max?.takeIf { it > 0 } ?: Long.MAX_VALUE
         // the window an unloaded model with no num_ctx will be given: the server default, capped by its card
         val unloaded = serverDefault.takeIf { served == null && numCtx == null }
             ?.value
-            ?.coerceAtMost(max ?: Long.MAX_VALUE)
-        // num_ctx is the best unloaded window, then the server default. Only an undeclared row falls back to the card.
-        val fallback = numCtx?.takeIf { it > 0 } ?: unloaded
+            ?.coerceAtMost(cap)
+        // num_ctx, capped by the card, is the best unloaded window, then the server default. Only an undeclared row
+        // falls back to the card.
+        val fallback = numCtx?.takeIf { it > 0 }?.coerceAtMost(cap) ?: unloaded
             ?: max.takeIf { id in inferred || id.removeSuffix(":latest") in inferred }
         return LocalModel(
             id,

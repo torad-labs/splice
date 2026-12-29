@@ -5,7 +5,7 @@
 // the shared checkout. Gradle is a fake, `compiler`, that judges the scratch worktree's bytes. The probes that need the real
 // gradle wrapper check gradle, not the hooks, and live in gradle-inputs.test.ts.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   checksFor,
@@ -26,12 +26,14 @@ import {
   rerunTasks,
   LINTS_AT_PUSH,
   SHIM_BEGIN,
+  SHIM_END,
   scanMirror,
   sharedGate,
   shimText,
 } from "../src/commands/hook.ts";
-import type { LintVerdict } from "../src/lib/lint-staged.ts";
+import { type LintVerdict, stagedLinters } from "../src/lib/lint-staged.ts";
 import type { Leg } from "../src/lib/prepush-scope.ts";
+import { CLEAN, TARGET, VIOLATION } from "./l3-probe.ts";
 import { parseProfile, type PushTiming } from "../src/lib/prepush-timing.ts";
 import { preparePrePushTree } from "../src/lib/prepush-tree.ts";
 import { type LaneOptions, ownerOf } from "../src/lib/push-lane.ts";
@@ -40,12 +42,7 @@ import { commit, git, IDENTITY, MODULE_SETTINGS, scratchRepos, writeFile } from 
 
 const { repoRoot } = layout();
 
-// The same L3 wall fixtures the write-time hook test uses: VIOLATION holds `message_stop` outside the sole
-// emitter (error severity); CLEAN is clean under every wall. The path is in scope and not the emitter.
-const TARGET = "core/src/main/kotlin/splice/core/Probe.kt";
 const SOURCE_FILE = "core/src/main/kotlin/splice/core/Widget.kt";
-const VIOLATION = 'class Probe {\n    fun endTurn(out: Writer) {\n        out.write("message_stop")\n    }\n}\n';
-const CLEAN = "class Probe {\n    fun endTurn(out: Writer) {\n        out.close()\n    }\n}\n";
 
 // Real gradle output, copied from runs on this checkout. The app test task died reading its own results: once
 // gradle's EOF, once a results file a parallel run had removed. Gradle prints no path for EOF without --stacktrace.
@@ -104,15 +101,15 @@ function compiler(fallback: string, calls: string[][] = []): GateRunner {
   };
 }
 
-/** The console lines a call prints, with its result. */
-async function captured<T>(fn: () => Promise<T>): Promise<{ result: T; text: string }> {
+/** The console lines a call prints, with its result. [fn] can read the lines as they come, to wait for one. */
+async function captured<T>(fn: (lines: readonly string[]) => Promise<T>): Promise<{ result: T; text: string }> {
   const lines: string[] = [];
   const log = console.log;
   const err = console.error;
   console.log = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
   console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
   try {
-    return { result: await fn(), text: lines.join("\n") };
+    return { result: await fn(lines), text: lines.join("\n") };
   } finally {
     console.log = log;
     console.error = err;
@@ -124,10 +121,23 @@ async function captured<T>(fn: () => Promise<T>): Promise<{ result: T; text: str
 const pushOf = (root: string, sha: string): string =>
   `${branchRef(root)} ${sha} refs/heads/feat/x 0000000000000000000000000000000000000000\n`;
 
+/** What `git push origin <sha>:refs/heads/feat/x` puts on the hook's stdin: the local side is the sha itself, which no commit moves. */
+const shaPush = (sha: string): string => `${sha} ${sha} refs/heads/feat/x 0000000000000000000000000000000000000000\n`;
+
 /** The fixture's own branch, whatever `git init` named it. */
 function branchRef(root: string): string {
   return Bun.spawnSync(["git", "symbolic-ref", "HEAD"], { cwd: root, stdout: "pipe" }).stdout.toString().trim();
 }
+/** [gate] in a checkout where a peer makes the commit [subject] on the pushed branch as gradle starts. */
+const peerCommits =
+  (root: string, subject: string, gate: GateRunner): GateRunner =>
+  (...args) => {
+    writeFile(root, TARGET, CLEAN.replace("Probe", "Peer"));
+    git(root, ["add", TARGET]);
+    commit(root, subject);
+    return gate(...args);
+  };
+
 /** The fixtures have no ladder: a pre-push test that is not about the ladder injects this empty one. */
 const NO_LEGS: Leg[] = [];
 
@@ -148,13 +158,63 @@ describe("pre-commit judges the bytes the commit holds", () => {
     expect(await preCommit(lay(root))).toBe(1);
   });
 
-  test("a symlink whose target holds a byte that is not UTF-8 is judged by its raw bytes", async () => {
+  test("RED: a staged file git cannot read fails the commit and leaves no mirror behind", async () => {
     const root = wallsRepo();
-    writeFile(root, "docs/README.md", "docs\n");
-    symlinkSync(Buffer.concat([Buffer.from("README"), Buffer.from([0xff]), Buffer.from(".md")]), join(root, "docs", "raw-link"));
-    git(root, ["add", "docs/raw-link"]);
-    expect(await preCommit(lay(root))).toBe(0);
+    writeFile(root, TARGET, CLEAN);
+    git(root, ["add", TARGET]);
+    // A gitlink to a commit this repository does not hold: the index names it, and git has no bytes for it.
+    git(root, ["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},core/src/main/kotlin/splice/core/Unread.kt`]);
+    const temp = dir("splice-hook-temp-");
+    const ambient = Bun.env.TMPDIR;
+    Bun.env.TMPDIR = temp;
+    try {
+      await expect(preCommit(lay(root))).rejects.toThrow("cannot read core/src/main/kotlin/splice/core/Unread.kt from the index");
+      expect(readdirSync(temp)).toEqual([]);
+    } finally {
+      if (ambient === undefined) delete Bun.env.TMPDIR;
+      else Bun.env.TMPDIR = ambient;
+    }
   });
+
+  test("a module and a mode the commit adds cover its Kotlin, whatever the worktree's settings and mode folders say", async () => {
+    const root = wallsRepo();
+    writeFile(root, "settings.gradle.kts", `${MODULE_SETTINGS}include(":extra")\nproject(":extra").projectDir = file("extra")\n`);
+    writeFile(root, "extra/src/main/kotlin/splice/extra/Probe.kt", CLEAN);
+    writeFile(root, "modes/probe/mode.toml", 'name = "probe"\n');
+    writeFile(root, "modes/probe/src/main/kotlin/splice/probe/Probe.kt", CLEAN);
+    git(root, ["add", "--", "settings.gradle.kts", "extra", "modes"]);
+    writeFile(root, "settings.gradle.kts", MODULE_SETTINGS);
+    rmSync(join(root, "modes", "probe", "mode.toml"));
+    const { result, text } = await captured(() => preCommit(lay(root)));
+    expect(text).not.toContain("no gradle check covers this file");
+    expect(result).toBe(0);
+  });
+
+  test("RED: a module only the worktree's settings name does not cover the commit's Kotlin", async () => {
+    const root = wallsRepo();
+    writeFile(root, "extra/src/main/kotlin/splice/extra/Probe.kt", CLEAN);
+    git(root, ["add", "--", "extra"]);
+    writeFile(root, "settings.gradle.kts", `${MODULE_SETTINGS}include(":extra")\nproject(":extra").projectDir = file("extra")\n`);
+    const { result, text } = await captured(() => preCommit(lay(root)));
+    expect(result).toBe(1);
+    expect(text).toContain("extra/src/main/kotlin/splice/extra/Probe.kt: no gradle check covers this file");
+  });
+
+  test("the real ktlint reads the staged .editorconfig of a source's own module, not only the root one", async () => {
+    const root = wallsRepo();
+    writeFile(root, ".editorconfig", readFileSync(join(repoRoot, ".editorconfig"), "utf8"));
+    writeFile(root, TARGET, "package splice.core\n\n\n\npublic class Probe {\n    public fun ok(value: Int): Int = value + 1\n}\n");
+    git(root, ["add", "--", ".editorconfig", TARGET]);
+    const rootOnly = await captured(() => preCommit(lay(root), stagedLinters(repoRoot)));
+    expect(rootOnly.text).toContain("no-consecutive-blank-lines");
+    expect(rootOnly.result).toBe(1);
+    writeFile(root, "core/.editorconfig", "[*.{kt,kts}]\nktlint_standard_no-consecutive-blank-lines = disabled\n");
+    git(root, ["add", "--", "core/.editorconfig"]);
+    rmSync(join(root, "core", ".editorconfig"));
+    const nested = await captured(() => preCommit(lay(root), stagedLinters(repoRoot)));
+    expect(nested.text).toContain("✓ ktlint, detekt");
+    expect(nested.result).toBe(0);
+  }, 60_000);
 
   test("RED: a finding from the commit's linters blocks the commit, and a clean verdict lets it through", async () => {
     const root = wallsRepo();
@@ -185,36 +245,35 @@ describe("pre-commit judges the bytes the commit holds", () => {
     expect(asked).toBe(false);
   });
 
-  test("a Kotlin file no check covers is refused, and gradle is never asked", async () => {
+  test("a Kotlin file no check covers is refused by name", async () => {
     const root = wallsRepo();
     writeFile(root, "scripts/Helper.kts", "val x = 1\n");
     git(root, ["add", "scripts/Helper.kts"]);
-    const calls: string[][] = [];
-    expect(await preCommit(lay(root))).toBe(1);
-    expect(calls).toEqual([]);
+    const { result, text } = await captured(() => preCommit(lay(root)));
+    expect(result).toBe(1);
+    expect(text).toContain("scripts/Helper.kts: no gradle check covers this file");
   });
 
 });
 
 describe("a ladder leg the commit's path triggers refuses the commit before the Kotlin judgement", () => {
   test("RED: the failing leg is named and the Kotlin judgement never runs", async () => {
-    const root = dir("splice-hook-legs-");
-    git(root, ["init", "-q"]);
-    writeFile(root, "core/src/main/kotlin/splice/core/Widget.kt", CLEAN);
-    git(root, ["add", "--", "core"]);
-    commit(root, "chore(test): scratch base");
-    writeFile(root, "sgconfig.yml", "ruleDirs: []\n");
-    git(root, ["add", "--", "sgconfig.yml"]);
-    const calls: string[][] = [];
-    const failing: Leg = { task: "gateRules", command: ["bash", "-c", "exit 1"], inputs: ["**"], commit: ["sgconfig.yml"] };
-    const { result, text } = await captured(() => commitGate(lay(root), { gate: compiler(root, calls), legs: [failing] }));
+    const root = wallsRepo();
+    writeFile(root, TARGET, CLEAN);
+    git(root, ["add", TARGET]);
+    let linted = false;
+    const lint = async (): Promise<LintVerdict> => {
+      linted = true;
+      return { findings: [] };
+    };
+    const leg = (exit: number): Leg => ({ task: "probeLeg", command: ["bash", "-c", `exit ${exit}`], inputs: ["**"], commit: ["core/**"] });
+    const { result, text } = await captured(() => commitGate(lay(root), { lint, legs: [leg(1)] }));
     expect(result).toBe(1);
-    expect(text).toContain("gateRules");
-    expect(calls).toEqual([]);
+    expect(text).toContain("pre-commit: ✗ probeLeg");
+    expect(linted).toBe(false);
+    expect((await captured(() => commitGate(lay(root), { lint, legs: [leg(0)] }))).result).toBe(0);
+    expect(linted).toBe(true);
   });
-});
-
-describe("the contract holds until the gate has judged the bytes it reads", () => {
 });
 
 describe("every Kotlin file maps to a check", () => {
@@ -251,6 +310,21 @@ describe("pre-push judges the tip", () => {
     expect(await prePush(layout(), stdin)).toBe(0);
   });
 
+  test("RED: a ref list with no row git's format has is not taken for a push of deletions", () => {
+    const run = (stdin: string) =>
+      Bun.spawnSync([process.execPath, join(repoRoot, "tools", "gate", "index.ts"), "hook", "pre-push", "origin"], {
+        cwd: repoRoot,
+        stdin: Buffer.from(stdin),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    const truncated = run(`refs/heads/feat/x ${"1".repeat(40)} refs/heads/feat/x\n`);
+    expect(truncated.stderr.toString()).toContain("could not judge");
+    expect(truncated.stderr.toString()).not.toContain("only deletions");
+    expect(truncated.exitCode).toBe(1);
+    expect(run("").exitCode).toBe(0);
+  });
+
   test("a dirty file in the shared checkout does not redden the push: the commit is judged in the build tree", async () => {
     const root = wallsRepo();
     writeFile(root, TARGET, CLEAN);
@@ -278,8 +352,9 @@ describe("pre-push judges the tip", () => {
     writeFile(root, TARGET, CLEAN);
     git(root, ["add", TARGET]);
     commit(root, "chore(test): fixed tip");
-    const { result } = await captured(() => prePush(lay(root), pushOf(root, violating), { gate: compiler(root), openRun: () => null, legs: NO_LEGS }));
+    const { result, text } = await captured(() => prePush(lay(root), shaPush(violating), { gate: compiler(root), openRun: () => null, legs: NO_LEGS }));
     expect(result).toBe(1);
+    expect(text).toContain("failing task(s): :core:compileKotlin");
   });
 
   test("GREEN: the explicit-sha refspec passes through a peer's commit, because a sha has no ref left to re-read", async () => {
@@ -288,15 +363,8 @@ describe("pre-push judges the tip", () => {
     git(root, ["add", TARGET]);
     commit(root, "chore(test): the tip this push names");
     const judged = head(root);
-    const gate: GateRunner = async (...args) => {
-      writeFile(root, TARGET, CLEAN.replace("Probe", "Peer"));
-      git(root, ["add", TARGET]);
-      commit(root, "chore(test): a peer's commit, which this push does not carry");
-      return await compiler(root)(...args);
-    };
-    // What `git push origin <sha>:refs/heads/feat/x` puts on the hook's stdin: the local side is the sha itself.
-    const stdin = `${judged} ${judged} refs/heads/feat/x 0000000000000000000000000000000000000000\n`;
-    const { result, text } = await captured(() => prePush(lay(root), stdin, { gate, openRun: () => null, legs: NO_LEGS }));
+    const gate = peerCommits(root, "chore(test): a peer's commit, which this push does not carry", compiler(root));
+    const { result, text } = await captured(() => prePush(lay(root), shaPush(judged), { gate, openRun: () => null, legs: NO_LEGS }));
     expect(result).toBe(0);
     expect(text).toContain("PRE-PUSH: PASS");
   });
@@ -311,17 +379,24 @@ describe("the moved-tip refusal", () => {
     git(root, ["add", TARGET]);
     commit(root, "chore(test): the tip this push judges");
     const judged = head(root);
-    const gate: GateRunner = async (...args) => {
-      writeFile(root, TARGET, CLEAN.replace("Probe", "Peer"));
-      git(root, ["add", TARGET]);
-      commit(root, "chore(test): a peer's commit, never judged");
-      return await compiler(root)(...args);
-    };
+    const gate = peerCommits(root, "chore(test): a peer's commit, never judged", compiler(root));
     const remote = "https://someone:ghp_SECRETTOKEN@github.com/torad-labs/splice.git?token=ALSOSECRET";
     const { result, text } = await captured(() => prePush(lay(root), pushOf(root, judged), { gate, openRun: () => null, legs: NO_LEGS }, remote));
     expect(result).toBe(1);
-    expect(text).toContain(`git push https://github.com/torad-labs/splice.git ${judged}:refs/heads/feat/x`);
+    expect(text).toContain(`git push 'https://github.com/torad-labs/splice.git' '${judged}:refs/heads/feat/x'`);
     for (const secret of ["ghp_SECRETTOKEN", "someone:", "ALSOSECRET", "@github.com"]) expect(text).not.toContain(secret);
+  });
+
+  test("the command a refusal prints survives a shell: a remote path and a ref name with shell characters stay one argument each", async () => {
+    const root = oneModule();
+    const judged = head(root);
+    const gate = peerCommits(root, "chore(test): a peer's commit, never judged", compiler(root));
+    const stdin = pushOf(root, judged).replace("refs/heads/feat/x", "refs/heads/topic$HOME'x");
+    const { result, text } = await captured(() => prePush(lay(root), stdin, { gate, openRun: () => null, legs: NO_LEGS }, "/srv/my repo;x"));
+    expect(result).toBe(1);
+    const printed = /git push .*$/m.exec(text)?.[0] ?? "";
+    const pasted = Bun.spawnSync(["sh", "-c", `git() { printf '%s\\n' "$@"; }\n${printed}`], { stdout: "pipe" });
+    expect(pasted.stdout.toString()).toBe(`push\n/srv/my repo;x\n${judged}:refs/heads/topic$HOME'x\n`);
   });
 
   test("printableRemote keeps a name, drops userinfo from a URL and from an scp-like address", () => {
@@ -415,12 +490,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
   test("RED: a branch that moves while gradle runs stops it, and the push is refused as moved", async () => {
     const root = oneModule();
     const judged = head(root);
-    const gate: GateRunner = (...args) => {
-      writeFile(root, TARGET, CLEAN.replace("Probe", "Peer"));
-      git(root, ["add", TARGET]);
-      commit(root, "chore(test): a peer's commit while gradle runs");
-      return untilStopped(...args);
-    };
+    const gate = peerCommits(root, "chore(test): a peer's commit while gradle runs", untilStopped);
     const lines: PushTiming[] = [];
     const { result, text } = await captured(() =>
       prePush(lay(root), pushOf(root, judged), { gate, openRun: () => null, legs: NO_LEGS, movedPollMs: 25, timings: (line) => void lines.push(line) }),
@@ -428,7 +498,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     expect(result).toBe(1);
     expect(text).toContain("the branch moved: stopping gradle");
     expect(text).toContain("the branch moved while the gate judged");
-    expect(text).toContain(`git push origin ${judged}:refs/heads/feat/x`);
+    expect(text).toContain(`git push 'origin' '${judged}:refs/heads/feat/x'`);
     expect(lines.map((line) => [line.verdict, line.cancelled])).toEqual([["fail:moved", "the branch moved"]]);
   });
 
@@ -523,7 +593,8 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
   // Nov 21, 2026: with the Gradle tier gone from the machine the sessions share, a push still ran its test suites there
   // (the gate's start Gradle, the console's a browser). On a machine whose runs go elsewhere, only the legs that read the
   // commit run; a suite is named and left to the pull request's checks, and neither it nor the lint is started.
-  const marker = (root: string, name: string): string => join(root, "..", `${basename(root)}-${name}.ran`);
+  const markers = dir("splice-hook-markers-");
+  const marker = (root: string, name: string): string => join(markers, `${basename(root)}-${name}.ran`);
   const marks = (root: string, name: string): string[] => ["bun", "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker(root, name))}, "")`];
 
   test("the browser travels with Gradle rather than being deferred on an offload host", async () => {
@@ -903,6 +974,26 @@ describe("pre-push scopes the gate to the pushed diff", () => {
 
 });
 
+/** A commit that writes [text] at [path]. */
+const change = (root: string, path: string, text: string): void => {
+  writeFile(root, path, text);
+  git(root, ["add", "--", path]);
+  commit(root, "chore(test): a change");
+};
+
+interface Run {
+  readonly tasks: readonly string[];
+  readonly options: readonly string[];
+}
+
+/** A gradle that records each run's tasks and options, and answers with [answers] in turn, then green. */
+const recording =
+  (runs: Run[], answers: { status: number; output: string }[] = []): GateRunner =>
+  async (tasks, _at, _cancel, options = []) => {
+    runs.push({ tasks: [...tasks], options: [...options] });
+    return answers[runs.length - 1] ?? { status: 0, output: "BUILD SUCCESSFUL\n" };
+  };
+
 // :app:codeModePackagedTest reruns the code-mode suites against
 // the fat jar, and a push whose changes cannot change what the code-mode worker loads from that jar skips it. Which paths decide
 // is packaged-worker.test.ts's to pin; this pins what the push does with the answer.
@@ -965,25 +1056,6 @@ describe("pre-push runs the packaged code-mode test only when the push can chang
     git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     return root;
   };
-
-  const change = (root: string, path: string, text: string): void => {
-    writeFile(root, path, text);
-    git(root, ["add", "--", path]);
-    commit(root, "chore(test): a change");
-  };
-
-  interface Run {
-    readonly tasks: readonly string[];
-    readonly options: readonly string[];
-  }
-
-  /** A gradle that records each run's tasks and options, and answers with [answers] in turn, then green. */
-  const recording =
-    (runs: Run[], answers: { status: number; output: string }[] = []): GateRunner =>
-    async (tasks, _at, _cancel, options = []) => {
-      runs.push({ tasks: [...tasks], options: [...options] });
-      return answers[runs.length - 1] ?? { status: 0, output: "BUILD SUCCESSFUL\n" };
-    };
 
   test("RED: a push confined to code the worker never loads runs gradle without the packaged test, and the verdict says so", async () => {
     const root = workerRepo();
@@ -1058,23 +1130,6 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     return root;
   };
-
-  const change = (root: string, path: string, text: string): void => {
-    writeFile(root, path, text);
-    git(root, ["add", "--", path]);
-    commit(root, "chore(test): a change");
-  };
-
-  interface Run {
-    readonly tasks: readonly string[];
-    readonly options: readonly string[];
-  }
-  const recording =
-    (runs: Run[], answers: { status: number; output: string }[] = []): GateRunner =>
-    async (tasks, _at, _cancel, options = []) => {
-      runs.push({ tasks: [...tasks], options: [...options] });
-      return answers[runs.length - 1] ?? { status: 0, output: "BUILD SUCCESSFUL\n" };
-    };
 
   const push = async (root: string, runs: Run[], answers?: { status: number; output: string }[]) =>
     captured(() => prePush(lay(root), pushOf(root, head(root)), { gate: recording(runs, answers), openRun: () => null, legs: NO_LEGS }));
@@ -1382,21 +1437,6 @@ describe("the push lane judges only the newest queued push of a branch", () => {
       return red.has(sha) ? { status: 1, output: COMPILE_RED } : { status: 0, output: "BUILD SUCCESSFUL\n" };
     };
 
-  /** [fn]'s result and every line printed meanwhile; [fn] reads the lines as they come, to wait for one. */
-  async function printing<T>(fn: (lines: readonly string[]) => Promise<T>): Promise<{ result: T; text: string }> {
-    const lines: string[] = [];
-    const log = console.log;
-    const err = console.error;
-    console.log = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
-    console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
-    try {
-      return { result: await fn(lines), text: lines.join("\n") };
-    } finally {
-      console.log = log;
-      console.error = err;
-    }
-  }
-
   const until = async (what: string, done: () => boolean): Promise<void> => {
     const deadline = Date.now() + 10_000;
     while (!done()) {
@@ -1409,53 +1449,54 @@ describe("the push lane judges only the newest queued push of a branch", () => {
   const waitsFor = (lines: readonly string[], older: string, newer: string): boolean =>
     lines.some((line) => line.includes(`push lane: ${short(older)} waits; ${short(newer)}`));
 
-  test("RED: of three queued pushes that each hold the one before, only the newest is judged, and the older two are told they were carried", async () => {
+  /** The chain's three pushes, queued behind a held build tree until both older ones wait for the newest, then judged with
+   *  [red] failing. [land] plays origin and each push's git, and returns the pushes' exits. */
+  const threeQueued = async (
+    red: (chain: [string, string, string]) => string[],
+    land: (root: string, chain: [string, string, string], pushes: readonly Promise<number>[], live: Set<number>) => Promise<number[]>,
+  ) => {
     const { root, base, chain } = laneRepo();
     const [c1, c2, c3] = chain;
     const live = new Set([1, 2, 3]);
     const judged: string[] = [];
     const held = preparePrePushTree(root, base);
-    const { result, text } = await printing(async (lines) => {
+    const { result, text } = await captured(async (lines) => {
       const pushes = chain.map((tip, at) =>
-        prePush(lay(root), laneStdin(tip, base), { gate: judging(judged), openRun: () => null, legs: NO_LEGS, lane: pushOwner(at + 1, live) }),
+        prePush(lay(root), laneStdin(tip, base), { gate: judging(judged, new Set(red(chain))), openRun: () => null, legs: NO_LEGS, lane: pushOwner(at + 1, live) }),
       );
       try {
         await until("both older pushes to wait for the newest", () => waitsFor(lines, c1, c3) && waitsFor(lines, c2, c3));
       } finally {
         held.release();
       }
-      const newest = await pushes[2];
+      return await land(root, chain, pushes, live);
+    });
+    return { chain, judged, result, text };
+  };
+
+  test("RED: of three queued pushes that each hold the one before, only the newest is judged, and the older two are told they were carried", async () => {
+    const { chain, judged, result, text } = await threeQueued(() => [], async (root, [, , c3], pushes, live) => {
+      const newest = await pushes[2]!;
       // git sends the newest: origin's branch moves to it, and its git process ends.
       git(root, ["update-ref", ON_ORIGIN, c3]);
       live.delete(3);
-      return [await pushes[0], await pushes[1], newest];
+      return [await pushes[0]!, await pushes[1]!, newest];
     });
+    const [c1, c2, c3] = chain;
     expect(judged).toEqual([c3]);
     expect(result).toEqual([1, 1, 0]);
     for (const tip of [c1, c2]) expect(text).toContain(`PRE-PUSH: CARRIED — ${short(tip)} is on origin/feat already, inside ${short(c3)}`);
   });
 
   test("RED: when the newest queued push fails, the next older one is judged, and the oldest is carried by it", async () => {
-    const { root, base, chain } = laneRepo();
-    const [c1, c2, c3] = chain;
-    const live = new Set([1, 2, 3]);
-    const judged: string[] = [];
-    const held = preparePrePushTree(root, base);
-    const { result, text } = await printing(async (lines) => {
-      const pushes = chain.map((tip, at) =>
-        prePush(lay(root), laneStdin(tip, base), { gate: judging(judged, new Set([c3])), openRun: () => null, legs: NO_LEGS, lane: pushOwner(at + 1, live) }),
-      );
-      try {
-        await until("both older pushes to wait for the newest", () => waitsFor(lines, c1, c3) && waitsFor(lines, c2, c3));
-      } finally {
-        held.release();
-      }
-      const newest = await pushes[2];
-      const middle = await pushes[1];
+    const { chain, judged, result, text } = await threeQueued(([, , c3]) => [c3], async (root, [, c2], pushes, live) => {
+      const newest = await pushes[2]!;
+      const middle = await pushes[1]!;
       git(root, ["update-ref", ON_ORIGIN, c2]);
       live.delete(2);
-      return [await pushes[0], middle, newest];
+      return [await pushes[0]!, middle, newest];
     });
+    const [c1, c2, c3] = chain;
     expect(judged).toEqual([c3, c2]);
     expect(result).toEqual([1, 0, 1]);
     expect(text).toContain(`PRE-PUSH: CARRIED — ${short(c1)} is on origin/feat already, inside ${short(c2)}`);
@@ -1479,7 +1520,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     let finishX = (): void => {};
     const gate = judging(judged, new Set(), new Promise<void>((resolve) => (finishX = resolve)));
     try {
-      const { result, text } = await printing(async (lines) => {
+      const { result, text } = await captured(async (lines) => {
         const pushX = prePush(lay(root), laneStdin(x, base), { gate, openRun: () => null, legs: NO_LEGS, lane: pushOwner(1, live) });
         await until("x to be judged", () => judged.length === 1);
         const pushY = prePush(lay(root), laneStdin(y, base), { gate, openRun: () => null, legs: NO_LEGS, lane: pushOwner(2, live) });
@@ -1508,7 +1549,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     const judged: string[] = [];
     const held = preparePrePushTree(root, base);
     try {
-      const { result } = await printing(async (lines) => {
+      const { result } = await captured(async (lines) => {
         const deps = { gate: judging(judged), openRun: () => null, legs: NO_LEGS };
         const pushNewer = prePush(lay(root), laneStdin(c2, base), { ...deps, lane: { owner: newer, pollMs: 10 } });
         const pushOlder = prePush(lay(root), laneStdin(c1, base), { ...deps, lane: { owner: self, pollMs: 10 } });
@@ -1538,7 +1579,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     const judged: string[] = [];
     const held = preparePrePushTree(root, base);
     const bounded = (n: number): LaneOptions => ({ ...pushOwner(n, live), sendWaitMs: 300 });
-    const { result } = await printing(async (lines) => {
+    const { result } = await captured(async (lines) => {
       const deps = { gate: judging(judged), openRun: () => null, legs: NO_LEGS };
       const pushNewer = prePush(lay(root), laneStdin(c2, base), { ...deps, lane: bounded(2) });
       const pushOlder = prePush(lay(root), laneStdin(c1, base), { ...deps, lane: bounded(1) });
@@ -1563,7 +1604,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     mkdirSync(join(root, ".git", "splice-prepush"), { recursive: true });
     writeFileSync(join(root, ".git", "splice-prepush", "lane"), "");
     const judged: string[] = [];
-    const { result } = await printing(() =>
+    const { result } = await captured(() =>
       prePush(lay(root), laneStdin(c1, base), { gate: judging(judged), openRun: () => null, legs: NO_LEGS, lane: pushOwner(1, new Set([1])) }),
     );
     expect(result).toBe(0);
@@ -1577,7 +1618,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     // while the remote-tracking branch still says c2.
     git(root, ["update-ref", ON_ORIGIN, c2]);
     const judged: string[] = [];
-    const { result, text } = await printing(() =>
+    const { result, text } = await captured(() =>
       prePush(lay(root), laneStdin(c1, base), { gate: judging(judged), openRun: () => null, legs: NO_LEGS, lane: pushOwner(1, new Set([1])) }),
     );
     expect(text).not.toContain("CARRIED");
@@ -1714,11 +1755,23 @@ describe("a collision reruns the tasks once, and a second collision fails", () =
   });
 
   test("the live-gradle check sees a gradle process running on this machine", async () => {
-    const gradle = Bun.spawn(["bash", "-c", "exec -a GradleWrapperMain sleep 30"]);
+    // The real pgrep, held to this test's own children: a build someone else runs must not answer for the one started here.
+    const bin = dir("splice-hook-pgrep-");
+    writeFileSync(join(bin, "pgrep"), `#!/bin/sh\nexec '${Bun.which("pgrep")}' -P ${process.pid} "$@"\n`, { mode: 0o755 });
+    const path = Bun.env.PATH ?? "";
+    Bun.env.PATH = `${bin}:${path}`;
     try {
-      expect(liveGradleElsewhere()).toBe(true);
+      expect(liveGradleElsewhere()).toBe(false);
+      const gradle = Bun.spawn(["bash", "-c", "exec -a GradleWrapperMain sleep 30"]);
+      try {
+        expect(liveGradleElsewhere()).toBe(true);
+      } finally {
+        gradle.kill();
+        await gradle.exited;
+      }
+      expect(liveGradleElsewhere()).toBe(false);
     } finally {
-      gradle.kill();
+      Bun.env.PATH = path;
     }
   });
 });
@@ -1756,23 +1809,35 @@ describe("hook install", () => {
   test("writes both shims, executable, byte-for-byte the shim text, and a second install changes nothing", () => {
     const hooks = dir("splice-hooks-");
     writeFileSync(join(hooks, "post-commit"), "# >>> fence >>>\nfence body\n");
+    // A shim an older gate wrote is install's own, so it is replaced.
+    writeFileSync(join(hooks, "pre-push"), `#!/bin/sh\n${SHIM_BEGIN}\nexec bun old-gate\n${SHIM_END}\n`);
     const written = installShims(hooks, "/usr/bin/bun", "/repo/tools/gate/index.ts");
     expect(written.map((p) => basename(p))).toEqual(["pre-commit", "pre-push"]);
     for (const verb of ["pre-commit", "pre-push"]) {
       expect(readFileSync(join(hooks, verb), "utf8")).toBe(shimText("/usr/bin/bun", "/repo/tools/gate/index.ts", verb));
       expect(statSync(join(hooks, verb)).mode & 0o111).not.toBe(0);
     }
+    const shims = () => ["pre-commit", "pre-push"].map((verb) => [readFileSync(join(hooks, verb), "utf8"), statSync(join(hooks, verb)).mode]);
+    const installedOnce = shims();
     installShims(hooks, "/usr/bin/bun", "/repo/tools/gate/index.ts");
-    expect(readFileSync(join(hooks, "pre-commit"), "utf8")).toContain(SHIM_BEGIN);
+    expect(shims()).toEqual(installedOnce);
     expect(readFileSync(join(hooks, "post-commit"), "utf8")).toBe("# >>> fence >>>\nfence body\n");
   });
 
-  test("refuses a hook it did not write, and writes neither shim", () => {
+  test("refuses a hook that holds lines it did not write, even beside the shim or its marker, and writes neither shim", () => {
     const hooks = dir("splice-hooks-");
-    writeFileSync(join(hooks, "pre-push"), "#!/bin/sh\necho mine\n");
-    expect(() => installShims(hooks, "/usr/bin/bun", "/repo/tools/gate/index.ts")).toThrow("not a splice gate shim");
-    expect(existsSync(join(hooks, "pre-commit"))).toBe(false);
-    expect(readFileSync(join(hooks, "pre-push"), "utf8")).toBe("#!/bin/sh\necho mine\n");
+    for (const mine of [
+      "#!/bin/sh\necho mine\n",
+      `#!/bin/sh\n# runs before ${SHIM_BEGIN}\necho mine\n`,
+      `#!/bin/sh\n${SHIM_BEGIN}\nexec bun gate\n${SHIM_END}\necho mine\n`,
+      `#!/bin/sh\necho mine\n${SHIM_BEGIN}\nexec bun gate\n${SHIM_END}\n`,
+      `#!/bin/sh\n${SHIM_BEGIN}\nexec bun gate\n${SHIM_END}\necho mine\n${SHIM_BEGIN}\nexec bun gate\n${SHIM_END}\n`,
+    ]) {
+      writeFileSync(join(hooks, "pre-push"), mine);
+      expect(() => installShims(hooks, "/usr/bin/bun", "/repo/tools/gate/index.ts")).toThrow("not a splice gate shim");
+      expect(existsSync(join(hooks, "pre-commit"))).toBe(false);
+      expect(readFileSync(join(hooks, "pre-push"), "utf8")).toBe(mine);
+    }
   });
 
   test("a bun or gate path with a single quote stays one shell word", () => {

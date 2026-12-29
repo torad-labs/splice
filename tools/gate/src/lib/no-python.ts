@@ -38,7 +38,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { recordHandledError } from "./handled-error.ts";
 import { isGitCheckout, isSnapshotRoot, layout, snapshotTreeFiles } from "./repo.ts";
 import {
@@ -47,7 +47,7 @@ import {
   type Call,
   type ShellWord,
 } from "./no-python-shell.ts";
-import { commandsIn, sourceFactsJvm, sourceFactsTs, type SourceFacts } from "./no-python-sources.ts";
+import { commandsIn, sourceFactsJvm, sourceFactsTs, type SourceFacts, word } from "./no-python-sources.ts";
 
 /** A census that could not run. Exit 2, never a pass: the gate leg propagates it and the guard
  *  fails OPEN on it (see the command). */
@@ -56,8 +56,6 @@ export class WallError extends Error {
     super(message);
   }
 }
-
-const at = (root: string, f: string) => join(root, f);
 
 // ─── the denominator ─────────────────────────────────────────────────────────────────────────────
 
@@ -93,7 +91,7 @@ export function enumerate(root: string): Enumeration {
 /** The text of a regular file; null for what is not one (a symlink, a directory, a submodule). A file that
  *  is one and cannot be read fails the wall by name. */
 function readText(root: string, f: string): string | null {
-  const p = at(root, f);
+  const p = join(root, f);
   try {
     if (!lstatSync(p).isFile()) return null;
     return readFileSync(p, "utf8");
@@ -129,8 +127,6 @@ interface Extract {
   shell: string[];
   argv: ShellWord[][];
 }
-
-const word = (value: string): ShellWord => ({ raw: JSON.stringify(value), value });
 
 const DOCKER_EXEMPT_STAGE = /^\s*#\s*NO-PYTHON-EXEMPT\[\d{4}-\d{2}-\d{2}\]:\s*\S/;
 const EXEMPT_STAGE_TOKEN = "\u0000exempt-stage";
@@ -382,7 +378,7 @@ function dangling(s: Scan): string[] {
   for (const [caller, facts] of s.facts) {
     if (!isCaller(caller, s.texts.get(caller)!)) continue;
     for (const { target } of facts.calls) {
-      if (!interpolated(target) && !existsSync(at(s.root, target))) out.add(`${caller} -> ${target}`);
+      if (!interpolated(target) && !existsSync(join(s.root, target))) out.add(`${caller} -> ${target}`);
     }
   }
   // A REGISTRY row whose wall= names a file that is gone: every tracked .toml, parsed.
@@ -395,7 +391,7 @@ function dangling(s: Scan): string[] {
       throw new WallError(`no-python: cannot parse ${registry}: ${e instanceof Error ? e.message : e}`);
     }
     for (const target of wallFields(doc)) {
-      if (!existsSync(at(s.root, target))) out.add(`${registry} -> ${target} (registry wall= names a missing file)`);
+      if (!existsSync(join(s.root, target))) out.add(`${registry} -> ${target} (registry wall= names a missing file)`);
     }
   }
   return [...out].sort();
@@ -507,7 +503,7 @@ export function guardVerdict(root: string, data: Event): string | null {
 
   const rel = relative(root, isAbsolute(filePath) ? filePath : resolve(root, filePath));
   // Outside this repo (a scratch directory, another worktree) is not this wall's business.
-  if (!rel || rel.startsWith("..")) return null;
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) return null;
 
   if (rel.endsWith(".py")) {
     return (

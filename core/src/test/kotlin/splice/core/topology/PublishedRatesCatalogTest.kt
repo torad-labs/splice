@@ -16,6 +16,13 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
 class PublishedRatesCatalogTest {
+    /** A turn of a million fresh input tokens and a million output tokens. */
+    private val millionInMillionOut = mapOf(
+        PerfKeys.IN_TOKENS to 1_000_000L,
+        PerfKeys.OUT_TOKENS to 1_000_000L,
+        PerfKeys.CACHED_TOKENS to 0L,
+        PerfKeys.CACHE_WRITE_TOKENS to 0L,
+    )
 
     private val written = ModelRates(input = 9.0, cacheRead = 0.9, output = 90.0)
 
@@ -86,18 +93,13 @@ class PublishedRatesCatalogTest {
         )
         val head = HeadConfig("claude-splice", 3098, "claude-splice--", "claude-sonnet-5")
         val price = TurnPrice(forwarded.catalogFor(head))
-        // A million fresh input tokens and a million output: Opus 5.5 at 4 + 20, and it names no row here.
-        val turn = mapOf(
-            PerfKeys.IN_TOKENS to 1_000_000L,
-            PerfKeys.OUT_TOKENS to 1_000_000L,
-            PerfKeys.CACHED_TOKENS to 0L,
-            PerfKeys.CACHE_WRITE_TOKENS to 0L,
-        )
 
+        // Opus 5.5 at 4 + 20, and it names no row here.
         assertEquals(true, price.declares("claude-opus-5-5"), "the shipped card is the head's answer for it")
-        assertEquals(24.0, price.usd("claude-opus-5-5", turn)!!, 1e-9)
-        assertEquals(12.0, price.usd("claude-sonnet-5", turn)!!, 1e-9, "a declared row prices as before")
-        assertNull(price.usd("some-model-nobody-publishes", turn), "an id no vendor publishes stays unpriced")
+        assertEquals(24.0, price.usd("claude-opus-5-5", millionInMillionOut)!!, 1e-9)
+        assertEquals(12.0, price.usd("claude-sonnet-5", millionInMillionOut)!!, 1e-9, "a declared row prices as before")
+        val unpublished = price.usd("some-model-nobody-publishes", millionInMillionOut)
+        assertNull(unpublished, "an id no vendor publishes stays unpriced")
     }
 
     @Test
@@ -110,18 +112,11 @@ class PublishedRatesCatalogTest {
         )
         val head = HeadConfig("claude-deepseek", 3107, "claude-deepseek--", "deepseek-flash")
         val price = TurnPrice(deepseek.catalogFor(head))
-        // A million fresh input tokens and a million output tokens: 0.15 + 0.60 off-peak.
-        val turn = mapOf(
-            PerfKeys.IN_TOKENS to 1_000_000L,
-            PerfKeys.OUT_TOKENS to 1_000_000L,
-            PerfKeys.CACHED_TOKENS to 0L,
-            PerfKeys.CACHE_WRITE_TOKENS to 0L,
-        )
 
-        // Oct 7, 2026 is a Wednesday and Oct 10 a Saturday.
+        // 0.15 + 0.60 off-peak. Oct 7, 2026 is a Wednesday and Oct 10 a Saturday.
         fun usdAt(day: Int, hour: Int, minute: Int = 0): Double {
             val at = ZonedDateTime.of(2026, 10, day, hour, minute, 0, 0, ZoneOffset.UTC).toInstant().toEpochMilli()
-            return price.usd("deepseek-flash", turn, at)!!
+            return price.usd("deepseek-flash", millionInMillionOut, at)!!
         }
 
         assertEquals(1.5, usdAt(day = 7, hour = 2), 1e-9, "Wednesday 02:00 UTC is peak")

@@ -69,6 +69,7 @@ import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.DesktopThreadRelay
 import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
@@ -94,7 +95,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-internal class DesktopSteerHttpTest(@TempDir temp: Path) : DesktopSteerHttpFixture(temp) {
+internal class DesktopSteerHttpTest : DesktopSteerHttpFixture() {
     @Test
     fun `signed steer hands to live mod, records entered receipt, and stores only digests on disk`() =
         UserHome.within(tempDir.resolve("home-1")) {
@@ -627,9 +628,12 @@ internal class DesktopSteerHttpTest(@TempDir temp: Path) : DesktopSteerHttpFixtu
         }
 }
 
-internal abstract class DesktopSteerHttpFixture(temp: Path) {
+internal abstract class DesktopSteerHttpFixture {
+    @TempDir
+    lateinit var temp: Path
+
     // Project chat and CLI discovery require real paths. macOS can give JUnit a directory under a symlink.
-    protected val tempDir = temp.toRealPath()
+    protected val tempDir: Path by lazy { temp.toRealPath() }
     private val listSerializer = ListSerializer(String.serializer())
 
     protected data class DesktopPeerFixture(
@@ -639,6 +643,7 @@ internal abstract class DesktopSteerHttpFixture(temp: Path) {
         val dpPeer: String,
         val peerDir: Path,
         val mailbox: PeerMailbox,
+        val chatFile: Path,
     )
 
     protected fun desktopPeerFixture(stateDir: Path, xdg: Path): DesktopPeerFixture {
@@ -678,7 +683,7 @@ internal abstract class DesktopSteerHttpFixture(temp: Path) {
         Files.writeString(peerDir.resolve("journal.jsonl"), "$msg1\n$msg2\n")
         val mailbox = PeerMailbox(PeerStore(tempDir.resolve("settings-peer")), stateDir, LogSink {})
         assertEquals(2L, mailbox.counts(dpPeer).unread)
-        return DesktopPeerFixture(stateDir, xdg, cliId, dpPeer, peerDir, mailbox)
+        return DesktopPeerFixture(stateDir, xdg, cliId, dpPeer, peerDir, mailbox, chatFile)
     }
 
     internal data class SteerRig(
@@ -694,6 +699,7 @@ internal abstract class DesktopSteerHttpFixture(temp: Path) {
         xdgConfigHome: Path? = null,
         controlPort: Int = 0,
         clock: WallClock = WallClock(System::currentTimeMillis),
+        threads: DesktopThreadRelay? = null,
     ): SteerRig {
         Files.createDirectories(stateDir)
         if (keys != null) {
@@ -759,7 +765,7 @@ internal abstract class DesktopSteerHttpFixture(temp: Path) {
         )
         val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(mgmtKey, log = {}).guard()
-        val routes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }))
+        val routes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }), threads = threads)
         return SteerRig(routes, requireNotNull(daemon.opened?.steer), mgmtKey.get(), turnKey.get())
     }
 

@@ -12,8 +12,8 @@
 // post's ending. The t0 deadline and its checks stay here: ONE clock authority, same base as TurnWatchdog/InflightGate
 // (review 2026-07-22).
 //
-// WHERE THE REST WENT: client construction → UpstreamTransport.kt; throwable classification and catchCancellable →
-// TransportFailures.kt; the retry DECISION → RetryEngine.kt, its budgets → RetryBudgets.kt, the steps it answers →
+// WHERE THE REST WENT: client construction → UpstreamTransport.kt; throwable classification → TransportFailures.kt;
+// the retry DECISION → RetryEngine.kt, its budgets → RetryBudgets.kt, the steps it answers →
 // RetrySteps.kt and the post's endings → RetryEndings.kt; the reading of a failed reply → the head's Replies, asked
 // once in UpstreamRequest.kt; the Retry-After parse → RetryAfter.kt; the shared 429 horizon → RateLimitCooldown.kt;
 // request assembly and the execute round-trip → UpstreamRequest.kt; one attempt's inputs, outcome, and the perf/auth
@@ -83,7 +83,7 @@ public class UpstreamClient(
 
     /** Where a wait RetryEngine names sleeps ([RetryPacing]'s waiter): a turn's waits at its head sleep here too, so a
      *  test that replaces this client's wait replaces every wait a retry of its turns makes (HD-19). */
-    public val retryWaiter: Waiter = Waiter { ms -> pacing.wait(ms) }
+    public val retryWaiter: Waiter get() = pacing.waiter
 
     // Legacy files have no proved credential owner. Keep them untouched, never attribute their hold to a caller.
     private val sharedCooldowns = cooldowns ?: UpstreamCooldowns(clock, pacing.wall, holdStore)
@@ -210,6 +210,7 @@ public class UpstreamClient(
         // whose renewal failed is asked of the engine as a refused login, and a lookup that threw an I/O failure (a
         // credential lock or file this machine could not use) is that login's local read failure, never a throw the
         // turn would report as the upstream resetting the connection (audit, Nov 9, 2026).
+        state.onLogin(ctx)
         val looked = Cancellables.runCatchingCancellable { ctx.requireAuth() }
             .getOrElse { LoginAnswer.Unrenewed(RefreshOutcome.ReadFailed(it)) }
         return when (val answer = looked) {
@@ -251,10 +252,10 @@ public class UpstreamClient(
         ctx.markAttempt()
         val recorder = state.recorderFor(ctx, body, clock)
         var streamHandedOff = false
-        // catchCancellable rethrows CancellationException (a cancelled turn aborts cleanly); a failure here is a
+        // runCatchingCancellable rethrows CancellationException (a cancelled turn aborts cleanly); a failure here is a
         // TRANSPORT error, which the engine reads as a path that did not answer, or a stream torn before the client saw
         // a frame (V4-66: every failure this seam can carry, not only the types the classifier names).
-        val attempted = transportFailures.catchCancellable {
+        val outcome = Cancellables.runCatchingCancellable {
             state.markResend(ctx)
             request.execute(
                 ctx,
@@ -272,22 +273,19 @@ public class UpstreamClient(
                 },
                 block,
             )
+        }.getOrElse { error ->
+            state.report(ctx, recorder, error)
+            return moves.elsewhere(error, ctx, state, streamHandedOff)
+                ?: steps.thrown(error, ctx, streamHandedOff, state)
         }
-        val transportError = attempted.exceptionOrNull()
-        val outcome = attempted.getOrNull()
         val read = (outcome as? RetryOutcome.Done)?.read
         // An oversized frame leaves no wire record: it never did, and this change moves no behavior (issue #406).
         if (read !is StreamRead.Oversized) {
-            state.report(ctx, recorder, transportError ?: (read as? StreamRead.Torn)?.cause)
+            state.report(ctx, recorder, (read as? StreamRead.Torn)?.cause)
         }
-        // Exhaustively dispatch the attempt's delivered value, HTTP failure, or transport error.
         return when (outcome) {
-            null -> {
-                val error = checkNotNull(transportError)
-                moves.elsewhere(error, ctx, state, streamHandedOff) ?: steps.thrown(error, ctx, streamHandedOff, state)
-            }
             is RetryOutcome.Done -> readStep(outcome.read, ctx, state)
-            is RetryOutcome.Failed -> failedStep(ctx, outcome, body, state)
+            is RetryOutcome.Failed -> steps.failed(ctx, outcome, body.json, state)
         }
     }
 
@@ -299,14 +297,4 @@ public class UpstreamClient(
             is StreamRead.Torn -> steps.torn(read.cause, ctx, state)
             is StreamRead.Oversized -> LoopStep.Done(UpstreamPost.Ended(read.ending))
         }
-
-    /** A failed answer, as the head's reader read it: the engine says what follows. */
-    private suspend fun failedStep(
-        ctx: PostContext,
-        failed: RetryOutcome.Failed,
-        body: RequestBody,
-        state: RetryState,
-    ): LoopStep<Nothing> = steps.failed(ctx, failed, body.json, state)
 }
-
-/** The journal's words for a login the provider refused to grant; the line a person reads is the cause's. */

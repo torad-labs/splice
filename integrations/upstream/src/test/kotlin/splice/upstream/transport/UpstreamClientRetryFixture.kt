@@ -1,6 +1,4 @@
-// NEW: the shared test fixture for the UpstreamClient retry-policy suite, split out of
-// UpstreamClientRetryPolicyTest.kt by V4-63. Pure move: byte-identical helpers, visibility changed
-// from class-private to internal so more than one sibling class can use them. Nothing asserts here.
+// What the UpstreamClient retry suites share: a login, a wait that is recorded, and a client that posts once.
 package splice.upstream.transport
 
 import io.ktor.client.HttpClient
@@ -18,15 +16,9 @@ internal val fakeAuth = object : RefreshableAuthProvider {
     override suspend fun describe(): AuthDescription = AuthDescription(true, "fake", emptyMap())
 }
 
-internal class Capture {
-    /** Every wait the turn's retry steps asked for, in order (failure-handling slice 4: RetryEngine names each one). */
-    val waits = mutableListOf<Long>()
-}
-
-/** HD-19: the Waiter seam as a recorder. It captures what the PRODUCTION backoff lambda asked
- *  to wait and returns instantly, which is what lets the tests below run the real curve instead
- *  of replacing it with `{ _, _ -> }` and re-deriving its arithmetic in the assertion. */
-
+/** HD-19: the Waiter seam as a recorder: every wait the turn's retry steps asked for, in order, each returning
+ *  instantly. The shipped schedule runs and the wait it asked for is the assertion, so no test re-derives the
+ *  schedule's arithmetic or spends its time. */
 internal class RecordingWaiter : Waiter {
     val waits = mutableListOf<Long>()
 
@@ -36,15 +28,14 @@ internal class RecordingWaiter : Waiter {
 }
 
 /** A client that takes RetryEngine's steps as shipped: only the wait is faked, and recorded. */
-
 internal fun clientOver(
     engine: MockEngine,
-    capture: Capture = Capture(),
+    waiter: RecordingWaiter = RecordingWaiter(),
     clock: () -> Long = System::currentTimeMillis,
 ) = UpstreamClient(
     totalTimeoutMs = 5_000,
     client = HttpClient(engine),
-    pacing = RetryPacing(waiter = Waiter { ms -> capture.waits.add(ms) }),
+    pacing = RetryPacing(waiter = waiter),
     clock = clock,
 )
 

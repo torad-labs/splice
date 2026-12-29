@@ -34,7 +34,6 @@ import splice.upstream.RoundBody
 import splice.upstream.StreamRead
 import splice.upstream.StreamStart
 import splice.upstream.UpstreamHandler
-import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ForeignCredential
 import splice.upstream.failure.ReplyFacts
@@ -146,13 +145,13 @@ internal class UpstreamRequest(
         // V4-220 item 6b: every answer reaches the provider, so a forwarded credential's verdict is known.
         ctx.auth.upstreamAnswered(resp.status.value, resp.status.isSuccess())
         recorder?.response(resp.status.value, resp.headers.entries().associate { (k, v) -> k to v.joinToString() })
+        val sent = ForeignCredential.sentKey(wire.creds)
         return if (resp.status.isSuccess()) {
             onStreamStart()
             ctx.upstreamAccepted()
-            RetryOutcome.Done(block(UpstreamResponse(resp)))
+            RetryOutcome.Done(block(UpstreamResponse(resp, sent = sent)))
         } else {
             val text = UpstreamResponse(resp).bodyTextLimited(MAX_ERROR_BODY_BYTES)
-            val sent = ForeignCredential.sentKey(wire.creds)
             recorder?.errorText(sent.mask(text))
             // Failure-handling slice 3: ONE reply, read ONCE, where its status, headers and body are all in hand.
             val reply = FailedReply(
@@ -187,16 +186,15 @@ internal class UpstreamRequest(
         wire: AttemptWire,
     ): RetryOutcome.Failed {
         val cause = ctx.replies.http(reply)
-        val rawMessage = ErrorMessage.of(reply.body)
         return RetryOutcome.Failed(
             cause = cause,
             evidence = FailureEvidence(
                 // The provider's own message for the journal, with any echoed sent credential masked out.
-                message = reply.sent.mask(rawMessage ?: reply.body),
+                message = reply.sent.mask(reply.providerMessage ?: reply.body),
                 status = reply.status,
                 // The perf row's provider_message (V4-444): the provider's own sentence whole, with the credential this
                 // attempt sent masked out. A line a person reads quotes the cause's filtered words instead.
-                said = ForeignCredential.upstreamsWords(rawMessage, wire.creds),
+                said = ForeignCredential.upstreamsWords(reply.providerMessage, wire.creds),
                 body = reply.sent.mask(reply.body),
                 // Read against the instant the answer came, as the reply's reader reads it.
                 retryAfterMs = ReplyFacts.retryAfterMs(reply),

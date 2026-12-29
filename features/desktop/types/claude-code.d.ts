@@ -18,7 +18,11 @@ declare module 'claude-code' {
       messages(options: { last: number }): Promise<{ uuid?: string }[]>
     }
     prompt: { submit(options: { text: string; asUser?: true; wait: boolean }): Promise<{ drop?: string }> }
+    mcp: {
+      call(server: string, tool: string, args: Record<string, unknown>): Promise<{ isError: boolean }>
+    }
     tool: {
+      list(): Promise<Array<{ name: string }>>
       register(spec: {
         name: string
         description: string
@@ -40,7 +44,7 @@ declare module 'claude-code' {
         init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number },
       ): Promise<{ status: number; ok: boolean; text: string }>
     }
-    clock: { sleep(ms: number): Promise<unknown> }
+    clock: { sleep(ms: number): Promise<unknown>; after(ms: number, fn: () => void): unknown }
     ui: {
       resolve(e: ToolRow): { Box: Element; Text: Element; Code: Element }
       invalidate(event: 'ui.render'): unknown

@@ -56,8 +56,10 @@ class PublishedRatesRefreshTest {
             "the same model twice" to shipped + newRow + newRow,
         )
 
+        val inUse = PublishedRates.table()
         for ((what, text) in damaged) {
             assertInstanceOf(RateRefresh.Ignored::class.java, PublishedRates.take(text), what)
+            assertSame(inUse, PublishedRates.table(), what)
             assertNull(PublishedRates.of(anthropic, "claude-not-yet-9"), what)
         }
     }

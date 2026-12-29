@@ -6,6 +6,8 @@ package splice.sessions.http
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -243,7 +245,17 @@ class SessionDriveTest {
         val reply = drive.screen(OURS)
 
         assertEquals(HttpStatusCode.OK, reply.status, reply.body)
-        assertTrue(reply.body.contains("\"choice\":1") && reply.body.contains("Yes"), reply.body)
+        val offered = Json.parseToJsonElement(reply.body).jsonObject.getValue("choices").jsonArray
+            .map { it.jsonObject }
+            .map { it.getValue("choice").jsonPrimitive.int to it.getValue("label").jsonPrimitive.content }
+        assertEquals(
+            listOf(
+                1 to "Yes",
+                2 to "Yes, and don't ask again for npm test commands in ~/code/billing-api",
+                3 to "No, and tell Claude what to do differently (esc)",
+            ),
+            offered,
+        )
         assertEquals(HttpStatusCode.Conflict, drive.screen(THEIRS).status)
     }
 

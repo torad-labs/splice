@@ -28,33 +28,25 @@ internal fun interface ModeSuspendWork<T> {
 }
 
 internal object ModeFailure {
-    public fun <T> run(mode: String, work: ModeWork<T>): ModeRun<T> = try {
-        Cancellables.runCatchingBestEffort { work.run() }.fold({ ModeRun.Done(it) }, { threw(mode, it) })
-    } catch (unlinked: LinkageError) {
-        threw(mode, unlinked)
-    } catch (unwritten: NotImplementedError) {
-        threw(mode, unwritten)
-    }
+    public fun <T> run(mode: String, work: ModeWork<T>): ModeRun<T> = caught({ failed(mode, it) }) { work.run() }
 
-    public suspend fun <T> suspend(mode: String, work: ModeSuspendWork<T>): ModeRun<T> = try {
-        Cancellables.runCatchingBestEffort { work.run() }.fold({ ModeRun.Done(it) }, { threw(mode, it) })
-    } catch (unlinked: LinkageError) {
-        threw(mode, unlinked)
-    } catch (unwritten: NotImplementedError) {
-        threw(mode, unwritten)
-    }
+    public suspend fun <T> suspend(mode: String, work: ModeSuspendWork<T>): ModeRun<T> =
+        caught({ failed(mode, it) }) { work.run() }
 
-    public fun <T> hook(work: ModeWork<T>): ModeRun<T> = try {
-        Cancellables.runCatchingBestEffort { work.run() }.fold({ ModeRun.Done(it) }, { ModeRun.Threw(located(it)) })
+    public fun <T> hook(work: ModeWork<T>): ModeRun<T> = caught(::located) { work.run() }
+
+    /** [work]'s value, or what [says] makes of a failure that is the mode's own. */
+    private inline fun <T> caught(says: (Throwable) -> String, work: () -> T): ModeRun<T> = try {
+        Cancellables.runCatchingBestEffort { work() }.fold({ ModeRun.Done(it) }, { ModeRun.Threw(says(it)) })
     } catch (unlinked: LinkageError) {
-        ModeRun.Threw(located(unlinked))
+        ModeRun.Threw(says(unlinked))
     } catch (unwritten: NotImplementedError) {
-        ModeRun.Threw(located(unwritten))
+        ModeRun.Threw(says(unwritten))
     }
 
     private fun located(failure: Throwable): String = "${named(failure)}${SafeFailureText.anySite(failure)}"
 
-    private fun threw(mode: String, failure: Throwable) = ModeRun.Threw("mode $mode failed: ${named(failure)}")
+    private fun failed(mode: String, failure: Throwable): String = "mode $mode failed: ${named(failure)}"
 
     // ast-grep-ignore: kt-no-reflection-in-production
     private fun named(failure: Throwable): String = failure.javaClass.simpleName.ifEmpty { "an exception" }

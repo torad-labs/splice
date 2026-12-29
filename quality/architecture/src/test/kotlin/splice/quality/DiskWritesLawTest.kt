@@ -555,14 +555,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     // The Antigravity shim install.sh lays, laid again by `splice install --all` and an upgrade's aftercare (Nov 23).
     "features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt" to mapOf("writeAtomic(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 2),
     "features/launch/src/main/kotlin/splice/launch/install/InstallLinker.kt" to mapOf("Files.createSymbolicLink(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/UninstallCommand.kt" to mapOf(
+    "features/launch/src/main/kotlin/splice/launch/install/OwnedLinkRemoval.kt" to mapOf(
         "Files.createLink(" to 1,
         "Files.createSymbolicLink(" to 1,
         "Files.move(" to 1,
     ),
-    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 3),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt" to mapOf("a shell redirect" to 2),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonSuccessor.kt" to mapOf(
         "Redirect.appendTo(" to 1,
@@ -634,7 +634,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // PeerHelper.kt's; helper.json went to HelperFiles.kt and helper.log to HelperLog.kt on Oct 27, 2026, unchanged.
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperFiles.kt" to mapOf("writeAtomic0600(" to 1),
     // Oct 28, 2026: the one peer host's host.lock, host.json and start requests, in the peer-host disk page row.
-    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf("writeAtomic0600(" to 2),
+    // A request is claimed by a move, and put back by a create that never replaces a newer one.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "createNew0600(" to 1,
+        "writeAtomic0600(" to 2,
+    ),
     "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostRun.kt" to mapOf("FileChannel.open(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperLog.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,

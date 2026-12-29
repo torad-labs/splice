@@ -59,10 +59,14 @@ internal class HeadStartCommands(
  *  /api/auth/{head}/switch makes with a session). False when the head has no pool or no such account, which
  *  the route reports rather than starting a member on whichever account the policy would have picked. */
 internal class PoolAccountPins(private val books: LiveBooks) : AccountPins {
-    override fun pin(head: String, label: String, session: String): Boolean {
-        val pool = books.all()[head]?.accounts as? HeadAccountPinSource ?: return false
-        return pool.pin(label, session)
+    override fun pin(head: String, label: String, session: String): Boolean =
+        pool(head)?.pin(label, session) ?: false
+
+    override fun unpin(head: String, session: String) {
+        pool(head)?.unpin(session)
     }
+
+    private fun pool(head: String): HeadAccountPinSource? = books.all()[head]?.accounts as? HeadAccountPinSource
 }
 
 /** Whether Claude Code registered the session a start named, within the deadline the route sets. */

@@ -16,6 +16,11 @@
   const pc = cmd => (SP.providerOf(cmd) || {}).color || 'var(--ink-faint)';
   // some settings are still kept per legacy head (a key, never shown): each row reads as the provider that head serves
   const provName = cmd => { const p = SP.providerOf(cmd); return p ? SP.label(p) : 'Another provider'; };
+  /** a gate's name: its provider's, with its command where the provider has several, each with a limit of its own */
+  const gateName = cmd => {
+    const p = SP.providerOf(cmd), c = S.commands.find(x => x.key === cmd);
+    return provName(cmd) + (p && p.heads.length > 1 && c ? ' · ' + c.label : '');
+  };
   const providerKey = cmd => S.topology?.heads?.[cmd]?.provider;
   const targetHint = (key, cmd) => {
     const target = S.knob(key).target;
@@ -64,10 +69,9 @@
   const waiting = p => S.pending().some(c => partKeys(p).includes(c.key));
 
   /* ---------- the parts on the field ---------- */
-  const GO = '<svg class="ico" viewBox="0 0 24 24"><path d="M8 16L16 8M10 8h6v6"/></svg>';
   function fill(el, { name, fig, unit, cap, vis, part, wait, dot }) {
     el.replaceChildren();
-    const go = h('span', 'pt-go'); go.innerHTML = GO; el.append(go);
+    const go = h('span', 'pt-go'); go.innerHTML = Deck.ICON.open; el.append(go);
     const n = h('span', 'pt-name', name);
     if (wait || (part && waiting(part))) n.append(h('i', 'pt-wait'));
     else if (dot || (part && changed(part))) n.append(h('i', 'pt-changed'));
@@ -100,7 +104,7 @@
   }
   function draw() {
     const v = S.valueOf, eff = S.item('effort'), pair = S.item('reasoning');
-    fill($('[data-part="cc"]'), { part: 'cc', name: NAME.cc, fig: String(S.running.sessions), unit: 'running', cap: `Default effort: ${optLabel(eff.options, v('effort'), !!S.knob('effort'))}` });
+    fill($('[data-part="cc"]'), { part: 'cc', name: NAME.cc, fig: n0(S.running.sessions), unit: 'running', cap: `Default effort: ${optLabel(eff.options, v('effort'), !!S.knob('effort'))}` });
     fill($('[data-part="reasoning"]'), { part: 'reasoning', name: NAME.reasoning, fig: `${optLabel(pair.parts[0].options, v('summary'), !!S.knob('summary'))} · ${optLabel(pair.parts[1].options, v('showReasoning'), !!S.knob('showReasoning'))}` });
     drawGates();
     const sl = S.item('stallLine'), tier = v('streamIdleMs');
@@ -159,34 +163,34 @@
     lamp.classList.toggle('live', !!S.configRead);
     lamp.classList.toggle('ring', !S.configRead);
     lamp.style.setProperty('--c', S.configRead ? 'var(--verdigris)' : 'var(--vermilion)');
-    status.textContent = S.configRead ? `${Deck.count(S.running.requests, 'request')} running` : S.configRead == null ? 'Not answering' : unread;
+    status.textContent = S.configRead ? (S.running.requests == null ? 'Requests not read' : `${Deck.count(S.running.requests, 'request')} running`) : S.configRead == null ? 'Not answering' : unread;
     Deck.setNeed(pend, 'Restart · {n}', () => open('splice'));
     requestAnimationFrame(wires);
   }
+  /** the gates that get a line of their own, and the rest, which share one: those with no request today */
+  function gateRows() {
+    const rows = S.item('maxInflight').rows, busy = rows.some(r => r.peak > 0);
+    const shown = busy ? rows.filter(r => r.peak !== 0) : rows.slice(0, 3);
+    return { shown, rest: rows.filter(r => !shown.includes(r)) };
+  }
+  const noRequests = rows => rows.every(r => r.peak === 0);
   function drawGates() {
     const box = $('#gates');
     const head = box.querySelector('[data-part="gates"]') || (() => { const b = h('button', 'pt press'); b.type = 'button'; b.dataset.part = 'gates'; box.append(b); return b; })();
-    // the limit is kept per legacy head; a provider with two of them reads as one row, their peaks and limits added
-    const byProv = new Map();
-    for (const r of S.item('maxInflight').rows) {
-      const k = (SP.providerOf(r.cmd) || { key: r.cmd }).key, lim = S.valueOf('maxInflight', r.cmd), was = byProv.get(k);
-      if (!was) byProv.set(k, { cmd: r.cmd, peak: r.peak, lim: lim || 0, open: lim === 0, unknown: lim == null });
-      else { was.peak += r.peak; was.lim += lim || 0; was.open ||= lim === 0; was.unknown ||= lim == null; }
-    }
-    const rows = [...byProv.values()].map(r => ({ ...r, lim: r.unknown ? null : r.open ? 0 : r.lim })).sort((a, b) => b.peak - a.peak), read = Object.keys(S.week).length > 0;
-    const busy = rows.filter(r => r.peak > 0), shown = busy.length ? busy : rows.slice(0, 3), idle = rows.length - shown.length;
-    const top = busy[0];
-    fill(head, { part: 'gates', name: NAME.gates, fig: read ? String(top ? top.peak : 0) : '—', unit: 'peak today', cap: 'Peak today / limit, per provider' });
+    // one line per limit: two commands of one provider peak at different times, so their peaks never add up to one
+    const { shown, rest } = gateRows(), all = shown.concat(rest);
+    const top = all.length && (all[0].peak > 0 || noRequests(all)) ? all[0].peak : null;
+    fill(head, { part: 'gates', name: NAME.gates, fig: n0(top), unit: 'peak today', cap: 'Peak today / limit' });
     box.querySelectorAll('.gl').forEach(n => n.remove());
     shown.forEach(r => {
-      const lim = r.lim, b = h('button', 'gl press'); b.type = 'button'; b.dataset.gate = r.cmd; b.style.setProperty('--pc', pc(r.cmd));
-      const nm = h('span', 'gl-nm'); nm.append(h('i'), provName(r.cmd));
+      const lim = S.valueOf('maxInflight', r.cmd), b = h('button', 'gl press'); b.type = 'button'; b.dataset.gate = r.cmd; b.style.setProperty('--pc', pc(r.cmd));
+      const nm = h('span', 'gl-nm'); nm.append(h('i'), gateName(r.cmd)); nm.title = nm.textContent;
       const bar = h('span', 'gl-bar'), fillI = h('i'); fillI.style.setProperty('--u', lim ? Math.max(0.015, r.peak / lim) : 0.015); bar.append(fillI);
-      const val = h('span', 'gl-val'); val.append(h('b', '', read ? String(r.peak) : '—'), lim == null ? ' peak' : ` of ${lim || 'no limit'}`);
-      const go = h('span', 'pt-go'); go.innerHTML = GO;
+      const val = h('span', 'gl-val'); val.append(h('b', '', n0(r.peak)), lim == null ? ' peak' : ` of ${lim || 'no limit'}`);
+      const go = h('span', 'pt-go'); go.innerHTML = Deck.ICON.open;
       b.append(nm, bar, val, go); box.append(b);
     });
-    if (idle > 0) { const b = h('button', 'gl is-idle press'); b.type = 'button'; b.dataset.gate = '*'; const go = h('span', 'pt-go'); go.innerHTML = GO; b.append(h('span', 'gl-nm', `${idle} more`), h('span'), h('span', 'gl-val', '0 today'), go); box.append(b); }
+    if (rest.length) { const b = h('button', 'gl is-idle press'); b.type = 'button'; b.dataset.gate = '*'; const go = h('span', 'pt-go'); go.innerHTML = Deck.ICON.open; b.append(h('span', 'gl-nm', `${rest.length} more`), h('span'), h('span', 'gl-val', noRequests(rest) ? '0 today' : '—'), go); box.append(b); }
   }
 
   /* ---------- wires: the request path, and reasoning back ---------- */
@@ -277,7 +281,7 @@
       el.classList.toggle('wide', ['watch', 'storage', 'gates', 'limits', 'reasoning', 'cc', 'internals', 'mcp', 'desktop', 'harnesses'].includes(part) || (!!anchor.dataset.gate && anchor.dataset.gate !== '*'));
       const hd = h('div', 'hd'), gate = anchor.dataset.gate;
       if (gate && gate !== '*') hd.append(Deck.lamp('ready', pc(gate)));
-      hd.append(h('h3', '', gate ? (gate === '*' ? 'No requests today' : provName(gate)) : NAME[part]));
+      hd.append(h('h3', '', gate ? (gate === '*' ? (noRequests(gateRows().rest) ? 'No requests today' : 'Other commands') : gateName(gate)) : NAME[part]));
       const x = Deck.iconBtn('close', 'Close'); x.addEventListener('click', () => ins.close()); hd.append(x);
       el.append(hd);
       const body = h('div'); el.append(body);
@@ -360,6 +364,11 @@
     hooks.forEach(hk => wrap.append(h('span', 'mod-badge is-hook', hk.moment)));
     return wrap;
   }
+  /** whether the mod [m], as splice holds it now, is on in every session: true, false, or null when only in some */
+  const inEverySession = m => {
+    const now = (S.modes || []).find(x => x.name === m.name) || m;
+    return S.isModeFullyOn(now) ? true : !S.isModeOn(now) ? false : null;
+  };
   /** the switch for every session of a mod with on_for: Default (splice.toml says nothing), On or Off, and a line on
    *  what Claude Desktop and claude in a terminal get now and what the default is */
   function modeEvery(m, displayName, blocked) {
@@ -390,14 +399,10 @@
     const sv = Deck.saveState({ rest: () => '' });
     const t = told.get(line.dataset.item);
     if (t && Date.now() - t.at < Deck.px('--dur') * 8) sv.set(t.state, t.word);
-    const curVal = () => {
-      const now = (S.modes || []).find(x => x.name === m.name) || m;
-      return S.isModeFullyOn(now) ? true : !S.isModeOn(now) ? false : null;
-    };
     const opts = [{ v: false, label: 'Off' }, { v: true, label: 'On' }];
-    const pick = v => commit(line, sv, () => S.setModeEvery(m.name, v, true), () => c.set(curVal()))
+    const pick = v => commit(line, sv, () => S.setModeEvery(m.name, v, true), () => c.set(inEverySession(m)))
       .then(res => { if (res.state !== 'refused') reopen(true); });
-    let c; c = Deck.choice(opts, curVal(), pick, { label: displayName + ' in all sessions' });
+    let c; c = Deck.choice(opts, inEverySession(m), pick, { label: displayName + ' in all sessions' });
     if (blocked) c.querySelectorAll('button').forEach(b => { b.disabled = true; });
     const right = h('span', 'lr-acts'); right.append(sv);
     line.append(h('span', 'mod-scope-lbl', 'All sessions'), c, right);
@@ -411,15 +416,11 @@
     wrap.addEventListener('click', e => e.stopPropagation());
     const sv = Deck.saveState({ rest: () => '' });
     const partly = (m.on_for || []).length > 0;
-    const curVal = () => {
-      const now = (S.modes || []).find(x => x.name === m.name) || m;
-      return S.isModeFullyOn(now) ? true : !S.isModeOn(now) ? false : null;
-    };
     let c;
     c = Deck.choice(
       [{ v: false, label: 'Off' }, { v: true, label: 'On' }],
-      curVal(),
-      v => commit(wrap, sv, () => S.setModeEvery(m.name, v, !partly), () => c.set(curVal()))
+      inEverySession(m),
+      v => commit(wrap, sv, () => S.setModeEvery(m.name, v, !partly), () => c.set(inEverySession(m)))
         .then(res => { if (res.state !== 'refused') reopen(true); }),
       { label: `Quick toggle ${displayName}` },
     );
@@ -475,6 +476,8 @@
     hdRight.append(modQuickToggle(m, displayName, blocked), pill, chev);
     hd.append(toggle, hdRight);
     card.append(hd);
+    // the switch is saved; the Claude Desktop folders named here still hold the list from before it
+    if (m.not_published?.length) card.append(h('div', 'mod-callout', `Saved, but Claude Desktop was not updated: ${m.not_published.join('; ')}`));
 
     const info = h('div', 'mod-info');
     info.append(h('p', 'mod-summary', m.summary || displayName));
@@ -746,7 +749,6 @@
     if (snapshot !== S.knobs && res.state !== 'refused') reopen();
     return res;
   }
-  const choice = (opts, v, on) => Deck.choice(opts, v, on);
   /** a picked value on its steps; a value that is not one of them is drawn as its own step, so the row reads what holds */
   const notch = (stops, v, on, marks) => {
     const list = v != null && !stops.some(s => s.v === v) && typeof v === 'number' && stops.every(s => typeof s.v === 'number' || s.v === 'off')
@@ -764,7 +766,7 @@
         const make = (cmd, onSv, onRow) => {
           let c;
           const save = v => commit(onRow, onSv, () => S.save(item.key, v, cmd), () => c.set(S.valueOf(item.key, cmd)));
-          c = item.kind === 'steps' ? notch(item.stops, S.valueOf(item.key, cmd), save) : choice(opts, S.valueOf(item.key, cmd), save);
+          c = item.kind === 'steps' ? notch(item.stops, S.valueOf(item.key, cmd), save) : Deck.choice(opts, S.valueOf(item.key, cmd), save);
           return c;
         };
         ctl.append(make(null, sv, r));
@@ -780,7 +782,7 @@
           const wrap = h('div', 'lr-ctl');
           const cs = parts.map(p => {
             const box = h('div'); box.append(h('div', 'eyebrow', p.label));
-            let c; c = choice(p.options, S.valueOf(p.key, cmd), v => commit(onRow, onSv, () => S.save(p.key, v, cmd), () => c.set(S.valueOf(p.key, cmd))).then(dim));
+            let c; c = Deck.choice(p.options, S.valueOf(p.key, cmd), v => commit(onRow, onSv, () => S.save(p.key, v, cmd), () => c.set(S.valueOf(p.key, cmd))).then(dim));
             box.append(c); wrap.append(box); return c;
           });
           const dim = () => { if (cs[1]) cs[0].classList.toggle('is-dim', cs[1].value() === 'off'); };
@@ -830,7 +832,7 @@
       case 'outlets': out.push(...outlets(item)); break;
       case 'share': {
         const { r, sv, ctl } = row(item.id, item.label);
-        let c; c = choice(item.options, S.mcp.shared, v => commit(r, sv, () => S.setShare(v), () => c.set(S.mcp.shared)));
+        let c; c = Deck.choice(item.options, S.mcp.shared, v => commit(r, sv, () => S.setShare(v), () => c.set(S.mcp.shared)));
         ctl.append(c); out.push(r); break;
       }
       case 'mcpMove': out.push(...mcpMoveRows(item)); break;
@@ -870,7 +872,7 @@
       const inherited = provider && ownKeys.length > 0 && ownKeys.every(k => S.knob(k).sources[cmd] === 'provider');
       if (inherited && shown.has(provider)) return;
       if (inherited) shown.add(provider);
-      const leadKey = ownKeys[0] || item.key;
+      const leadKey = ownKeys[0];
       const { r: line, sv, ctl } = row(item.id + ':' + cmd, inherited ? provider : provName(cmd),
         inherited ? 'Shared by its commands' : targetHint(leadKey, cmd), leadKey, cmd);
       const back = h('button', 'btn quiet press', 'Back to default'); back.type = 'button';
@@ -920,10 +922,10 @@
     if (!S.knob('maxInflight')) { body.append(h('div', 'lr', unread)); return; }
     if (cmd === '*') {
       const list = h('div', 'kvs');
-      item.rows.filter(r => !r.peak).forEach(r => { const d = h('div'); d.append(h('span', '', provName(r.cmd)), h('b', '', `limit ${S.valueOf('maxInflight', r.cmd) || 'none'}`)); list.append(d); });
+      gateRows().rest.forEach(r => { const d = h('div'); d.append(h('span', '', gateName(r.cmd)), h('b', '', `limit ${S.valueOf('maxInflight', r.cmd) || 'none'}`)); list.append(d); });
       body.append(list); return;
     }
-    const r0 = item.rows.find(r => r.cmd === cmd) || { peak: 0 };
+    const { peak } = item.rows.find(r => r.cmd === cmd);
     const own = cmd in S.knob('maxInflight').own;
     const { r, sv, ctl } = row('maxInflight', item.label, targetHint(item.key, cmd) || (own ? 'Custom limit' : 'Default limit'), item.key, cmd);
     if (S.knob(item.key).target === null) {
@@ -933,8 +935,8 @@
     }
     const cons = h('div', 'lr-cons');
     // the consequence, in this command's own figures: today's peak against the limit
-    const say = lim => { cons.replaceChildren(h('span', '', lim ? `Limit ${lim}` : 'No limit'), h('span', '', lim && lim < r0.peak ? `Peak today: ${r0.peak}, so ${r0.peak - lim} would have queued` : `Peak today: ${r0.peak}, within the limit`)); };
-    let c; c = notch(item.stops, S.valueOf('maxInflight', cmd), v => { say(v); commit(r, sv, () => S.save('maxInflight', v, cmd), () => { c.set(S.valueOf('maxInflight', cmd)); say(S.valueOf('maxInflight', cmd)); }); }, [{ at: r0.peak || 1, word: `Peak ${r0.peak}`, c: pc(cmd), show: true }]);
+    const say = lim => { cons.replaceChildren(h('span', '', lim ? `Limit ${lim}` : 'No limit'), h('span', '', peak == null ? 'Peak today: not read' : lim && lim < peak ? `Peak today: ${peak}, so ${peak - lim} would have queued` : `Peak today: ${peak}, within the limit`)); };
+    let c; c = notch(item.stops, S.valueOf('maxInflight', cmd), v => { say(v); commit(r, sv, () => S.save('maxInflight', v, cmd), () => { c.set(S.valueOf('maxInflight', cmd)); say(S.valueOf('maxInflight', cmd)); }); }, peak == null ? [] : [{ at: peak || 1, word: `Peak ${peak}`, c: pc(cmd), show: true }]);
     ctl.append(c);
     if (own) { const b = h('button', 'btn quiet press', 'Back to default'); b.type = 'button'; b.addEventListener('click', () => commit(r, sv, () => S.save('maxInflight', null, cmd)).then(() => reopen(true))); ctl.append(b); }
     r.append(cons); say(S.valueOf('maxInflight', cmd));
@@ -979,7 +981,7 @@
       if (cur() != null && !options.some(o => o.v === cur())) options.push({ v: cur(), label: `${cur()} days` });
       c = Deck.choice(options, cur(), ask, { max: 0, empty: s.follows });
     } else if (s.toggle) {
-      c = choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur(), ask);
+      c = Deck.choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur(), ask);
     } else c = notch(s.stops, cur(), ask);
     ctl.append(c); return r;
   }
@@ -989,7 +991,7 @@
     item.outlets.forEach(o => {
       const { r, sv, ctl } = row('alerts.' + o.id, o.label, o.readOnly ? o.source : '');
       if (o.readOnly) { sv.set('idle', o.value); ctl.remove(); }
-      else if (o.kind === 'toggle') { let c; c = choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], !!S.alerts[o.id], v => commit(r, sv, () => S.setAlert(o.id, v), () => c.set(!!S.alerts[o.id]))); ctl.append(c); }
+      else if (o.kind === 'toggle') { let c; c = Deck.choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], !!S.alerts[o.id], v => commit(r, sv, () => S.setAlert(o.id, v), () => c.set(!!S.alerts[o.id]))); ctl.append(c); }
       else {
         const i = h('input', 'lr-in'); i.placeholder = 'https://'; i.value = S.alerts[o.id] || ''; i.spellcheck = false;
         const go = () => { if ((i.value.trim() || null) === (S.alerts[o.id] || null)) return; const before = S.alerts[o.id] || ''; commit(r, sv, () => S.setAlert(o.id, i.value.trim()), () => { i.value = before; }); };
@@ -1114,14 +1116,18 @@
   }
 
   /** what restarts splice (Restart now, an upgrade, a rollback) asks first only when running requests would actually be
-   *  cut (a daemon that hands over finishes answers on commands with hands_over = true without asking) */
-  function askIfRunning(r, word, go) {
+   *  cut (a daemon that hands over finishes answers on commands with hands_over = true without asking), or when splice
+   *  does not say what is running */
+  async function askIfRunning(r, word, go) {
+    busy++; // a read never draws the row again under the question
+    await S.readRunning();
+    busy--;
     r.querySelector('.lr-ask')?.remove();
     const cut = S.running.cutRequests;
-    if (!cut) { go(); return; }
+    if (cut === 0) { go(); return; }
     const b = (cls, w, f) => { const x = h('button', cls + ' press', w); x.type = 'button'; x.addEventListener('click', f); return x; };
     const a = h('div', 'lr-ask');
-    a.append(h('span', '', `Restarting will interrupt ${Deck.count(cut, 'request')}.`), b('btn quiet', 'Cancel', () => a.remove()), b('btn primary', word, () => { a.remove(); go(); }));
+    a.append(h('span', '', cut == null ? 'Splice did not say what is running. Restarting may interrupt requests.' : `Restarting will interrupt ${Deck.count(cut, 'request')}.`), b('btn quiet', 'Cancel', () => a.remove()), b('btn primary', word, () => { a.remove(); go(); }));
     r.append(a);
     ins.el.scrollIntoView({ block: 'nearest' });
   }
@@ -1192,7 +1198,7 @@
 
   function restartRows() {
     const out = [], pend = S.pending();
-    const seamless = S.restartState.handsOver && !S.running.cutRequests;
+    const seamless = S.restartState.handsOver && S.running.cutRequests === 0;
     const hint = pend.length ? `${pend.length} waiting` : seamless ? 'Answers in progress finish' : '';
     const { r, sv, ctl } = row('restart', 'Restart', hint);
     pend.forEach(c => { const d = h('div', 'ch span-all'); d.append(h('span', '', labelOf(c.key) + (c.provider ? ` · Provider ${c.provider}` : c.cmd ? ` · ${provName(c.cmd)}` : '')), h('b', '', show(c.key, c.to)), h('span')); r.append(d); });
@@ -1236,7 +1242,9 @@
     if (v === null || v === undefined) return 'Default';
     if (typeof v === 'boolean') return v ? 'On' : 'Off';
     for (const sec of S.deck) for (const it of sec.items) {
-      const pools = [it.options, it.stops, ...(it.parts || []).map(p => p.key === key && p.options), ...(it.rows || []).map(x => (x.key === key || (x.combo && x.combo.keys[1] === key)) && x.stops)];
+      // only the choices of this very setting: another one's can hold the same value under another word
+      const its = it.key === key || (it.kind === 'combo' && it.keys.includes(key));
+      const pools = [its && it.options, its && it.stops, ...(it.parts || []).map(p => p.key === key && p.options), ...(it.rows || []).map(x => (x.key === key || (x.combo && x.combo.keys[1] === key)) && x.stops)];
       for (const pool of pools) { const o = (pool || []).find(x => x && x.v === v); if (o) return o.label; }
     }
     return typeof v === 'number' && v >= 1000 && key.endsWith('Ms') ? F.dur(v) : String(v);
@@ -1251,11 +1259,11 @@
       ctl.append(i); out.push(r); }
     const on = !!S.valueOf(K.endpoint);
     if (S.knob(K.protocol)) { const { r, sv, ctl } = row('otlp.protocol', 'Protocol', null, K.protocol);
-      let c; c = choice(item.protocols, S.valueOf(K.protocol), v => commit(r, sv, () => S.save(K.protocol, v), () => c.set(S.valueOf(K.protocol))));
+      let c; c = Deck.choice(item.protocols, S.valueOf(K.protocol), v => commit(r, sv, () => S.save(K.protocol, v), () => c.set(S.valueOf(K.protocol))));
       ctl.append(c); r.classList.toggle('is-dim', !on); out.push(r); }
     if (S.knob(K.signals)) { const { r, sv, ctl } = row('otlp.signals', 'Signals', null, K.signals);
       const cur = () => String(S.valueOf(K.signals) || '').split(',').filter(Boolean);
-      item.signals.forEach(sg => { const box = h('div'); box.append(h('div', 'eyebrow', sg.label)); let c; c = choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur().includes(sg.v), v => { const set = new Set(cur()); v ? set.add(sg.v) : set.delete(sg.v); commit(r, sv, () => S.save(K.signals, [...set].join(',')), () => c.set(cur().includes(sg.v))); }); box.append(c); ctl.append(box); });
+      item.signals.forEach(sg => { const box = h('div'); box.append(h('div', 'eyebrow', sg.label)); let c; c = Deck.choice([{ v: false, label: 'Off' }, { v: true, label: 'On' }], cur().includes(sg.v), v => { const set = new Set(cur()); v ? set.add(sg.v) : set.delete(sg.v); commit(r, sv, () => S.save(K.signals, [...set].join(',')), () => c.set(cur().includes(sg.v))); }); box.append(c); ctl.append(box); });
       r.classList.toggle('is-dim', !on); out.push(r); }
     if (S.knob(K.headers)) { const { r, sv } = row('otlp.headers', 'Headers'); sv.set('idle', S.valueOf(K.headers) && S.valueOf(K.headers) !== '{}' ? 'Set' : 'None'); r.querySelector('.lr-ctl').remove(); r.classList.toggle('is-dim', !on); out.push(r); }
     return out;
@@ -1279,13 +1287,15 @@
   const ALSO = { timeout: ['upstreamTimeoutMs', 'firstByteTimeoutMs', 'streamIdleMs', 'mcpRequestTimeoutMs', 'requestReadTimeoutMs'], stuck: ['streamIdleMs', 'stallReanchorMs', 'upstreamTimeoutMs'], disk: ['historyRetentionDays', 'transcriptCopyDays', 'traceRetentionDays', 'activityRetentionDays'], quota: ['quotaPoll', 'usageWarnPct'], memory: ['materializationHeapBytes', 'mcpMaxServers'] };
   function paintFind() {
     const q = fin.value.trim().toLowerCase(), parts = partOfItem();
-    const index = S.knobs.map(k => { const it = itemOfKey(k.key); return { k, it, part: it ? parts[it.id] : null, label: labelOf(k.key) }; }).filter(x => x.part)
+    const index = S.knobs.map(k => { const it = itemOfKey(k.key); return { k, it, part: rareKey(k.key) ? 'internals' : it ? parts[it.id] : null, label: labelOf(k.key) }; }).filter(x => x.part)
       .map(x => ({ ...x, words: [x.label, x.k.key, x.it.label].join(' ').toLowerCase() }));
-    fHits = !q ? [] : index.filter(x => x.words.includes(q) || Object.entries(ALSO).some(([w, ks]) => w.startsWith(q) && ks.includes(x.k.key))).slice(0, 12);
+    fHits = !q ? [] : index.filter(x => x.words.includes(q) || Object.entries(ALSO).some(([w, ks]) => w.startsWith(q) && ks.includes(x.k.key)))
+      // settings that share one row read as one
+      .filter((x, i, all) => all.findIndex(y => y.it === x.it && y.label === x.label) === i).slice(0, 12);
     fSel = Math.min(fSel, Math.max(0, fHits.length - 1));
-    flist.replaceChildren(...fHits.map((x, i) => { const b = h('button', i === fSel ? 'is-on' : ''); b.type = 'button'; b.append(h('span', '', x.label), h('b', '', rareKey(x.k.key) ? NAME.internals : NAME[x.part])); b.addEventListener('click', () => go(x)); return b; }));
+    flist.replaceChildren(...fHits.map((x, i) => { const b = h('button', i === fSel ? 'is-on' : ''); b.type = 'button'; b.append(h('span', '', x.label), h('b', '', NAME[x.part])); b.addEventListener('click', () => go(x)); return b; }));
   }
-  const go = x => { closeFind(); const rows = x.it.rows && x.it.kind === 'stores' ? (x.it.rows.find(r => keysOf({ rows: [r] }).includes(x.k.key)) || {}).id : x.it.kind === 'timeline' ? x.k.key : x.it.id; open(rareKey(x.k.key) ? 'internals' : x.part, null, rows); };
+  const go = x => { closeFind(); const rows = x.it.rows && x.it.kind === 'stores' ? (x.it.rows.find(r => keysOf({ rows: [r] }).includes(x.k.key)) || {}).id : x.it.kind === 'timeline' ? x.k.key : x.it.id; open(x.part, null, rows); };
   const closeFind = () => { if (find.hidden) return; fOff && fOff(); fOff = null; Deck.hide(find); };
   fin.addEventListener('input', () => { fSel = 0; paintFind(); });
   fin.addEventListener('keydown', e => {

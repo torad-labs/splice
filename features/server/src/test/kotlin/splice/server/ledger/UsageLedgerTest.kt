@@ -21,18 +21,6 @@ import java.time.Instant
 internal class UsageLedgerTest {
     @TempDir lateinit var folder: Path
 
-    private fun row(person: String, at: String = "2026-11-16T14:00:00Z") = LedgerRow(
-        at = at,
-        person = person,
-        device = "spk_test",
-        command = "claude-team",
-        route = ROUTE_MESSAGES,
-        status = 200,
-        outcome = "ok",
-        promptTokens = 1200,
-        durationMs = 40,
-    )
-
     private fun mode(path: Path, mode: String) {
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode))
     }
@@ -41,13 +29,13 @@ internal class UsageLedgerTest {
     fun `a row the file refuses is kept and written once the file takes rows again`() = runBlocking {
         val file = folder.resolve("ledger.jsonl")
         val ledger = UsageLedger(file, Dispatchers.IO)
-        ledger.add(row("ann@example.com"))
+        ledger.add(sampleRow("ann@example.com"))
         assertNull(ledger.unwritable())
 
         mode(file, "r--r--r--")
         mode(folder, "r-xr-xr-x")
         try {
-            assertThrows<IOException> { runBlocking { ledger.add(row("bob@example.com")) } }
+            assertThrows<IOException> { runBlocking { ledger.add(sampleRow("bob@example.com")) } }
             assertNotNull(ledger.unwritable())
         } finally {
             mode(folder, "rwxr-xr-x")
@@ -64,11 +52,11 @@ internal class UsageLedgerTest {
         runBlocking {
             val ledger = UsageLedger(folder.resolve("ledger.jsonl"), Dispatchers.IO)
             val march = listOf(
-                row("ann@example.com", "2026-03-02T09:59:59Z"),
-                row("δοκιμή@example.com", "2026-03-02T10:00:00Z"),
-                row("ann@example.com", "2026-03-02T10:30:00Z"),
+                sampleRow("ann@example.com", "2026-03-02T09:59:59Z"),
+                sampleRow("δοκιμή@example.com", "2026-03-02T10:00:00Z"),
+                sampleRow("ann@example.com", "2026-03-02T10:30:00Z"),
             )
-            val november = row("bob@example.com")
+            val november = sampleRow("bob@example.com")
             (march + november).forEach { ledger.add(it) }
 
             val from = Instant.parse("2026-03-02T10:00:00Z")
@@ -81,8 +69,8 @@ internal class UsageLedgerTest {
     @Test
     fun `a row leaves memory once the ledger is days past it, and is still counted in its hour`() {
         val index = LedgerIndex()
-        index.add(row("ann@example.com", "2026-03-02T10:00:00Z"), JournalSpan(0, 100))
-        index.add(row("bob@example.com"), JournalSpan(100, 200))
+        index.add(sampleRow("ann@example.com", "2026-03-02T10:00:00Z"), JournalSpan(0, 100))
+        index.add(sampleRow("bob@example.com"), JournalSpan(100, 200))
 
         assertNull(index.held(Instant.EPOCH, Instant.MAX), "March's row is still held")
         val lately = index.held(Instant.parse("2026-11-10T00:00:00Z"), Instant.MAX)

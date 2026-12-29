@@ -1,5 +1,3 @@
-// NEW: Oct 12, 2026 — what one /api/perf/turns request asks for, after validation, moved out of PerfRoutes so the
-// route holds the reading and these hold the shapes (the push of 8ab63f4c1: PerfRoutes.kt in the concentration band HIGH).
 package splice.usage.perf
 
 import kotlinx.serialization.json.JsonObject

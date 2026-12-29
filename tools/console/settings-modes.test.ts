@@ -173,8 +173,9 @@ beforeAll(async () => {
     "/api/config": { effective: { effort: "high" }, layers: { perHead: {} }, knobs: {} },
     "/api/upgrade": { installed: "1.2.3", latest: "1.2.3", rollback_target: null },
     "/api/modes": () => ({ modes }),
-    ...Object.fromEntries(["visual", "template", "templateapp", "ccdsession", "tableapp", "gather", "takenapp", "blockedmod"]
+    ...Object.fromEntries(["visual", "template", "templateapp", "ccdsession", "gather", "takenapp", "blockedmod"]
       .map((name) => [`PUT /api/modes/${name}`, (_u: URL, body: unknown) => applyPut(name, body)])),
+    "PUT /api/modes/tableapp": (_u: URL, body: unknown) => ({ ...applyPut("tableapp", body), not_published: ["Claude-3p: the folder is read-only"] }),
   });
   browser = await launch();
 }, 30_000);
@@ -259,6 +260,8 @@ test("Splice Mods tile counts real mods separately from templates and opens a fu
     await card(page, "tableapp").locator('[data-mod-quick="tableapp"]').getByRole("radio", { name: "On" }).click();
     await expect.poll(() => putsFor("tableapp")).toEqual([{ on: true }]);
     await expect(card(page, "tableapp").locator(".mod-card-body")).toBeHidden();
+    // and the card says which Claude Desktop folder did not get it
+    await expect(card(page, "tableapp")).toContainText("Saved, but Claude Desktop was not updated: Claude-3p: the folder is read-only");
 
     // Escape closes the modal
     await page.keyboard.press("Escape");

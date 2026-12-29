@@ -13,10 +13,9 @@
  *                           naming the head, the window it met and the native reset as a clock time;
  *                           and exactly the headers of HandOverHeaders.kt: retry-after, the unified
  *                           status, the unified reset, the per-window reset with the native value,
- *                           and the representative claim when unified-reset carries the firm native
- *                           reset (omitted on a 30 s pooled recheck).
- *                           Retry-After and the unified reset name one instant: the native reset with
- *                           one login, splice's 30 s recheck where another login could serve the head.
+ *                           and the representative claim. planprobe has one login, so Retry-After and
+ *                           the unified reset name the native reset: a 30 s recheck, which splice
+ *                           writes where another login could serve the head, is a failure here.
  *                           The mock's per-bucket and utilization headers are not relayed.
  *  upstream <log> [max]     the mock's request log as a timeline, and how many turns reached the
  *                           upstream while it was still at its limit. With [max], more than that
@@ -28,27 +27,20 @@
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { errorMessage } from "../../gate/src/lib/handled-error.ts";
+import { check, CheckFailed, runVerb, type Verbs } from "./lib.ts";
 
-class CheckFailed extends Error {}
-
-/** How soon a handed-over limit tells the client to ask again where another login could serve the head: RECHECK_SECONDS in
- *  core's ClientWire.kt, written by features/turns' HandOverHeaders.kt. */
-const CLIENT_RECHECK_S = 30;
 const UNIFIED_RESET = "anthropic-ratelimit-unified-reset";
 const UNIFIED_STATUS = "anthropic-ratelimit-unified-status";
 const UNIFIED_CLAIM = "anthropic-ratelimit-unified-representative-claim";
 const FIVE_HOUR_RESET = "anthropic-ratelimit-unified-5h-reset";
 const RETRY_AFTER = "retry-after";
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new CheckFailed(message);
-}
 
 interface Answer {
   status: number;
   headers: Record<string, string>;
   body: string;
   elapsed_ms: number;
-  /** When the request was sent (epoch ms): the earliest clock a recheck deadline on the answer can have been written at. */
+  /** When the request was sent (epoch ms): the earliest clock its retry-after can count from. */
   started_ms: number;
   /** When the answer was whole (epoch ms): the latest such clock, and the one a reset it carries is judged against. */
   received_ms: number;
@@ -76,7 +68,7 @@ async function turn(port: string, stream = true): Promise<Answer> {
   return { status: res.status, headers, body, elapsed_ms: received - started, started_ms: started, received_ms: received };
 }
 
-interface NativeReply {
+interface NativeReply extends Record<string, unknown> {
   path: string;
   status: number;
   headers: Record<string, string>;
@@ -119,7 +111,7 @@ function heldLine(answer: Answer, expected: NativeReply, label: string): void {
     `${label}: the refusal's type changed: native ${native.type}/${native.error?.type}, got ${got.type}/${got.error?.type}`);
   const line = got.error?.message ?? "";
   check(line.startsWith("[splice] "), `${label}: the message is not splice's line: ${line}`);
-  check(/\blimit\b/.test(line), `${label}: the line does not say the head met a limit: ${line}`);
+  check(/^\[splice\] \S*planprobe\b.*\b5-hour limit\b/.test(line), `${label}: the line does not say planprobe met its 5-hour limit: ${line}`);
   const reset = expected.headers[UNIFIED_RESET];
   if (reset !== undefined) {
     const spelled = clockTime(Number(reset));
@@ -145,10 +137,9 @@ function limitHeaders(headers: Record<string, string>): string[] {
   return Object.keys(headers).filter((name) => name.startsWith("anthropic-ratelimit-") || name === RETRY_AFTER).sort();
 }
 
-/** HandOverHeaders.kt: retry-after, the unified status "rejected", the unified reset, the five-hour member (the
- *  window the mock's limit is, carrying the native reset), and the representative claim "five_hour" when unified-reset
- *  is the firm native reset (omitted on a 30 s pooled recheck). Retry-After counts to the unified reset from when the
- *  head answered; that reset is the native one with one login, or splice's 30 s recheck where another login could serve. */
+/** HandOverHeaders.kt for a head with one login: retry-after, the unified status "rejected", the native unified reset,
+ *  the five-hour member (the window the mock's limit is, carrying the native reset), and the representative claim
+ *  "five_hour". Retry-After counts to the unified reset from when the head answered. */
 function handOverHeaders(answer: Answer, expected: NativeReply, label: string): void {
   const nativeReset = expected.headers[UNIFIED_RESET];
   const nativeFiveHour = expected.headers[FIVE_HOUR_RESET];
@@ -158,31 +149,21 @@ function handOverHeaders(answer: Answer, expected: NativeReply, label: string): 
   check(answer.headers[FIVE_HOUR_RESET] === nativeFiveHour,
     `${label}: ${FIVE_HOUR_RESET} should carry the native reset '${nativeFiveHour}', got '${answer.headers[FIVE_HOUR_RESET]}'`);
   const told = answer.headers[UNIFIED_RESET];
-  const recheckEarliest = Math.floor(answer.started_ms / 1000) + CLIENT_RECHECK_S;
-  const recheckLatest = Math.floor(answer.received_ms / 1000) + CLIENT_RECHECK_S;
-  check(told !== undefined && /^\d+$/.test(told)
-    && (told === nativeReset || (Number(told) >= recheckEarliest && Number(told) <= recheckLatest)),
-    `${label}: ${UNIFIED_RESET} should be the native reset '${nativeReset}' or the ${CLIENT_RECHECK_S} s recheck `
-    + `(${recheckEarliest} to ${recheckLatest}), got '${told}'`);
+  check(told === nativeReset, `${label}: ${UNIFIED_RESET} should be the native reset '${nativeReset}', got '${told}'`);
+  check(answer.headers[UNIFIED_CLAIM] === "five_hour",
+    `${label}: ${UNIFIED_CLAIM} expected 'five_hour', got '${answer.headers[UNIFIED_CLAIM]}'`);
   const retryAfter = answer.headers[RETRY_AFTER];
   const earliest = Number(told) - Math.ceil(answer.received_ms / 1000) - 1;
   const latest = Number(told) - Math.floor(answer.started_ms / 1000) + 1;
   check(retryAfter !== undefined && /^\d+$/.test(retryAfter) && Number(retryAfter) >= earliest && Number(retryAfter) <= latest,
     `${label}: ${RETRY_AFTER} should count to ${UNIFIED_RESET} ${told} (${earliest} to ${latest} s), got '${retryAfter}'`);
   const carried = limitHeaders(answer.headers);
-  const firmNonRecheck = told === nativeReset;
-  const handOver = firmNonRecheck
-    ? [FIVE_HOUR_RESET, RETRY_AFTER, UNIFIED_CLAIM, UNIFIED_RESET, UNIFIED_STATUS].sort()
-    : [FIVE_HOUR_RESET, RETRY_AFTER, UNIFIED_RESET, UNIFIED_STATUS].sort();
-  if (firmNonRecheck) {
-    check(answer.headers[UNIFIED_CLAIM] === "five_hour",
-      `${label}: ${UNIFIED_CLAIM} expected 'five_hour', got '${answer.headers[UNIFIED_CLAIM]}'`);
-  }
+  const handOver = [FIVE_HOUR_RESET, RETRY_AFTER, UNIFIED_CLAIM, UNIFIED_RESET, UNIFIED_STATUS].sort();
   check(JSON.stringify(carried) === JSON.stringify(handOver),
     `${label}: the hand-over should carry exactly ${handOver.join(", ")}, got ${carried.join(", ")}`);
 }
 
-const verbs: Record<string, (argv: readonly string[]) => Promise<void> | void> = {
+const verbs: Verbs = {
   async probe(argv) {
     const [port, out, log] = argv;
     check(port && out && log, "usage: probe <port> <out> <upstream-log>");
@@ -210,8 +191,7 @@ const verbs: Record<string, (argv: readonly string[]) => Promise<void> | void> =
   pooled(argv) {
     const [log, client, transcripts, started, ended, exit] = argv;
     check(log && client && transcripts && started && ended && exit, "usage: pooled <log> <client> <transcripts> <start-ms> <end-ms> <exit>");
-    const rows = readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
-      .map(line => JSON.parse(line) as Record<string, unknown>).filter(row => row["path"] === "/v1/messages");
+    const rows = upstreamTurns(log);
     check(rows.length === 2, `pooled request made ${rows.length} attempts, expected one per login`);
     const [first, second] = rows;
     check(first?.["login"] === "one" && first["status"] === 429, "the first login did not meet its native plan limit");
@@ -252,8 +232,7 @@ const verbs: Record<string, (argv: readonly string[]) => Promise<void> | void> =
   resumed(argv) {
     const [log, endMs] = argv;
     check(log && endMs, "usage: resumed <log> <end-ms>");
-    const turns = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
-      .filter((r) => r["path"] === "/v1/messages");
+    const turns = upstreamTurns(log);
     const [first] = turns;
     check(first !== undefined, "the upstream saw no turn at all");
     const resetMs = Number(first["reset_at_s"]) * 1000;
@@ -264,17 +243,4 @@ const verbs: Record<string, (argv: readonly string[]) => Promise<void> | void> =
   },
 };
 
-if (import.meta.main) {
-  const [verb = "", ...rest] = process.argv.slice(2);
-  const run = verbs[verb];
-  if (run === undefined) {
-    console.log(`plan_limit.ts: unknown verb '${verb}' (${Object.keys(verbs).join(", ")})`);
-    process.exit(2);
-  }
-  try {
-    await run(rest);
-  } catch (e) {
-    console.log(e instanceof CheckFailed ? e.message : `plan_limit.ts ${verb}: ${String(e)}`);
-    process.exit(1);
-  }
-}
+if (import.meta.main) await runVerb("plan_limit.ts", verbs);

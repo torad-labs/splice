@@ -12,7 +12,7 @@
 //      PR 6), and ConcentrationLawTest was retired in Wave 1-B (2026-12-19). The remaining architecture
 //      laws run inside :quality-architecture:test, which gateOfRecord carries as a Gradle task rather
 //      than a ladder row.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, type Dirent } from "node:fs";
 import { join, relative } from "node:path";
 import { dependabotScopeProblems } from "./dependabot.ts";
 import { severityViolations } from "./ruledocs.ts";
@@ -34,46 +34,43 @@ function isMissingEntry(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
+/** Every baseline file under [root]. A linked directory is not entered: it leads back up the tree, or out of the repository. */
 function baselineFiles(root: string): string[] {
   const out: string[] = [];
   const visit = (dir: string): void => {
-    let entries: string[];
+    let entries: Dirent[];
     try {
-      entries = readdirSync(dir);
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch (error) {
       if (isMissingEntry(error)) return;
       throw error;
     }
-    for (const name of entries) {
-      if (SKIP.has(name)) continue;
-      const p = join(dir, name);
-      let st;
-      try {
-        st = statSync(p);
-      } catch (error) {
-        if (isMissingEntry(error)) continue;
-        throw error;
-      }
-      if (st.isDirectory()) visit(p);
-      else if (BASELINE_NAMES.has(name)) out.push(relative(root, p));
+    for (const entry of entries) {
+      if (SKIP.has(entry.name)) continue;
+      const p = join(dir, entry.name);
+      if (entry.isDirectory()) visit(p);
+      else if (BASELINE_NAMES.has(entry.name)) out.push(relative(root, p));
     }
   };
   visit(root);
   return out.sort();
 }
 
-function detektExceptionPostureProblems(detekt: string): string[] {
+function detektPostureProblems(detekt: string): string[] {
   let raw: unknown;
   try {
     raw = Bun.YAML.parse(detekt) as unknown;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return [`${DETEKT} is not parseable YAML (${detail}) — the detekt exception posture cannot be checked`];
+    return [`${DETEKT} is not parseable YAML (${detail}) — the detekt posture cannot be checked`];
   }
   const doc = asMap(raw);
-  if (!doc) return [`${DETEKT} is not a YAML mapping — the detekt exception posture cannot be checked`];
+  if (!doc) return [`${DETEKT} is not a YAML mapping — the detekt posture cannot be checked`];
 
   const problems: string[] = [];
+
+  if (asMap(doc["build"])?.["maxIssues"] !== 0) problems.push("detekt.yml build.maxIssues must be 0");
+  if (asMap(doc["config"])?.["warningsAsErrors"] !== true) problems.push("detekt.yml config.warningsAsErrors must be true");
 
   const exceptions = asMap(doc["exceptions"]);
   const swallowed = asMap(exceptions?.["SwallowedException"]);
@@ -119,9 +116,7 @@ export function configGuardProblems(root: string): string[] {
   if (!detekt) problems.push(`${DETEKT} is missing — the detekt posture cannot be checked`);
   if (/^\s*baseline\s*:/m.test(detekt)) problems.push("detekt.yml declares a baseline — remove it (it suppresses existing findings)");
   for (const f of baselineFiles(root)) problems.push(`a detekt baseline.xml exists (${f}) — delete it (findings must be fixed, not whitelisted)`);
-  if (!/maxIssues:\s*0/.test(detekt)) problems.push("detekt.yml build.maxIssues must be 0");
-  if (!/warningsAsErrors:\s*true/.test(detekt)) problems.push("detekt.yml config.warningsAsErrors must be true");
-  if (detekt) problems.push(...detektExceptionPostureProblems(detekt));
+  if (detekt) problems.push(...detektPostureProblems(detekt));
   for (const v of severityViolations(root)) problems.push(`  ✗ ${v}`);
   const dependabotPath = join(root, DEPENDABOT);
   const dependabot = existsSync(dependabotPath) ? readFileSync(dependabotPath, "utf8") : null;

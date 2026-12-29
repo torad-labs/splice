@@ -64,6 +64,7 @@ describe("a change to what a journey judges selects that journey", () => {
       "app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt",
       "app/src/main/kotlin/splice/app/control/RosterAccountNames.kt",
       "app/src/main/kotlin/splice/app/control/gateway/GatewayProviderSnapshots.kt",
+      "app/src/main/resources/console/api.js",
       "app/src/main/resources/console/deck-accounts.js",
     ]) expect(selects(path, ACCOUNTS), `${path} ${ACCOUNTS}`).toBe(true);
     for (const path of [
@@ -112,7 +113,7 @@ describe("a journey row's inputs cover every local file its entry points import"
     const seen = new Set<string>();
     const todo = roots.map((root) => resolve(repoRoot, root));
     for (let file = todo.pop(); file !== undefined; file = todo.pop()) {
-      if (seen.has(file) || !existsSync(file)) continue;
+      if (seen.has(file)) continue;
       seen.add(file);
       todo.push(...imported(file));
     }
@@ -124,6 +125,7 @@ describe("a journey row's inputs cover every local file its entry points import"
       const row = legs.find((leg) => leg.task === task)!;
       const roots = [...(entries[task] ?? []), ...row.command.filter((arg) => arg.endsWith(".test.ts"))];
       expect(roots.length, `${task} names no entry point`).toBeGreaterThan(0);
+      for (const root of roots) expect(existsSync(resolve(repoRoot, root)), `${task} starts at ${root}`).toBe(true);
       const outside = closure(roots).filter((file) => !matchesAny(row.inputs ?? [], file));
       expect(outside, `${task} imports files its inputs do not name`).toEqual([]);
     });

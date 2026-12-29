@@ -121,19 +121,26 @@ async function runSince(base: string): Promise<number> {
     const scope = ciSelection(repoRoot, changed, comments);
     console.error(`══ splice gate (pull request) ══  scope: ${scope.summary}`);
     const readsHistory = scope.direct.filter((leg) => leg.on === "push");
+    const cancel = new AbortController();
     const direct = Promise.all([
-      hook.runDirectLegs(repoRoot, readsHistory),
-      hook.runLegsElsewhere(repoRoot, scope.direct.filter((leg) => leg.on !== "push"), true),
+      hook.runDirectLegs(repoRoot, readsHistory, undefined, cancel.signal),
+      hook.runLegsElsewhere(repoRoot, scope.direct.filter((leg) => leg.on !== "push"), true, cancel.signal),
     ]);
-    let gradleExit = 0;
-    if (scope.gradle.length > 0) {
-      gradleExit = await runUnderSlot({ layout: judged.where, label: GATE_OF_RECORD_LABEL, args: ["--no-build-cache", ...scope.gradle, "--continue", "--profile"], env: { JAVA_HOME: jdk.javaHome, ...judged.lockEnv } });
-      if (cancelledBySignal(gradleExit)) return gradleExit;
+    try {
+      let gradleExit = 0;
+      if (scope.gradle.length > 0) {
+        gradleExit = await runUnderSlot({ layout: judged.where, label: GATE_OF_RECORD_LABEL, args: ["--no-build-cache", ...scope.gradle, "--continue", "--profile"], env: { JAVA_HOME: jdk.javaHome, ...judged.lockEnv } });
+        if (cancelledBySignal(gradleExit)) return gradleExit;
+      }
+      const [history, legs] = await direct;
+      const red = gradleExit !== 0 || history.length + legs.failed.length > 0 || legs.broken !== undefined;
+      console.log(red ? "GATE: FAIL" : "GATE: PASS");
+      return red ? 1 : 0;
+    } finally {
+      // The legs read the judged tree, which the next gate may take as soon as this one gives it up.
+      cancel.abort();
+      await direct;
     }
-    const [history, legs] = await direct;
-    const red = gradleExit !== 0 || history.length + legs.failed.length > 0 || legs.broken !== undefined;
-    console.log(red ? "GATE: FAIL" : "GATE: PASS");
-    return red ? 1 : 0;
   } finally {
     judged.release();
   }
@@ -143,7 +150,7 @@ export async function run(argv: readonly string[]): Promise<number> {
   if (argv[0] === "--since" && argv.length === 2 && argv[1] !== undefined) return runSince(argv[1]);
   const javaHomeOnly = argv[0] === "--java-home-only" && argv.length === 1;
   if (argv.length > 0 && !javaHomeOnly) {
-    console.error(`gate run: takes no arguments but --java-home-only (got ${argv.join(" ")}) — the gate of record is one fixed invocation`);
+    console.error(`gate run: cannot run with ${argv.join(" ")}\nusage: bun tools/gate ${usage}`);
     return 2;
   }
   const jdk = resolveJdk21();

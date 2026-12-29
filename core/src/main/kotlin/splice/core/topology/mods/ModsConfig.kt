@@ -24,7 +24,13 @@ public data class ModJar(
     val index: Int,
     val lines: Map<String, Int>,
 ) {
-    public fun finding(message: String, key: String = ""): TopologyFinding {
+    public fun finding(message: String, key: String = ""): TopologyFinding =
+        JarEntry(index, lines).finding(message, key)
+}
+
+/** Where the entry numbered [index] says its faults: at the line of the key at fault, else at the entry's own. */
+internal class JarEntry(private val index: Int, private val lines: Map<String, Int>) {
+    fun finding(message: String, key: String): TopologyFinding {
         val field = if (key.isEmpty()) "" else ".$key"
         return TopologyFinding("mods.jar[$index]$field", message, lines[key] ?: lines[""])
     }

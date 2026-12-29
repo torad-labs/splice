@@ -14,30 +14,39 @@ import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.core.wire.ProbeHttpReply
 
-// V4-103: the five error statuses this file classifies come from splice.core.wire.HttpStatus, the
-// single declaration site (kt-http-status-single-source). This file MOVED here from :app carrying
-// its own copies — exactly the drift the rule exists for, since these are compared against a live
-// runtime's reply and a drifted spelling would silently reclassify a refused credential as a
-// runtime error. HTTP_OK stays local because HttpStatus declares no 2xx constant; the wall is
-// silent on it and inlining the 200 would only move the literal.
-private const val HTTP_OK = 200
-private const val SSE_DATA = "data: "
+private const val SSE_DATA = "data:"
 private const val SSE_DONE = "[DONE]"
 
 internal class LocalLiveReading {
     private val json = SpliceJson.ignoreUnknown
 
     fun read(reply: ProbeHttpReply): LocalLiveProbe {
-        if (reply.status != HTTP_OK) {
-            val detail = "HTTP ${reply.status} (${statusClass(reply.status)}, ${reply.body.length} bytes, not shown)"
+        val bytes = reply.body.toByteArray().size
+        if (reply.status != HttpStatus.OK) {
+            val detail = "HTTP ${reply.status} (${statusClass(reply.status)}, $bytes bytes, not shown)"
             return LocalLiveProbe(false, false, detail)
         }
-        val chunks = reply.body.lineSequence().filter { it.startsWith(SSE_DATA) }
-            .map { it.removePrefix(SSE_DATA).trim() }.filter { it != SSE_DONE }.toList()
+        val chunks = events(reply.body).filter { it.trim() != SSE_DONE }
         val streams = chunks.isNotEmpty()
         val toolCalls = chunks.ifEmpty { listOf(reply.body) }.any { parse(it)?.let(::callsPing) == true }
-        val detail = "streamed=$streams tool_calls=$toolCalls (${reply.body.length} bytes)"
+        val detail = "streamed=$streams tool_calls=$toolCalls ($bytes bytes)"
         return LocalLiveProbe(streams, toolCalls, detail)
+    }
+
+    /** The data of each SSE event in [body]: the space after `data:` is optional, and an event's data lines join
+     *  with a newline up to the blank line that ends it. */
+    private fun events(body: String): List<String> {
+        val events = mutableListOf<String>()
+        val data = mutableListOf<String>()
+        for (line in body.lineSequence() + "") {
+            if (line.startsWith(SSE_DATA)) {
+                data += line.removePrefix(SSE_DATA).removePrefix(" ")
+            } else if (line.isEmpty() && data.isNotEmpty()) {
+                events += data.joinToString("\n")
+                data.clear()
+            }
+        }
+        return events
     }
 
     private fun statusClass(status: Int): String = when {

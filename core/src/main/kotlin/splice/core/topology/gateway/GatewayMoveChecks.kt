@@ -9,7 +9,7 @@
 // checked here too, at the provider's own path, and those stay boot findings: the gateway cannot serve them at all.
 package splice.core.topology.gateway
 
-import splice.core.config.Knob
+import splice.core.config.knobsByKey
 import splice.core.config.providerCarriedKnobs
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.GatewayMove
@@ -25,17 +25,14 @@ public class GatewayMoveChecks(private val topology: Topology) {
     /** Each provider as the gateway serves it today, with what its heads agree on. */
     private val served = HeadFallbacks(topology).providers()
 
-    /** What refuses boot: a provider value the gateway cannot serve. */
-    public fun findings(): List<TopologyFinding> = providers()
-
     /** What boots and is said: a value a head holds that its provider should hold once the head goes. */
     public fun warnings(): List<TopologyFinding> = topology.heads.flatMap { (key, head) ->
         topology.providers[head.provider]?.let { provider -> of(key, head, provider) }.orEmpty()
     }
 
-    /** The values a provider carries for the gateway, each checked at its own path: a window the catalog could not serve
-     *  and a standing prompt named twice would refuse the provider when the gateway builds it. */
-    private fun providers(): List<TopologyFinding> = topology.providers.flatMap { (key, provider) ->
+    /** What refuses boot: the values a provider carries for the gateway, each checked at its own path. A window the
+     *  catalog could not serve and a standing prompt named twice would refuse the provider when the gateway builds it. */
+    public fun findings(): List<TopologyFinding> = topology.providers.flatMap { (key, provider) ->
         listOfNotNull(
             TopologyFinding("providers.$key.context_window", "must be positive")
                 .takeIf { (provider.contextWindow ?: 1L) <= 0L },
@@ -179,7 +176,7 @@ public class GatewayMoveChecks(private val topology: Topology) {
         head: String,
         said: Said<*>,
         table: String,
-        together: Together = Together(said.provider == null),
+        together: Together,
     ): TopologyFinding? {
         if (said.head == null || said.head == said.provider) return null
         val free = together.free
@@ -210,7 +207,7 @@ public class GatewayMoveChecks(private val topology: Topology) {
     private fun overrides(key: String, head: HeadConfig, provider: ProviderConfig): List<TopologyFinding> {
         val heads = topology.heads.values.filter { it.provider == head.provider }
         return head.overrides.mapNotNull { (knob, value) ->
-            val known = Knob.entries.firstOrNull { it.key == knob }?.takeIf { it in providerCarriedKnobs }
+            val known = knobsByKey[knob]?.takeIf { it in providerCarriedKnobs }
             if (known == null || provider.overrides[knob] == value) return@mapNotNull null
             val table = "providers.${keys.render(head.provider)}.overrides"
             val gateway = served[head.provider]?.overrides?.get(knob)

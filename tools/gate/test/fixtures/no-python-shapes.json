@@ -438,5 +438,53 @@
   "text": "{\"servers\":{\"a\":{\"command\":\"python3\",\"args\":[\"s.py\"]}}}\n",
   "tracked": true,
   "expected": true
+ },
+ {
+  "id": "shell-command-runs-verbose",
+  "category": "shell",
+  "path": "tools/new/run.sh",
+  "text": "#!/bin/sh\ncommand python3 -v\n",
+  "tracked": true,
+  "expected": true
+ },
+ {
+  "id": "shell-command-lookup",
+  "category": "prose",
+  "path": "run.sh",
+  "text": "#!/bin/sh\ncommand -v python3\n",
+  "tracked": true,
+  "expected": false
+ },
+ {
+  "id": "bun-spawn-quoted-cmd",
+  "category": "source",
+  "path": "new/workspace/src/t.ts",
+  "text": "Bun.spawn({ \"cmd\": [\"python3\", \"-V\"] });\n",
+  "tracked": true,
+  "expected": true
+ },
+ {
+  "id": "ts-constant-shadowed-elsewhere",
+  "category": "source",
+  "path": "new/workspace/src/t.ts",
+  "text": "import { spawnSync } from \"node:child_process\";\nconst p = \"python3\";\nexport function f() { const p = \"git\"; return p; }\nspawnSync(p, [\"-V\"]);\n",
+  "tracked": true,
+  "expected": true
+ },
+ {
+  "id": "ts-constant-of-another-scope",
+  "category": "prose",
+  "path": "t.ts",
+  "text": "import { spawnSync } from \"node:child_process\";\nconst p = \"git\";\nexport function f() { const p = \"python3\"; return p; }\nspawnSync(p, [\"status\"]);\n",
+  "tracked": true,
+  "expected": false
+ },
+ {
+  "id": "ts-variable-assigned-again",
+  "category": "source",
+  "path": "new/workspace/src/t.ts",
+  "text": "import { spawnSync } from \"node:child_process\";\nlet p = \"python3\";\nif (process.argv.length > 2) p = \"node\";\nspawnSync(p, [\"-V\"]);\n",
+  "tracked": true,
+  "expected": true
  }
 ]

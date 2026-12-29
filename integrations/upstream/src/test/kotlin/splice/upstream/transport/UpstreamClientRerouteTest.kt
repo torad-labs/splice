@@ -55,7 +55,7 @@ class UpstreamClientRerouteTest {
     }
 
     private val asked = mutableListOf<String>()
-    private val capture = Capture()
+    private val waiter = RecordingWaiter()
     private val notes = mutableListOf<String>()
 
     /** A client whose servers named in [down] take no connection; the others answer. */
@@ -65,7 +65,7 @@ class UpstreamClientRerouteTest {
             if (request.url.host in down) throw ConnectException("Connection refused")
             respond("ok", HttpStatusCode.OK, headersOf())
         },
-        capture,
+        waiter,
     )
 
     private fun ctx(route: VendorRoute?) = PostContext(
@@ -83,7 +83,7 @@ class UpstreamClientRerouteTest {
         val out = client(down = setOf("a.test", "b.test")).posted(three, "{}") { "answered" }
         assertEquals("answered", out)
         assertEquals(listOf("a.test", "b.test", "c.test"), asked)
-        assertEquals(emptyList<Long>(), capture.waits, "a move to another server waits for nothing")
+        assertEquals(emptyList<Long>(), waiter.waits, "a move to another server waits for nothing")
         assertTrue(notes.all { "another of the provider's upstreams" in it } && notes.size == 2, notes.toString())
     }
 
@@ -96,7 +96,7 @@ class UpstreamClientRerouteTest {
         assertEquals(listOf("a.test", "b.test"), none.places)
         assertInstanceOf(ConnectException::class.java, none.cause)
         assertEquals(listOf("a.test", "b.test"), asked)
-        assertEquals(emptyList<Long>(), capture.waits, "nothing is waited out once every server refused")
+        assertEquals(emptyList<Long>(), waiter.waits, "nothing is waited out once every server refused")
     }
 
     @Test
@@ -108,11 +108,11 @@ class UpstreamClientRerouteTest {
                 if (asked.size == 1) throw SocketException("Connection reset")
                 respond("ok", HttpStatusCode.OK, headersOf())
             },
-            capture,
+            waiter,
         )
         assertEquals("answered", once.posted(ctx(Servers(listOf("a.test", "b.test"))), "{}") { "answered" })
         assertEquals(listOf("a.test", "a.test"), asked)
-        assertEquals(listOf(1_000L), capture.waits, "it is waited out as a path that did not answer")
+        assertEquals(listOf(1_000L), waiter.waits, "it is waited out as a path that did not answer")
     }
 
     @Test
@@ -123,10 +123,10 @@ class UpstreamClientRerouteTest {
                 if (asked.size == 1) throw ConnectException("Connection refused")
                 respond("ok", HttpStatusCode.OK, headersOf())
             },
-            capture,
+            waiter,
         ).posted(ctx(route = null), "{}") { "answered" }
         assertEquals("answered", out)
         assertEquals(listOf("only.test", "only.test"), asked)
-        assertEquals(listOf(1_000L), capture.waits)
+        assertEquals(listOf(1_000L), waiter.waits)
     }
 }

@@ -5,16 +5,21 @@ package splice.upstream.transport
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.ssl.SSLContext
 
 class SendQueuesTest {
 
@@ -43,16 +48,52 @@ class SendQueuesTest {
         repeat(2) { assertNotNull(queues.read(), "the table reads again") }
         assertEquals(2, logs.size, "one line for the stop and one for the recovery: $logs")
         assertTrue("$table reads again" in logs.last(), logs.last())
+
+        // A table that is gone altogether stopped reading too; one this system never had is no loss.
+        Files.delete(table)
+        repeat(3) { assertNull(queues.read(), "the only table is gone") }
+        assertTrue(logs.size == 3 && "$table could not be read (" in logs.last(), "$logs")
+        Files.writeString(table, HEADER + ROW)
+        repeat(2) { assertNotNull(queues.read(), "the table is back") }
+        assertTrue(logs.size == 4 && "$table reads again" in logs.last(), "$logs")
+        assertNull(ProcNetTcp(log, listOf(dir.resolve("never"))).read())
+        assertEquals(4, logs.size, "$logs")
     }
 
     // The second table is read for a connection the first does not list, so this one asks for such a connection.
     @Test
-    fun `one readable table survives failure of the other without empty success`() {
-        val readable = dir.resolve("tcp")
-        Files.writeString(readable, HEADER + ROW)
+    fun `one readable table survives failure of the other without empty success`() = connected { socket ->
+        val readable = dir.resolve("tcp").also { Files.writeString(it, HEADER + row(socket, queued = 16)) }
         val queues = ProcNetTcp(log, listOf(readable, unreadable("tcp6")))
-        assertNotNull(queues.readTracked(setOf(SocketKey("7f000001:1", "7f000001:2"))))
-        assertEquals(1, logs.size)
+
+        val table = queues.readTracked(setOfNotNull(socket.key, SocketKey("7f000001:1", "7f000001:2")))
+
+        assertEquals(16L, table?.unacked(socket), "the readable table's rows are kept")
+        assertTrue("tcp6 could not be read (" in logs.single(), "$logs")
+    }
+
+    // OkHttp may close a socket twice, and by the second close another one can hold the same two addresses.
+    @Test
+    fun `a socket closed twice does not take a later one on the same addresses out of the ledger`() {
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            val ledger = SocketLedger()
+            val first = CountedSocket(ledger).apply { connect(server.localSocketAddress) }
+            val port = first.localPort
+            // A reset frees the pair of addresses at once, where an ordinary close would hold it for a minute.
+            server.accept().apply { setSoLinger(true, 0) }.close()
+            val _ = assertThrows<SocketException> { first.getInputStream().read() }
+            first.close()
+            CountedSocket(ledger).use { second ->
+                second.reuseAddress = true
+                second.bind(InetSocketAddress("127.0.0.1", port))
+                second.connect(server.localSocketAddress)
+
+                first.close()
+
+                val tls = SSLContext.getDefault().socketFactory.createSocket(second, "127.0.0.1", second.port, false)
+                assertSame(second, ledger.find(tls), "the TLS layer's socket is still found by its addresses")
+            }
+        }
     }
 
     @Test

@@ -18,13 +18,17 @@ function scratchSentinel(): string {
   return path;
 }
 
+const holders: Bun.Subprocess[] = [];
+
 afterEach(() => {
   releaseForTests();
+  for (const holder of holders.splice(0)) holder.kill("SIGKILL");
   delete process.env.SPLICE_GATE_SENTINEL;
   for (const dir of workspaces.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A holder in its own process, so it can be killed. Resolves once it reports it holds the lock. */
+/** A holder in its own process, so it can be killed. Resolves once it reports it holds the lock. One that
+ *  says nothing is killed at the deadline, which ends its output and so the read. */
 async function holderProcess(path: string): Promise<{ pid: number; kill: (sig: NodeJS.Signals) => void }> {
   const proc = Bun.spawn(
     [
@@ -37,14 +41,14 @@ async function holderProcess(path: string): Promise<{ pid: number; kill: (sig: N
     ],
     { stdout: "pipe", stderr: "ignore" },
   );
-  const reader = proc.stdout.getReader();
-  const deadline = Date.now() + 15_000;
+  holders.push(proc);
+  const deadline = setTimeout(() => proc.kill("SIGKILL"), 15_000);
   let seen = "";
-  while (!seen.includes("HELD") && Date.now() < deadline) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    seen += new TextDecoder().decode(value);
+  for await (const chunk of proc.stdout) {
+    seen += new TextDecoder().decode(chunk);
+    if (seen.includes("HELD")) break;
   }
+  clearTimeout(deadline);
   expect(seen, "the holder must report HELD before an arm measures it").toContain("HELD");
   return { pid: proc.pid, kill: (sig) => proc.kill(sig === "SIGKILL" ? 9 : 15) };
 }

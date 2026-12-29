@@ -48,6 +48,7 @@ test('collector refuses missing duplicate failed or different-candidate receipts
  expect(()=>verifyReceipts(plan,receipts,'sha','digest')).not.toThrow();
  expect(()=>verifyReceipts(plan,receipts.slice(1),'sha','digest')).toThrow();
  expect(()=>verifyReceipts(plan,[...receipts,receipts[0]!],'sha','digest')).toThrow();
+ expect(()=>verifyReceipts(plan,[...receipts.slice(0,-1),receipts[0]!],'sha','digest')).toThrow(/duplicate/);
  expect(()=>verifyReceipts(plan,receipts.map((r,i)=>i? r:{...r,ok:false}),'sha','digest')).toThrow();
  expect(()=>verifyReceipts(plan,receipts,'other','digest')).toThrow();
  expect(()=>verifyReceipts(plan,receipts,'sha','stale')).toThrow();
@@ -176,8 +177,9 @@ test("split journeys cover the same cases and ladder files exactly once, except 
     }
   }
   for (const worker of plan.workers.filter(w => w.tasks.includes(":accountJourneys"))) {
-    const ids = worker.cases!.map(c => c.id);
-    for (const id of ids) expect(ids).toContain(id.replace("A1.", "A7."));
+    const profiles = (action: string) => worker.cases!.filter(c => c.id.startsWith(action)).map(c => c.seed).sort();
+    expect(profiles("A1.").length, worker.id).toBeGreaterThan(0);
+    expect(profiles("A7."), worker.id).toEqual(profiles("A1."));
   }
 });
 

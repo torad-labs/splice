@@ -11,6 +11,8 @@
 package splice.core.topology.routing
 
 import splice.core.client.OUTDATED_IN_CONVERSATION
+import splice.core.server.SERVER_HEALTH_ROUTE
+import splice.core.server.SERVER_ROOT
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.Dialect
 import splice.core.topology.Topology
@@ -32,7 +34,7 @@ public class ServerRoutingChecks(private val topology: Topology) {
     /** Every first segment a served head answers at, as the listener's catalog names it: by its command and by its head
      *  key, whichever of the two `[server] commands` lists. */
     private val headNames: Set<String> = topology.heads
-        .filter { (key, head) -> (head.claude.command ?: key) in server.commands || key in server.commands }
+        .filter { (key, head) -> server.serves(key, head.claude.command ?: key) }
         .flatMap { (key, head) -> listOf(key, head.claude.command ?: key) }
         .toSet()
 
@@ -101,7 +103,7 @@ public class ServerRoutingChecks(private val topology: Topology) {
 private val DOT_SEGMENTS = setOf(".", "..")
 
 // The listener's own first segments, which no alias may take or stand for.
-private val RESERVED = setOf("server", "health")
+private val RESERVED = setOf(SERVER_ROOT, SERVER_HEALTH_ROUTE)
 
 // What `[server.client] outdated_status` may say: 200 in the conversation, or a refusal Claude Code shows.
 private val OUTDATED_STATUSES = setOf(OUTDATED_IN_CONVERSATION, HttpStatus.BAD_REQUEST, HttpStatus.UPGRADE_REQUIRED)

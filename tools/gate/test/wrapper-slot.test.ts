@@ -8,8 +8,8 @@
 // it, so the wrapper routes itself and running outside the slot is no longer something to remember.
 //
 // HOW IT IS MEASURED: through the REAL wrapper, never a copy of its logic. Each arm runs
-// `<repo>/gradlew` in a throwaway tree with a fake `bun` first on PATH that records its own argv and
-// exits 0. So an arm asserts what the shipped script decided, and a arm that passes because the test
+// `<repo>/gradlew` in a throwaway tree with a fake `bun` and a fake `java` first on PATH that record their own argv and
+// exit 0. So an arm asserts what the shipped script decided, and a arm that passes because the test
 // re-implemented the decision is not possible here.
 //
 // THE EXEMPT ARMS MATTER MORE THAN THE ROUTED ONES. A wrapper that routes everything hangs the session
@@ -29,6 +29,8 @@ const { repoRoot } = layout();
 interface Run {
   /** The argv the fake bun was called with, or null when the wrapper never called it. */
   readonly routed: string[] | null;
+  /** The arguments gradle itself was started with, or null when the wrapper never started it. */
+  readonly gradle: string[] | null;
   readonly stderr: string;
   readonly status: number;
 }
@@ -37,38 +39,52 @@ interface Run {
  * Run the real wrapper in a throwaway tree.
  *
  * The tree carries the wrapper and an empty `tools/gate/index.ts`, which is the only thing the guard
- * probes for to decide it is in a repository that has a slot. It carries NO gradle wrapper jar, so an
- * arm that is meant not to route fails somewhere after the guard — which is why these arms assert on
- * the receipt's absence and never on the exit status.
+ * probes for to decide it is in a repository that has a slot; [slot] false leaves it out. [bun] false leaves the fake bun out.
+ * The fake `java` stands for gradle: the wrapper's last act is to become it, so its receipt says an arm that did not route
+ * reached gradle, and did not only fail before it.
  */
-function wrapper(args: readonly string[], env: Record<string, string> = {}): Run {
+function wrapper(args: readonly string[], env: Record<string, string> = {}, { slot = true, bun = true } = {}): Run {
   const tree = mkdtempSync(join(tmpdir(), "splice-wrapper-"));
   try {
     copyFileSync(join(repoRoot, "gradlew"), join(tree, "gradlew"));
-    mkdirSync(join(tree, "tools/gate"), { recursive: true });
-    writeFileSync(join(tree, "tools/gate/index.ts"), "");
-    const receipt = join(tree, "bun-argv");
+    if (slot) {
+      mkdirSync(join(tree, "tools/gate"), { recursive: true });
+      writeFileSync(join(tree, "tools/gate/index.ts"), "");
+    }
     mkdirSync(join(tree, "bin"));
+    const receipt = (program: string) => join(tree, `${program}-argv`);
     // `"$@"` one per line: the arm reads the argv the wrapper built, not a re-joined string.
-    writeFileSync(join(tree, "bin/bun"), `#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "${receipt}"\n`, { mode: 0o755 });
+    for (const program of bun ? ["bun", "java"] : ["java"]) {
+      writeFileSync(join(tree, "bin", program), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${receipt(program)}"\n`, { mode: 0o755 });
+    }
     const ran = spawnSync("sh", [join(tree, "gradlew"), ...args], {
       cwd: tree,
       encoding: "utf8",
-      // CI and the marker are cleared here so each arm sets only what it is measuring: inherited
-      // either one would make every routed arm pass for the wrong reason.
-      env: { ...process.env, PATH: `${join(tree, "bin")}:/usr/bin:/bin`, CI: "", SPLICE_GRADLE_SLOT: "", ...env },
+      // Nothing is inherited, so each arm sets only what it is measuring: CI or a marker from the suite's own
+      // environment would keep every arm from routing, and a JAVA_HOME would start the real java.
+      env: { PATH: `${join(tree, "bin")}:/usr/bin:/bin`, HOME: tree, ...env },
     });
-    const routed = existsSync(receipt) ? readFileSync(receipt, "utf8").trimEnd().split("\n") : null;
-    return { routed, stderr: ran.stderr ?? "", status: ran.status ?? 1 };
+    const argv = (program: string) => existsSync(receipt(program)) ? readFileSync(receipt(program), "utf8").split("\n").slice(0, -1) : null;
+    const java = argv("java");
+    // java's own options and the wrapper jar come first; the rest is what gradle was asked.
+    return { routed: argv("bun"), gradle: java && java.slice(java.indexOf("-jar") + 2), stderr: ran.stderr ?? "", status: ran.status ?? 1 };
   } finally {
     rmSync(tree, { recursive: true, force: true });
   }
+}
+
+/** The wrapper started gradle itself with exactly [args], and took no slot. */
+function expectDirect(run: Run, args: readonly string[], why: string): void {
+  expect(run.routed, why).toBeNull();
+  expect(run.gradle, `${why}: ${run.stderr}`).toEqual([...args]);
+  expect(run.status, why).toBe(0);
 }
 
 describe("the root wrapper sends a build through the gradle slot", () => {
   test("a direct build routes, naming the slot command and keeping every argument", () => {
     const run = wrapper([":features-sessions:test", "--tests", "splice.sessions.http.Team*"]);
     expect(run.routed, "a direct ./gradlew build must re-execute through the slot").not.toBeNull();
+    expect(run.gradle, "and must not start gradle beside it").toBeNull();
     const argv = run.routed ?? [];
     // `bun <dir> slot <label> -- <args>`: the dir, the subcommand, a label, the boundary, then the build.
     expect(argv[1]).toBe("slot");
@@ -86,7 +102,7 @@ describe("the root wrapper sends a build through the gradle slot", () => {
   test("a run already admitted by a live slot runs gradle itself, and does not route twice", () => {
     // The slot spawns this same wrapper, so believing the marker is what keeps that from recursing.
     const run = wrapper([":app:test"], { SPLICE_GRADLE_SLOT: `builder-a:${process.pid}` });
-    expect(run.routed, "a run inside the slot must not take the slot again").toBeNull();
+    expectDirect(run, [":app:test"], "a run inside the slot must not take the slot again");
   });
 
   test("a marker left behind by a finished run is ignored, so a stale export cannot open the door", () => {
@@ -99,26 +115,12 @@ describe("the root wrapper sends a build through the gradle slot", () => {
 
   test("CI is left alone: one build per runner has no second writer to collide with", () => {
     const run = wrapper([":app:shadowJar"], { CI: "true" });
-    expect(run.routed, "routing CI would add a bun dependency to every workflow step").toBeNull();
+    expectDirect(run, [":app:shadowJar"], "routing CI would add a bun dependency to every workflow step");
   });
 
   test("a tree with no slot to take runs gradle directly", () => {
     // A detached worktree or an extracted source tarball has no tools/gate; the wrapper still works.
-    const tree = mkdtempSync(join(tmpdir(), "splice-noslot-"));
-    try {
-      copyFileSync(join(repoRoot, "gradlew"), join(tree, "gradlew"));
-      const receipt = join(tree, "bun-argv");
-      mkdirSync(join(tree, "bin"));
-      writeFileSync(join(tree, "bin/bun"), `#!/bin/sh\necho called > "${receipt}"\n`, { mode: 0o755 });
-      spawnSync("sh", [join(tree, "gradlew"), ":app:test"], {
-        cwd: tree,
-        encoding: "utf8",
-        env: { ...process.env, PATH: `${join(tree, "bin")}:/usr/bin:/bin`, CI: "", SPLICE_GRADLE_SLOT: "" },
-      });
-      expect(existsSync(receipt), "no tools/gate means no slot to route to").toBe(false);
-    } finally {
-      rmSync(tree, { recursive: true, force: true });
-    }
+    expectDirect(wrapper([":app:test"], {}, { slot: false }), [":app:test"], "no tools/gate means no slot to route to");
   });
 
   // THE CLIENT-ONLY COMMANDS. Each builds nothing, so each must reach gradle without waiting for a
@@ -126,34 +128,22 @@ describe("the root wrapper sends a build through the gradle slot", () => {
   // behind.
   for (const flag of ["--version", "-v", "--stop", "--status", "--help", "-h", "-?"]) {
     test(`${flag} takes no slot`, () => {
-      expect(wrapper([flag]).routed, `${flag} builds nothing and must not queue`).toBeNull();
+      expectDirect(wrapper([flag]), [flag], `${flag} builds nothing and must not queue`);
     });
   }
 
   test("no arguments takes no slot, because the slot refuses an empty task list", () => {
     // `./gradlew` alone is gradle's own help. Routed, it would come back as the slot's exit 2 refusal
     // to report a pass for a run that did nothing — a confusing answer to an innocent command.
-    expect(wrapper([]).routed).toBeNull();
+    expectDirect(wrapper([]), [], "no arguments is gradle's own help");
   });
 
   test("with no bun to take the slot, the wrapper refuses and names the way in", () => {
-    const tree = mkdtempSync(join(tmpdir(), "splice-nobun-"));
-    try {
-      copyFileSync(join(repoRoot, "gradlew"), join(tree, "gradlew"));
-      mkdirSync(join(tree, "tools/gate"), { recursive: true });
-      writeFileSync(join(tree, "tools/gate/index.ts"), "");
-      mkdirSync(join(tree, "bin"));
-      const ran = spawnSync("sh", [join(tree, "gradlew"), ":app:test"], {
-        cwd: tree,
-        encoding: "utf8",
-        env: { PATH: `${join(tree, "bin")}:/usr/bin:/bin`, HOME: tree, CI: "", SPLICE_GRADLE_SLOT: "" },
-      });
-      expect(ran.status, "a build that cannot take the slot must not run").not.toBe(0);
-      // A refusal that does not say how to proceed is how a session ends up going around the wall.
-      expect(ran.stderr).toContain("bun tools/gate slot");
-    } finally {
-      rmSync(tree, { recursive: true, force: true });
-    }
+    const run = wrapper([":app:test"], {}, { bun: false });
+    expect(run.status, "a build that cannot take the slot must not run").not.toBe(0);
+    expect(run.gradle, "and gradle is not started beside it").toBeNull();
+    // A refusal that does not say how to proceed is how a session ends up going around the wall.
+    expect(run.stderr).toContain("bun tools/gate slot");
   });
 });
 

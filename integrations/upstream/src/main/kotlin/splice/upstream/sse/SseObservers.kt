@@ -1,7 +1,3 @@
-// NEW: the three SSE reader seams. Split from SseReader.kt so the
-// line/event walk is not billed for the fun-interface exports
-// (concentration HIGH, 2026-08-19). Same-package — callers keep
-// splice.spi.{BytesRead,MalformedLine,RawTextObserver}.
 package splice.upstream.sse
 
 /**

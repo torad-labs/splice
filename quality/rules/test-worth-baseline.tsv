@@ -14,7 +14,6 @@ counts-calls	features/usage/src/test/kotlin/splice/usage/sources/PerfTurnsProjec
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodeModeJournalRecoveryTest.kt	2
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeBridgeTest.kt	3
 counts-calls	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/CodexCodeModeHistoryTest.kt	1
-counts-calls	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCustomCallTest.kt	1
 counts-calls	integrations/providers/codex/src/test/kotlin/splice/provider/codex/auth/CodexAuthTest.kt	4
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthProviderTest.kt	1
 counts-calls	integrations/providers/grok/src/test/kotlin/splice/provider/grok/GrokAuthRefreshRecoveryTest.kt	1
@@ -845,7 +844,6 @@ no-entrance	features/turns/src/test/kotlin/splice/head/ActivityLabelTest.kt	11
 no-entrance	features/turns/src/test/kotlin/splice/head/ClientKeepaliveFailureTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/GatewayStateAbsenceTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/HeadFileWriteCleanupTest.kt	1
-no-entrance	features/turns/src/test/kotlin/splice/head/MessageEdgesTest.kt	3
 no-entrance	features/turns/src/test/kotlin/splice/head/PacedBurstTest.kt	15
 no-entrance	features/turns/src/test/kotlin/splice/head/PlanLimitSentenceTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/PolledStoreReadTest.kt	4
@@ -1425,7 +1423,6 @@ no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialec
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/LoopGuardTest.kt	12
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesAliasedToolStreamTest.kt	1
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCallerCallsTest.kt	5
-no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesCustomCallTest.kt	8
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesFoldTest.kt	3
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesHeldReasoningTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/stream/ResponsesHeldSummaryTest.kt	9
@@ -1777,7 +1774,7 @@ no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/Head
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/PooledLimitRecoveryTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/ProcSocketRowsTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/RequestBodyBytesTest.kt	1
-no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	2
+no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TearLineTest.kt	4
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransientRetryAfterTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransportFaultLineTest.kt	9
@@ -1912,15 +1909,12 @@ no-entrance	tools/gate/test/jdk.test.ts	8
 no-entrance	tools/gate/test/ladder-journeys.test.ts	6
 no-entrance	tools/gate/test/landing.test.ts	11
 no-entrance	tools/gate/test/lint-staged.test.ts	4
-no-entrance	tools/gate/test/live-probe-workflow.test.ts	2
 no-entrance	tools/gate/test/no-dead-ends.test.ts	5
 no-entrance	tools/gate/test/no-python.test.ts	1
 no-entrance	tools/gate/test/packaged-worker.test.ts	6
-no-entrance	tools/gate/test/pre-push-e2e.test.ts	1
 no-entrance	tools/gate/test/prepush-scope.test.ts	17
 no-entrance	tools/gate/test/raw-nul.test.ts	1
 no-entrance	tools/gate/test/routing.test.ts	6
-no-entrance	tools/gate/test/rules.test.ts	1
 no-entrance	tools/gate/test/run.test.ts	1
 no-entrance	tools/gate/test/selector.test.ts	3
 no-entrance	tools/gate/test/sentinel.test.ts	5
@@ -1933,6 +1927,7 @@ no-entrance	tools/gate/test/test-impact.test.ts	52
 no-entrance	tools/gate/test/test-select.test.ts	7
 no-entrance	tools/gate/test/title.test.ts	5
 no-entrance	tools/gate/test/typecheck.test.ts	1
+no-entrance	tools/gate/test/workflow-bun-setup.test.ts	1
 no-entrance	tools/instrumentation-bench/adapters.test.ts	6
 no-entrance	tools/instrumentation-bench/archive.test.ts	4
 no-entrance	tools/instrumentation-bench/compare.test.ts	3

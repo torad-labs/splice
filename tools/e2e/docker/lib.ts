@@ -18,7 +18,7 @@ export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new CheckFailed(message);
 }
 
-type Verbs = Record<string, (argv: readonly string[]) => void | Promise<void>>;
+export type Verbs = Record<string, (argv: readonly string[]) => void | Promise<void>>;
 
 /** The one entry of the Docker verb scripts: run the verb named on argv. A failed check prints why and exits 1,
  *  a name that is not one of the script's own verbs exits 2. */

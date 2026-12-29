@@ -166,8 +166,6 @@
   background: var(--wall-low); border: var(--ink-w) solid var(--ink); border-radius: var(--r-obj); box-shadow: var(--cast) var(--cast) 0 var(--ink);
 }
 .sh-more:has(.sh-rd1:checked) .sh-p1, .sh-more:has(.sh-rd2:checked) .sh-p2, .sh-more:has(.sh-rd3:checked) .sh-p3 { visibility: visible; }
-/* an address breaks only at a slash, a question mark or a comma: each part is held whole */
-.sh-nb { white-space: nowrap; }
 .sh-opt .sh-nb { white-space: normal; overflow-wrap: anywhere; }
 .sh-p2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 @container sh (max-width: 899px) { .sh-p2 { grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); } }
@@ -181,8 +179,6 @@
   .sh-p1 .sh-opt > .sh-k { grid-column: 1; grid-row: 1; }
   .sh-p1 .sh-opt > .sh-q { grid-column: 1; grid-row: 2; }
   .sh-p1 .sh-opt > .sh-ex { grid-column: 2; grid-row: 2; }
-  .sh-p1 .sh-opt > .sh-refuse { grid-column: 1 / -1; }
-  .sh-p1 .sh-bad > .sh-ex { grid-row: 1; }
 }
 @container sh (max-width: 559px) {
   .sh-p1 { grid-template-columns: minmax(0, 1fr); }
@@ -196,7 +192,6 @@
 .sh-q { display: inline-block; white-space: nowrap; padding: 5px var(--pg-sp-2); background: var(--obj-sunk); border: 2px solid var(--ink); border-radius: var(--r-in); box-shadow: 2px 2px 0 var(--track-line); font: 500 var(--pg-t-2)/1.2 var(--font-data); color: var(--text); }
 .sh-ex { font: 500 var(--pg-t-1)/1.6 var(--font-data); color: var(--text-body); min-width: 0; }
 .sh-ex b { font-weight: 600; color: var(--text); background: color-mix(in oklab, var(--text) 14%, transparent); border-radius: 3px; padding: 0 3px; }
-.sh-refuse { margin: 0; display: flex; align-items: baseline; gap: var(--pg-sp-2); font: 500 var(--pg-t-1)/1.45 var(--font-data); color: var(--limit); }
 .sh-list { display: grid; gap: var(--pg-sp-3); min-width: 0; align-content: start; }
 .sh-ready { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--pg-sp-3); }
 /* the names stand two across wherever the list has the room (480 px); beside the options (700 to 899 px) and on a phone it is one column */
@@ -252,7 +247,6 @@
   .sh-lane { height: 36px; }
   .sh-tabs { display: flex; width: 100%; }
   .sh-tabs label { flex: 1; padding-inline: 4px; }
-  .sh-rc { margin-left: auto; }
   .sh-ready li { gap: var(--pg-sp-1); padding-inline: var(--pg-sp-2); }
   /* a meter keeps its bar on a full row of its own: the label and the percent above it, the ring and its time (or the model)
      under it, as the Studio card in Resume holds its two */
@@ -268,15 +262,6 @@
 }
 /* a phone: the plates' hard cast ends clear of the page's cable line down the right edge */
 @container pg (max-width: 640px) { .sh-in { box-sizing: border-box; padding-right: var(--pg-sp-1); } }
-/* the head's drawing stands under what the other computer keeps, in the column beside the tall figure (from 2,200 px) */
-.pg-split > .sh-head > .sh-art { display: none; }
-@container pg (min-width: 2200px) {
-  /* the drawing keeps one size on every tab (the figure's height changes with the tab, so it is not stretched to it): it stands
-     at the column's foot, level with the figure's end */
-  .pg-split > .sh-head > .sh-art { display: block; flex: none; margin-top: auto; padding-top: var(--pg-sp-5); }
-  .pg-split > .sh-head > .sh-art::after { display: none; }
-  .pg-split > .sh-head > .sh-art > svg { width: 100%; height: auto; }
-}
 
 /* ---------- one sequence, once, when the band enters; then one slow loop while it is on screen ---------- */
 @keyframes sh-rise { from { opacity: 0; transform: translateY(18px); } }

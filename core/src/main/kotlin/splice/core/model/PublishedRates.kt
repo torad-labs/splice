@@ -35,6 +35,9 @@ public object PublishedRates {
 
     private val taken = AtomicReference<RateTable?>()
 
+    /** Held from reading the table in use to replacing it, so of two texts taken at once the newer one stays. */
+    private val taking = Any()
+
     /** gpt-speed: the Fast and Ultrafast cards this build ships, beside the table ([SpeedRateTable]). */
     private val speeds: SpeedRateTable by lazy {
         val resource = checkNotNull(javaClass.getResourceAsStream(SPEED_RESOURCE)) { "missing $SPEED_RESOURCE" }
@@ -56,13 +59,15 @@ public object PublishedRates {
         } catch (refused: IllegalStateException) {
             return RateRefresh.Ignored("it does not read as the price table (${refused.message})")
         }
-        val inUse = table()
-        return when {
-            candidate.updated < inUse.updated -> RateRefresh.Ignored(
-                "its day, ${candidate.updated}, is before ${inUse.updated}, the day of the table in use",
-            )
-            candidate.sameAs(inUse) -> RateRefresh.Taken(inUse)
-            else -> RateRefresh.Taken(candidate.also(taken::set))
+        return synchronized(taking) {
+            val inUse = table()
+            when {
+                candidate.updated < inUse.updated -> RateRefresh.Ignored(
+                    "its day, ${candidate.updated}, is before ${inUse.updated}, the day of the table in use",
+                )
+                candidate.sameAs(inUse) -> RateRefresh.Taken(inUse)
+                else -> RateRefresh.Taken(candidate.also(taken::set))
+            }
         }
     }
 

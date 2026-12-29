@@ -9,12 +9,13 @@
 // The network is faked the way `release accept` fakes it: a `curl` that serves the release's files by name and logs
 // every URL, so the URLs are the assertion. The release is synthetic, as in install-provenance.test.ts.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
 import { fakeNetwork, makeSandbox, platformJar, runInstall, sandboxEnv } from "../src/lib/sandbox.ts";
+import { exe } from "./install-fixture.ts";
 
 const { repoRoot } = layout();
 const HOST = "https://splice.torad.ai/download";
@@ -26,11 +27,6 @@ afterAll(() => {
 const JAR = "synthetic splice jar bytes\n";
 const SHIM = '#!/usr/bin/env node\n// synthetic splice-launch\nconst SPLICE_SHIM_VERSION = "shim-test";\nconst SPLICE_GATEWAY_VERSION = "9.9.9";\n';
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-
-function exe(path: string, body: string) {
-  writeFileSync(path, body);
-  chmodSync(path, 0o755);
-}
 
 /** The release the fake curl serves: the jar, its launcher, their sums, and the installer itself. */
 function release(): string {
@@ -114,8 +110,10 @@ describe("install.sh settles seatd before activating Splice", () => {
   });
 
   test("a pinned jar without the seatd verb still installs", () => {
-    const run = install({ FAKE_SEATD_EXIT: "2" });
+    const pinned = "v9.9.9";
+    const run = install({ FAKE_SEATD_EXIT: "2", SPLICE_VERSION: pinned });
     expect(run.ok, run.output).toBe(true);
+    expect(run.urls).toEqual([`${HOST}/${pinned}/sha256sums.txt`, `${HOST}/${pinned}/splice.jar`, `${HOST}/${pinned}/splice-launch`]);
   });
 
   test("a script piped into bash verifies seatd even with terminal output", async () => {

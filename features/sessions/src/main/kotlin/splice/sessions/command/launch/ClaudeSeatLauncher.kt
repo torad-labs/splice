@@ -5,6 +5,8 @@ import splice.accounts.availability.LaunchAvailabilityCheck
 import splice.accounts.availability.LaunchAvailabilityWarning
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import splice.sessions.command.peer.PEER_NAME_ENV
@@ -174,7 +176,19 @@ internal class ClaudeSeatLauncher(
         }
     }
 
-    private fun deliverPeerBrief(seatName: String, brief: String): BriefDelivery {
+    /** The brief sent once the seat's peer attaches. An interrupted wait ends the sending: the launch was called off,
+     *  and a brief delivered after that is one nobody wants. */
+    private fun deliverPeerBrief(seatName: String, brief: String): BriefDelivery = try {
+        sendWhenAttached(seatName, brief)
+    } catch (interrupted: InterruptedException) {
+        HandledFailures.record("cli.claude_seat_launcher.peer_brief", interrupted)
+        Thread.currentThread().interrupt()
+        BriefDelivery.PeerFailed(
+            "interrupted before '$seatName' attached; 'splice peer send $seatName <text>' delivers it",
+        )
+    }
+
+    private fun sendWhenAttached(seatName: String, brief: String): BriefDelivery {
         var lastReason = "peer '$seatName' did not attach in time"
         for (attempt in 1..PEER_BRIEF_MAX_ATTEMPTS) {
             when (val sent = deps.peers.sendAsPeer(seatName, brief)) {
@@ -202,8 +216,15 @@ internal class ClaudeSeatLauncher(
 
     private fun checkProfile(profile: String?): String? {
         if (profile == null) return null
-        val known = deps.profiles.knownProfiles()
-        return if (profile in known) null else LaunchOutput.missingProfileMessage(profile, known)
+        return Cancellables.runCatchingBestEffort { deps.profiles.knownProfiles() }.fold(
+            onSuccess = { known ->
+                if (profile in known) null else LaunchOutput.missingProfileMessage(profile, known)
+            },
+            onFailure = { failure ->
+                HandledFailures.record("cli.claude_seat_launcher.read_profiles", failure)
+                LaunchOutput.unreadableConfigMessage(profile, failure)
+            },
+        )
     }
 
     private fun buildExtraArgs(

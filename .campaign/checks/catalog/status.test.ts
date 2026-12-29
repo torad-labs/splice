@@ -45,7 +45,7 @@ function lineOf(verb: string, command: string): string {
 }
 
 describe("gw-status", () => {
-  test("on the gateway, doctor names every head as deprecated, with what to type and how to retire it", () => {
+  test("on the gateway, doctor names every head as deprecated, with what to type and how to retire it, and status names none", () => {
     toDoor(s);
     for (const h of HEADS) {
       const line = lineOf("doctor", h.command);
@@ -54,9 +54,7 @@ describe("gw-status", () => {
       expect([h.command, line.includes(`splice claude retire ${h.command}`)]).toEqual([h.command, true]);
       expect([h.command, line.includes("splice claude door")]).toEqual([h.command, false]);
     }
-  });
-
-  test("status names no head", () => {
+    // status shows what the gateway serves instead
     const r = s.cli(["status"]);
     expect(r.code).toBe(0);
     for (const h of HEADS) expect(r.out + r.err).not.toContain(h.command);

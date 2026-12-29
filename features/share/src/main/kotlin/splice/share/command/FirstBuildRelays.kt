@@ -40,13 +40,17 @@ internal class FirstBuildRelays(
      *  and the replacement is said once. */
     fun replaced(before: Topology, replacing: Replacing) {
         if (replacing.relays.isEmpty()) return
-        (before.providers - replacing.topology.providers.keys).forEach { (key, provider) ->
-            if (!provider.auth.isApiKey) return@forEach
-            Cancellables.runCatchingCancellable { keys.unset(provider.auth.effectiveApiKeyEnv(key)) }.onFailure {
-                err.line("$REMOTE_VERB: $key's share token is still in ${keys.path}: ${SafeFailureText.render(it)}")
-            }
-        }
+        val gone = (before.providers - replacing.topology.providers.keys).filterValues { it.auth.isApiKey }
+        // Every token is tried, even after one stays, so each one left is said.
+        val taken = gone.map { (key, provider) -> unset(key, provider.auth.effectiveApiKeyEnv(key)) }
         val commands = replacing.relays.joinToString(", ")
-        out.line("replaced the first LAN-share build's relay for $commands, and took its share token out of keys.toml")
+        val tokens = if (taken.isNotEmpty() && taken.all { it }) ", and took its share token out of keys.toml" else ""
+        out.line("replaced the first LAN-share build's relay for $commands$tokens")
     }
+
+    /** Whether provider [key]'s share token, kept as [name], left keys.toml; one that did not is said. */
+    private fun unset(key: String, name: String): Boolean =
+        Cancellables.runCatchingCancellable { keys.unset(name) }.onFailure {
+            err.line("$REMOTE_VERB: $key's share token is still in ${keys.path}: ${SafeFailureText.render(it)}")
+        }.isSuccess
 }

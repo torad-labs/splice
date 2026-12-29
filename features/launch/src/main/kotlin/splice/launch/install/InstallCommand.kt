@@ -62,6 +62,10 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
     public fun uninstall(headArg: String?, env: EnvReader, keepClaude: Boolean = false): Boolean =
         uninstaller.uninstall(headArg, env, keepClaude)
 
+    /** Takes out the links of [commands], which a saved splice.toml no longer names. `claude` stays Claude Code's. */
+    public fun unlink(commands: Collection<String>, env: EnvReader): Boolean =
+        uninstaller.unlink(commands - CLAUDE_COMMAND, env)
+
     /** TRUE when [command]'s link here runs splice's launch shim, so the command asks splice where to run. */
     public fun runsShim(command: String, env: EnvReader): Boolean = linker.runsShim(command, env)
 }

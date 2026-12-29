@@ -166,10 +166,7 @@ public class ModsToml(private val text: String) {
             return address?.uri
         }
 
-        private fun issue(key: String, message: String): TopologyFinding {
-            val field = if (key.isEmpty()) "" else ".$key"
-            return TopologyFinding("mods.jar[$index]$field", message, lines[key] ?: lines[""])
-        }
+        private fun issue(key: String, message: String): TopologyFinding = JarEntry(index, lines).finding(message, key)
     }
 }
 

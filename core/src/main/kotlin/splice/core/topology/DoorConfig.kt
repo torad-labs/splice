@@ -106,7 +106,7 @@ public class DoorChecks(private val topology: Topology) {
         command.models?.takeUnless { it == DOOR_MODELS_HEAD || it == DOOR_MODELS_DOOR }?.let {
             TopologyFinding(
                 "door.commands.$name.models",
-                "must be \"$DOOR_MODELS_HEAD\" (its head's models) or \"$DOOR_MODELS_DOOR\" (the door's whole picker)",
+                "must be \"$DOOR_MODELS_HEAD\" or \"$DOOR_MODELS_DOOR\"; both list the same models, so the line can go",
             )
         }
 

@@ -5,8 +5,8 @@ import splice.sessions.peer.store.PeerLimit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** A peer's token bucket, in tokens and the time it was last topped up. */
-private data class Bucket(val tokens: Double, val at: Long)
+/** A peer's token bucket, in tokens, the time it was last topped up, and the time it is full again. */
+private data class Bucket(val tokens: Double, val at: Long, val fullAt: Long)
 
 /** The answer to one send against the bucket: go, or wait this many whole seconds (the `Retry-After`). */
 internal sealed class SendAllowance {
@@ -24,18 +24,20 @@ public class PeerSendRate(private val clock: WallClock = WallClock { System.curr
         val burst = limit.burst.toDouble()
         val refillPerMs = limit.perMinute.toDouble() / TimeUnit.MINUTES.toMillis(1)
         var allowance: SendAllowance = SendAllowance.Go
+        val asked = clock()
+        // a full bucket is what a new sender starts with, so only who sent lately is remembered
+        buckets.values.removeIf { it.fullAt <= asked }
         buckets.compute(peer) { _, held ->
             val now = clock()
-            val current = held ?: Bucket(burst, now)
-            val tokens = minOf(burst, current.tokens + (now - current.at) * refillPerMs)
+            val tokens = if (held == null) burst else minOf(burst, held.tokens + (now - held.at) * refillPerMs)
+            val left = if (tokens >= 1.0) tokens - 1.0 else tokens
             if (tokens >= 1.0) {
                 allowance = SendAllowance.Go
-                Bucket(tokens - 1.0, now)
             } else {
                 val waitSeconds = (1.0 - tokens) / refillPerMs / TimeUnit.SECONDS.toMillis(1)
                 allowance = SendAllowance.Wait(kotlin.math.ceil(waitSeconds).toLong().coerceAtLeast(1))
-                Bucket(tokens, now)
             }
+            Bucket(left, now, now + kotlin.math.ceil((burst - left) / refillPerMs).toLong())
         }
         return allowance
     }

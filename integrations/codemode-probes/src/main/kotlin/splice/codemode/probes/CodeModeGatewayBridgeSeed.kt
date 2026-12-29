@@ -25,7 +25,7 @@ internal class CodeModeGatewayBridgeSeed(
                 "encrypted_content" to JsonPrimitive("opaque-prior-${fixture.nonce}"),
             ),
         )
-        checkNotNull(prepared.roundInterceptor).intercept(
+        val seeded = checkNotNull(prepared.roundInterceptor).intercept(
             JsonWire.string(prepared.requestBody),
             CodeModeGatewayBridgeSink(),
         ) {
@@ -37,6 +37,9 @@ internal class CodeModeGatewayBridgeSeed(
                     handoffs = RoundHandoffs(nativeOutput = listOf(prior) + fixture.native.drop(1)),
                 ),
             )
+        }
+        check(seeded is RoundResult.Outcome && seeded.outcome is TurnOutcome.Success) {
+            "The prior native reply was not accepted"
         }
         requests.earlierReply = true
     }

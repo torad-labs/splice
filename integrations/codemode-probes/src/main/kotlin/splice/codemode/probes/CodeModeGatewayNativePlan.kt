@@ -81,20 +81,11 @@ internal object CodeModeGatewayNativeResults {
         val header = header(output)
         return header?.takeIf { it.startsWith("Script running with cell ID ") }
             ?.substringAfter("Script running with cell ID ")?.lineSequence()?.first()
+            ?.takeIf(String::isNotBlank)
     }
 
-    fun cell(input: JsonArray, callId: String): String {
-        val output = input.filterIsInstance<JsonObject>().first {
-            JsonScalars.str(it, "call_id") == callId && JsonScalars.str(it, "type") == "custom_tool_call_output"
-        }.getValue("output")
-        val header = header(output)
-        return checkNotNull(header).substringAfter("Script running with cell ID ").lineSequence().first()
-            .also {
-                require(
-                    it.isNotBlank() && !it.startsWith("Script"),
-                ) { "Native yield has no resumable cell identity" }
-            }
-    }
+    fun cell(input: JsonArray, callId: String): String =
+        checkNotNull(runningCell(input, callId)) { "Native yield has no resumable cell identity" }
 
     private fun header(output: JsonElement?): String? = JsonScalars.str(output)
         ?: (output as? JsonArray)?.filterIsInstance<JsonObject>()?.firstNotNullOfOrNull { JsonScalars.str(it, "text") }

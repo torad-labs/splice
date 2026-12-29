@@ -44,8 +44,8 @@ internal class CodeModeGatewayScenarioProbe(
 
     private suspend fun scenario(bytes: ByteArray, specification: JsonObject, directory: Path): JsonObject {
         val plan = CodeModeGatewayScenarioPlan(specification, fixture.json)
-        val manager = manager(specification)
         val requests = CodeModeGatewayScenarioAdapter(fixture, specification, directory)
+        val manager = manager(specification)
         val trace = Trace()
         try {
             while (!plan.finished) {

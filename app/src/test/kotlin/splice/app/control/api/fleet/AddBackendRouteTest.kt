@@ -20,9 +20,11 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -83,6 +85,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val TIMEOUT_MS = 10_000L
@@ -94,6 +99,9 @@ private const val SETTLE_MS = 1_500L
 private const val SAVE_DRAINS = "an accepted save drains the daemon once"
 private const val HEAD_KEY = "claudex"
 private const val TWO_MINUTES_MS = 120_000L
+
+// The console holds this many open adds; one more closes the one nobody has touched for longest.
+private const val OPEN_ADDS = 64
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AddBackendRouteTest {
@@ -112,6 +120,10 @@ class AddBackendRouteTest {
 
     /** What the head's gate reports as in flight right now; null is an idle gate. */
     @Volatile private var inFlight: GateSlot? = null
+
+    /** What starting a sign-in waits for, on the daemon's thread. */
+    @Volatile private var beforeSignIn: () -> Unit = {}
+    private val signInStates = ConcurrentHashMap<String, LoginStatus>()
 
     private val env = EnvReader { vars[it] }
     private val config: Path get() = Path.of(vars.getValue("SPLICE_CONFIG"))
@@ -154,6 +166,8 @@ class AddBackendRouteTest {
         drains.set(0)
         logged.clear()
         signIns.clear()
+        signInStates.clear()
+        beforeSignIn = {}
         vars.clear()
         vars["SPLICE_CONFIG"] = tempDir.resolve("splice.toml").toString()
         control.fixture.keys = KeyStore(KeyStorePath.defaultPath(env))
@@ -397,6 +411,86 @@ class AddBackendRouteTest {
     }
 
     @Test
+    fun `an add closed because too many are open ends its sign-in`() = runBlocking {
+        val oldest = body(post("/api/add", """{"profile":"codex","name":"cx"}"""))["id"]!!.jsonPrimitive.content
+        assertEquals(HttpStatusCode.OK, post("/api/add/$oldest/login").status)
+        assertEquals(LoginState.WAITING, signInStates.values.single().state)
+
+        repeat(OPEN_ADDS) { assertEquals(HttpStatusCode.OK, post("/api/add", fw).status) }
+
+        assertEquals(HttpStatusCode.NotFound, get("/api/add/$oldest").status)
+        assertEquals(LoginFailure.CANCELLED, signInStates.values.single().failureKind, "it still holds its port")
+    }
+
+    @Test
+    fun `an add discarded while its sign-in starts ends that sign-in`() = runBlocking {
+        val id = body(post("/api/add", """{"profile":"codex","name":"cx"}"""))["id"]!!.jsonPrimitive.content
+        val starting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        beforeSignIn = {
+            starting.countDown()
+            release.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }
+        val login = async { post("/api/add/$id/login") }
+        while (starting.count > 0) delay(POLL_MS)
+        val discard = async { delete("/api/add/$id") }
+        withTimeoutOrNull(SETTLE_MS) { discard.join() }
+        release.countDown()
+
+        login.await()
+        assertEquals(HttpStatusCode.OK, discard.await().status)
+        assertEquals(LoginFailure.CANCELLED, signInStates.values.single().failureKind, "nobody can end it any more")
+    }
+
+    @Test
+    fun `a verify beside a save never changes the model window that save writes`() = runBlocking {
+        vars["FW_API_KEY"] = "k"
+        val lists = AtomicInteger()
+        val checking = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        // The save asks for the list twice: once for the window to adopt, once to check it. Every later answer is the
+        // verify's, with a smaller window.
+        val threads = Executors.newCachedThreadPool()
+        val served = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = threads
+            createContext("/v1") { exchange ->
+                val asked = if (exchange.requestURI.path == "/v1/models") lists.incrementAndGet() else 0
+                if (asked == 3) {
+                    checking.countDown()
+                    release.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                }
+                val window = if (asked <= 3) 100_000 else 32_000
+                val body = """{"data":[{"id":"m","context_length":$window}]}"""
+                exchange.sendResponseHeaders(200, body.length.toLong())
+                exchange.responseBody.use { it.write(body.toByteArray()) }
+            }
+            start()
+        }
+        try {
+            // Opening asks once.
+            val request = """{"profile":"api-key","name":"fw","models":[{"id":"m"}],""" +
+                """"base_url":"http://127.0.0.1:${served.address.port}/v1"}"""
+            val id = body(post("/api/add", request))["id"]!!.jsonPrimitive.content
+            val save = async { post("/api/add/$id/save") }
+            while (checking.count > 0) delay(POLL_MS)
+            val verify = async { post("/api/add/$id/verify") }
+            withTimeoutOrNull(SETTLE_MS) { verify.join() }
+            release.countDown()
+
+            val saved = save.await()
+            assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+            val model = TopologyLoader.parse(Files.readString(config)).providers.getValue("fw").models.single()
+            assertEquals(100_000L, model.contextWindow, "the save checked 100000 and wrote another window")
+            verify.await()
+            assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
+        } finally {
+            release.countDown()
+            served.stop(0)
+            threads.shutdownNow()
+        }
+    }
+
+    @Test
     fun `refusals carry their own sentence and the status that fits`() = runBlocking {
         assertEquals(HttpStatusCode.NotFound, post("/api/add", """{"profile":"nope"}""").status)
         val bare = post("/api/add", "{}")
@@ -456,9 +550,8 @@ class AddBackendRouteTest {
 
     /** Records the flow a login would start and announces it waiting, as a browser flow does. */
     private inner class FakeSignIn : AddSignIn {
-        private val statuses = mutableMapOf<String, LoginStatus>()
-
         override fun start(key: String, provider: ProviderConfig, topology: Topology): LoginStatus {
+            beforeSignIn()
             signIns += Triple(key, provider, topology)
             val status = LoginStatus(
                 "login-${signIns.size}",
@@ -466,14 +559,15 @@ class AddBackendRouteTest {
                 LoginState.WAITING,
                 prompt = LoginPrompt(browserUrl = "https://auth"),
             )
-            statuses[status.id] = status
+            signInStates[status.id] = status
             return status
         }
 
-        override fun poll(id: String): LoginStatus? = statuses[id]
+        override fun poll(id: String): LoginStatus? = signInStates[id]
 
         override suspend fun cancel(id: String): LoginStatus? =
-            statuses[id]?.closed(LoginFailure.CANCELLED, "the sign-in was cancelled")?.also { statuses[id] = it }
+            signInStates[id]?.closed(LoginFailure.CANCELLED, "the sign-in was cancelled")
+                ?.also { signInStates[id] = it }
     }
 
     private fun body(response: HttpResponse): JsonObject =

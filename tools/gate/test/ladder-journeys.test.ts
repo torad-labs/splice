@@ -83,20 +83,11 @@ describe("a change to what a journey judges selects that journey", () => {
 
 });
 
-test("every e2e test file is run by a ladder row, or by the release that supplies its published build", () => {
-  const run = legs.flatMap((leg) => leg.command);
-  const files = [...new Bun.Glob("tools/e2e/{test,docker}/*.test.ts").scanSync(repoRoot)];
-  expect(files.filter((file) => !run.includes(file))).toEqual(["tools/e2e/test/published-recut.test.ts"]);
-});
-
 describe("every hermetic arm of the journeys is in a row that a change to it selects", () => {
-  const arms = [
-    "tools/e2e/test/conformance-ownership.test.ts", "tools/e2e/test/signin-report.test.ts",
-    "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts",
-    "tools/e2e/test/matrix-wire.test.ts", "tools/e2e/test/signin-isolation.test.ts", "tools/e2e/docker/upgrade_064.test.ts",
-    "tools/e2e/test/pict-generator.test.ts", "tools/e2e/test/mod-client-e2e.test.ts", "tools/e2e/test/launch-owner.test.ts",
-    "tools/e2e/test/login-renewal.test.ts", "tools/e2e/test/start-session.test.ts",
-  ];
+  // The release runs this one: it supplies the published build the test compares with.
+  const releaseOnly = "tools/e2e/test/published-recut.test.ts";
+  const e2e = [...new Bun.Glob("tools/e2e/{test,docker}/*.test.ts").scanSync(repoRoot)].filter((file) => file !== releaseOnly);
+  const arms = [...e2e, "tools/desktop-sandbox/test/daemon-ownership.test.ts", "tools/codemode-parity/interactive-gateway-ownership.test.ts"];
   test("the test is named by a row's command, and editing it selects that row", () => {
     for (const arm of arms) {
       expect(existsSync(`${repoRoot}/${arm}`), arm).toBe(true);

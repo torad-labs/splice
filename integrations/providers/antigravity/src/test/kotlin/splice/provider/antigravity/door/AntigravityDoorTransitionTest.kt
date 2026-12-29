@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -20,6 +21,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.PromptBlocks
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -259,6 +264,81 @@ class AntigravityDoorTransitionTest {
         }
     }
 
+    @Test
+    fun `model switch on reminder-bloated long conversation streams on turn one with append-invariant records`() =
+        runBlocking {
+            val promptLog = tempDir.resolve("long-switch-prompts.log")
+            val sessionLog = tempDir.resolve("long-switch-sessions.log")
+            val script = DoorTestFixtures.writeScript(tempDir, longConversationSwitchAgyScript(promptLog, sessionLog))
+            val reminderBody = "Auto-memory and session status.\n".repeat(120)
+            val reminder = "<system-reminder>\n$reminderBody</system-reminder>"
+            val tools = DoorTestFixtures.lookupPriceTools()
+            val baseMessages = buildLongSwitchedMessages(reminder)
+            val turn1Req = buildJsonObject {
+                put("model", "gem-4-neon")
+                put("tools", tools)
+                put("messages", baseMessages)
+            }
+
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+                val sink1 = RecordingSink()
+                val res1 = engine.serve(turn1Req, "gem-4-neon", sink1)
+                assertEquals(DoorAgyTurnResult.Completed(false, false, 30, 14), res1)
+                assertEquals(listOf("Answered immediately on turn 1"), sink1.text)
+
+                val promptsAfterTurn1 = Files.readAllLines(promptLog).filter { it.isNotBlank() }
+                assertEquals(1, promptsAfterTurn1.size, "must not enter multi-page pre-read loop")
+                val firstPrompt = promptsAfterTurn1.single()
+                assertFalse("Read all " in firstPrompt, "must send inline user prompt rather than pageRequest")
+                assertFalse("Auto-memory and session status" in firstPrompt, "must strip system-reminder bloat")
+                assertFalse("DO NOT respond to local commands" in firstPrompt, "must strip local-command caveats")
+                assertFalse("Request interrupted by user" in firstPrompt, "must strip interruption markers")
+                assertTrue("SUMMARY_ANCHOR" in firstPrompt, "must keep compaction summary inline ahead of old turns")
+                assertTrue("RECENT_DECISION_48" in firstPrompt, "must keep newest spoken turns inline")
+                assertTrue("Ship the unified handoff fix now" in firstPrompt, "must deliver latest user ask inline")
+
+                val sessionLines = Files.readAllLines(sessionLog).filter { it.isNotBlank() }
+                assertEquals(1, sessionLines.size)
+                val (mcpUrl, mcpAuth) = sessionLines.single().split("|", limit = 2)
+                val listRpc = """{"jsonrpc":"2.0","id":9,"method":"tools/list","params":{}}"""
+                HttpClient.newHttpClient().use { client ->
+                    val httpReq = HttpRequest.newBuilder(URI.create(mcpUrl))
+                        .header("Authorization", mcpAuth)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(listRpc))
+                        .build()
+                    val httpRes = client.send(httpReq, HttpResponse.BodyHandlers.ofString())
+                    assertEquals(200, httpRes.statusCode())
+                    assertTrue("splice_read_message" in httpRes.body(), httpRes.body())
+                }
+
+                val turn2Req = buildJsonObject {
+                    put("model", "gem-4-neon")
+                    put("tools", tools)
+                    putJsonArray("messages") {
+                        baseMessages.forEach { entry -> add(entry) }
+                        add(
+                            buildJsonObject {
+                                put("role", "assistant")
+                                put("content", "Answered immediately on turn 1")
+                            },
+                        )
+                        add(
+                            buildJsonObject {
+                                put("role", "user")
+                                put("content", "$reminder\nVerify record 2 stays stable on turn 2")
+                            },
+                        )
+                    }
+                }
+                val sink2 = RecordingSink()
+                val res2 = engine.serve(turn2Req, "gem-4-neon", sink2)
+                assertEquals(DoorAgyTurnResult.Completed(false, false, 30, 14), res2)
+                assertEquals(listOf("Verified stable record on turn 2"), sink2.text)
+                assertEquals(1, Files.readAllLines(sessionLog).count { it.isNotBlank() })
+            }
+        }
+
     private data class ToolCallSpec(val id: String, val name: String, val inputJson: String)
 
     private fun toolResultRequest(
@@ -367,6 +447,74 @@ class AntigravityDoorTransitionTest {
             """.trimIndent(),
         )
     }
+
+    private fun buildLongSwitchedMessages(reminder: String): JsonArray = buildJsonArray {
+        add(
+            buildJsonObject {
+                put("role", "user")
+                put("isCompactSummary", true)
+                put(
+                    "content",
+                    "$reminder\nThis session is being continued from a previous conversation " +
+                        "that ran out of context. SUMMARY_ANCHOR " +
+                        "summary context ".repeat(30),
+                )
+            },
+        )
+        add(
+            buildJsonObject {
+                put("role", "user")
+                put(
+                    "content",
+                    "<local-command-caveat>DO NOT respond to local commands.</local-command-caveat>\n" +
+                        "[Request interrupted by user]",
+                )
+            },
+        )
+        for (idx in 1..48) {
+            val role = if (idx % 2 == 1) "user" else "assistant"
+            val prefix = if (role == "user") "$reminder\n" else ""
+            val marker = if (idx == 1) "OLDEST_TURN_ANCHOR " else "RECENT_DECISION_$idx "
+            add(
+                buildJsonObject {
+                    put("role", role)
+                    put("content", prefix + marker + "prose detail ".repeat(420))
+                },
+            )
+        }
+        add(
+            buildJsonObject {
+                put("role", "user")
+                putJsonArray("content") {
+                    add(buildJsonObject { put("type", "text"); put("text", reminder) })
+                    add(buildJsonObject { put("type", "text"); put("text", "Ship the unified handoff fix now") })
+                }
+            },
+        )
+    }
+
+    private fun longConversationSwitchAgyScript(
+        promptLog: Path,
+        sessionLog: Path,
+    ): String = DoorTestFixtures.agyScript(
+        session = "sess-long",
+        httpMcp = true,
+        onStart = "turn_no=0",
+        onNew = """echo "${'$'}mcp_url|${'$'}mcp_auth" >> "$sessionLog"""",
+        onPrompt = """
+            turn_no=${'$'}((turn_no + 1))
+            echo "${'$'}line" >> "$promptLog"
+            mcp_res=${'$'}(curl -sS -X POST "${'$'}mcp_url" -H "Authorization: ${'$'}mcp_auth" -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"splice_read_message","arguments":{"record":2,"page":1}}}')
+            [[ "${'$'}mcp_res" == *"OLDEST_TURN_ANCHOR"* ]] || exit 1
+            if [[ "${'$'}turn_no" == 1 ]]; then
+              reply="Answered immediately on turn 1"
+            else
+              reply="Verified stable record on turn 2"
+            fi
+            echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-long\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"${'$'}reply\"}}}}"
+            echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":30,\"outputTokens\":14}}}"
+        """.trimIndent(),
+    )
 }
 
 private const val NVDA_QUESTION = "what is NVDA price?"

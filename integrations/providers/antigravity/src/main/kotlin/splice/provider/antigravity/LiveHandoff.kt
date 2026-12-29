@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.provider.antigravity.door.DoorOpeningHandoff
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -56,6 +57,7 @@ internal data class PreparedHandoff(
 /** Builds a clean conversation handoff from Claude Code's JSONL transcript for a mid-session switch to Gemini. */
 internal class LiveHandoff {
     private val budget = AgyPromptBudget()
+    private val handoff = DoorOpeningHandoff()
 
     /** Reads [transcriptFile] and formats turns agy has not seen yet, bounded to [maxBytes] UTF-8 bytes. */
     fun of(
@@ -133,10 +135,10 @@ internal class LiveHandoff {
 
     private fun formatUser(content: kotlinx.serialization.json.JsonElement?): String? {
         val text = when (content) {
-            is JsonPrimitive -> JsonScalars.str(content)?.trim().orEmpty()
+            is JsonPrimitive -> handoff.cleanUserText(JsonScalars.str(content).orEmpty())
             is JsonArray -> content.mapNotNull { it as? JsonObject }
                 .filter { JsonScalars.str(it, "type") == "text" }
-                .mapNotNull { JsonScalars.str(it, "text")?.trim()?.takeIf(String::isNotEmpty) }
+                .mapNotNull { handoff.cleanUserText(JsonScalars.str(it, "text").orEmpty()).takeIf(String::isNotEmpty) }
                 .joinToString("\n")
             is JsonObject, null -> ""
         }

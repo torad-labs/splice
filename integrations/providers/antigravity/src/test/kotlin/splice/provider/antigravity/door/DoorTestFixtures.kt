@@ -154,7 +154,15 @@ internal object DoorTestFixtures {
     /** An agy that answers `initialize`, opens session [session] and takes every option, then runs [onPrompt] for each
      *  prompt: `$line` is the prompt, `$id` its id, `$mcp_url` and `$mcp_auth` the door's bridge. [onStart] runs once
      *  before anything is read, [onNew] before a session is opened. */
-    fun agyScript(session: String, onPrompt: String, onStart: String = ":", onNew: String = ":"): String = """
+    fun agyScript(
+        session: String,
+        onPrompt: String,
+        onStart: String = ":",
+        onNew: String = ":",
+        httpMcp: Boolean = false,
+    ): String {
+        val mcpCap = if (httpMcp) """\"mcpCapabilities\":{\"http\":true},""" else ""
+        return """
         |#!/usr/bin/env bash
         |set -euo pipefail
         |mcp_url=""
@@ -163,7 +171,7 @@ internal object DoorTestFixtures {
         |while IFS= read -r line; do
         |  id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
         |  if [[ "${'$'}line" == *'"method":"initialize"'* ]]; then
-        |    echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
+        |    echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{$mcpCap\"promptCapabilities\":{\"image\":true}}}}"
         |  elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
         |    mcp_url=${'$'}(echo "${'$'}line" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
         |    mcp_auth=${'$'}(echo "${'$'}line" | sed -n 's/.*"value":"\(Bearer [^"]*\)".*/\1/p')
@@ -175,5 +183,6 @@ internal object DoorTestFixtures {
         |$onPrompt
         |  fi
         |done
-    """.trimMargin()
+        """.trimMargin()
+    }
 }

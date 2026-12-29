@@ -66,7 +66,7 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     fun prepare(ask: DoorAgyAsk, fresh: Boolean, canPage: Boolean = true): DoorAgyAsk {
-        val chosen = if (fresh && canPage) withRecords(ask.transcript) else ask.transcript
+        val chosen = if (fresh && canPage) withRecords(ask) else ask.transcript
         val wire = ask.copy(transcript = chosen)
         if (indexed && DoorPromptSize().overflow(wire, fresh = true) == null) return wire
         // Even if the spoken turns alone need several pages, never put indexed results back into those pages.
@@ -83,11 +83,13 @@ internal class DoorLongMessage(names: Set<String>) {
         return ask.copy(latestUserContent = prompt, transcript = sent)
     }
 
-    private fun withRecords(transcript: DoorAgyTranscript): DoorAgyTranscript {
-        val history = records?.value?.history ?: return transcript
-        if (history.length >= transcript.history.orEmpty().length) return transcript
+    private fun withRecords(ask: DoorAgyAsk): DoorAgyTranscript {
+        val history = records?.value?.historyFor(ask, DoorPromptSize()) ?: return ask.transcript
+        if (history.encodeToByteArray().size >= ask.transcript.history.orEmpty().encodeToByteArray().size) {
+            return ask.transcript
+        }
         indexed = true
-        return transcript.copy(history = history)
+        return ask.transcript.copy(history = history)
     }
 
     private fun pageRequest() = buildJsonArray {

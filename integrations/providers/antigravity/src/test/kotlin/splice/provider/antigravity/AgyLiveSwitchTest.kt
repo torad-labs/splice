@@ -38,6 +38,7 @@ internal class AgyLiveSwitchTest {
         assertEquals(2, prompt.size, "the handoff rides ahead of the person's message: $prompt")
         val handoff = prompt[0]
         assertTrue("CLAUDE-QUESTION" in handoff && "CLAUDE-ANSWER" in handoff, handoff)
+        assertFalse("STALE-REMINDER" in handoff || "Set model" in handoff, handoff)
         assertFalse("GEMINI-QUESTION" in handoff || "GEMINI-ANSWER" in handoff, "agy already has its own turns")
         assertEquals("and now?", prompt[1])
     }
@@ -198,10 +199,11 @@ private val geminiTurn = listOf(
         """"model":"$GEMINI","content":[{"type":"text","text":"GEMINI-ANSWER"}]},"uuid":"g2"}""",
 )
 
-/** The turn Claude Code ran after it. */
+/** The turn Claude Code ran after it, including reminder and local-command noise injected around the user prompt. */
 private val claudeTurn = listOf(
     """{"parentUuid":"g2","isSidechain":false,"type":"user",""" +
-        """"message":{"role":"user","content":"CLAUDE-QUESTION"},"uuid":"c1"}""",
+        """"message":{"role":"user","content":"<system-reminder>STALE-REMINDER</system-reminder>\n""" +
+        """<local-command-stdout>Set model</local-command-stdout>\nCLAUDE-QUESTION"},"uuid":"c1"}""",
     """{"parentUuid":"c1","isSidechain":false,"type":"assistant","message":{"role":"assistant",""" +
         """"model":"claude-opus-5-5","content":[{"type":"text","text":"CLAUDE-ANSWER"}]},"uuid":"c2"}""",
 )

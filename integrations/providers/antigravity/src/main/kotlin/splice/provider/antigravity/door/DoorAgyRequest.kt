@@ -102,8 +102,9 @@ internal object DoorAgyRequestParser {
 
     internal fun formatMessage(message: JsonObject, records: DoorHistoryRecords? = null): String? {
         val role = JsonScalars.str(message, ASK_ROLE) ?: return null
+        val isUser = role != ASK_ASSISTANT
         val label = if (role == ASK_ASSISTANT) "Assistant" else "User"
-        val body = formatContent(message[ASK_CONTENT], records)
+        val body = formatContent(message[ASK_CONTENT], records, isUser)
         return body.takeIf { it.isNotEmpty() }?.let { "$label: $it" }
     }
 
@@ -164,24 +165,46 @@ internal object DoorAgyRequestParser {
      *  restart/eviction in exact order beside any text or image blocks. */
     private fun freshPromptContent(content: JsonElement?, messages: List<JsonObject>): JsonElement? = when (content) {
         null -> null
-        is JsonPrimitive -> content
+        is JsonPrimitive -> cleanLatestPrimitive(content)
         is JsonArray -> {
             val names by lazy { toolNamesById(messages) }
-            val mapped = content.flatMap { item ->
-                val obj = item as? JsonObject
-                if (obj != null && JsonScalars.str(obj, ASK_TYPE) == BLOCK_TOOL_RESULT) {
-                    val said = buildJsonObject {
-                        put(ASK_TYPE, ASK_TEXT)
-                        put(ASK_TEXT, formatFreshToolResult(obj, names))
-                    }
-                    listOf(said) + toolResults.images(obj[ASK_CONTENT])
-                } else {
-                    listOf(item)
-                }
-            }
-            if (mapped.isEmpty()) null else buildJsonArray { mapped.forEach(::add) }
+            val mapped = content.flatMap { item -> mapFreshBlock(item, names) }
+            if (mapped.isEmpty()) content else buildJsonArray { mapped.forEach(::add) }
         }
         is JsonObject -> content
+    }
+
+    private fun cleanLatestPrimitive(content: JsonPrimitive): JsonPrimitive {
+        val raw = JsonScalars.str(content) ?: return content
+        val cleaned = handoff.cleanUserText(raw)
+        return if (cleaned.isNotEmpty()) JsonPrimitive(cleaned) else content
+    }
+
+    private fun mapFreshBlock(item: JsonElement, names: Map<String, String>): List<JsonElement> {
+        val obj = item as? JsonObject ?: return listOf(item)
+        return when (JsonScalars.str(obj, ASK_TYPE)) {
+            BLOCK_TOOL_RESULT -> {
+                val said = buildJsonObject {
+                    put(ASK_TYPE, ASK_TEXT)
+                    put(ASK_TEXT, formatFreshToolResult(obj, names))
+                }
+                listOf(said) + toolResults.images(obj[ASK_CONTENT])
+            }
+            ASK_TEXT -> {
+                val cleaned = handoff.cleanUserText(JsonScalars.str(obj, ASK_TEXT).orEmpty())
+                if (cleaned.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        buildJsonObject {
+                            put(ASK_TYPE, ASK_TEXT)
+                            put(ASK_TEXT, cleaned)
+                        },
+                    )
+                }
+            }
+            else -> listOf(item)
+        }
     }
 
     private fun toolNamesById(messages: List<JsonObject>): Map<String, String> = messages.asSequence()
@@ -204,19 +227,30 @@ internal object DoorAgyRequestParser {
         return "[$label$target: ${text.ifEmpty { "(empty)" }}]"
     }
 
-    private fun formatContent(content: JsonElement?, records: DoorHistoryRecords? = null): String = when (content) {
+    private fun formatContent(
+        content: JsonElement?,
+        records: DoorHistoryRecords? = null,
+        isUser: Boolean = false,
+    ): String = when (content) {
         null -> ""
-        is JsonPrimitive -> JsonScalars.str(content)?.trim().orEmpty()
+        is JsonPrimitive -> {
+            val raw = JsonScalars.str(content).orEmpty()
+            if (isUser) handoff.cleanUserText(raw) else raw.trim()
+        }
         is JsonArray -> content.mapNotNull { item ->
             val block = item as? JsonObject ?: return@mapNotNull null
-            formatBlock(block, records)
+            formatBlock(block, records, isUser)
         }.joinToString("\n")
         is JsonObject -> ""
     }
 
-    private fun formatBlock(block: JsonObject, records: DoorHistoryRecords?): String? {
+    private fun formatBlock(block: JsonObject, records: DoorHistoryRecords?, isUser: Boolean): String? {
         return when (JsonScalars.str(block, ASK_TYPE)) {
-            ASK_TEXT -> JsonScalars.str(block, ASK_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+            ASK_TEXT -> {
+                val raw = JsonScalars.str(block, ASK_TEXT).orEmpty()
+                val text = if (isUser) handoff.cleanUserText(raw) else raw.trim()
+                text.takeIf { it.isNotEmpty() }
+            }
             BLOCK_TOOL_USE -> historicalCall(block, records)
             BLOCK_TOOL_RESULT -> {
                 val label = if (JsonScalars.str(block, "is_error") == "true") "Tool error" else "Tool result"
@@ -224,7 +258,7 @@ internal object DoorAgyRequestParser {
                 historicalTool(label, JsonScalars.str(block, "tool_use_id"), text, records)
             }
             BLOCK_IMAGE -> "[image]"
-            BLOCK_DOCUMENT -> formatHistoricalDocument(block)
+            BLOCK_DOCUMENT -> formatHistoricalDocument(block, records)
             else -> null
         }
     }
@@ -241,20 +275,22 @@ internal object DoorAgyRequestParser {
         return records?.reference(target, text) ?: text
     }
 
-    private fun formatHistoricalDocument(block: JsonObject): String {
+    private fun formatHistoricalDocument(block: JsonObject, records: DoorHistoryRecords?): String {
         val source = block["source"] as? JsonObject
         val title = JsonScalars.str(block, "title")?.takeIf(String::isNotBlank)
         if (JsonScalars.str(source, ASK_TYPE) == ASK_TEXT) {
             val data = JsonScalars.str(source, "data")?.trim().orEmpty()
-            val prefix = title?.let { "Document $it: " } ?: "Document: "
-            return if (data.isEmpty()) "[$prefix(empty)]" else "[$prefix$data]"
+            val label = title?.let { "Document $it" } ?: "Document"
+            if (data.isEmpty()) return "[$label: (empty)]"
+            val text = "[$label: $data]"
+            return records?.reference(label, text) ?: text
         }
         return title?.let { "[document: $it]" } ?: "[document]"
     }
 
     private fun deriveConversationKey(messages: List<JsonObject>, sessionHint: String?): String {
         val firstUser = messages.firstOrNull { JsonScalars.str(it, ASK_ROLE) == ASK_USER }
-        val seed = firstUser?.let { formatContent(it[ASK_CONTENT]) }.orEmpty()
+        val seed = firstUser?.let { formatContent(it[ASK_CONTENT], isUser = true) }.orEmpty()
         val combined = listOfNotNull(sessionHint?.takeIf { it.isNotBlank() }, seed.takeIf { it.isNotBlank() })
             .joinToString("|")
         if (combined.isEmpty()) return "ephemeral-${UUID.randomUUID()}"

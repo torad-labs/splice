@@ -85,8 +85,8 @@ internal class StatusCommand(
             palette.paint(palette.quiet, readiness.state.status)
         }
         out.line("  $next")
-        if (lineup != null) extras.printAccounts(port, envReader, lineup)
-        extras.printCapabilities(topology)
+        if (lineup != null) extras.printAccounts(port, envReader, lineup, palette)
+        extras.printCapabilities(topology, palette)
         // The modes the door adds (modes/README.md), as the running daemon has them.
         if (daemon.up) modes(port, envReader)
         out.line("")

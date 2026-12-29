@@ -61,7 +61,7 @@ internal class SessionFallbackRoute(
     /** Keeps [model] as [found]'s fallback when the session's command or gateway door serves it. */
     private fun setOn(store: SessionFallbackStore, found: Target.Found, model: String): JsonReply {
         val command = found.record.head
-        val onHead = command?.let { key -> heads[key]?.let(::listOf) } ?: heads.values.toList()
+        val onHead = if (command == null) heads.values.toList() else listOfNotNull(heads[command])
         val headServes = onHead.any { it.statusline.catalog?.contains(model) == true }
         val doorServes = command == null && gatewayServes(model)
         if (!headServes && !doorServes) {

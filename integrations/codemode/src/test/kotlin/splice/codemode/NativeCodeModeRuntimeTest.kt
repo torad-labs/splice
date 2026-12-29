@@ -1,9 +1,5 @@
 package splice.codemode
 
-import io.opentelemetry.sdk.common.CompletableResultCode
-import io.opentelemetry.sdk.trace.data.SpanData
-import io.opentelemetry.sdk.trace.export.SpanExporter
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.buildJsonObject
@@ -15,6 +11,7 @@ import org.junit.jupiter.api.Test
 import splice.codemode.host.PoolLimits
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeOptions
 import splice.upstream.failure.CodeModeCapacityException
 
@@ -248,18 +245,7 @@ class NativeCodeModeRuntimeTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a stale yield while a client tool runs is absorbed and preserves prefix output`() = nativeProcessTest {
-        val yielded = InitialObservationSettled()
-        NativeCodeModeRuntime(traceExporter = yielded).use { runtime ->
-            val cell = runtime.startNativeSession(
-                "stale-yield-complete",
-                "text('before-tool'); const answer = await tools.Read({key:'slow'}); text('after-tool:' + answer);",
-                setOf("Read"),
-                emptyMap(),
-                NativeCodeModeOptions(),
-            )
-            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
-            yielded.whileCallbackPending(cell)
-            cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
+        answeredAfterStaleYield("stale-yield-complete") { cell ->
             val completed = cell.observe(1) as CodeModeStep.Completed
             assertEquals(null, completed.error)
             assertEquals("before-tool\nafter-tool:tool-value", completed.output)
@@ -268,19 +254,7 @@ class NativeCodeModeRuntimeTest {
 
     @Test
     fun `a genuine post-callback timeout still yields with preserved prefix output`() = nativeProcessTest {
-        val yielded = InitialObservationSettled()
-        NativeCodeModeRuntime(traceExporter = yielded).use { runtime ->
-            val cell = runtime.startNativeSession(
-                "stale-yield-still-running",
-                "text('before-tool'); const answer = await tools.Read({key:'slow'}); " +
-                    "text('after-tool:' + answer); await new Promise(() => {});",
-                setOf("Read"),
-                emptyMap(),
-                NativeCodeModeOptions(),
-            )
-            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
-            yielded.whileCallbackPending(cell)
-            cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
+        answeredAfterStaleYield("stale-yield-still-running", " await new Promise(() => {});") { cell ->
             val running = cell.observe(1) as CodeModeStep.Yielded
             assertEquals(cell.cellId, running.cellId)
             assertEquals("before-tool\nafter-tool:tool-value", running.output)
@@ -306,8 +280,8 @@ class NativeCodeModeRuntimeTest {
 
     @Test
     fun `an expired observation preserves typed output through a second callback`() = nativeProcessTest {
-        val settled = InitialObservationSettled()
-        NativeCodeModeRuntime(traceExporter = settled).use { runtime ->
+        val finished = ExecutionFinished()
+        NativeCodeModeRuntime(traceExporter = finished).use { runtime ->
             val cell = runtime.startNativeSession(
                 "stale-yield-chain",
                 "image('data:image/png;base64,YQ=='); text(await tools.Read({})); text(await tools.Edit({}));",
@@ -316,7 +290,7 @@ class NativeCodeModeRuntimeTest {
                 NativeCodeModeOptions(),
             )
             val read = (cell.advance() as CodeModeStep.Calls).calls.single()
-            settled.whileCallbackPending(cell)
+            finished.whileCallbackPending(cell)
             cell.submitResults(listOf(CodeModeResult(read.id, "one")))
             val edit = (cell.observe(1) as CodeModeStep.Calls).calls.single()
             assertEquals("Edit", edit.name)
@@ -328,22 +302,33 @@ class NativeCodeModeRuntimeTest {
         }
     }
 
-    private class InitialObservationSettled : SpanExporter {
-        private val ready = CompletableDeferred<Unit>()
-
-        // Force the real host response after the tool is issued, not a race with first dispatch on a busy JVM.
-        suspend fun whileCallbackPending(cell: splice.upstream.codemode.NativeCodeModeCell) {
-            cell.yieldObservation()
-            ready.await()
+    /** A script whose first observation expired while its Read was pending, and which then got "tool-value". */
+    private suspend fun answeredAfterStaleYield(
+        sessionKey: String,
+        afterAnswer: String = "",
+        check: suspend (NativeCodeModeCell) -> Unit,
+    ) {
+        val finished = ExecutionFinished()
+        NativeCodeModeRuntime(traceExporter = finished).use { runtime ->
+            val cell = runtime.startNativeSession(
+                sessionKey,
+                "text('before-tool'); const answer = await tools.Read({key:'slow'}); " +
+                    "text('after-tool:' + answer);$afterAnswer",
+                setOf("Read"),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
+            finished.whileCallbackPending(cell)
+            cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
+            check(cell)
         }
+    }
 
-        override fun export(spans: Collection<SpanData>): CompletableResultCode {
-            if (spans.any { it.name == "code_mode.grpc.execute" }) ready.complete(Unit)
-            return CompletableResultCode.ofSuccess()
-        }
-
-        override fun flush(): CompletableResultCode = CompletableResultCode.ofSuccess()
-        override fun shutdown(): CompletableResultCode = CompletableResultCode.ofSuccess()
+    // Force the real host response after the tool is issued, not a race with first dispatch on a busy JVM.
+    private suspend fun ExecutionFinished.whileCallbackPending(cell: NativeCodeModeCell) {
+        cell.yieldObservation()
+        ready.await()
     }
 }
 

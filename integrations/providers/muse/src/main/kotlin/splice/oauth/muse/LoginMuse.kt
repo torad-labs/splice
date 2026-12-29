@@ -39,6 +39,7 @@ import splice.provider.muse.MuseOAuthEndpoints
 import splice.upstream.credentials.CredentialLock
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** [output] carries the login-end mint's operator lines (LAYOUT-01: an integration never prints). */
@@ -129,11 +130,7 @@ public class LoginMuse(
     }
 
     private suspend fun mintInto(target: Path) {
-        val current = readObject(target)
-        if (current == null) {
-            output.line("splice: muse key mint skipped: credential missing after login")
-            return
-        }
+        val current = readLogin(target) ?: return
         // The sign-in left no key on this file, so one here is a key a turn minted for it since, and is being sent.
         if (JsonScalars.strIfString(current["api_key"]).isNotBlank()) return
         val access = JsonScalars.strIfString(current["access_token"]).takeIf(String::isNotBlank)
@@ -185,17 +182,21 @@ public class LoginMuse(
         return accountFiles.poolDir(account.kind, authPath).resolve("$label.json")
     }
 
-    // An absent or unparsable account file is the normal pre-login state; every caller treats the null as 'no stored account'.
-    private fun readObject(path: Path): JsonObject? {
-        if (!Files.exists(path)) return null
-        return try {
-            json.parseToJsonElement(Files.readString(path)) as? JsonObject
-        } catch (failure: IOException) {
-            HandledFailures.record("oauth.muse.read_auth_file", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.muse.parse_auth_file", failure)
-            null
+    /** The login just written, or null once the terminal has been told why it cannot be used. The sign-in stands either
+     *  way, and what the file holds is never printed. */
+    private fun readLogin(path: Path): JsonObject? = try {
+        JsonScalars.objectOrNull(json, Files.readString(path)).also { login ->
+            if (login == null) output.line("splice: muse key mint skipped: the login file is not a JSON object")
         }
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("oauth.muse.missing_auth_file", failure)
+        output.line("splice: muse key mint skipped: credential missing after login")
+        null
+    } catch (failure: IOException) {
+        HandledFailures.record("oauth.muse.read_auth_file", failure)
+        output.line(
+            "splice: muse key mint skipped: the login file could not be read (${SafeFailureText.render(failure)})",
+        )
+        null
     }
 }

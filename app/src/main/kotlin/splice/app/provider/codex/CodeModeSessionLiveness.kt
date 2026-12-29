@@ -97,8 +97,8 @@ internal class CodeModeSessionLiveness(
             sessions.any { it.availability != SessionAvailability.GONE }
         }
         val idle = bySession.filterValues { sessions ->
-            val live = sessions.filter { it.availability == SessionAvailability.LIVE }
-            live.isNotEmpty() && live.all { it.status.state == IDLE_STATE }
+            val owners = sessions.filter { it.availability != SessionAvailability.GONE }
+            owners.any { it.availability == SessionAvailability.LIVE } && owners.all { it.status.state == IDLE_STATE }
         }.keys
         return Sample(alive, idle, witnesses(bySession), tracked.toSet())
     }

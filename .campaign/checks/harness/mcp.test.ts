@@ -10,8 +10,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
-import { type Launched, launch } from "../speed/lib/session.ts";
-import { KEYS, type Message, Provider, type SendOptions, blocks, head, opening, presentedKey, rows, second, send, today } from "./lib/capability.ts";
+import { type Launched, launch, presentedKey } from "../speed/lib/session.ts";
+import { KEYS, type Message, Provider, type SendOptions, blocks, head, opening, rows, second, send, today } from "./lib/capability.ts";
 import { McpServer, READY, approve, claudeJson, mcpCapability, projectFolder, seat } from "./lib/mcp.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.

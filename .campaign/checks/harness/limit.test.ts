@@ -86,7 +86,7 @@ describe("limit-says", () => {
     expect(sent.status).toBe(200);
     expect(said(sent.body)).toContain(up.reply());
     // the line the wait writes into the conversation is the one it writes today
-    expect(sent.body).toContain("[splice] claude-astra is at its usage limit. This turn continues in 25 seconds.");
+    expect(sent.body).toContain("[splice] astra is at its usage limit. This turn continues in 25 seconds.");
     expect(waiting(line(astra, session)).at).toBe(-1);
   }, 300_000);
 

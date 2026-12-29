@@ -1,10 +1,10 @@
 // desktop-terminal: with Desktop on, the terminal is as it was. A head started from a shell that carries the door's
-// variables, as a shell inside a Code tab session does, still runs on its head, and splice writes nothing in the
-// `claude` command's folder. (Rewritten for 0.6.1, when the door left the settings file.)
+// variables, as a shell inside a Code tab session does, still runs on its head with the terminal's own key, and splice
+// writes nothing in the `claude` command's folder. (Rewritten for 0.6.1, when the door left the settings file.)
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { under } from "../door/lib/claude.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, launch } from "../speed/lib/session.ts";
@@ -36,34 +36,27 @@ afterAll(async () => {
   astra?.stop();
 });
 
-/** Every file under `dir`, by its path from it; none when there is no such folder. */
-function under(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (at: string, prefix: string) => {
-    for (const e of readdirSync(at, { withFileTypes: true })) {
-      if (e.isDirectory()) walk(join(at, e.name), `${prefix}${e.name}/`);
-      else out.push(`${prefix}${e.name}`);
-    }
-  };
-  if (existsSync(dir)) walk(dir, "");
-  return out.sort();
-}
-
 describe("desktop-terminal", () => {
-  test("a launch's recipe unsets Claude Code's provider switches and the door's own variables", async () => {
+  test("a launch's recipe unsets Claude Code's provider switches, and its key is the terminal's, not Desktop's", async () => {
     const r = await recipe(s, "claude-astra");
     for (const name of SWITCHES) expect([name, r.unset.includes(name)]).toEqual([name, true]);
     for (const name of SWITCHES) expect([name, name in r.env]).toEqual([name, false]);
+    expect(r.env.ANTHROPIC_AUTH_TOKEN ?? "").not.toBe("");
+    expect(r.env.ANTHROPIC_AUTH_TOKEN).not.toBe(d.key);
   });
 
-  test("a head started from a shell inside a Code tab session runs on its head, not through the door", async () => {
-    // the shell of a Code tab session carries the variables set in Desktop's Code environment
-    const carried = d.env;
+  test("a head started from a shell inside a Code tab session runs on its head as a terminal session, not as Desktop's", async () => {
+    // the shell of a Code tab session carries the door's address and key, as splice's launcher starts Claude Code with them
+    const desktops = { ANTHROPIC_BASE_URL: d.url, CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "1", CLAUDE_CODE_HOST_AUTH_ENV_VAR: "ANTHROPIC_AUTH_TOKEN" };
+    const shell = s.cli(["desktop", "launch", "sh", "-c", 'printf %s "$ANTHROPIC_AUTH_TOKEN"'], undefined, desktops);
+    expect(shell.out).toBe(d.key);
+    const carried: Record<string, string> = { ...desktops, ANTHROPIC_AUTH_TOKEN: shell.out };
     const saved = Object.fromEntries(Object.keys(carried).map((k) => [k, process.env[k]]));
     Object.assign(process.env, carried);
     try {
       const l = await launch(s, "claude-astra");
       for (const name of SWITCHES) expect([name, l.env[name]]).toEqual([name, undefined]);
+      expect(l.env.ANTHROPIC_AUTH_TOKEN).not.toBe(d.key);
       expect(l.dir).not.toBe(join(s.home, ".claude"));
       const session = crypto.randomUUID();
       const before = astra.completions().length;
@@ -71,7 +64,7 @@ describe("desktop-terminal", () => {
       expect(astra.completions().length).toBe(before + 1);
       let found = await rows(s, "astra", session);
       await until("the head's row of the session", async () => (found = await rows(s, "astra", session)).length > 0);
-      expect(found[0]!.door ?? null).toBeNull();
+      expect(found[0]!.door).toBe("terminal");
     } finally {
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) delete process.env[k];

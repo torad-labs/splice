@@ -44,18 +44,20 @@ describe("df-wire-door", () => {
     expect(Number(((await r.json()) as { input_tokens?: number }).input_tokens)).toBeGreaterThan(0);
   });
 
-  test("a wrong key as x-api-key is refused 401 in Anthropic's shape, naming splice desktop, and nothing is sent", async () => {
+  test("a wrong key as x-api-key is refused in Anthropic's shape, naming splice desktop, and nothing is sent", async () => {
     const before = astra.seen.length;
     const t = await turn(`${d.url}/v1/messages?beta=true`, { key: "sk-wrong", model: ASTRA_BIG });
-    expect(t.status).toBe(401);
-    expect(t.error?.type).toBe("authentication_error");
-    expect(t.error?.message).toContain("splice desktop");
+    expect(t.status).toBe(400);
+    expect(t.error?.type).toBe("invalid_request_error");
+    expect(t.error?.message).toContain("Splice credentials expired or invalid");
+    expect(t.error?.message).toContain("splice desktop on");
     expect(astra.seen.length).toBe(before);
   });
 
   test("the management key as x-api-key does not open the door", async () => {
     const t = await turn(`${d.url}/v1/messages?beta=true`, { key: s.mgmtKey(), model: ASTRA_BIG });
-    expect(t.status).toBe(401);
+    expect(t.status).toBe(400);
+    expect(t.error?.message).toContain("Splice credentials expired or invalid");
   });
 
   test("the Bearer still opens the door", async () => {

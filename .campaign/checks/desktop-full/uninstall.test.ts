@@ -1,26 +1,16 @@
-// df-uninstall: `splice uninstall` of the whole of splice puts Claude Desktop back, as it already takes away the units
-// and logins splice laid. In app mode it takes splice's configuration out of Desktop's library as `splice desktop off`
-// does; in standard mode, whose store splice can't write, it names the variables to remove. Uninstalling one head
-// leaves Desktop alone.
+// df-uninstall: `splice uninstall` of the whole of splice takes Claude (Splice)'s configuration away, as it already takes
+// away the units and logins splice laid, and leaves the person's own Claude Desktop as it was. Retiring one head leaves
+// both alone.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { appOnYes, applied, library, libraryFiles, theirConfig } from "./lib/full.ts";
+import { applied, libraryFiles, theirConfig, theirLibrary } from "./lib/full.ts";
 
 setDefaultTimeout(180_000);
 
 const ASTRA_BIG = "claude-astra--astra-large";
-const STORE_NAMES = [
-  "CLAUDE_CODE_USE_MANTLE",
-  "ANTHROPIC_BEDROCK_MANTLE_BASE_URL",
-  "AWS_BEARER_TOKEN_BEDROCK",
-  "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-  "CLAUDE_CODE_AUTO_MODE_SERVER",
-];
 
 let astra: Upstream;
 let s: Splice;
@@ -36,34 +26,24 @@ afterAll(async () => {
 });
 
 describe("df-uninstall", () => {
-  test("uninstalling one head leaves splice's configuration applied in Desktop", () => {
-    appOnYes(s);
+  test("retiring one head leaves splice's configuration applied in Desktop", () => {
+    expect(s.cli(["install"]).code).toBe(0);
+    turnOn(s, "--model", ASTRA_BIG);
     const before = libraryFiles(s);
-    s.cli(["uninstall", "claude-astra"]);
+    const r = s.cli(["claude", "retire", "claude-astra"]);
+    expect(r.code, r.out + r.err).toBe(0);
     expect(libraryFiles(s)).toEqual(before);
     expect(applied(s)?.inferenceProvider).toBe("gateway");
   });
 
-  test("uninstalling splice in app mode puts Desktop's library back as it was and says to reopen Desktop", () => {
-    s.cli(["desktop", "off"]);
-    const theirs = theirConfig(s);
-    appOnYes(s);
+  test("uninstalling splice takes Claude (Splice)'s configuration away and leaves the person's own Desktop as it was", () => {
+    theirConfig(s);
+    const theirs = libraryFiles(s, theirLibrary(s));
+    turnOn(s, "--model", ASTRA_BIG);
     expect(applied(s)?.inferenceProvider).toBe("gateway");
     const r = s.cli(["uninstall"]);
-    const said = r.out + r.err;
-    expect(said).toMatch(/Claude Desktop/);
-    expect(said).toMatch(/quit and reopen/i);
-    expect(said).toMatch(/claude\.ai/);
-    expect(readFileSync(join(library(s), "_meta.json"), "utf8")).toBe(theirs.meta);
-    expect(readFileSync(join(library(s), `${theirs.id}.json`), "utf8")).toBe(theirs.text);
-    expect(Object.keys(libraryFiles(s)).sort()).toEqual([`${theirs.id}.json`, "_meta.json"].sort());
-  });
-
-  test("uninstalling splice in standard mode names each variable to remove from Desktop's environment store", () => {
-    turnOn(s, "--model", ASTRA_BIG);
-    const r = s.cli(["uninstall"]);
-    const said = r.out + r.err;
-    expect(said).toContain("Environment variables");
-    for (const name of STORE_NAMES) expect(said).toContain(name);
+    expect(r.out + r.err).toMatch(/Claude Desktop|Claude \(Splice\)/);
+    expect(applied(s)).toBeNull();
+    expect(libraryFiles(s, theirLibrary(s))).toEqual(theirs);
   });
 });

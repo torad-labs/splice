@@ -96,13 +96,14 @@ export class AnthropicStub {
 }
 
 /** A head on an Anthropic API key of splice's own, so it is in the door. */
-export function anthropicKeyHead(o: { key: string; command: string; port: number; url: string; model: string; window?: number }): string {
+export function anthropicKeyHead(o: { key: string; command: string; port: number; url: string; model: string; window?: number; forward?: string[] }): string {
   return `
 [providers.${o.key}]
 dialect = "anthropic-passthrough"
 base_url = "${o.url}"
 auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
 extra_headers = { anthropic-version = "2023-06-01" }
+forward_headers = ${JSON.stringify(o.forward ?? [])}
 
 [[providers.${o.key}.models]]
 id = "${o.model}"

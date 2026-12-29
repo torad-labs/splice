@@ -1,9 +1,10 @@
-// What the desktop-door checks share: heads on stand-in model servers, the door as `splice desktop on` says to set it
-// in Claude Desktop's own Code environment, the terminal's settings file splice must leave alone, and requests sent the
+// What the desktop-door checks share: heads on stand-in model servers, the door as `splice desktop on` sets it in
+// Claude (Splice)'s own configuration, the terminal's settings file splice must leave alone, and requests sent the
 // way the Code tab's Claude Code sends them in Mantle mode (docs/specs/desktop-door.md).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { applied, base, runHelper } from "../../desktop-full/lib/full.ts";
 import { type Splice, type Turn, json, turn } from "../../server/lib/harness.ts";
 
 /** One provider with two models and one head whose opus and sonnet tiers run `big` and whose haiku tier runs
@@ -75,69 +76,44 @@ export function writeSettings(s: Splice, value: Record<string, unknown>): void {
 }
 
 export interface Door {
-  /** The address the Code tab's Claude Code calls. */
+  /** The address Claude (Splice) calls. */
   url: string;
   /** The desktop key. */
   key: string;
-  /** The context window declared to Claude Code. */
-  window: number;
   /** The model a session starts on. */
   model: string;
-  /** Every variable `splice desktop on` says to set in Desktop's Code environment, as a Code tab session's shell
-   *  carries them. */
-  env: Record<string, string>;
 }
 
-/** The `NAME=value` lines splice prints for Desktop's Code environment. */
-export function printedEnv(out: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const m of out.matchAll(/^\s+([A-Z][A-Z0-9_]*)=(\S*)\s*$/gm)) env[m[1]!] = m[2]!;
-  return env;
+/** The door as Claude (Splice) has it: the address in the configuration splice applied, the key its credential helper
+ *  prints, and the first model of its list, which a session starts on. */
+export function doorOf(s: Splice): Door {
+  const h = runHelper(s);
+  if (h.code !== 0 || !h.out) throw new Error(`the credential helper exited ${h.code} and printed ${h.out ? "a key" : "nothing"}:\n${h.err}`);
+  const models = applied(s)?.inferenceModels as { name: string }[];
+  return { url: base(s), key: h.out, model: models[0]!.name };
 }
 
-const DOORS = new WeakMap<Splice, Door>();
-
-/** The door from what `splice desktop on` or `rotate-key` printed ([out]): its variables, and the model a session starts
- *  on, which `on` names and `rotate-key` leaves as it was. */
-function doorOf(s: Splice, out: string): Door {
-  const env = printedEnv(out);
-  const url = env.ANTHROPIC_BEDROCK_MANTLE_BASE_URL;
-  const key = env.AWS_BEARER_TOKEN_BEDROCK;
-  if (!url || !key) throw new Error(`splice printed no door address or no desktop key:\n${out}`);
-  const model = /a session starts on (\S+)/.exec(out)?.[1] ?? DOORS.get(s)?.model ?? "";
-  const d = { url, key, window: Number(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS), model, env };
-  DOORS.set(s, d);
-  return d;
-}
-
-/** The door as `splice desktop on` or `rotate-key` last said it. */
-export function door(s: Splice): Door {
-  const d = DOORS.get(s);
-  if (!d) throw new Error("splice desktop on has not said the door yet");
-  return d;
-}
-
-/** `splice desktop on`, then the door it says to set in Desktop. */
+/** `splice desktop on`, then the door it set. */
 export function turnOn(s: Splice, ...args: string[]): Door {
   const r = s.cli(["desktop", "on", ...args]);
   if (r.code !== 0) throw new Error(`splice desktop on exited ${r.code}:\n${r.out}\n${r.err}`);
-  return doorOf(s, `${r.out}\n${r.err}`);
+  return doorOf(s);
 }
 
-/** `splice desktop rotate-key` while Desktop is on, then the door with the new key it says to set. */
+/** `splice desktop rotate-key` while Desktop is on, then the door with the new key. */
 export function rotateKey(s: Splice): Door {
   const r = s.cli(["desktop", "rotate-key"]);
   if (r.code !== 0) throw new Error(`splice desktop rotate-key exited ${r.code}:\n${r.out}\n${r.err}`);
-  return doorOf(s, `${r.out}\n${r.err}`);
+  return doorOf(s);
 }
 
 export interface Desk {
   on: boolean;
   door: string;
   default_model: string;
-  models: { model: string; label: string; head: string; command: string }[];
-  left_out: { head: string; command: string; reason: string }[];
-  last_turn: { at: string; session_id: string; head: string; model_asked: string; model: string } | null;
+  models: { model: string; label: string; provider: string }[];
+  left_out: { provider: string; reason: string }[];
+  last_turn: { at: string; session_id: string; provider: string; model_asked: string; model: string } | null;
 }
 
 /** What `splice desktop --json` says. */
@@ -189,8 +165,8 @@ export function reported(t: Turn): number {
 }
 
 /** A `count_tokens` request through the door, as `/context` sends it. */
-export async function countTokens(url: string, o: { key?: string; model: string; content: string; session?: string }): Promise<{ status: number; input_tokens: number }> {
-  const headers: Record<string, string> = { "content-type": "application/json", "anthropic-version": "2023-06-01", ...CLAUDE_CODE };
+export async function countTokens(url: string, o: { key?: string; model: string; content: string; session?: string; headers?: Record<string, string> }): Promise<{ status: number; input_tokens: number }> {
+  const headers: Record<string, string> = { "content-type": "application/json", "anthropic-version": "2023-06-01", ...CLAUDE_CODE, ...o.headers };
   if (o.key !== undefined) headers.authorization = `Bearer ${o.key}`;
   if (o.session) headers["x-claude-code-session-id"] = o.session;
   const r = await fetch(`${url}/v1/messages/count_tokens?beta=true`, {

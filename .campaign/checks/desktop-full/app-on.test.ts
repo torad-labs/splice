@@ -1,20 +1,19 @@
-// df-app-on: `splice desktop on --app` puts all of Claude Desktop on splice, as its gateway provider, by writing one
-// configuration into Desktop's own local configuration library and applying it. Nothing is pasted: the credential is
-// a helper splice names, and no key is written. It says first what the person gives up and that Desktop must be quit
-// and reopened, and goes on only when they agree (`--yes`). `splice desktop off` puts the library back as it was.
+// df-app-on: `splice desktop on` sets up Claude (Splice), a Claude Desktop profile of splice's own with splice as its gateway
+// provider, by writing one configuration into that profile's library and applying it. Nothing is pasted: the credential
+// is a helper splice names, and no key is written. It leaves the person's own Claude Desktop alone. `splice desktop off`
+// closes the door.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { doorTurn, slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { appOn, appOnYes, applied, base, deskJson, gatewayTurn, library, libraryFiles, meta, runHelper, theirConfig } from "./lib/full.ts";
+import { applied, base, deskJson, gatewayTurn, libraryFiles, meta, runHelper, theirConfig, theirLibrary } from "./lib/full.ts";
 
 setDefaultTimeout(180_000);
 
 const ASTRA_BIG = "claude-astra--astra-large";
-const COSTS = [/chat/i, /cowork/i, /(history|conversations).*(this (computer|device)|locally)|(stored|kept) (on|locally)/i, /remote control/i, /cloud/i, /SSH/];
 
 let astra: Upstream;
 let s: Splice;
@@ -37,32 +36,23 @@ function helperKey(): string {
 }
 
 describe("df-app-on", () => {
-  test("without --yes and with no terminal to ask on, it says what Desktop gives up, changes nothing, and names --yes", () => {
-    const r = appOn(s);
-    const said = r.out + r.err;
-    expect(r.code).not.toBe(0);
-    for (const cost of COSTS) expect([String(cost), cost.test(said)]).toEqual([String(cost), true]);
-    expect(said).toContain("--yes");
-    expect(libraryFiles(s)).toEqual({});
-  });
-
-  test("with --yes it says the same, that Desktop must be quit and reopened, and applies splice's configuration", () => {
-    const r = appOnYes(s);
-    const said = r.out + r.err;
-    for (const cost of COSTS) expect([String(cost), cost.test(said)]).toEqual([String(cost), true]);
-    expect(said).toMatch(/quit and reopen/i);
+  test("it says what it set up, that the person's own Desktop is untouched and what to reopen, and applies its configuration", () => {
+    const r = s.cli(["desktop", "on"]);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out + r.err).toMatch(/your regular Claude Desktop stays untouched/);
+    expect(r.out + r.err).toMatch(/Open Claude \(Splice\)/);
     const m = meta(s)!;
     expect(m.appliedId).toMatch(/^[a-f0-9-]{36}$/);
     expect(m.entries.filter((e) => e.id === m.appliedId)).toEqual([expect.objectContaining({ id: m.appliedId, name: "splice" })]);
   });
 
-  test("the configuration makes splice's door Desktop's gateway, with discovery on and no model list of its own", () => {
+  test("the configuration makes splice's door Desktop's gateway, with discovery on and every model in the door listed", () => {
     const c = applied(s)!;
     expect(c.inferenceProvider).toBe("gateway");
-    expect(base(s)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/desktop$/);
+    expect(base(s)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/door$/);
     expect(base(s)).toBe(deskJson(s).door);
     expect(c.modelDiscoveryEnabled).toBe(true);
-    expect(c.inferenceModels).toBeUndefined();
+    expect((c.inferenceModels as { name: string }[]).map((m) => m.name)).toEqual(deskJson(s).models.map((m) => m.model));
     expect(c.autoModeEnabled).toBe(true);
     expect(c.inferenceGatewayAutoModeServerChecks).toBe(false);
   });
@@ -87,45 +77,29 @@ describe("df-app-on", () => {
     }
   });
 
-  test("on --app again keeps one configuration of splice's", () => {
-    appOnYes(s);
+  test("on again keeps one configuration of splice's", () => {
+    turnOn(s);
     const m = meta(s)!;
     expect(m.entries.filter((e) => e.name === "splice").length).toBe(1);
     expect(Object.keys(libraryFiles(s)).filter((n) => n !== "_meta.json").length).toBe(1);
   });
 
-  test("off takes it out, leaves the library as it was before (none), closes the door and says to reopen Desktop", async () => {
+  test("off closes the door", async () => {
     const key = helperKey();
-    const r = s.cli(["desktop", "off"]);
-    expect(r.code).toBe(0);
-    expect(r.out + r.err).toMatch(/quit and reopen/i);
-    expect(libraryFiles(s)).toEqual({});
-    const t = await doorTurn(`${deskJson(s).door}`, { key, model: ASTRA_BIG, session: crypto.randomUUID() });
-    expect(t.status).toBe(403);
+    expect(s.cli(["desktop", "off"]).code).toBe(0);
+    const t = await doorTurn(deskJson(s).door, { key, model: ASTRA_BIG, session: crypto.randomUUID() });
+    expect(t.status).toBe(400);
+    expect(t.error?.type).toBe("invalid_request_error");
+    expect(t.error?.message).toContain("the door is off; `splice desktop on`");
     expect(deskJson(s).on).toBe(false);
   });
 
-  test("someone else's applied configuration is named, kept byte for byte, and applied again by off", () => {
-    const theirs = theirConfig(s);
-    const r = appOnYes(s);
-    expect(r.out + r.err).toContain("Work Bedrock");
-    expect(readFileSync(join(library(s), `${theirs.id}.json`), "utf8")).toBe(theirs.text);
-    expect(meta(s)!.entries.map((e) => e.id)).toContain(theirs.id);
-    expect(meta(s)!.appliedId).not.toBe(theirs.id);
-    expect(s.cli(["desktop", "off"]).code).toBe(0);
-    expect(readFileSync(join(library(s), `${theirs.id}.json`), "utf8")).toBe(theirs.text);
-    expect(readFileSync(join(library(s), "_meta.json"), "utf8")).toBe(theirs.meta);
-    expect(Object.keys(libraryFiles(s)).sort()).toEqual([`${theirs.id}.json`, "_meta.json"].sort());
-  });
-
-  test("plain on after on --app takes splice's configuration out and opens the standard door; Desktop then reads the person's own configuration, so mode is other", () => {
-    const before = libraryFiles(s);
-    appOnYes(s);
+  test("a configuration applied in the person's own Desktop is kept byte for byte by on and off", () => {
+    theirConfig(s);
+    const theirs = libraryFiles(s, theirLibrary(s));
     turnOn(s, "--model", ASTRA_BIG);
-    expect(libraryFiles(s)).toEqual(before);
-    const j = deskJson(s);
-    expect(j.on).toBe(true);
-    expect(j.mode).toBe("other");
-    expect(existsSync(join(library(s), "_meta.json"))).toBe(true);
+    expect(libraryFiles(s, theirLibrary(s))).toEqual(theirs);
+    expect(s.cli(["desktop", "off"]).code).toBe(0);
+    expect(libraryFiles(s, theirLibrary(s))).toEqual(theirs);
   });
 });

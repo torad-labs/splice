@@ -2,7 +2,7 @@
 // Every token, account, email and reply is synthetic. Tracks which credentials were minted, removed,
 // and actually sent by Splice on inference requests so Step 3 proves the gateway used the newly
 // minted credential and no other.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { SignInFlow } from "./signin-registry.ts";
 
 export interface ProviderProfile {
@@ -133,7 +133,7 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
   function mintCredentials(seed: string) {
     seq += 1;
     const tag = `${profile.kind}-${seed}-${seq}-${randomBytes(4).toString("hex")}`;
-    const accountId = `acct-${seq}-${createHash("sha256").update(tag).digest("hex").slice(0, 8)}`;
+    const accountId = `acct-${seq}-${randomBytes(4).toString("hex")}`;
     const accessToken =
       profile.kind === "chatgpt-oauth"
         ? makeFakeJwt(accountId, `${seed}@synthetic.example`)

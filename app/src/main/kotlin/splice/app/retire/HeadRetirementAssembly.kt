@@ -17,6 +17,7 @@ import splice.desktop.lane.ClaudeLane
 import splice.desktop.setup.DesktopAct
 import splice.launch.install.WrapperBinSource
 import splice.launch.install.WrapperLinks
+import splice.models.roster.DeclaredHeads
 import splice.storage.config.ConfigService
 
 internal class HeadRetirementAssembly(
@@ -25,6 +26,7 @@ internal class HeadRetirementAssembly(
     private val runtime: ControlRuntime,
     private val heads: Map<String, ManagedHead>,
     private val log: LogSink,
+    private val declared: DeclaredHeads?,
 ) {
     fun build(): HeadRetirement = HeadRetirement(
         RetiringHeads { heads.values.mapNotNull(::retiring) },
@@ -42,6 +44,8 @@ internal class HeadRetirementAssembly(
         val command = managed.head.label
         return RetiringHead(
             key = managed.head.key,
+            // A head and the provider it runs may be named apart in splice.toml.
+            provider = declared?.invoke()?.get(managed.head.key)?.provider ?: managed.head.key,
             command = command,
             folder = spec.trees.own.takeIf { command != CLAUDE_COMMAND },
             selector = spec.models.pinnedSelector,
@@ -65,6 +69,6 @@ private class GatewayLane(private val ports: ServerMountPorts, private val link:
                 "`splice claude door` moves it"
     }
 
-    override suspend fun selectors(key: String): List<String> =
-        claude?.lineup()?.picker?.filter { it.provider == key }?.map { it.model }.orEmpty()
+    override suspend fun selectors(provider: String): List<String> =
+        claude?.lineup()?.picker?.filter { it.provider == provider }?.map { it.model }.orEmpty()
 }

@@ -1,8 +1,6 @@
 package splice.desktop
 
 import io.ktor.server.application.ApplicationCall
-import kotlinx.coroutines.Dispatchers.Unconfined
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,13 +12,9 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
-import splice.desktop.catalog.CatalogFile
-import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopModelSettings
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.DoorModel
-import splice.desktop.catalog.PublishedCatalog
-import splice.desktop.catalog.SelectorAliases
 import splice.desktop.catalog.ServedModel
 import splice.head.GatewayTurn
 import splice.models.catalog.CatalogModel
@@ -49,14 +43,10 @@ internal class DesktopModelSettingsTest {
             row = ModelEntry("thinker", "Thinker", contextWindow = 128_000),
             reasoningEffort = true,
         )
-        val lineup = catalogued(
-            DesktopLineup(
-                providers = listOf(realinfer, local),
-                models = listOf(doorModel("realinfer", modelId), doorModel("local", "thinker")),
-                leftOut = emptyList(),
-                aliases = SelectorAliases(listOf("realinfer", "local")),
-            ),
-        )
+        val lineup = lineupOf(
+            realinfer to listOf(doorModel("realinfer", modelId)),
+            local to listOf(doorModel("local", "thinker")),
+        ).catalogued(tmp)
 
         val settings = DoorCatalog(lineup).inferenceModels(null).map { it.jsonObject }
         val realinferRow = settings.single { it.getValue("name").jsonPrimitive.content.endsWith(modelId) }
@@ -82,12 +72,6 @@ internal class DesktopModelSettingsTest {
         val settings = DesktopModelSettings(AnthropicTiers(), emptyMap()).models(listOf(served)).single().jsonObject
         assertNull(settings["behavesAs"])
         assertNull(settings["maxEffort"])
-    }
-
-    private fun catalogued(lineup: DesktopLineup): DesktopLineup {
-        val published = PublishedCatalog(CatalogFile(tmp.resolve("model-catalog.json"), {}), Unconfined)
-        runBlocking { published.publish(lineup) }
-        return lineup.copy(catalog = published.current)
     }
 
     private fun stubProvider(

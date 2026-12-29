@@ -15,6 +15,8 @@ import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import splice.lifecycle.upgrade.aftercare.AftercareGaps
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class UpgradeAftercareTest : UpgradeRig() {
@@ -28,7 +30,10 @@ internal class UpgradeAftercareTest : UpgradeRig() {
         val (back, why) = captured { command(home, release(home)).upgrade(listOf("--rollback")) }
         assertTrue(back, why)
         assertEquals("old-jar", read(home, "splice.jar"))
-        assertTrue(calls.none { it.last().endsWith("-seatd") }, calls.toString())
+        for (seatd in listOf("share/seatd", "bin/seatd", "bin/seat")) {
+            assertFalse(Files.exists(home.resolve(seatd), LinkOption.NOFOLLOW_LINKS), "$seatd was installed")
+        }
+        assertTrue(calls.none { cmd -> cmd.any { "seatd" in it } }, calls.toString())
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).

@@ -149,8 +149,7 @@ export const runtimeCases: RuntimeCase[] = [
     assert.ok((await cancelled.initial()).Yielded);
     const terminated = ok(await host.operation({ method: "session/terminate", sessionId: session, cellId: cancelled.cellId }).response);
     assert.ok(terminated.outcome?.LiveCell?.Terminated ?? terminated.outcome?.MissingCell?.Terminated);
-    const cancellation = await host.wait(frame => frame.type === "delegate/cancel" && frame.id === pending.id);
-    assert.equal(cancellation.type, "delegate/cancel");
+    await host.wait(frame => frame.type === "delegate/cancel" && frame.id === pending.id);
     const lost = await execute(host, "await tools.accepted({ phase: 'host-loss' }); await tools.hold({}); text('forbidden-after-host-loss');", { tools: ["accepted", "hold"], yieldMs: 20 });
     reply(host, await delegate(host), { accepted: "host-loss" });
     const held = await delegate(host); assert.equal(invokeName(held), "hold");

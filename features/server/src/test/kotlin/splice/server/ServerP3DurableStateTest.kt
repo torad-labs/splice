@@ -9,8 +9,10 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -29,8 +31,12 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 internal class ServerP3DurableStateTest {
     @TempDir lateinit var work: Path
@@ -74,8 +80,23 @@ internal class ServerP3DurableStateTest {
         val restored = rig.open(stateB, listOf(StandInHead(1)), config)
         assertEquals(200, send("GET", "/server/api/keys", "x-api-key" to opsKey).statusCode())
         assertEquals(200, send("GET", "/", "x-api-key" to adaKey).statusCode())
-        val audit = restored.audit.list() as ServerAnswer.Done
-        assertTrue(audit.body["entries"]!!.jsonArray.isNotEmpty(), "restored audit log should retain entries")
+        val audit = (restored.audit.list() as ServerAnswer.Done).body.getValue("entries").jsonArray.map { row ->
+            listOf("action", "target").map { row.jsonObject.getValue(it).jsonPrimitive.content }
+        }
+        val seeded = listOf(
+            listOf("key.create", "ops@team.example"),
+            listOf("key.create", "ada@team.example"),
+            listOf("person.set", "ada@team.example"),
+            listOf("budget.set", "team:core"),
+        )
+        assertEquals(seeded, audit)
+        val budget = (restored.books.budgetApi.list() as ServerAnswer.Done).body.getValue("budgets").jsonArray.single()
+        assertEquals("team", budget.jsonObject.getValue("scope").jsonPrimitive.content)
+        assertEquals("core", budget.jsonObject.getValue("name").jsonPrimitive.content)
+        assertEquals(40.0, budget.jsonObject.getValue("daily_usd").jsonPrimitive.double)
+        // A person's settings are answered whole when one is set, so setting no cap reads back the team restored.
+        val ada = restored.personApi.set("ada@team.example", buildJsonObject { put("rpm", 0) }) as ServerAnswer.Done
+        assertEquals("core", ada.body.getValue("team").jsonPrimitive.content)
     }
 
     @Test
@@ -134,12 +155,12 @@ internal class ServerP3DurableStateTest {
     }
 
     private fun handleS3(ex: HttpExchange, objects: ConcurrentHashMap<String, ByteArray>, failReads: Boolean) {
-        val auth = ex.requestHeaders.getFirst("Authorization").orEmpty()
         val key = ex.requestURI.path
-        if (!auth.startsWith("AWS4-HMAC-SHA256 ")) {
+        val body = ex.requestBody.readAllBytes()
+        if (!signed(ex, body)) {
             ex.sendResponseHeaders(403, -1)
         } else if (ex.requestMethod == "PUT") {
-            objects[key] = ex.requestBody.readAllBytes()
+            objects[key] = body
             ex.sendResponseHeaders(200, -1)
         } else if (ex.requestMethod == "GET") {
             respondS3Get(ex, objects[key], failReads)
@@ -148,6 +169,38 @@ internal class ServerP3DurableStateTest {
         }
         ex.close()
     }
+
+    /** Whether [ex] carries the AWS Signature Version 4 of its own method, path, signed headers and [body], made with
+     *  the test's secret at the test's clock. Worked out here from AWS's published steps, as a bucket checks one. */
+    private fun signed(ex: HttpExchange, body: ByteArray): Boolean {
+        val scope = "$SIGNED_DAY/us-east-1/s3/aws4_request"
+        val shape = "AWS4-HMAC-SHA256 Credential=access-test/$scope, " +
+            "SignedHeaders=([a-z0-9;-]+), Signature=([0-9a-f]{64})"
+        val sent = ex.requestHeaders.getFirst("Authorization").orEmpty()
+        val (names, signature) = Regex(shape).matchEntire(sent)?.destructured ?: return false
+        val headers = names.split(';')
+        val bodyHash = hex(MessageDigest.getInstance("SHA-256").digest(body))
+        val stamped = headers.containsAll(listOf("host", "x-amz-content-sha256", "x-amz-date")) &&
+            ex.requestHeaders.getFirst("x-amz-content-sha256") == bodyHash &&
+            ex.requestHeaders.getFirst("x-amz-date") == SIGNED_AT
+        val canonical = listOf(
+            ex.requestMethod,
+            ex.requestURI.rawPath,
+            ex.requestURI.rawQuery.orEmpty(),
+            headers.joinToString("") { "$it:${ex.requestHeaders.getFirst(it).orEmpty().trim()}\n" },
+            names,
+            bodyHash,
+        ).joinToString("\n")
+        val canonicalHash = hex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()))
+        val toSign = "AWS4-HMAC-SHA256\n$SIGNED_AT\n$scope\n$canonicalHash"
+        val signingKey = scope.split('/').fold("AWS4secret-test".toByteArray(), ::hmac)
+        return stamped && hex(hmac(signingKey, toSign)) == signature
+    }
+
+    private fun hmac(key: ByteArray, text: String): ByteArray =
+        Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(text.toByteArray())
+
+    private fun hex(bytes: ByteArray): String = HexFormat.of().formatHex(bytes)
 
     private fun respondS3Get(ex: HttpExchange, data: ByteArray?, failReads: Boolean) {
         when {
@@ -171,3 +224,7 @@ internal class ServerP3DurableStateTest {
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 }
+
+// The test's clock (SetClock) as a SigV4 request spells it: the day of its scope, and its `x-amz-date`.
+private const val SIGNED_DAY = "20261115"
+private const val SIGNED_AT = "20261115T120000Z"

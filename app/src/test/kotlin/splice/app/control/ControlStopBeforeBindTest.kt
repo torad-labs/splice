@@ -49,15 +49,23 @@ class ControlStopBeforeBindTest {
         var outcome: Result<Boolean>? = null
         val starting = thread { outcome = runCatching { runBlocking { ownership.bind(server, port) } } }
 
-        assertTrue(held.await(WAIT_S, TimeUnit.SECONDS)) { "startup never reached the key mint" }
-        ownership.close()
-        resume.countDown()
-        starting.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        try {
+            assertTrue(held.await(WAIT_S, TimeUnit.SECONDS)) { "startup never reached the key mint" }
+            ownership.close()
+            resume.countDown()
+            starting.join(TimeUnit.SECONDS.toMillis(WAIT_S))
 
-        assertTrue(outcome?.exceptionOrNull() is CancellationException) {
-            "the bind must end cancelled after a stop, was: $outcome"
+            assertTrue(outcome?.exceptionOrNull() is CancellationException) {
+                "the bind must end cancelled after a stop, was: $outcome"
+            }
+            assertFalse(listens(port)) { "a listener is live on :$port after the stop refused the bind" }
+        } finally {
+            // A stop that threw leaves the start held at its mint, so it is let go here, and any listener it opens is
+            // closed.
+            resume.countDown()
+            starting.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+            server.stop()
         }
-        assertFalse(listens(port)) { "a listener is live on :$port after the stop refused the bind" }
     }
 
     @Test
@@ -84,6 +92,23 @@ class ControlStopBeforeBindTest {
         assertTrue(listens(adopted.listeningPort)) { "the fence alone must leave the adopted server running" }
         open.close()
         assertFalse(listens(adopted.listeningPort)) { "close must stop the adopted server" }
+    }
+
+    @Test
+    fun `a start that fails before it asks for the port does not blame another process`(@TempDir tmp: Path) {
+        // The state folder's name is taken by a file, so the management key can be neither read nor written.
+        val paths = StatePaths(baseOverride = Files.writeString(tmp.resolve("state"), ""))
+        val port = TestPorts.reserve()
+        val lines = mutableListOf<String>()
+        val auth = ControlAuth(MgmtKey(paths, LogSink { }), LogSink { })
+        val ownership = ControlOwnership(DaemonBoundary(), LogSink { lines += it }, ShutdownDaemon { })
+        val server = controlServerFor(port, emptyMap(), ConfigService(StatePaths(baseOverride = tmp)), auth)
+
+        assertFalse(runBlocking { ownership.bind(server, port) })
+
+        assertTrue("failed before it opened" in lines.single(), "$lines")
+        assertFalse("another owns it" in lines.single(), "$lines")
+        ownership.close()
     }
 
     private fun listens(port: Int): Boolean = try {

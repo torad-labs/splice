@@ -19,6 +19,12 @@ valid:
   - 'result.onFailure { log("failed: $it") }'
   - 'result.onFailure { log("failed: ${it.message}") }'
   - 'result.onFailure(::handleFailure)'
+  # a named parameter read as a template entry, a class literal, or inside a nested call
+  - 'val x = result.getOrElse { err -> "failed: $err" }'
+  - 'val x = result.getOrElse { err -> "failed: ${err.message}" }'
+  - 'val x = result.getOrElse { err: Throwable -> log(err::class.simpleName); fallback }'
+  - 'result.onFailure { err -> run { failures += err } }'
+  - 'val item = items.getOrElse(index) { i -> "" }'
 invalid:
   - 'Cancellables.discard(result, "best effort")'
   - 'splice.core.util.Cancellables.discard(result, "best effort")'
@@ -38,3 +44,10 @@ invalid:
   - 'val x = result.getOrElse { e -> val _ = e; defaultVal }'
   - 'val x = result.getOrElse { val _ = it; defaultVal }'
   - 'val x = result.getOrElse { e -> val _ = e.message; defaultVal }'
+  # a conventional name the body never reads; a member or an argument label sharing it is not a read
+  - 'val x = result.getOrElse { err -> fallback }'
+  - 'val x = result.getOrElse { err: Throwable -> fallback }'
+  - 'val x = result.recover { err -> fallback() }'
+  - 'result.onFailure { err -> fallback() }'
+  - 'result.onFailure { err -> report(state.err) }'
+  - 'result.onFailure { err -> report(err = true) }'

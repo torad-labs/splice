@@ -157,9 +157,7 @@ internal class TurnPreparation(
     private val builder = TurnBuilder(provider, deps, upstream, replay)
 
     /** [Materialized.TooLarge] rather than a [Preparation] case: the 413 belongs to the admission
-     *  gate, which writes it while the lease is still held, exactly where the thrown refusal used
-     *  to unwind to. A Preparation case would render it after the lease returned, which is a
-     *  different order on the wire. */
+     *  gate, which refuses the same request the same way for its declared Content-Length. */
     suspend fun prepareTurn(call: ApplicationCall, perf: TurnPerf): Materialized<Preparation> =
         when (val decoded = decoder.decode(call, perf)) {
             is DecodedRequest.TooLarge -> Materialized.TooLarge(decoded.limit)

@@ -7,7 +7,7 @@ import splice.hub.lifecycle.Timers
 
 /** Leaves socket input untouched until the daemon attests the generation this link may represent. */
 internal class HolderGenerationReads(
-    private val attestations: RouteAttestations,
+    private val attest: (String, (String?) -> Unit) -> Unit,
     private val timers: Timers,
     private val clock: Clock,
 ) {
@@ -21,7 +21,7 @@ internal class HolderGenerationReads(
 
     private fun await(holder: Holder, link: HolderLink, attested: (String) -> Unit) {
         if (link.closed || holder.link !== link) return
-        attestations.read(holder.socket) { generation -> received(holder, link, generation, attested) }
+        attest(holder.socket) { generation -> received(holder, link, generation, attested) }
     }
 
     private fun received(holder: Holder, link: HolderLink, generation: String?, attested: (String) -> Unit) {

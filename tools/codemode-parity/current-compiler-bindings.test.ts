@@ -49,7 +49,6 @@ describe("pinned compiler bindings", () => {
     const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.files);
     const alpha = findCompilerBinding(index, { ...f.locate("alpha::Worker::run"), namespace: "value" });
     const beta = findCompilerBinding(index, { ...f.locate("beta::Worker::run"), namespace: "value" });
-    expect(alpha.status).toBe("bound"); expect(beta.status).toBe("bound");
     if (alpha.status !== "bound" || beta.status !== "bound") throw new Error("fixture methods did not bind");
     expect(alpha.target.path).toBe("alpha::{impl#0}::run");
     expect(beta.target.path).toBe("beta::{impl#0}::run");
@@ -61,12 +60,10 @@ describe("pinned compiler bindings", () => {
   test("retains import namespaces and resolves a call through a glob reexport", async () => {
     const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.files);
     const imported = findCompilerBinding(index, { ...f.locate("alpha::Worker", 0), namespace: "type", kind: "import" });
-    expect(imported.status).toBe("bound");
     if (imported.status !== "bound") throw new Error("fixture import did not bind");
     expect(imported.target.path).toBe("alpha::Worker");
     expect(findCompilerBinding(index, { ...f.locate("alpha::Worker", 0), namespace: "macro" }).status).toBe("unresolved");
     const glob = findCompilerBinding(index, { ...f.locate("facade::helper"), namespace: "value" });
-    expect(glob.status).toBe("bound");
     if (glob.status !== "bound") throw new Error("fixture glob target did not bind");
     expect(glob.target.path).toBe("alpha::helper");
   });
@@ -88,7 +85,6 @@ describe("pinned compiler bindings", () => {
     const b = await loadCompilerBindings(second.path, await second.seal(), second.files);
     const left = findCompilerBinding(a, { ...first.locate("alpha::Worker::run"), namespace: "value" });
     const right = findCompilerBinding(b, { ...second.locate("alpha::Worker::run"), namespace: "value" });
-    expect(left.status).toBe("bound"); expect(right.status).toBe("bound");
     if (left.status !== "bound" || right.status !== "bound") throw new Error("local source binding did not resolve");
     expect(left.target.raw).toBe(right.target.raw);
     expect(left.target.key).not.toBe(right.target.key);
@@ -117,9 +113,18 @@ describe("pinned compiler bindings", () => {
   test("maps compiler character columns to exact UTF-8 source bytes", async () => {
     const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.files);
     const target = findCompilerBinding(index, { ...f.locate("alpha::helper"), namespace: "value" });
-    expect(target.status).toBe("bound");
     if (target.status !== "bound") throw new Error("unicode source position did not bind");
     expect(target.target.path).toBe("alpha::helper");
+    // A relative span that climbs out of the proof's source prefix binds no file, though one of that name is there.
+    const crate = f.proof.crates[0]!;
+    for (const mode of [crate.hir, crate.thir]) {
+      const path = join(f.root, mode === crate.hir ? "hir.txt" : "thir.txt");
+      await writeFile(path, (await readFile(mode.path, "utf8")).replaceAll("probe.rs:", "sub/../../other.rs:")); Object.assign(mode, await f.artifact(path));
+    }
+    f.files.set("other.rs", f.files.get("fixture/probe.rs")!);
+    const outside = await loadCompilerBindings(f.path, await f.seal(), f.files);
+    expect(outside.references.length).toBe(index.references.length);
+    expect([...outside.references, ...outside.declarations].filter(item => item.range)).toEqual([]);
   });
 
   test("rejects a different pinned proof, source tree, compiler or immutable source bytes", async () => {
@@ -136,6 +141,8 @@ describe("pinned compiler bindings", () => {
     await expect(loadCompilerBindings(f.path, await f.seal(), f.files)).rejects.toThrow("IR hash differs");
     const g = await fixture(); g.proof.crates[0]!.hir.args[1] = "different_namespace";
     await expect(loadCompilerBindings(g.path, await g.seal(), g.files)).rejects.toThrow("argv differs");
+    const h = await fixture(); h.proof.crates[0]!.hir.args.push("--extern=extra=/tmp/extra.rlib");
+    await expect(loadCompilerBindings(h.path, await h.seal(), h.files)).rejects.toThrow("extern argv differs");
   });
 
   test("refuses changed extern bytes and incomplete compiler trees", async () => {
@@ -146,6 +153,9 @@ describe("pinned compiler bindings", () => {
     const expected = await f.seal(); await writeFile(external, "changed metadata data!!");
     await expect(loadCompilerBindings(f.path, expected, f.files)).rejects.toThrow("input hash differs");
     await expect(parseCompilerBindings(compilerTextLines("DefId(0:0 ~ sample[abc]) => OwnerNodes {"), compilerTextLines(""))).rejects.toThrow("incomplete compiler output");
+    const owner = "DefId(0:0 ~ sample[abc])", hir = `${owner} => OwnerNodes {\n    node: Item {\n        owner_id: ${owner},\n    },\n}`, body = `${owner}:\nThir {\n}`;
+    await parseCompilerBindings(compilerTextLines(hir), compilerTextLines(body));
+    for (const thir of [`${owner}:`, `${body}\n${owner}:`, `${owner}:\n${body}`]) await expect(parseCompilerBindings(compilerTextLines(hir), compilerTextLines(thir))).rejects.toThrow("incomplete compiler output");
   });
 
   test("streams complete compressed IR and verifies both encoded and decoded identities", async () => {
@@ -176,6 +186,10 @@ describe("pinned compiler bindings", () => {
     await writeFile(path, encoded.subarray(0, encoded.length - 8));
     Object.assign(mode, { ...await f.artifact(path), encoding: "gzip", decoded: { bytes: mode.bytes, sha256: mode.sha256 } });
     await expect(loadCompilerBindings(f.path, await f.seal(), f.files)).rejects.toThrow();
+    const long = join(f.root, "long.txt"), sealed = structuredClone(f.proof);
+    await writeFile(long, "x".repeat(1024 * 1024 + 1) + "\n"); Object.assign(mode, await f.artifact(long), { encoding: undefined, decoded: undefined });
+    await expect(loadCompilerBindings(f.path, await f.seal(), f.files)).rejects.toThrow("line exceeds its bound");
+    Object.assign(mode, sealed.crates[0]!.hir);
     mode.decoded!.bytes = 2 * 1024 * 1024 * 1024 + 1;
     await expect(loadCompilerBindings(f.path, await f.seal(), f.files)).rejects.toThrow("exceeds its bound");
   });

@@ -1,7 +1,7 @@
 // NEW: the grok Provider — the shared openai-responses base (ResponsesProvider) with grok quirks:
 // api-key OR oauth Bearer, session-id cache key (claude-grok:<session>) + a PER-TURN x-grok-conv-id
-// header (Grok Build stickiness), effort ceiling high, reasoning.summary from config, compact effort
-// inherited, tool_choice emitted. The reasoning-policy wiring lives in the base; this class adds ONLY
+// header (Grok Build stickiness), reasoning.summary from config, compact effort inherited, tool_choice
+// emitted. The reasoning-policy wiring lives in the base; this class adds ONLY
 // the per-turn conv-id header and the grok quirk profile.
 package splice.provider.grok
 

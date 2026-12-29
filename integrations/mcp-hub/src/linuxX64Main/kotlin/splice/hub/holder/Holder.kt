@@ -111,7 +111,12 @@ class Server(command: List<String>) {
     /** The server's exit code, once it has exited. */
     fun exitCode(): Int = memScoped {
         val status = alloc<IntVar>()
-        waitpid(pid, status.ptr, 0)
+        var waited = waitpid(pid, status.ptr, 0)
+        while (waited < 0 && errno == EINTR) waited = waitpid(pid, status.ptr, 0)
+        if (waited < 0) {
+            Say("could not read how the server exited (errno $errno)")
+            return@memScoped EXIT_UNKNOWN
+        }
         val raw = status.value
         if (raw and LOW_SEVEN == 0) (raw shr EIGHT) and LOW_BYTE else SIGNALLED + (raw and LOW_SEVEN)
     }
@@ -157,9 +162,9 @@ class Listener(private val path: String) {
 /** The pump keeps raw child bytes separate from holder evidence and only reconnects on whole child lines. */
 class Holder(private val socketPath: String, private val command: List<String>) {
     private val fromClient = Bytes()
-    private val fromServer = Bytes()
     private val toServer = Bytes()
     private val toClient = Bytes()
+    private val fromServer = HolderServerLines(toClient)
     private val toControl = Bytes()
     private val settlement = HolderSettlement(toServer, toControl)
     private val scratch = ByteArray(CHUNK)
@@ -174,7 +179,12 @@ class Holder(private val socketPath: String, private val command: List<String>) 
     private var sent = 0
     private var client: Fd? = null
     private var waiting: Fd? = null
+
+    /** The server's output has ended, so nothing more will come from it. */
     private var serverDone = false
+
+    /** The server takes no more input. What it still writes is delivered until its output ends too. */
+    private var inputClosed = false
     private val clientOutputPending: Boolean
         get() = (client != null && toClient.size > 0) || controls.pendingOutput
 
@@ -227,7 +237,7 @@ class Holder(private val socketPath: String, private val command: List<String>) 
         val wantsIn = if (toServer.size > HOLDER_BUFFER_CAP) 0 else POLLIN
         val wantsOut = if (toClient.size > sent) POLLOUT else 0
         watch(fds[AT_CLIENT], client?.fd ?: -1, wantsIn or wantsOut)
-        watch(fds[AT_SERVER_IN], if (toServer.size > 0) server.stdin.fd else -1, POLLOUT)
+        watch(fds[AT_SERVER_IN], if (toServer.size > 0 && !inputClosed) server.stdin.fd else -1, POLLOUT)
         watch(fds[AT_WAITING], waiting?.fd ?: -1, POLLIN)
         watch(fds[AT_CONTROL_LISTENER], controls.listenerFd, POLLIN)
         watch(fds[AT_CONTROL], controls.clientFd, controls.events)
@@ -290,10 +300,7 @@ class Holder(private val socketPath: String, private val command: List<String>) 
     private fun fromServer(server: Server) {
         val n = server.stdout.readInto(scratch)
         if (n > 0) {
-            fromServer.append(scratch, n)
-            val whole = fromServer.wholeLines()
-            if (whole != 0) toClient.append(fromServer.data, whole)
-            fromServer.drop(whole)
+            fromServer.received(scratch, n)
         } else if (n == 0) {
             serverDone = true
         }
@@ -301,7 +308,7 @@ class Holder(private val socketPath: String, private val command: List<String>) 
 
     private fun serveClient(current: Fd) {
         if (toClient.size > sent) {
-            val n = current.writeFrom(toClient.tail(sent))
+            val n = current.writeFrom(toClient, sent)
             if (n < 0) return drop(current)
             sent += n
             val whole = toClient.wholeLines(sent)
@@ -329,7 +336,7 @@ class Holder(private val socketPath: String, private val command: List<String>) 
         if (n > 0) {
             settlement.serverFed(n)
         } else if (n < 0) {
-            serverDone = true
+            inputClosed = true
         }
     }
 
@@ -364,6 +371,7 @@ private const val OWNER_ONLY = 0x3F // 077
 private const val USAGE = 2
 private const val NOT_STARTED = 127
 private const val NOT_LISTENING = 126
+private const val EXIT_UNKNOWN = 125
 private const val SIGNALLED = 128
 private const val LOW_SEVEN = 0x7f
 private const val LOW_BYTE = 0xff

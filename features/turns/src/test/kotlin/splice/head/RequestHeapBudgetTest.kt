@@ -75,7 +75,8 @@ class RequestHeapBudgetTest {
         try {
             assertTrue(process.waitFor(CHILD_SECONDS, TimeUnit.SECONDS), "not answered in $CHILD_SECONDS s")
         } finally {
-            process.destroyForcibly()
+            // The kill returns before the process is gone; its logs and heap dump are copied once it is.
+            process.destroyForcibly().waitFor()
             preserveProbe(tmp)
         }
         val answers = Files.readAllLines(stdout)

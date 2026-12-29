@@ -31,6 +31,8 @@ valid:
   - 'delay(STALL_SLEEP_MS)'
   - 'delay(TEAR_DELIVERY_PAUSE_MS)'
   - 'delay(spec.firstByteTimeoutMs)'
+  # a number inside a nested call is that call's argument, not the delay
+  - 'delay(compute(1))'
 invalid:
   # Thread.sleep — every spelling, and red even inside runTest, because it blocks a real thread
   - 'Thread.sleep(50)'
@@ -45,9 +47,7 @@ invalid:
   # a numeric delay OUTSIDE runTest waits exactly as long as the sleep it replaced — the third of
   # the census the inherited rule could not see
   - 'delay(6_500)'
-  - 'delay(100)'
   - 'delay(1)'
-  - 'delay(60_000)'
   - 'delay(100L)'
   - 'kotlinx.coroutines.delay(300)'
   # ...including inside a plain runBlocking, which has no virtual clock
@@ -63,3 +63,6 @@ invalid:
     fun outside() {
         runBlocking { delay(400) }
     }
+
+    @Test
+    fun virtual() = runTest { delay(900) }

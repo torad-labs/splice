@@ -1,8 +1,8 @@
 // NEW: LAYOUT-01 — the sessions feature's shared fixed fixture for team and project projections.
 package splice.sessions.http
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,22 +19,21 @@ import splice.sessions.projects.SessionPerfRow
 import splice.sessions.projects.SessionPerfSource
 import splice.sessions.projects.SessionPerfWindow
 import splice.sessions.registry.SessionRegistry
-import splice.sessions.registry.SessionRoute
 import splice.sessions.teams.Team
-import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
+import splice.sessions.testing.AtlasFixture
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** 2026-09-18T10:00:00Z, inside the UTC day that starts at [DAY_START]. */
-const val AT: Long = 1_789_725_600_000L
+const val AT: Long = AtlasFixture.AT
 const val DAY_START: Long = 1_789_689_600_000L
-const val LEAD: String = "a1a1a1a1-0000-4000-8000-000000000001"
-const val BUILDER: String = "b2b2b2b2-0000-4000-8000-000000000002"
-const val OUTSIDER: String = "c3c3c3c3-0000-4000-8000-000000000003"
+const val LEAD: String = AtlasFixture.LEAD
+const val BUILDER: String = AtlasFixture.BUILDER
+const val OUTSIDER: String = AtlasFixture.OUTSIDER
 
 /** The builder's slot held this session before [BUILDER]; it is in the history, not the registry. */
-const val OLD_BUILDER: String = "d4d4d4d4-0000-4000-8000-000000000004"
+const val OLD_BUILDER: String = AtlasFixture.OLD_BUILDER
 
 class TeamRig(val tmp: Path, retentionDays: Int = 90) {
     val repo: Path = Files.createDirectories(tmp.resolve("repo"))
@@ -44,44 +43,22 @@ class TeamRig(val tmp: Path, retentionDays: Int = 90) {
      *  writes each row into the day file its clock names, so a pinned clock puts every row in one. */
     var now: Long = AT
     val stores: ActivityStores = ActivityStores(tmp.resolve("activity"), retentionDays, "*", WallClock { now })
-    val registry: SessionRegistry
-
-    init {
-        val dir = Files.createDirectories(tmp.resolve("sessions"))
-        val elsewhere = Files.createDirectories(tmp.resolve("elsewhere"))
-        val sessions = listOf(Triple(1, LEAD, repo), Triple(2, BUILDER, repo), Triple(3, OUTSIDER, elsewhere))
-        for ((pid, id, cwd) in sessions) {
-            val name = if (pid == 1) ""","name":"lead"""" else ""
-            val row = """{"pid":$pid,"sessionId":"$id","cwd":"$cwd","updatedAt":${AT + pid},""" +
-                """"messagingSocketPath":"/run/$pid.sock"$name}"""
-            Files.writeString(dir.resolve("$pid.json"), row)
-        }
-        registry = SessionRegistry(
-            sessionsDir = dir,
-            routeOf = { pid -> SessionRoute.Head(if (pid == 1L) "claude" else "codex") },
-            pidAlive = { true },
-            clock = { AT },
-        )
-    }
+    val registry: SessionRegistry = AtlasFixture.registry(tmp, repo)
 
     /** The team: a lead on claude and a builder on codex whose slot was rebound once. */
-    fun team(): Team {
-        val id = store.upsert(
-            Team(
-                name = "atlas",
-                goal = "ship",
-                repo = repo.toString(),
-                slots = listOf(
-                    TeamSlot(id = "lead", role = "orchestrator", head = "claude", lead = true),
-                    TeamSlot(id = "b1", role = "builder", head = "codex"),
-                ),
-            ),
-        ).id
-        store.bind(id, mapOf("lead" to LEAD, "b1" to OLD_BUILDER))
-        return store.bind(id, mapOf("b1" to BUILDER))
+    fun team(): Team = AtlasFixture.team(store, repo)
+
+    /** The lead's client rewrites its registration's status, as Claude Code does when its state changes: "busy" in a
+     *  turn, "shell" idle at its prompt with background shells running (2.1.310, which counts it as working in its own
+     *  session list), and none, null, idle. */
+    fun leadIs(status: String?) {
+        val file = tmp.resolve("sessions/1.json")
+        val row = json(Files.readString(file)) - "status"
+        val written = status?.let { row + ("status" to JsonPrimitive(it)) } ?: row
+        Files.writeString(file, JsonObject(written).toString())
     }
 
-    fun json(body: String): JsonObject = Json.parseToJsonElement(body).jsonObject
+    fun json(body: String): JsonObject = AtlasFixture.json(body)
 
     /** [field] of every object in [array] of [body], as text. */
     fun column(body: JsonObject, array: String, field: String): List<String> =
@@ -89,8 +66,7 @@ class TeamRig(val tmp: Path, retentionDays: Int = 90) {
 
     /** The object in [array] of [body] whose [field] is [value]. */
     fun find(body: JsonObject, array: String, field: String, value: String): JsonObject =
-        body.getValue(array).jsonArray.map { it.jsonObject }
-            .single { it.getValue(field).jsonPrimitive.content == value }
+        AtlasFixture.find(body, array, field, value)
 
     /** A perf row as the daemon stores it: the session tag, never the whole id. */
     fun row(ts: Long, session: String?, input: Long, cached: Long = 0L, out: Long = 10L): SessionPerfRow =

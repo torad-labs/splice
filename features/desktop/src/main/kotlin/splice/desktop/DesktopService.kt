@@ -106,27 +106,21 @@ public class DesktopService(
     public suspend fun claudeState(): JsonObject {
         val lane = claude.lane()
         val lineup = providers.lineup()
-        if (lane != DOOR_LANE) {
-            return buildJsonObject {
-                put("lane", lane)
-                put("door", claude.door)
-                put("window", claude.window(lineup))
-                put("models", DoorCatalog(lineup).pickerJson())
-                put("left_out", lineupJson.leftOut(lineup.leftOut.filterNot { it.forwardsClientAuth }))
-                put("providers", lineupJson.providers(lineup))
-            }
-        }
-        val (starting, why) = claude.starting(lineup)
+        val onDoor = lane == DOOR_LANE
+        val leftOut = if (onDoor) lineup.leftOut else lineup.leftOut.filterNot { it.forwardsClientAuth }
         return buildJsonObject {
             put("lane", lane)
             put("door", claude.door)
             put("window", claude.window(lineup))
-            put("default_model", starting)
-            put("default_from", why)
+            if (onDoor) {
+                val (starting, why) = claude.starting(lineup)
+                put("default_model", starting)
+                put("default_from", why)
+            }
             put("models", DoorCatalog(lineup).pickerJson())
-            put("left_out", lineupJson.leftOut(lineup.leftOut))
+            put("left_out", lineupJson.leftOut(leftOut))
             put("providers", lineupJson.providers(lineup))
-            claude.login.theirs()?.let { put("own_login", it.toString()) }
+            if (onDoor) claude.login.theirs()?.let { put("own_login", it.toString()) }
         }
     }
 

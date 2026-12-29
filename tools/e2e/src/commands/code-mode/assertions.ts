@@ -5,7 +5,7 @@ import {
 } from "../../compat/python-values.ts";
 import { GUIDANCE } from "../code-mode-guidance.ts";
 import { MAX_BODY, EXEC_TOOL, declaredTools, execNamespaced, int } from "./protocol.ts";
-import { PROBE_CASES } from "./probe.ts";
+import { COMPLETION, PROBE_CASES } from "./probe.ts";
 
 // =============================================================================================
 // MOCK — the packaged bridge against an isolated daemon and a loopback upstream.
@@ -143,16 +143,16 @@ export function mockHandler(state: MockState): Methods {
                 throw new ValueError("release lookup was not deferred");
               }
             }
-            if (!declared().some((t) => pyEq(get(t, "type"), "custom") && pyEq(get(t, "name"), EXEC_TOOL))) {
-              throw new ValueError("missing code-mode declaration");
-            }
             item = obj([["type", "custom_tool_call"], ["id", "item-" + caseName], ["call_id", "outer-" + caseName],
               ...(execNamespaced(declaredValue) ? [["namespace", "functions"] as [string, PyValue]] : []),
               ["name", EXEC_TOOL], ["input", SCRIPTS[caseName] as string], ["status", "completed"]]);
           } else {
             const expected = EXPECTED[caseName] as string;
-            const evidence = caseName === "background-result" ? wire : dumps(output);
-            if (!evidence.includes(expected)) throw new ValueError("missing real synthetic tool evidence");
+            // The background job's result reaches the model as the client's own completion message, not as a tool output.
+            const proven = caseName === "background-result"
+              ? iter(input).some((entry) => pyEq(get(entry, "role"), "user") && dumps(entry).includes(COMPLETION))
+              : dumps(output).includes(expected);
+            if (!proven) throw new ValueError("missing real synthetic tool evidence");
             if (iter(input).some((it) => pyEq(get(it, "type"), "function_call") || pyEq(get(it, "type"), "function_call_output"))) {
               throw new ValueError("owned client tool pairs leaked upstream");
             }

@@ -9,28 +9,16 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
-import splice.core.session.ActivityAction
 import splice.core.session.HeadEvents
+import splice.core.session.NoHeadEvents
 import splice.core.wire.AnthropicRequest
 
-private class Edges : HeadEvents {
+private class Edges : HeadEvents by NoHeadEvents {
     val sent = mutableListOf<String>()
-
-    override fun turnStarted(session: String?): Unit = Unit
-
-    override fun turnEnded(perfRowId: String, outcome: String, session: String?): Unit = Unit
 
     override fun messageSent(session: String, to: String, toolUseId: String) {
         sent += "$session $to $toolUseId"
     }
-
-    override fun activityLabel(session: String?, action: ActivityAction): Unit = Unit
-
-    override fun labelQueryUpstream(session: String?): Unit = Unit
-
-    override fun toolsOpened(session: String, toolUseIds: List<String>): Unit = Unit
-
-    override fun toolsClosed(session: String, toolUseIds: List<String>): Unit = Unit
 }
 
 class MessageEdgesTest {

@@ -72,6 +72,19 @@ class UpgradeInflightTest {
         }
     }
 
+    /** RED before: a provider list of the wrong type read as no providers, so an upgrade waited for none of their turns. */
+    @Test
+    fun `a provider list that is not a list is Unknown, an absent one is an older daemon`(@TempDir tmp: Path) {
+        MgmtKey(StatePaths(baseOverride = tmp.resolve("state"))).get()
+        serving("""{"heads":[],"providers":{}}""") { port ->
+            val read = JdkUpgradeInflight(env(tmp), port)()
+            assertTrue(read is InflightRead.Unknown, read.toString())
+        }
+        serving("""{"heads":[]}""") { port ->
+            assertEquals(InflightRead.Count(0), JdkUpgradeInflight(env(tmp), port)())
+        }
+    }
+
     @Test
     fun `with no head, a turn the gateway is serving is counted and its compaction waited for`(@TempDir tmp: Path) {
         MgmtKey(StatePaths(baseOverride = tmp.resolve("state"))).get()

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
+import splice.dialect.responses.request.FIELD_CALL_ID
 
 /** What a chained round sends, and the logical input it commits when that is not the request's own input. */
 internal data class WsChainedSend(val send: List<JsonObject>, val logical: List<JsonObject>? = null) {

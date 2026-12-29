@@ -45,12 +45,22 @@ class McpMemoryTest {
         process(20, 1, "/opt/seatd/seatd-pipe", "seatd-pipe --program desktop")
         process(21, 20, "/home/p/Claude-3p/claude-code/2.1.354/0c55b4b22dc7/claude", "claude")
         process(41, 1, "/home/p/.local/share/claude/versions/2.1.354", "claude")
+        for (holder in listOf(51L, 52L)) {
+            process(holder, 1, "/usr/bin/python3", "notes-mcp serve", "/app-mcp.slice/holder-$holder.scope")
+        }
         val read = measured(
             mapOf("notes" to setOf("20", "41", "77")),
             mapOf(21L to McpSessionRef("s-desktop", "Desktop"), 41L to McpSessionRef("s-terminal", null)),
         )
-        val notes = read.getValue("servers").jsonArray.single().jsonObject.toString()
-        assertEquals(true, "s-desktop" in notes && "s-terminal" in notes, notes)
+        val notes = read.getValue("servers").jsonArray.single().jsonObject
+        assertEquals(
+            Json.parseToJsonElement(
+                """[{"session_id":"s-desktop","name":"Desktop"},{"session_id":"s-terminal","name":null}]""",
+            ),
+            notes["held_by"],
+        )
+        assertEquals("2097152", notes.getValue("bytes_now").jsonPrimitive.content, "two copies of a MiB each")
+        assertEquals("1048576", notes.getValue("bytes_if_shared").jsonPrimitive.content, "one of them, shared")
     }
 
     private fun measured(attached: Map<String, Set<String>>, sessions: Map<Long, McpSessionRef>): JsonObject {
@@ -66,12 +76,12 @@ class McpMemoryTest {
         return McpCensusReport(listOf(McpDispositioned(declared, McpDisposition.MIGRATED, "shared")))
     }
 
-    private fun process(pid: Long, parent: Long, exe: String, words: String) {
+    private fun process(pid: Long, parent: Long, exe: String, words: String, group: String = "/user.slice") {
         val dir = Files.createDirectory(proc.resolve(pid.toString()))
         Files.writeString(dir.resolve("stat"), "$pid (p) S $parent 1")
         Files.writeString(dir.resolve("cmdline"), words.replace(' ', '\u0000'))
         Files.writeString(dir.resolve("status"), "VmRSS:\t1024 kB\n")
-        Files.writeString(dir.resolve("cgroup"), "0::/user.slice\n")
+        Files.writeString(dir.resolve("cgroup"), "0::$group\n")
         Files.createSymbolicLink(dir.resolve("exe"), Path.of(exe))
     }
 }

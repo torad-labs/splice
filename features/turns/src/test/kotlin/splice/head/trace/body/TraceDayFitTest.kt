@@ -62,6 +62,10 @@ class TraceDayFitTest {
         val unavailable = encoded.count { "\"body_unavailable\":true" in it.decodeToString() }
         assertEquals(0, unavailable, "every body of the day is kept; the packs hold $stored bytes of $FIT_BUDGET")
         assertTrue(stored <= FIT_BUDGET, "the day stays inside its budget: $stored > $FIT_BUDGET")
+        // Each body is a reference into those packs, and each reads back, early in the day and late.
+        val lines = encoded.map(::parsed)
+        assertEquals(emptyList<JsonObject>(), lines.filter { digests(it).isNotEmpty() }, "a body stayed in its line")
+        assertEquals(rows.map(::digests), lines.map { digests(bodies.hydrate(it, day)) })
         println("TRACE_DAY_FIT records=${rows.size} stored=$stored budget=$FIT_BUDGET")
     }
 
@@ -122,6 +126,7 @@ class TraceDayFitTest {
 
     @Test
     fun `a torn v2 tail heals before the next append and a reference into it fails by name`(@TempDir root: Path) {
+        assertEquals(V2_HEADER, TRACE_PACK_V2_HEADER_BYTES, "packs on disk already have headers of this width")
         val control = Files.createDirectory(root.resolve("control"))
         TraceBodies(heap = splice.head.syntheticHeapBudget()).run {
             encode(record("first", "synthetic first"), control.resolve(FIT_DAY))
@@ -143,6 +148,7 @@ class TraceDayFitTest {
             Files.write(day, lines(listOf(first, later)))
             assertEquals(healed, Files.size(pack), "the torn tail is cut before the next entry, never kept beside it")
             val turns = TraceRows(heap = splice.head.syntheticHeapBudget()).turns(dir, FIT_HEAD, TraceAsk(last = 2))
+            assertEquals(listOf("first", "later"), turns.map { it.id })
             assertEquals(listOf("synthetic first", "synthetic later"), turns.map { client(checkNotNull(it.turn)) })
             val failure = assertThrows(IOException::class.java) { bodies.hydrate(forged, day) }
             assertTrue(failure.message.orEmpty().startsWith("invalid trace body chunk"), failure.message)

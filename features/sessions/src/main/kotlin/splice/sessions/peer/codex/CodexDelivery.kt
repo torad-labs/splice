@@ -2,8 +2,9 @@
 // journaled to the thread, in seq order and one at a time. The text goes in Claude Code's own envelope, so the thread
 // reads who sent it and can answer with `splice peer send`; the msg_id goes as the input's client id, which the
 // thread's history keeps. Nothing is handed over twice: a message whose request went out and got no answer is
-// journaled `unconfirmed` and left alone, and one interrupted by the helper's own death is settled from the thread's
-// history. A message Codex refused gets a `dropped` receipt, so its sender learns the thread never saw it.
+// journaled `unconfirmed` and left alone, and one interrupted by the helper's own death is settled from its journaled
+// outcome, or from the thread's history when it has none. A message Codex refused gets a `dropped` receipt, so its
+// sender learns the thread never saw it.
 package splice.sessions.peer.codex
 
 import kotlinx.serialization.json.JsonObject
@@ -56,10 +57,16 @@ internal class CodexDelivery(
         return stopped
     }
 
-    /** A hand-over the last helper journaled as `issuing` and never finished is settled from the thread's history:
-     *  `started` when the history holds the message, `unconfirmed` otherwise. It is never sent again. */
+    /** The last helper's last hand-over, when it stopped before the cursor passed it. One whose outcome is journaled is
+     *  done. One journaled only as `issuing` is settled from the thread's history: `started` when the history holds the
+     *  message, `unconfirmed` otherwise. Neither is sent again. One that never went out is still to be handed over. */
     private suspend fun settle() {
-        val open = ledger.interrupted() ?: return
+        val last = ledger.unsettled() ?: return
+        if (last.outcome == CodexOutcome.ISSUING) settleFromHistory(last.message)
+        if (last.outcome != CodexOutcome.UNSENT) ledger.advance(last.message.seq)
+    }
+
+    private suspend fun settleFromHistory(open: CodexMessage) {
         val held = thread.holds(open.id)
         if (held == true) {
             ledger.step(open, CodexOutcome.STARTED, detail = "found in the thread's history after a restart")
@@ -68,7 +75,6 @@ internal class CodexDelivery(
             val detail = "the helper stopped mid-request and $why; not sent again"
             ledger.step(open, CodexOutcome.UNCONFIRMED, detail = detail)
         }
-        ledger.advance(open.seq)
     }
 
     /** One message to the thread; why the hand-overs stop, or null to go on. */
@@ -91,12 +97,11 @@ internal class CodexDelivery(
                 finish(message, CodexOutcome.UNCONFIRMED, null, start.reason)
             }
             is TurnStart.Refused -> {
-                finish(message, CodexOutcome.TURN_REFUSED, null, start.reason)
                 val detail = "the Codex thread did not take it: ${start.reason}"
                 if (!returns.receipt(record, DeliveryStatus.DROPPED, detail)) {
                     note("a dropped receipt for $id could not be sent")
                 }
-                null
+                finish(message, CodexOutcome.TURN_REFUSED, null, start.reason)
             }
             is TurnStart.NotSent -> {
                 returns.receipt(record, DeliveryStatus.DROPPED, "the Codex thread could not be reached")

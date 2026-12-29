@@ -35,7 +35,7 @@ private class TreeBuilder(private val text: String) {
 
     fun build(): JsonObject {
         for (entry in TomlScan(text).entries()) {
-            require(entry.closed && endsAfter(entry)) { NOT_TOML }
+            require(entry.closed && entry.named && endsAfter(entry)) { NOT_TOML }
             when (entry.kind) {
                 TomlKind.TABLE -> table = root.stated(entry.path)
                 TomlKind.ARRAY_TABLE -> table = root.appended(entry.path)

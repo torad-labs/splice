@@ -40,9 +40,9 @@ public object CapabilityToml {
         val blanked = text.toCharArray()
         val tables = LinkedHashMap<String, Building>()
         for (entry in entries.filter { it.path.size > 1 || it.kind == TomlKind.TABLE }) {
-            blank(blanked, entry)
+            entry.blank(blanked)
             val name = entry.path.getOrNull(1) ?: continue
-            val line = lineOf(text, entry.start)
+            val line = entry.line(text)
             val table = tables.getOrPut(name) { Building(line) }
             val path = entry.path.drop(2)
             when (entry.kind) {
@@ -54,15 +54,8 @@ public object CapabilityToml {
         return CapabilityText(String(blanked), tables.map { (name, b) -> b.table(name) })
     }
 
-    /** The entry's characters as spaces, its line breaks kept, so every other line keeps its number. */
-    private fun blank(chars: CharArray, entry: TomlEntry) {
-        for (i in entry.start until entry.end) if (chars[i] != '\n' && chars[i] != '\r') chars[i] = ' '
-    }
-
     private fun value(text: String, entry: TomlEntry): JsonElement =
         TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
-
-    private fun lineOf(text: String, offset: Int): Int = 1 + (0 until offset).count { text[it] == '\n' }
 
     /** A table while its keys are read: `[capabilities.x.when]`, `when.turn = ...` and `when = { ... }` all land in
      *  one tree, and `[capabilities] x = { ... }` gives the table its keys whole. */

@@ -78,10 +78,8 @@ public object DesktopToml {
         val blanked = text.toCharArray()
         val check = DesktopTableCheck()
         for (entry in entries) {
-            for (i in entry.start until entry.end) {
-                if (blanked[i] != '\n' && blanked[i] != '\r') blanked[i] = ' '
-            }
-            val line = 1 + (0 until entry.start).count { text[it] == '\n' }
+            entry.blank(blanked)
+            val line = entry.line(text)
             val rest = entry.path.drop(1)
             when (entry.kind) {
                 TomlKind.ARRAY_TABLE -> check.listed(rest, line)

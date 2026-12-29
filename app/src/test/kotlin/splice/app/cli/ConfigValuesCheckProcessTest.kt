@@ -105,4 +105,28 @@ class ConfigValuesCheckProcessTest {
         assertTrue("""'/a\\b' must be one path segment""" in said, said)
         assertTrue("'/c\td' must be one path segment" in said, said)
     }
+
+    @Test
+    fun `a reference price that is no amount and a domain on two teams are refused`(@TempDir tmp: Path) {
+        val said = refused(
+            tmp,
+            """
+            [server]
+            listen = "127.0.0.1:${TestPorts.reserve()}"
+
+            [server.reference]
+            input_usd_per_mtok = nan
+            cached_usd_per_mtok = 0
+            output_usd_per_mtok = inf
+
+            [server.teams]
+            by_domain = { "Team.example" = "core", "team.example" = "field", "a.example" = "x", "A.example" = "x" }
+            """,
+        )
+        assertTrue("reference.input_usd_per_mtok must be a price" in said, said)
+        assertTrue("reference.output_usd_per_mtok must be a price" in said, said)
+        assertTrue("cached_usd_per_mtok" !in said, said)
+        assertTrue("gives 'team.example' more than one team" in said, said)
+        assertTrue("'a.example'" !in said, "two spellings that agree are no conflict: $said")
+    }
 }

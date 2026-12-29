@@ -77,16 +77,16 @@ public class SpliceConfig(
         )
 
     public val port: Int get() = long(Knob.PORT).toInt()
-    public val chatgptApiBase: String get() = string(Knob.CHATGPT_API_BASE).orEmpty()
-    public val pinnedModel: String get() = string(Knob.PINNED_MODEL).orEmpty()
-    public val effort: String? get() = string(Knob.EFFORT)
-    public val verbosity: String? get() = string(Knob.VERBOSITY)
-    public val summary: String? get() = string(Knob.SUMMARY)
-    public val showReasoning: ReasoningDisplay get() = ReasoningDisplayParser.from(string(Knob.SHOW_REASONING))
-    public val replayReasoning: Boolean get() = bool(Knob.REPLAY_REASONING)
-    public val mirrorReasoning: Boolean get() = bool(Knob.MIRROR_REASONING)
-    public val progressLine: Boolean get() = bool(Knob.PROGRESS_LINE)
-    public val leaveOutUnknownFields: Boolean get() = bool(Knob.LEAVE_OUT_UNKNOWN_FIELDS)
+    public val chatgptApiBase: String get() = values.text(Knob.CHATGPT_API_BASE).orEmpty()
+    public val pinnedModel: String get() = values.text(Knob.PINNED_MODEL).orEmpty()
+    public val effort: String? get() = values.text(Knob.EFFORT)
+    public val verbosity: String? get() = values.text(Knob.VERBOSITY)
+    public val summary: String? get() = values.text(Knob.SUMMARY)
+    public val showReasoning: ReasoningDisplay get() = ReasoningDisplayParser.from(values.text(Knob.SHOW_REASONING))
+    public val replayReasoning: Boolean get() = values.flag(Knob.REPLAY_REASONING)
+    public val mirrorReasoning: Boolean get() = values.flag(Knob.MIRROR_REASONING)
+    public val progressLine: Boolean get() = values.flag(Knob.PROGRESS_LINE)
+    public val leaveOutUnknownFields: Boolean get() = values.flag(Knob.LEAVE_OUT_UNKNOWN_FIELDS)
 
     public val maxInflight: Int get() = long(Knob.MAX_INFLIGHT).toInt()
     public val maxQueued: Int get() = long(Knob.MAX_QUEUED).toInt()
@@ -116,39 +116,39 @@ public class SpliceConfig(
     public val quotaPollIntervalMs: Long get() = long(Knob.QUOTA_POLL_INTERVAL_MS)
 
     /** Live console switch for reading Claude Code's already-written redacted transcript (V4-354). */
-    public val transcriptView: Boolean get() = bool(Knob.TRANSCRIPT_VIEW)
+    public val transcriptView: Boolean get() = values.flag(Knob.TRANSCRIPT_VIEW)
 
     /** What becomes of a session a plan limit stopped, one of [KnobWords.SESSION_WAKE]. Read LIVE, per wake. */
-    public val sessionWake: String get() = string(Knob.SESSION_WAKE).orEmpty()
+    public val sessionWake: String get() = values.text(Knob.SESSION_WAKE).orEmpty()
 
     /** Whether a transcript's original is copied before a move to another model rewrites it. Read LIVE, per move. */
-    public val keepTranscriptCopies: Boolean get() = bool(Knob.KEEP_TRANSCRIPT_COPIES)
+    public val keepTranscriptCopies: Boolean get() = values.flag(Knob.KEEP_TRANSCRIPT_COPIES)
 
     /** How many days a transcript copy is kept, at least one; read each time a copy is made. */
     public val transcriptCopyDays: Int
         get() = long(Knob.TRANSCRIPT_COPY_DAYS).toInt()
 
     /** Whether a compaction's answer is parked for Claude Code's retry. Read LIVE, per save. */
-    public val keepCompactionSummaries: Boolean get() = bool(Knob.KEEP_COMPACTION_SUMMARIES)
+    public val keepCompactionSummaries: Boolean get() = values.flag(Knob.KEEP_COMPACTION_SUMMARIES)
 
     /** Whether code mode's journal reaches the disk. Off keeps it in memory only. Read LIVE, per save. */
-    public val keepCodeModeWork: Boolean get() = bool(Knob.KEEP_CODE_MODE_WORK)
+    public val keepCodeModeWork: Boolean get() = values.flag(Knob.KEEP_CODE_MODE_WORK)
 
     /** Foreground exec observation budget, overridden by an individual exec pragma. */
     public val codeModeDefaultExecYieldTimeMs: Long get() = long(Knob.CODE_MODE_DEFAULT_EXEC_YIELD_TIME_MS)
 
     /** Whether descriptions precede namespace guidance in Code Mode's tool catalog. */
-    public val codeModeToolDescriptionFirst: Boolean get() = bool(Knob.CODE_MODE_TOOL_DESCRIPTION_FIRST)
+    public val codeModeToolDescriptionFirst: Boolean get() = values.flag(Knob.CODE_MODE_TOOL_DESCRIPTION_FIRST)
 
     /** Whether Code Mode headers include handler, host and overhead timing. */
-    public val codeModeShowCellOverhead: Boolean get() = bool(Knob.CODE_MODE_SHOW_CELL_OVERHEAD)
+    public val codeModeShowCellOverhead: Boolean get() = values.flag(Knob.CODE_MODE_SHOW_CELL_OVERHEAD)
 
     /** Optional larger schema declaration budget; absent retains the source default. */
     public val codeModeToolInputSchemaMaxBytes: Long?
         get() = values.count(Knob.CODE_MODE_TOOL_INPUT_SCHEMA_MAX_BYTES)
 
     /** Whether the selected model's unified image budget replaces legacy detail guidance. */
-    public val codeModeUnifiedImageBudget: Boolean get() = bool(Knob.CODE_MODE_UNIFIED_IMAGE_BUDGET)
+    public val codeModeUnifiedImageBudget: Boolean get() = values.flag(Knob.CODE_MODE_UNIFIED_IMAGE_BUDGET)
 
     public val upstreamTimeoutMs: Long get() = long(Knob.UPSTREAM_TIMEOUT_MS)
     public val firstByteTimeoutMs: Long get() = long(Knob.FIRST_BYTE_TIMEOUT_MS)
@@ -161,22 +161,22 @@ public class SpliceConfig(
     public val streamIdleMs: Long get() = long(Knob.STREAM_IDLE_MS)
     public val stallReanchorMs: Long get() = long(Knob.STALL_REANCHOR_MS)
     public val authCacheMs: Long get() = long(Knob.AUTH_CACHE_MS)
-    public val debug: Boolean get() = bool(Knob.DEBUG)
+    public val debug: Boolean get() = values.flag(Knob.DEBUG)
     public val contextWindowOverride: Long? get() = values.count(Knob.CONTEXT_WINDOW_OVERRIDE)
     public val grokPort: Int get() = long(Knob.GROK_PORT).toInt()
-    public val grokModel: String get() = string(Knob.GROK_MODEL).orEmpty()
-    public val xaiApiBase: String get() = string(Knob.XAI_API_BASE).orEmpty()
+    public val grokModel: String get() = values.text(Knob.GROK_MODEL).orEmpty()
+    public val xaiApiBase: String get() = values.text(Knob.XAI_API_BASE).orEmpty()
     public val controlPort: Int get() = long(Knob.CONTROL_PORT).toInt()
     public val usageWarnPct: Int get() = long(Knob.USAGE_WARN_PCT).toInt()
     public val usageWarnTokens5h: Long get() = long(Knob.USAGE_WARN_TOKENS_5H)
-    public val toolSurfaceOff: Boolean get() = string(Knob.TOOL_SURFACE) == "off"
-    public val quotaPollOff: Boolean get() = string(Knob.QUOTA_POLL) == "off"
+    public val toolSurfaceOff: Boolean get() = values.text(Knob.TOOL_SURFACE) == "off"
+    public val quotaPollOff: Boolean get() = values.text(Knob.QUOTA_POLL) == "off"
 
     /** V4-173: how many upstream request bodies this head keeps in memory; 0 (the default) keeps none. */
     public val wireTap: Int get() = long(Knob.WIRE_TAP).toInt()
 
     /** V4-174: whether this head writes its full request/response trace; on unless the head opted out. */
-    public val trace: Boolean get() = bool(Knob.TRACE)
+    public val trace: Boolean get() = values.flag(Knob.TRACE)
 
     /** V4-174: how many UTC days of trace files a traced head keeps; at least one. */
     public val traceRetentionDays: Int
@@ -204,7 +204,7 @@ public class SpliceConfig(
      * A fresh install never reaches 2: its starter splice.toml carries the default in writing.
      */
     public val historyWindow: HistoryWindow
-        get() = string(Knob.HISTORY_RETENTION_DAYS)?.let(HistoryWindowWords::of)
+        get() = values.text(Knob.HISTORY_RETENTION_DAYS)?.let(HistoryWindowWords::of)
             ?: HistoryWindow(
                 long(Knob.PERF_ARCHIVE_RETENTION_DAYS)
                     .coerceIn(HISTORY_DEFAULT_DAYS.toLong(), Int.MAX_VALUE.toLong())
@@ -228,7 +228,7 @@ public class SpliceConfig(
         get() = long(Knob.ACTIVITY_RETENTION_DAYS).toInt()
 
     /** Whether a new message edge is saved; read at every write. */
-    public val messageEdges: Boolean get() = bool(Knob.MESSAGE_EDGES)
+    public val messageEdges: Boolean get() = values.flag(Knob.MESSAGE_EDGES)
 
     /** V4-174: the longest body a trace record keeps whole, in characters; at least one. */
     public val traceMaxBodyChars: Int
@@ -237,25 +237,25 @@ public class SpliceConfig(
     /** V4-176: the systemd user unit that supervises this install, and the slice hosted MCP servers
      *  are spawned into. splice owns NEITHER — it reads these names, asks systemd about them, and
      *  says so when the answer is that they are not there. */
-    public val supervisorUnit: String get() = string(Knob.SUPERVISOR_UNIT).orEmpty()
-    public val mcpSlice: String get() = string(Knob.MCP_SLICE).orEmpty()
+    public val supervisorUnit: String get() = values.text(Knob.SUPERVISOR_UNIT).orEmpty()
+    public val mcpSlice: String get() = values.text(Knob.MCP_SLICE).orEmpty()
 
     // Colon-separated absolute paths → list; relative segments are dropped (trust boundary).
     public val statuslineGitRoots: List<String>
-        get() = string(Knob.STATUSLINE_GIT_ROOTS).orEmpty()
+        get() = values.text(Knob.STATUSLINE_GIT_ROOTS).orEmpty()
             .split(':').map { it.trim() }.filter { it.startsWith("/") }
 
     // Colon-separated absolute paths, or from the home as ~/..., spelled as saved; a relative segment is dropped here and named by the boot finding.
     public val projectsFolders: List<String>
-        get() = string(Knob.PROJECTS_FOLDERS).orEmpty()
+        get() = values.text(Knob.PROJECTS_FOLDERS).orEmpty()
             .split(':').map { it.trim() }.filter(UserHome::rooted)
 
-    public val perfCollectionEnabled: Boolean get() = bool(Knob.PERF_COLLECTION_ENABLED)
-    public val telemetryPrometheusEnabled: Boolean get() = bool(Knob.TELEMETRY_PROMETHEUS_ENABLED)
-    public val telemetryOtlpEndpoint: String get() = string(Knob.TELEMETRY_OTLP_ENDPOINT).orEmpty()
-    public val telemetryOtlpProtocol: String get() = string(Knob.TELEMETRY_OTLP_PROTOCOL).orEmpty()
-    public val telemetryOtlpHeaders: String get() = string(Knob.TELEMETRY_OTLP_HEADERS).orEmpty()
-    public val telemetryOtlpSignals: String get() = string(Knob.TELEMETRY_OTLP_SIGNALS).orEmpty()
+    public val perfCollectionEnabled: Boolean get() = values.flag(Knob.PERF_COLLECTION_ENABLED)
+    public val telemetryPrometheusEnabled: Boolean get() = values.flag(Knob.TELEMETRY_PROMETHEUS_ENABLED)
+    public val telemetryOtlpEndpoint: String get() = values.text(Knob.TELEMETRY_OTLP_ENDPOINT).orEmpty()
+    public val telemetryOtlpProtocol: String get() = values.text(Knob.TELEMETRY_OTLP_PROTOCOL).orEmpty()
+    public val telemetryOtlpHeaders: String get() = values.text(Knob.TELEMETRY_OTLP_HEADERS).orEmpty()
+    public val telemetryOtlpSignals: String get() = values.text(Knob.TELEMETRY_OTLP_SIGNALS).orEmpty()
 
     public fun asMap(): Map<String, Any?> = values.scalars
 
@@ -264,9 +264,7 @@ public class SpliceConfig(
     public fun environmentName(knob: Knob): String? = values.envName(knob)
     public fun minimum(knob: Knob): Long? = values.minimum(knob)
 
-    private fun string(k: Knob): String? = values.text(k)
     private fun long(k: Knob): Long = checkNotNull(values.count(k))
-    private fun bool(k: Knob): Boolean = values.flag(k)
 }
 
 /** What a [SpliceConfig] reads itself again through: the one service that minted it. */

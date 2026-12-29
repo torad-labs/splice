@@ -69,6 +69,21 @@ class BootCanarySecretsTest {
     }
 
     @Test
+    fun `a pool server's health path keeps its path and loses its query`(@TempDir root: Path) {
+        val text = scratchConfig(
+            root,
+            """
+            |[[providers.demo.upstreams]]
+            |name = "one"
+            |url = "https://host.invalid/v1"
+            |health_path = "/ready?token=$SECRET"
+            """.trimMargin(),
+        )
+        assertFalse(SECRET in text, "a secret crossed into the scratch config")
+        assertTrue("health_path = \"/ready\"" in text, text)
+    }
+
+    @Test
     fun `the address a provider reports its window at is not asked by the candidate`(@TempDir root: Path) {
         val text = scratchConfig(
             root,

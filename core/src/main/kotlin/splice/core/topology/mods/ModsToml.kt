@@ -26,8 +26,8 @@ public class ModsToml(private val text: String) {
         if (entries.isEmpty()) return Read(text, ModsConfig(), emptyList())
         val rest = text.toCharArray()
         entries.forEach { entry ->
-            blank(rest, entry)
-            val line = 1 + (0 until entry.start).count { text[it] == '\n' }
+            entry.blank(rest)
+            val line = entry.line(text)
             when (entry.kind) {
                 TomlKind.ARRAY_TABLE -> jarHeader(entry, line)
                 TomlKind.TABLE -> rootHeader(entry, line)
@@ -41,12 +41,6 @@ public class ModsToml(private val text: String) {
         val config = ModsConfig(dir, jars, dirLine, withheld.filterNotNull(), unlocated = null in withheld)
         val named = rows.associate { it.index to it.name }
         return Read(String(rest), config, findings + rows.flatMap { it.findings }, named)
-    }
-
-    private fun blank(rest: CharArray, entry: TomlEntry) {
-        for (offset in entry.start until entry.end) {
-            if (rest[offset] != '\n' && rest[offset] != '\r') rest[offset] = ' '
-        }
     }
 
     private fun jarHeader(entry: TomlEntry, line: Int) {

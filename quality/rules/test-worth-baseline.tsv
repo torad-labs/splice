@@ -355,7 +355,6 @@ no-entrance	app/src/test/kotlin/splice/app/modes/VisualModeServedTest.kt	4
 no-entrance	app/src/test/kotlin/splice/app/mods/ModFolderWatchTest.kt	2
 no-entrance	app/src/test/kotlin/splice/app/mods/ModProjectsColdStartTest.kt	7
 no-entrance	app/src/test/kotlin/splice/app/mods/ModSurfaceTransportTest.kt	1
-no-entrance	app/src/test/kotlin/splice/app/mods/ProjectToolCallTest.kt	5
 no-entrance	app/src/test/kotlin/splice/app/mods/mcp/ModMcpTest.kt	1
 no-entrance	app/src/test/kotlin/splice/app/mods/sessions/HeadlessLaunchRetentionTest.kt	2
 no-entrance	app/src/test/kotlin/splice/app/plugin/SplicePluginTest.kt	7

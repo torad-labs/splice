@@ -7,7 +7,7 @@ import { macMatrix, splitJourneys } from '../src/ci/journey-shards.ts';
 import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts';
 import { macLanes } from '../src/ci/platforms.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
-test('the existing required context joins all worker results without advisory workflows',()=>{
+test('the required gate joins all worker results without advisory workflows, and every check main requires reports on every pull request',()=>{
  expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
@@ -18,8 +18,6 @@ test('the existing required context joins all worker results without advisory wo
  expect(workflow.jobs.macos.needs).toEqual(["plan", "classes"]);
  expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === 'bun tools/gate ci worker "$WORKER"')).toBe(true);
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
-});
-test("every check main requires reports on every pull request", () => {
   const required = { "ci.yml": ["gate"], "codeql.yml": ["codeql-java-kotlin", "codeql-javascript-typescript"], "dependency-review.yml": ["dependency-review"] };
   for (const [file, names] of Object.entries(required)) {
     const { on, jobs } = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows", file), "utf8")) as { on: Record<string, unknown>; jobs: Record<string, any> };

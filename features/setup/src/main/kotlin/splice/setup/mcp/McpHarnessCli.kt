@@ -272,11 +272,9 @@ internal class McpHarnessCli(
         )
     }.toString()
 
-    private fun dedupeDiscovered(items: List<DiscoveredMcpServer>): List<DiscoveredMcpServer> {
-        val seen = LinkedHashMap<String, DiscoveredMcpServer>()
-        items.forEach { item -> seen.putIfAbsent(item.name, item) }
-        return seen.values.sortedBy { it.name }
-    }
+    /** One server a name, the first app to name it, in name order. */
+    private fun dedupeDiscovered(items: List<DiscoveredMcpServer>): List<DiscoveredMcpServer> =
+        items.distinctBy { it.name }.sortedBy { it.name }
 
     private fun resolveHome(): Path = homeOverride ?: UserHome.dir(env)
 

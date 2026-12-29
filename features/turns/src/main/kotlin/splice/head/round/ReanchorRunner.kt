@@ -42,16 +42,11 @@ internal class ReanchorRunner(
     private val rounds = RoundSplice()
     private val continuation = ReanchorContinuation(toolSearch, signals, rounds, steps)
 
-    // [reanchor] is nullable — a turn may reach this runner with search-only continuation (no
-    // ReanchorPolicy at all): driveOneTurn routes here whenever EITHER exists, so the seam is
-    // total rather than resting on an undocumented cross-object invariant.
-    suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?): UpstreamEnding? =
-        run(initialBody, reanchor, null)
-
     /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes. That
      *  ending is the turn's one failure for head health, so the absorbed ones are not reported beside it; RoundStrategy
-     *  bills the rounds before it. */
-    suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?, perf: TurnPerf?): UpstreamEnding? {
+     *  bills the rounds before it. [reanchor] is nullable because a turn may reach this runner with search-only
+     *  continuation (no ReanchorPolicy at all): RoundStrategy routes here whenever EITHER exists. */
+    suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?, perf: TurnPerf? = null): UpstreamEnding? {
         var body = initialBody
         var attempt = 0
         var searchIndex = 0
@@ -67,8 +62,8 @@ internal class ReanchorRunner(
             if (cont == null) {
                 // A search round is inserted HERE — after the failure-continuation is computed and
                 // found null, so it never competes with re-anchor for a retryable failure, and
-                // only ever fires on a Success (searchContinuation's own type guard).
-                val search = searchRound(outcome, body, searchIndex)
+                // only ever fires on a Success (searchRound's own type guard).
+                val search = continuation.searchRound(outcome, body, searchIndex)
                 if (search != null) {
                     val (searched, searchNext) = search
                     salvaged.add(rounds.searchPartial(searched, buffered = false))
@@ -131,17 +126,6 @@ internal class ReanchorRunner(
         signals.recovering(WaitLine(failure.cause, if (fromScratch) Recovery.AskAgain else Recovery.Resume))
     }
 
-    /** The next request of a search round this Success asks for, with the Success it answers; null when none. */
-    private fun searchRound(
-        outcome: TurnOutcome,
-        body: JsonObject,
-        searchIndex: Int,
-    ): Pair<TurnOutcome.Success, JsonObject>? {
-        val next = continuation.searchContinuation(outcome, body, searchIndex) ?: return null
-        val searched = outcome as? TurnOutcome.Success ?: return null
-        return searched to next
-    }
-
     /** The turn's last step once no round follows: a tool-cut salvage ends it clean, any other outcome is finished
      *  with the absorbed rounds attributed. V4-116 (4): [attempt] is how many times this turn was already
      *  re-anchored, so the ending can say what splice did instead of reporting one round's stall as the verdict. */
@@ -167,6 +151,7 @@ internal class ReanchorRunner(
      *  the wall's narrowing had to buy its lines somewhere. A RESCUED turn must still report the
      *  degraded provider — [attributedAbsorbed] only fires when the turn does not FAIL, and this
      *  turn no longer does, so skipping it would make a provider that tore mid-tool look healthy.
+     *  The cut itself is reported with the rounds before it: nothing else will.
      *  Returns true when the turn was finished here, so [run] returns. */
     private suspend fun finishOnToolCut(
         outcome: TurnOutcome,
@@ -174,8 +159,9 @@ internal class ReanchorRunner(
         acc: RoundUsage,
         absorbedFailures: List<TurnOutcome.Failure>,
     ): Boolean {
-        val cutSalvage = continuation.toolCutSalvage(outcome, salvaged, acc) ?: return false
-        absorbedFailures.forEach(signals.onRoundFailure::invoke)
+        val cut = outcome as? TurnOutcome.Failure ?: return false
+        val cutSalvage = continuation.toolCutSalvage(cut, salvaged, acc) ?: return false
+        (absorbedFailures + cut).forEach(signals.onRoundFailure::invoke)
         log(
             "[$key] tool-cut salvage: stream cut after a COMPLETED tool_use; ending " +
                 "clean at tool_use so the client runs the call and continues\n",

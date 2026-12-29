@@ -73,7 +73,6 @@ class AccountLoginMuseTest {
                 Files.readString(store.poolDir(AuthKind.MuseOAuth, primary).resolve("work.json")),
             ).jsonObject
             assertEquals("replacement-secret", saved["access_token"]?.jsonPrimitive?.content)
-            assertFalse(saved["access_token"]?.jsonPrimitive?.content == "old-secret")
         } finally {
             release(first.account)
         }

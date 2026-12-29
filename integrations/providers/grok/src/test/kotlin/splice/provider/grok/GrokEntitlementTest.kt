@@ -58,7 +58,7 @@ class GrokEntitlementTest {
     ) {
         val now = 1_000_000L
         val withExpires = provider(tempDir, now + 6 * 3_600_000L, now)
-        val withoutExpires = providerNoExpires(tempDir2, now)
+        val withoutExpires = provider(tempDir2, expiresAtMs = null, now)
 
         // The same dead-credential reading, two files that differ ONLY in whether they declare `expires`.
         // readSnapshot answers BOTH with an expiry hours past the proactive window: the second one
@@ -83,43 +83,34 @@ class GrokEntitlementTest {
     @Test
     fun `an unreadable credential proves nothing, so the old behaviour stands`(@TempDir tempDir: Path) {
         val now = 1_000_000L
-        val missing = tempDir.resolve("nope").resolve("auth.json")
+        val log = mutableListOf<String>()
+        val file = tempDir.resolve("auth.json")
         val auth = GrokAuthProvider(
-            authPath = missing,
-            authCacheMs = 30_000L,
-            clock = { now },
-            refreshCall = { RefreshAttempt.Denied("test-denied") },
-        )
-
-        assertTrue(auth.allowRefreshAfterFailure(deadCredential = true), "no readable snapshot → no veto")
-    }
-
-    /** The drifted shape G18/SH-01 exist for: a real grok auth.json with NO top-level `expires` —
-     *  a legacy file, or one the official grok CLI rewrote without it. Byte-for-byte [provider]'s
-     *  file minus that one field, so the two tests above differ in nothing else. */
-    private fun providerNoExpires(dir: Path, now: Long): GrokAuthProvider {
-        val file = dir.resolve(".grok").resolve("auth.json")
-        Files.createDirectories(file.parent)
-        Files.writeString(
-            file,
-            """{"tokens":{"access_token":"grok-access","refresh_token":"grok-refresh"},""" +
-                """"last_refresh":"2026-09-16T00:05:00Z"}""",
-        )
-        return GrokAuthProvider(
             authPath = file,
             authCacheMs = 30_000L,
             clock = { now },
             refreshCall = { RefreshAttempt.Denied("test-denied") },
+            log = { log += it },
         )
+        assertTrue(auth.allowRefreshAfterFailure(deadCredential = true), "no file → no veto")
+        assertTrue(log.isEmpty(), "an absent file is no read failure: $log")
+
+        Files.writeString(file, """{"tokens":{"access_token":"xai-CANARY"""")
+        assertTrue(auth.allowRefreshAfterFailure(deadCredential = true), "no readable snapshot → no veto")
+        assertTrue(log.single().contains("auth.json unreadable while judging a dead credential"), "$log")
+        assertFalse(log.single().contains("xai-CANARY"), "the diagnostic quotes no credential: $log")
     }
 
-    private fun provider(dir: Path, expiresAtMs: Long, now: Long): GrokAuthProvider {
+    /** A null [expiresAtMs] is the drifted shape G18/SH-01 exist for: a real grok auth.json with NO top-level
+     *  `expires` — a legacy file, or one the official grok CLI rewrote without it. */
+    private fun provider(dir: Path, expiresAtMs: Long?, now: Long): GrokAuthProvider {
+        val expires = expiresAtMs?.let { """"expires":$it,""" }.orEmpty()
         val file = dir.resolve(".grok").resolve("auth.json")
         Files.createDirectories(file.parent)
         Files.writeString(
             file,
             """{"tokens":{"access_token":"grok-access","refresh_token":"grok-refresh"},""" +
-                """"expires":$expiresAtMs,"last_refresh":"2026-09-16T00:05:00Z"}""",
+                """$expires"last_refresh":"2026-09-16T00:05:00Z"}""",
         )
         return GrokAuthProvider(
             authPath = file,

@@ -56,7 +56,7 @@ public object MuseReplies : ProviderDeviation {
         is MuseMintAttempt.SubscriptionRequired ->
             FailureCause.Provider.NeedsPayment(Lift.Unstated, subscription = true)
         is MuseMintAttempt.RateLimited -> FailureCause.Provider.Limited(
-            Lift.At(Instant.ofEpochMilli(nowMs + heldMs(attempt.retryAfterMs)), firm = false, LiftSource.BODY),
+            Lift.At(Instant.ofEpochMilli(nowMs + attempt.holdMs), firm = false, LiftSource.BODY),
             window = null,
         )
         is MuseMintAttempt.Denied -> FailureCause.Provider.Forbidden()
@@ -92,10 +92,6 @@ public object MuseReplies : ProviderDeviation {
 
     /** The instant a message names after "resets at". */
     private val RESETS_AT_IN_WORDS = Regex("""resets?\s+at\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)""")
-
-    /** How long a rate-limited mint holds, exactly as [MuseMintVerdict] records it. */
-    private fun heldMs(retryAfterMs: Long?): Long =
-        (retryAfterMs ?: DEFAULT_RATE_HOLD_MS).coerceIn(DEFAULT_RATE_HOLD_MS, MAX_MINT_HOLD_MS)
 }
 
 /** Muse completes rounds that hold one encrypted reasoning item and nothing else

@@ -3,8 +3,8 @@
 // /hooks/speed/<head>) and prints what it answers: a decision that stops the prompt with the reply the person reads,
 // or `{}` for a prompt that is not a speed command. Nothing reaches the model and no turn is spent.
 //
-// CHEAP ON EVERY OTHER PROMPT: the script calls the daemon only when the prompt opens with /fast, /ultrafast or the
-// skill's sentinel; every other prompt costs a bash glob. The daemon decides what is a command (`/fastidious` is not).
+// CHEAP ON EVERY OTHER PROMPT: the script calls the daemon only when the prompt is /fast, /ultrafast or the skill's
+// sentinel, read as SpeedCommands.parse reads them; a prompt that mentions none of them costs a bash glob.
 //
 // An unanswered toggle may have landed. Only retry a refused connection, never an ambiguous write.
 //
@@ -13,16 +13,17 @@
 package splice.client.speed
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.client.login.HookScriptFiles
 import splice.client.login.HookScriptFiles.shellSingleQuote
+import splice.client.login.LoginHookJson
 import splice.client.login.LoginInterception
 import splice.client.resume.DaemonHook
 import splice.client.resume.ResumeHook
 import splice.core.client.DOOR_HOOK_KEY
-import splice.core.util.JsonWire
 import java.nio.file.Path
+
+private const val SPEED_UNCONFIRMED = "splice's daemon did not answer. The speed is unconfirmed. Use the command " +
+    "with on or off to set it explicitly when connected."
 
 internal object SpeedHook : DaemonHook {
     const val SPEED_HOOK_SH: String = "splice-speed-hook.sh"
@@ -31,29 +32,19 @@ internal object SpeedHook : DaemonHook {
     override val fileName: String = SPEED_HOOK_SH
     override val withoutIt: String = "/fast and /ultrafast reach the model as words on this launch"
 
-    private val unreachable = JsonWire.string(
-        buildJsonObject {
-            put("decision", "block")
-            put(
-                "reason",
-                "splice's daemon did not answer. The speed is unconfirmed. Use the command with on or off " +
-                    "to set it explicitly when connected.",
-            )
-        },
-    )
-
     override fun script(controlPort: Int, authHeaderFile: Path, headKey: String): String = buildString {
         val d = "$"
         appendLine("#!/usr/bin/env bash")
         appendLine("# NEW (splice, gpt-speed): /fast and /ultrafast set this session's speed in the daemon, before the")
         appendLine("# model sees them. Every other prompt passes untouched.")
         appendLine("input=\"$d(cat)\"")
-        appendLine("case \"${d}input\" in")
-        for (opening in listOf("/fast", "/ultrafast", "$SPEED_SENTINEL ")) {
-            appendLine("  *'\"prompt\":\"$opening'*|*'\"prompt\": \"$opening'*) ;;")
-        }
-        appendLine("  *) exit 0 ;;")
-        appendLine("esac")
+        val asked = listOf("/fast", "/ultrafast", SPEED_SENTINEL).joinToString(" || ", transform = LoginHookJson::holds)
+        append(LoginHookJson.promptAmong(asked, ordinary = "exit 0"))
+        appendLine("json_prompt || exit 0")
+        val command = "^[[:space:]]*(/|$SPEED_SENTINEL[[:space:]]+)(ultrafast|fast)([[:space:]]|$)"
+        appendLine("re=${shellSingleQuote(command)}")
+        appendLine("[[ ${d}prompt =~ ${d}re ]] || exit 0")
+        appendLine("speed=\"$d{BASH_REMATCH[2]}\"")
         appendLine("ask_splice_speed() {")
         appendLine("  curl -sSf --connect-timeout 1 -m \"${d}1\" -X POST \\")
         appendLine("    -H ${shellSingleQuote("@$authHeaderFile")} \\")
@@ -77,9 +68,8 @@ internal object SpeedHook : DaemonHook {
         appendLine("fi")
         // The daemon did not answer: on a dedicated ChatGPT head stop both /fast and /ultrafast, while on the
         // multi-provider door fail open for /fast so Claude Code's native /fast is never blocked when offline.
-        val offlineCommands = if (headKey == DOOR_HOOK_KEY) "ultrafast" else "(fast|ultrafast)"
-        appendLine("re='\"prompt\": ?\"(/|$SPEED_SENTINEL )$offlineCommands( [A-Za-z]*)?\"'")
-        appendLine("if [[ ${d}input =~ ${d}re ]]; then printf '%s' ${shellSingleQuote(unreachable)}; fi")
+        if (headKey == DOOR_HOOK_KEY) appendLine("[ \"${d}speed\" = ultrafast ] || exit 0")
+        appendLine("printf '%s' ${shellSingleQuote(LoginHookJson.block(SPEED_UNCONFIRMED))}")
         appendLine("exit 0")
     }
 

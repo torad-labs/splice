@@ -3,9 +3,7 @@ package splice.sessions.transcript
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.URI
@@ -21,26 +19,23 @@ internal object CallSummary {
         // An input that is not JSON has nothing a card may say; empty is the answer, not a lost failure.
         val body = JsonScalars.objectOrNull(Json, input) ?: return ""
         if (tool == AskedQuestions.TOOL) return question(body) ?: ""
-        return text(body["description"]) ?: pathName(body) ?: target(body) ?: host(body) ?: ""
+        return AskedQuestions.text(body["description"]) ?: pathName(body) ?: target(body) ?: host(body) ?: ""
     }
-
-    private fun text(element: JsonElement?): String? =
-        (element as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun question(body: JsonObject): String? {
         val first = (body["questions"] as? JsonArray)?.firstOrNull() as? JsonObject
-        return text(first?.get("question"))
+        return AskedQuestions.text(first?.get("question"))
     }
 
     private fun pathName(body: JsonObject): String? {
-        val path = pathKeys.firstNotNullOfOrNull { text(body[it]) } ?: return null
+        val path = pathKeys.firstNotNullOfOrNull { AskedQuestions.text(body[it]) } ?: return null
         return path.trimEnd('/').substringAfterLast('/').takeIf { it.isNotEmpty() }
     }
 
-    private fun target(body: JsonObject): String? = targetKeys.firstNotNullOfOrNull { text(body[it]) }
+    private fun target(body: JsonObject): String? = targetKeys.firstNotNullOfOrNull { AskedQuestions.text(body[it]) }
 
     private fun host(body: JsonObject): String? {
-        val url = text(body["url"]) ?: return null
+        val url = AskedQuestions.text(body["url"]) ?: return null
         // A malformed url has no host to name; the card says nothing for it.
         return try {
             URI(url).host

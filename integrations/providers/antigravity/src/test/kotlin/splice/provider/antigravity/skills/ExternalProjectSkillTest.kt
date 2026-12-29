@@ -18,9 +18,11 @@ internal class ExternalProjectSkillTest {
     @TempDir
     lateinit var tmp: Path
 
+    private val tree by lazy { SkillTree(tmp) }
+
     @Test
     fun `project skill symlinked outside project and own roots stays in menu by real path and refuses body`() {
-        val work = work()
+        val work = tree.work()
         val projectSkills = Files.createDirectories(work.resolve(".claude/skills"))
         val dirTarget = writeSkill(
             tmp.resolve("outside/escape"),
@@ -35,7 +37,7 @@ internal class ExternalProjectSkillTest {
         )
         Files.createSymbolicLink(leafFolder.resolve("SKILL.md"), leafTarget)
 
-        val catalog = catalog(work)
+        val catalog = tree.catalog(work)
         val loaded = catalog.load()
         assertNull(SkillIndex().of(loaded, catalog.nativeRoots(), catalog.nativeSkills()))
 
@@ -60,7 +62,7 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `project skill under a symlinked skills root outside the project is treated as external`() {
-        val work = work()
+        val work = tree.work()
         val outsideRoot = Files.createDirectories(tmp.resolve("outside-root"))
         val target = writeSkill(
             outsideRoot.resolve("linked"),
@@ -69,7 +71,7 @@ internal class ExternalProjectSkillTest {
         Files.createDirectories(work.resolve(".claude"))
         Files.createSymbolicLink(work.resolve(".claude/skills"), outsideRoot)
 
-        val catalog = catalog(work)
+        val catalog = tree.catalog(work)
         val loaded = catalog.load()
         assertNull(SkillIndex().of(loaded, catalog.nativeRoots(), catalog.nativeSkills()))
         val menu = DesktopLists().mergeCommands(emptyList(), loaded.typed).single()
@@ -82,14 +84,14 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `a relative configuration or plugin folder cannot make a project link a personal skill`() {
-        val work = work()
+        val work = tree.work()
         val project = Files.createDirectories(work.resolve(".claude/skills"))
         val outside = writeSkill(tmp.resolve("outside/escape"), "Private body.")
         Files.createSymbolicLink(project.resolve("escape"), outside.parent)
         val relative = Path.of("").toAbsolutePath().relativize(project.parent).toString()
 
         for (key in listOf("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR")) {
-            val env = mapOf("HOME" to home().toString(), key to relative)
+            val env = mapOf("HOME" to tree.home.toString(), key to relative)
             val typed = ClaudeSkillCatalog(work, EnvReader(env::get), LogSink {}).load().typed
             assertEquals(outside.toString(), typed.single().menuDescription, key)
             val expected = "<command-name>/escape</command-name>\n<command-args></command-args>\n\n$NOT_SENT"
@@ -99,14 +101,14 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `an external skill folder is not a base directory even when its document points back inside`() {
-        val work = work()
+        val work = tree.work()
         val inside = write(work.resolve("instructions.md"), "Use scripts/private in the base directory.")
         val outside = Files.createDirectories(tmp.resolve("external-base")).toRealPath()
         Files.createSymbolicLink(outside.resolve("SKILL.md"), inside)
         val skills = Files.createDirectories(work.resolve(".agents/skills"))
         Files.createSymbolicLink(skills.resolve("borrowed"), outside)
 
-        val loaded = catalog(work).load()
+        val loaded = tree.catalog(work).load()
         assertEquals(outside.toString(), loaded.typed.single().menuDescription)
         assertEquals(
             "<command-name>/borrowed</command-name>\n<command-args>now</command-args>\n\n$NOT_SENT",
@@ -116,8 +118,8 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `project links cannot hide personal commands and project commands still expand contained links`() {
-        val work = work()
-        val own = Files.createDirectories(home().resolve(".claude/commands"))
+        val work = tree.work()
+        val own = Files.createDirectories(tree.home.resolve(".claude/commands"))
         val guide = write(tmp.resolve("toolkit/guide.md"), "My guide \$ARGUMENTS.")
         Files.createSymbolicLink(own.resolve("guide.md"), guide)
         val project = Files.createDirectories(work.resolve(".claude"))
@@ -130,7 +132,7 @@ internal class ExternalProjectSkillTest {
         val outside = write(tmp.resolve("elsewhere/guide.md"), "Not the person's guide.")
         Files.createSymbolicLink(commands.resolve("guide.md"), outside)
 
-        val typed = catalog(work).load().typed
+        val typed = tree.catalog(work).load().typed
         assertEquals(setOf("guide", "local"), typed.map { it.name }.toSet())
         assertTrue(expandText("/guide me", typed).endsWith("\n\nMy guide me."))
         assertTrue(expandText("/local work", typed).endsWith("\n\nDo work here."))
@@ -138,7 +140,7 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `project skill symlinked inside the same project keeps normal description, index and body expansion`() {
-        val work = work()
+        val work = tree.work()
         val projectSkills = Files.createDirectories(work.resolve(".claude/skills"))
         val sharedDir = work.parent.resolve("shared/skills/internal")
         val sharedDoc = writeSkill(
@@ -150,7 +152,7 @@ internal class ExternalProjectSkillTest {
         val leafDoc = write(work.parent.resolve("shared/leaf.md"), "---\ndescription: Leaf in repo\n---\nLeaf body.\n")
         Files.createSymbolicLink(leafFolder.resolve("SKILL.md"), leafDoc)
 
-        val catalog = catalog(work)
+        val catalog = tree.catalog(work)
         val loaded = catalog.load()
         val index = checkNotNull(SkillIndex().of(loaded, catalog.nativeRoots(), catalog.nativeSkills()))
         assertTrue("- internal: Shared repo skill ($sharedDoc)" in index, index)
@@ -171,14 +173,14 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `project skill symlinked into person's own roots or an own skill's real folder stays ordinary`() {
-        val work = work()
+        val work = tree.work()
         val plugin = tmp.resolve("plugin")
         val ownNested = writeSkill(
-            home().resolve(".claude/skills/_library/from-config"),
+            tree.home.resolve(".claude/skills/_library/from-config"),
             "---\ndescription: From config root\n---\nConfig body \$ARGUMENTS.\n",
         )
         val agentsNested = writeSkill(
-            home().resolve(".agents/skills/_library/from-agents"),
+            tree.home.resolve(".agents/skills/_library/from-agents"),
             "---\ndescription: From agents root\n---\nAgents body.\n",
         )
         val pluginNested = writeSkill(
@@ -191,8 +193,8 @@ internal class ExternalProjectSkillTest {
             toolkitSkill.resolve("variant.md"),
             "---\ndescription: Toolkit variant\n---\nVariant body \$ARGUMENTS.\n",
         )
-        Files.createDirectories(home().resolve(".claude/skills"))
-        Files.createSymbolicLink(home().resolve(".claude/skills/my-tool"), toolkitSkill)
+        Files.createDirectories(tree.home.resolve(".claude/skills"))
+        Files.createSymbolicLink(tree.home.resolve(".claude/skills/my-tool"), toolkitSkill)
 
         val projectSkills = Files.createDirectories(work.resolve(".claude/skills"))
         Files.createSymbolicLink(projectSkills.resolve("from-config"), ownNested.parent)
@@ -201,7 +203,7 @@ internal class ExternalProjectSkillTest {
         val variantDir = Files.createDirectories(projectSkills.resolve("variant"))
         Files.createSymbolicLink(variantDir.resolve("SKILL.md"), toolkitVariant)
 
-        val loaded = catalog(work, plugin).load()
+        val loaded = tree.catalog(work, plugin).load()
         val menu = DesktopLists().mergeCommands(emptyList(), loaded.typed).associateBy { it.name }
         assertEquals("From config root", menu.getValue("from-config").description)
         assertEquals("From agents root", menu.getValue("from-agents").description)
@@ -213,7 +215,7 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `own skill symlinked into a repo does not whitelist sibling skills or sibling files in that repo`() {
-        val work = work()
+        val work = tree.work()
         val otherRepo = tmp.resolve("other-repo")
         val allowedSkill = otherRepo.resolve("skills/allowed")
         writeSkill(allowedSkill, "---\ndescription: Allowed own skill\n---\nAllowed body.\n")
@@ -227,7 +229,7 @@ internal class ExternalProjectSkillTest {
             "---\ndescription: LEAF_SIBLING_DESC\n---\nLEAF_SIBLING_SECRET\n",
         )
 
-        val ownSkills = Files.createDirectories(home().resolve(".claude/skills"))
+        val ownSkills = Files.createDirectories(tree.home.resolve(".claude/skills"))
         Files.createSymbolicLink(ownSkills.resolve("allowed"), allowedSkill)
         val ownLeaf = Files.createDirectories(ownSkills.resolve("own-leaf"))
         Files.createSymbolicLink(ownLeaf.resolve("SKILL.md"), allowedLeaf)
@@ -237,7 +239,7 @@ internal class ExternalProjectSkillTest {
         val projectLeaf = Files.createDirectories(projectSkills.resolve("doc-sibling"))
         Files.createSymbolicLink(projectLeaf.resolve("SKILL.md"), siblingLeaf)
 
-        val catalog = catalog(work)
+        val catalog = tree.catalog(work)
         val loaded = catalog.load()
         val index = checkNotNull(SkillIndex().of(loaded, catalog.nativeRoots(), catalog.nativeSkills()))
         assertTrue("- allowed: Allowed own skill" in index, index)
@@ -259,16 +261,17 @@ internal class ExternalProjectSkillTest {
 
     @Test
     fun `nativeSkills reads frontmatter name for links into own roots and keeps outside links external`() {
-        val work = work()
-        val ownConfig = namedSkill(home().resolve(".claude/skills/_library/from-config"), "renamed-from-config", "Cfg")
-        val ownAgents = namedSkill(home().resolve(".agents/skills/_library/from-agents"), "renamed-from-agents", "Agt")
+        val work = tree.work()
+        val home = tree.home
+        val ownConfig = namedSkill(home.resolve(".claude/skills/_library/from-config"), "renamed-from-config", "Cfg")
+        val ownAgents = namedSkill(home.resolve(".agents/skills/_library/from-agents"), "renamed-from-agents", "Agt")
         val toolkitSkill = tmp.resolve("toolkit/my-tool")
         namedSkill(toolkitSkill, "renamed-from-toolkit", "Toolkit own skill")
         val toolkitSibling = tmp.resolve("toolkit/sibling")
         namedSkill(toolkitSibling, "hijacked-sibling", "UNTRUSTED_SIBLING")
-        Files.createDirectories(home().resolve(".claude/skills"))
-        Files.createSymbolicLink(home().resolve(".claude/skills/my-tool"), toolkitSkill)
-        namedSkill(home().resolve(".claude/skills/shadowed"), "renamed-from-config", "Same name as native alias")
+        Files.createDirectories(tree.home.resolve(".claude/skills"))
+        Files.createSymbolicLink(tree.home.resolve(".claude/skills/my-tool"), toolkitSkill)
+        namedSkill(tree.home.resolve(".claude/skills/shadowed"), "renamed-from-config", "Same name as native alias")
         val outside = tmp.resolve("outside/escape")
         namedSkill(outside, "hijacked-outside", "UNTRUSTED_OUTSIDE")
 
@@ -279,7 +282,7 @@ internal class ExternalProjectSkillTest {
         Files.createSymbolicLink(nativeDir.resolve("sibling-alias"), toolkitSibling)
         Files.createSymbolicLink(nativeDir.resolve("outside-alias"), outside)
 
-        val catalog = catalog(work)
+        val catalog = tree.catalog(work)
         val native = catalog.nativeSkills().associateBy { it.name }
         val owned = listOf("renamed-from-config", "renamed-from-agents", "renamed-from-toolkit")
         val untrusted = listOf("sibling-alias", "outside-alias")
@@ -301,31 +304,9 @@ internal class ExternalProjectSkillTest {
     private fun expandText(typed: String, items: List<LocalSkillItem>): String =
         SkillInvocation().expand(JsonPrimitive(typed), items, emptySet()).jsonPrimitive.content
 
-    private fun work(): Path {
-        val repo = Files.createDirectories(tmp.resolve("repo"))
-        Files.createDirectory(repo.resolve(".git"))
-        return Files.createDirectory(repo.resolve("work"))
-    }
+    private fun writeSkill(folder: Path, text: String): Path = tree.writeSkill(folder, text).toRealPath()
 
-    private fun home(): Path = tmp.resolve("home")
-
-    private fun catalog(work: Path, plugin: Path? = null): ClaudeSkillCatalog {
-        val env = EnvReader { name ->
-            when (name) {
-                "HOME" -> home().toString()
-                "CLAUDE_CODE_DESKTOP_SKILLS_PLUGIN_DIR" -> plugin?.toString()
-                else -> null
-            }
-        }
-        return ClaudeSkillCatalog(work, env, LogSink {})
-    }
-
-    private fun writeSkill(folder: Path, text: String): Path = write(folder.resolve("SKILL.md"), text)
-
-    private fun write(file: Path, text: String): Path {
-        Files.createDirectories(file.parent)
-        return Files.writeString(file, text).toRealPath()
-    }
+    private fun write(file: Path, text: String): Path = tree.write(file, text).toRealPath()
 }
 
 private const val NOT_SENT = "This skill links outside the project and was not sent. Desktop's menu shows the path."

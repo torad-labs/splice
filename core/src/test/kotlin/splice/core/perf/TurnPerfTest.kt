@@ -8,6 +8,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.perf.observation.PerfEventKind
+import splice.core.perf.observation.PerfIdentity
+import splice.core.perf.observation.PerfObserver
+import splice.core.perf.observation.PerfRecorder
+import splice.core.perf.observation.PerfScope
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 
@@ -66,8 +71,31 @@ class TurnPerfTest {
     }
 
     @Test
-    fun `a response before request completion does not invent a post-write upstream wait`() {
+    fun `a read wait ends when the read returned, and a response before request completion invents none`() {
         val clock = FakeClock()
+        val slowObserver = PerfRecorder(
+            PerfIdentity("boot", "build", "version", "revision"),
+            PerfObserver {
+                if (it.kind == PerfEventKind.PROTOCOL_PROGRESS) clock.tick(5)
+                true
+            },
+            ElapsedClock { clock.now },
+            WallClock { clock.now },
+        )
+        val observed = TurnPerf(
+            clock = ElapsedClock { clock.now },
+            observations = slowObserver.request(PerfScope(), clock.now, clock.now),
+        )
+        val read = UpstreamAttemptTiming(observed)
+        read.readStarted()
+        clock.tick(10)
+        read.firstByte(100)
+        assertEquals(
+            10L,
+            observed.snapshot().counters[PerfKeys.UP_READ_WAIT_MAX_MS],
+            "the time spent telling the observer is not the provider's",
+        )
+
         val perf = TurnPerf { clock.now }
         val attempt = UpstreamAttemptTiming(perf)
         clock.tick(10)
@@ -229,15 +257,21 @@ class TurnPerfTest {
     }
 
     @Test
-    fun `binding an older WS demand cannot replace the demand already observed`() {
+    fun `a WS read wait runs from the latest demand to the callback's entry`() {
         val clock = FakeClock()
-        val perf = TurnPerf(clock = ElapsedClock { clock.now }, wallClock = WallClock { 1_000_000 })
+        var tickPerReading = 0L
+        val perf = TurnPerf(
+            clock = ElapsedClock { clock.now.also { clock.tick(tickPerReading) } },
+            wallClock = WallClock { 1_000_000 },
+        )
         val timing = WsAttemptTiming(perf)
         timing.requested(clock.now)
         clock.tick(10)
         timing.requested(clock.now)
         timing.requested(clock.now - 10)
         clock.tick(10)
+        // Any time the callback spends after it is entered, waiting for the lock included, shows in a later reading.
+        tickPerReading = 4
         timing.firstFragment()
         assertEquals(10L, perf.snapshot().counters[PerfKeys.UP_READ_WAIT_MAX_MS])
         assertEquals(1_000_010L, perf.snapshot().counters[PerfKeys.UP_READ_WAIT_MAX_START_EPOCH_MS])

@@ -13,14 +13,23 @@ class OutcomeTagChecksTest {
 
     @Test
     fun `stopped tags are not failures and unfamiliar endings remain failures`() {
-        val stopped = setOf(OutcomeTag.CLIENT_ABORT.wire, OutcomeTags.error("stopped"))
-        val clean = setOf(OutcomeTag.OK.wire, OutcomeTag.EMPTY_MESSAGE.wire)
-        val tags = OutcomeTag.entries.map { it.wire } +
-            listOf(OutcomeTags.error("stopped"), "?", "error:new-ending", "failure:new-ending")
-        tags.forEach { tag ->
-            assertEquals(tag in stopped, OutcomeTags.isStopped(tag), tag)
-            assertEquals(tag in clean, OutcomeTags.isClean(tag), tag)
-            assertEquals(tag !in clean && tag != "?" && tag !in stopped, OutcomeTags.isFailed(tag), tag)
+        val wires = OutcomeTag.entries.map { it.wire }
+        assertEquals(wires.distinct(), wires, "two endings share one spelling, so a reader cannot tell them apart")
+        OutcomeTag.entries.forEach { tag ->
+            val clean = tag == OutcomeTag.OK || tag == OutcomeTag.EMPTY_MESSAGE
+            val stopped = tag == OutcomeTag.CLIENT_ABORT
+            assertReads(tag.wire, stopped = stopped, clean = clean, failed = !clean && !stopped)
         }
+        assertReads("error:stopped", stopped = true, clean = false, failed = false)
+        assertReads("?", stopped = false, clean = false, failed = false)
+        listOf("error:new-ending", "failure:new-ending").forEach { tag ->
+            assertReads(tag, stopped = false, clean = false, failed = true)
+        }
+    }
+
+    private fun assertReads(tag: String, stopped: Boolean, clean: Boolean, failed: Boolean) {
+        assertEquals(stopped, OutcomeTags.isStopped(tag), tag)
+        assertEquals(clean, OutcomeTags.isClean(tag), tag)
+        assertEquals(failed, OutcomeTags.isFailed(tag), tag)
     }
 }

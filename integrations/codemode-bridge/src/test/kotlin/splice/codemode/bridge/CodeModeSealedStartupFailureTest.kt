@@ -92,10 +92,7 @@ class CodeModeSealedStartupFailureTest : CodeModeItemCompletionSupport() {
     ) {
         val retry = StepSink()
         manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, retry, post)
-        val replayed = retry.callback.await()
-        assertEquals(read.id, replayed.id, "an exact retry keeps the owned callback id")
-        assertEquals(read.name, replayed.name)
-        assertEquals(read.args.toString(), replayed.args.toString())
+        assertSameTool(read, retry.callback.await())
 
         val secondSink = StepSink()
         manager.interceptor(turn(read.id, "result-0"), disableParallel = false)

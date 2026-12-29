@@ -11,9 +11,7 @@ import io.ktor.http.URLParserException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,42 +29,25 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.index.WireBlockIndex
 import splice.core.perf.PerfKeys
-import splice.core.perf.TurnPerf
-import splice.core.turn.ReasoningDisplay
 import splice.core.turn.RoundText
-import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadHealthCounters
-import splice.head.TestResponsesProvider
+import splice.head.SignedInAuth
 import splice.head.admission.TurnQuota
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
+import splice.head.claudexProvider
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
-import splice.head.solCatalog
-import splice.head.testVoice
+import splice.head.solDrive
 import splice.head.transport.TurnAccountHandoff
-import splice.head.usage.OutputClamp
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
-import splice.head.wire.ClientChannel
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
 import splice.storage.io.AsyncFileIo
-import splice.upstream.BuiltTurn
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.Ticker
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountQuotaSource
@@ -74,8 +55,6 @@ import splice.upstream.credentials.PoolAccount
 import splice.upstream.credentials.Selection
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedReply
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.retry.WatchdogFired
@@ -87,74 +66,30 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
-
-/** Holds a credential — the surfaces under test never contact the upstream; this only keeps
- *  provider construction honest. */
-private class BranchlessFakeAuth : splice.core.auth.RefreshableAuthProvider {
-    override suspend fun credentials() = splice.core.auth.Credentials.Bearer("tok", "acct")
-    override suspend fun refresh() = credentials()
-    override suspend fun describe() = splice.core.auth.AuthDescription(true, "fake")
-}
 
 /** The dead-client shape: every wire write already sealed, and the error frame write rethrows —
  *  exactly what SseEmitter does after ClientChannel flips clientGone on a failed write. */
-private class DeadClientTerminal : TurnTerminal {
+private class DeadClientTerminal : TurnTerminal by ConnectedTerminal() {
     override val hasEnded: Boolean = true
-    override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) = Unit
     override suspend fun emitError(cause: FailureCause): Unit =
         throw IOException("client hung up mid error frame")
-    override fun abandon() = Unit
-    override suspend fun openText() = WireBlockIndex(0)
-    override suspend fun openThinking() = WireBlockIndex(0)
-    override suspend fun openTool(id: String, name: String) = WireBlockIndex(0)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
-    override suspend fun addRedactedThinking(data: String) = Unit
 }
 
 /** DR-129's shape: the turn SUCCEEDED and its usage is in hand, but the terminal frame write
  *  dies on the hung-up client — everything before the terminal already reached the wire. */
-private class DeadClientSuccessTerminal : TurnTerminal {
-    override val hasEnded: Boolean = false
+private class DeadClientSuccessTerminal : TurnTerminal by ConnectedTerminal() {
     override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage): Unit =
         throw IOException("client hung up mid terminal frame")
     override suspend fun emitError(cause: FailureCause): Unit =
         throw IOException("client hung up mid error frame")
-    override fun abandon() = Unit
-    override suspend fun openText() = WireBlockIndex(0)
-    override suspend fun openThinking() = WireBlockIndex(0)
-    override suspend fun openTool(id: String, name: String) = WireBlockIndex(0)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
-    override suspend fun addRedactedThinking(data: String) = Unit
 }
 
 /** A terminal whose cancellation occurs while the cancellation seal tries to emit its error frame. */
-private class CancellationDuringSealTerminal(private val emission: CancellationException) : TurnTerminal {
-    override val hasEnded: Boolean = false
-    override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) = Unit
+private class CancellationDuringSealTerminal(
+    private val emission: CancellationException,
+) : TurnTerminal by ConnectedTerminal() {
     override suspend fun emitError(cause: FailureCause): Unit = throw emission
-    override fun abandon() = Unit
-    override suspend fun openText() = WireBlockIndex(0)
-    override suspend fun openThinking() = WireBlockIndex(0)
-    override suspend fun openTool(id: String, name: String) = WireBlockIndex(0)
-    override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-    override suspend fun closeBlock(index: WireBlockIndex) = Unit
-    override suspend fun closeAll() = Unit
-    override suspend fun addTextBlock(text: String) = Unit
-    override suspend fun addRedactedThinking(data: String) = Unit
 }
 
 /** A streamed turn whose client is still there: the seal's error frame reaches the wire. */
@@ -238,7 +173,7 @@ class TurnEndingAccountingTest {
             PoolAccount(
                 label,
                 label == "one",
-                BranchlessFakeAuth(),
+                SignedInAuth(),
                 AccountQuotaSource(quota::snapshot),
                 RateLimitCooldown(ElapsedClock { 0L }),
             )
@@ -252,7 +187,7 @@ class TurnEndingAccountingTest {
         }
     }
 
-    private fun EndingRig(tag: String): EndingRig = EndingRig(tag, tmp, accountingProvider())
+    private fun EndingRig(tag: String): EndingRig = EndingRig(tag, tmp, claudexProvider())
 
     // DR-129: finishTurn ran finishStream before the stamps, and a dead client's IOException out
     // of the SUCCESS terminal skipped stampSuccess — the only production writer of
@@ -383,7 +318,7 @@ class TurnEndingAccountingTest {
             val store = UsageStore(tmp.resolve("usage-cancel-$name.json"), tmp.resolve("rl-cancel-$name.json"))
                 .also(usageStores::add)
             val stamp = TurnUsageStamp(store)
-            val seal = CancellationSeal(accountingProvider(), rig.log, rig.telemetry, rig.health, stamp)
+            val seal = CancellationSeal(claudexProvider(), rig.log, rig.telemetry, rig.health, stamp)
             val drive = rig.drive(emitter, clientGone)
             try {
                 drive.recordRawRound(
@@ -416,7 +351,7 @@ class TurnEndingAccountingTest {
             val store = UsageStore(tmp.resolve("row-${case.name}.json"), tmp.resolve("rl-row-${case.name}.json"))
                 .also(usageStores::add)
             val stamp = TurnUsageStamp(store)
-            val seal = CancellationSeal(accountingProvider(), rig.log, rig.telemetry, rig.health, stamp)
+            val seal = CancellationSeal(claudexProvider(), rig.log, rig.telemetry, rig.health, stamp)
             val drive = rig.drive(case.emitter, case.clientGone)
             try {
                 drive.recordRawRound(
@@ -465,7 +400,7 @@ class TurnEndingAccountingTest {
         val rig = EndingRig("no-progress")
         val store = UsageStore(tmp.resolve("np-usage.json"), tmp.resolve("np-rl.json")).also(usageStores::add)
         val seal = CancellationSeal(
-            accountingProvider(),
+            claudexProvider(),
             rig.log,
             rig.telemetry,
             rig.health,
@@ -548,25 +483,12 @@ class TurnEndingAccountingTest {
         val store = UsageStore(tmp.resolve("usage-cancel-during-seal.json"), tmp.resolve("rl-cancel-during-seal.json"))
             .also(usageStores::add)
         val stamp = TurnUsageStamp(store)
-        val seal = CancellationSeal(accountingProvider(), rig.log, rig.telemetry, rig.health, stamp)
+        val seal = CancellationSeal(claudexProvider(), rig.log, rig.telemetry, rig.health, stamp)
         val original = CancellationException("original turn cancellation")
         val duringEmission = CancellationException("terminal emission cancellation")
         val drive = rig.drive(CancellationDuringSealTerminal(duringEmission), clientGone = false)
         try {
-            drive.recordRawRound(
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(inputTokens = 100, outputTokens = 3, cachedTokens = 10, reasoningTokens = 1),
-                ),
-            )
-            drive.recordRawRound(
-                TurnOutcome.Success(
-                    hasToolUse = false,
-                    incomplete = false,
-                    usage = Usage(inputTokens = 200, outputTokens = 5, cachedTokens = 20, reasoningTokens = 2),
-                ),
-            )
+            recordTwoRawRounds(drive)
 
             val thrown = try {
                 try {
@@ -609,7 +531,7 @@ class TurnFailurePermanenceTest {
     @Test
     fun `a reported failure retains permanence when its terminal write falls back to conn-reset`() = runBlocking {
         for ((permanent, expected) in listOf(false to 0L, true to 1L)) {
-            val rig = EndingRig("dead-permanence-$permanent", tmp, accountingProvider())
+            val rig = EndingRig("dead-permanence-$permanent", tmp, claudexProvider())
             val store = UsageStore(tmp.resolve("dead-$permanent.json"), tmp.resolve("dead-rl-$permanent.json"))
                 .also(usageStores::add)
             val finish = TurnFinish(
@@ -641,7 +563,7 @@ class TurnFailurePermanenceTest {
 
     @Test
     fun `an oversized response frame retains its retryable decision despite a dead client`() {
-        val rig = EndingRig("frame-permanence", tmp, accountingProvider())
+        val rig = EndingRig("frame-permanence", tmp, claudexProvider())
         emitExpectingDeadClient(rig, SseFrameTooLarge("data", 1))
         AsyncFileIo.drain()
         val row = Files.readAllLines(rig.perfFile).single()
@@ -657,7 +579,7 @@ class TurnFailurePermanenceTest {
             IllegalArgumentException("synthetic non-URL argument fault") to 0L,
         )
         for ((failure, expected) in cases) {
-            val rig = EndingRig("runtime-permanence-${failure.javaClass.simpleName}", tmp, accountingProvider())
+            val rig = EndingRig("runtime-permanence-${failure.javaClass.simpleName}", tmp, claudexProvider())
             emitExpectingDeadClient(rig, failure)
             AsyncFileIo.drain()
             val row = Files.readAllLines(rig.perfFile).single()
@@ -669,26 +591,13 @@ class TurnFailurePermanenceTest {
     @Test
     fun `classified http permanence survives a dead client's error write`() {
         for ((status, expected) in listOf(500 to 0L, 400 to 1L)) {
-            val rig = EndingRig("http-permanence-$status", tmp, accountingProvider())
+            val rig = EndingRig("http-permanence-$status", tmp, claudexProvider())
             emitExpectingDeadClient(rig, upstreamFailed("""{"error":{"type":"api_error"}}""", status))
             AsyncFileIo.drain()
             assertEquals(expected, rowCount(Files.readAllLines(rig.perfFile).single(), "failure_permanent"))
         }
     }
 }
-
-private fun accountingProvider(): Provider = TestResponsesProvider(
-    tuning = ProviderTuning(
-        name = ProviderName(key = "codex", label = "claudex"),
-        catalog = solCatalog(),
-        pinnedModel = "gpt-5.6-sol",
-        auth = BranchlessFakeAuth(),
-        locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
-        watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-        loginCommand = "claudex login",
-    ),
-    reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-)
 
 private fun emitExpectingDeadClient(rig: EndingRig, ending: UpstreamEnding) = runBlocking {
     val drive = rig.drive()
@@ -717,7 +626,7 @@ private fun emitExpectingDeadClient(rig: EndingRig, e: Throwable, clientGone: Bo
 private fun upstreamFailed(body: String, status: Int): UpstreamFailed {
     val reply = FailedReply(status, emptyMap(), body, LoginOwner.SPLICE, sent = { _, _ -> false }, Instant.EPOCH)
     return UpstreamFailed(
-        accountingProvider().replies.http(reply),
+        claudexProvider().replies.http(reply),
         FailureEvidence(ErrorMessage.of(body) ?: body, status, body = body),
     )
 }
@@ -734,12 +643,11 @@ private class EndingRig(tag: String, tmp: Path, p: Provider) {
     val telemetry = TurnTelemetry("codex", PerfStats(perfFile), log, ElapsedClock { 5L })
     val ending: TurnEnding
     init {
-        val failures = TurnFailures(p)
         ending = TurnEnding(
             log,
             telemetry,
             health,
-            TurnConnEnd(p, log, telemetry, failures, health),
+            TurnConnEnd(p, log, telemetry, health),
             TurnKnownEnd(p, log, telemetry, health),
         )
     }
@@ -747,47 +655,11 @@ private class EndingRig(tag: String, tmp: Path, p: Provider) {
     suspend fun drive(
         emitter: TurnTerminal = DeadClientTerminal(),
         clientGone: Boolean = true,
-    ): TurnDrive = TurnDrive(
-        inputs = TurnInputs(
-            built = BuiltTurn(
-                requestBody = buildJsonObject { },
-                meta = TurnMeta(
-                    compact = false,
-                    reasoning = TurnReasoning(
-                        showReasoning = ReasoningDisplay.TEXT,
-                        effort = "high",
-                        summary = "detailed",
-                        budgetTokens = null,
-                    ),
-                    route = TurnRoute(
-                        stream = true,
-                        originalModel = "claude-codex--gpt-5.6-sol",
-                        upstreamModel = "gpt-5.6-sol",
-                        clientMaxTokens = 100,
-                    ),
-                ),
-                extraHeaders = emptyMap(),
-                toolSearch = null,
-            ),
-            slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-            t0 = 0,
-            perf = TurnPerf(),
-            trace = null,
-            voice = testVoice,
-        ),
-        emitter = emitter,
-        watchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-        pipeline = TurnPipeline(
-            CompactStats(perfFile.resolveSibling("compact-dr128.jsonl")),
-            log = log,
-            clampOutput = OutputClamp { it },
-        ),
-        signals = RunnerSignals(),
-        channel = ClientChannel(
-            ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-            Mutex(),
-            AtomicBoolean(clientGone),
-        ),
+    ): TurnDrive = solDrive(
+        emitter,
+        perfFile.resolveSibling("compact-dr128.jsonl"),
+        log,
+        clientGone = clientGone,
     )
 
     fun assertRecorded(tag: String) {

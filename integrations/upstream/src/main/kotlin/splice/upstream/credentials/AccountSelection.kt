@@ -60,16 +60,6 @@ public fun interface AccountQuotaSource {
     public fun onRead(listener: Runnable): Unit = Unit
 }
 
-// V4-101: AccountNow IS GONE. This module names [splice.core.util.WallClock] directly — the same role
-// the alias stood for: a reading of calendar time in epoch milliseconds, used to compare provider
-// reset timestamps without a process-global clock in policy code.
-//
-// V4-122 reconciled the second declaration onto the core one and kept a typealias so every call site
-// (SAM conversion included) compiled unchanged. That was the right intermediate and the wrong
-// destination: an alias is still a second spelling of one role, and this row exists to leave one
-// name. The registry note that marked this pair DELIBERATELY ABSENT was correct, and it is discharged
-// by the merge rather than by prose about it.
-
 /** One OAuth identity in a head-local pool. Secrets remain behind [auth]. */
 public data class PoolAccount(
     public val label: String,
@@ -88,6 +78,10 @@ public data class PoolAccount(
     private var quotaObservation = QuotaObservation(quota.snapshot(), quota.held)
     internal val quotaSnapshot: QuotaSnapshot? get() = quotaObservation.snapshot
     internal val quotaHeld: Boolean get() = quotaObservation.held
+
+    /** One reading of this login is taken, published and weighed at a time ([observeQuota]). Nothing that only reads
+     *  [quotaObservation] takes it. */
+    private val quotaReading = Any()
     private val identitySource = TtlCredentialIdentitySource(auth as? AccountCredentialIdentitySource)
     private val credentialEligibility =
         AccountCredentialEligibility(identitySource, credentialPresent, cooldown.loginHold)
@@ -114,14 +108,20 @@ public data class PoolAccount(
         runInterruptible(loads.ioDispatcher, ::observeQuota)
     }
 
-    /** Reads the login's usage, and ends each plan hold the reading shows reset before its time (PlanHold.weigh). */
+    /** Reads the login's usage, and ends each plan hold the reading shows reset before its time (PlanHold.weigh). An
+     *  admission and a new reading's listener meet here on two threads: a snapshot taken before the other's was
+     *  published must not be published, or weighed, after it. The hearers run after the reading, outside the monitor. */
     private fun observeQuota() {
-        val snapshot = quota.snapshot()
-        quotaObservation = QuotaObservation(snapshot, quota.held)
-        val ended = snapshot?.let(cooldown.planHold::weigh).orEmpty()
+        val ended = synchronized(quotaReading) {
+            val snapshot = quota.snapshot()
+            quotaObservation = QuotaObservation(snapshot, quota.held)
+            snapshot?.let(cooldown.planHold::weigh).orEmpty()
+        }
         if (ended.isNotEmpty()) onEarlyReset?.heard(label, ended)
     }
 
+    /** [at] and [now] are wall time, the base a credential's hold and a provider's reset are told in. The delays
+     *  [cooldown] holds run on elapsed time. */
     internal fun acquireCredential(at: Long, now: WallClock): Lease? =
         credentialEligibility.acquire(at, now)
 

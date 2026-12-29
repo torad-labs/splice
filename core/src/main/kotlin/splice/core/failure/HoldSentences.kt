@@ -17,6 +17,9 @@ private const val CONTINUES_AS_IT_LIFTS = "This turn waits and continues as soon
 /** What a payment hold line says the person does, and that the turn goes on once they have. */
 private const val CONTINUES_BY_ITSELF = " and this turn continues by itself."
 
+/** What an ended payment line says the person does after settling it. */
+internal const val THEN_SEND_AGAIN = ", then send the message again."
+
 /** What a no-hold ending says next: the request opted out of waiting for limits to lift. */
 private const val NO_HOLD_NEXT = "Waiting for limits is disabled for this request."
 
@@ -61,7 +64,7 @@ internal class HoldSentences(private val spoken: Spoken) {
     )
 
     /** A spent account or an inactive subscription, which the person settles with the provider they pay. */
-    private fun credit(cause: FailureCause.Provider.NeedsPayment, facts: LineFacts, then: String): Said {
+    fun credit(cause: FailureCause.Provider.NeedsPayment, facts: LineFacts, then: String): Said {
         val whose = facts.providerName?.let { "${facts.head}'s $it" } ?: "${facts.head}'s"
         val with = facts.providerName?.let { " with $it" }.orEmpty()
         return if (cause.subscription) {
@@ -99,7 +102,7 @@ internal class HoldSentences(private val spoken: Spoken) {
         val held = cause.held
         val at = cause.nextReset?.let(spoken::at)
         val what = when {
-            held is FailureCause.Provider.NeedsPayment -> return credit(held, facts, ", then send the message again.")
+            held is FailureCause.Provider.NeedsPayment -> return credit(held, facts, THEN_SEND_AGAIN)
             held !is FailureCause.Provider.Limited -> "$head is overloaded until ${at ?: "later"}"
             at == null ->
                 "$head reached ${spoken.window(held.window) ?: "its usage limit"} without saying when it resets"
@@ -168,7 +171,7 @@ internal class HoldSentences(private val spoken: Spoken) {
                 next = Next.Then("That is longer than a turn can wait, so send the message again then."),
             )
         } else if (held is FailureCause.Provider.NeedsPayment) {
-            credit(held, facts, ", then send the message again.")
+            credit(held, facts, THEN_SEND_AGAIN)
         } else {
             Said("$head is overloaded until ${at ?: "later"}", next = Next.Resend(SEND_AFTER))
         }

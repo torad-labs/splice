@@ -48,6 +48,7 @@ class FileCompactionRecordingsTest(@TempDir tempDir: Path) {
         )
         kept(CompactionReplay(parked), key)
         assertTrue(!Files.exists(dir) || Files.list(dir).use { it.toList().isEmpty() }, "off keeps nothing new")
+        assertNull(CompactionReplay(parked).lookup(key), "off: the retry finds no answer")
         on = true
         kept(CompactionReplay(parked), key)
         assertEquals(1, Files.list(dir).use { it.toList().size }, "switched back on, the next answer is kept")
@@ -104,11 +105,7 @@ class FileCompactionRecordingsTest(@TempDir tempDir: Path) {
         val owner = wholeAnswer()
         replay.begin(key, owner)
         replay.finish(key, owner, keep = true)
-        repeat(8) { index ->
-            val other = wholeAnswer()
-            replay.begin("other-$index", other)
-            replay.finish("other-$index", other, keep = true)
-        }
+        repeat(8) { index -> kept(replay, "other-$index") }
         assertEquals(frames, store().load(key)?.frames, "the owner's file is live while both caches have forgotten it")
 
         replay.consumed(key, owner)

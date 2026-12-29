@@ -91,15 +91,18 @@ public fun interface OpenSockets {
  * keeps the task and runs it after moving its clock.
  */
 internal fun interface WsSweeps {
-    /** Schedules [sweep] to run every [periodMs] milliseconds for the life of the transport. */
-    fun every(periodMs: Long, sweep: Runnable)
+    /** Schedules [sweep] to run every [periodMs] milliseconds until the answer is closed. */
+    fun every(periodMs: Long, sweep: Runnable): AutoCloseable
 }
 
 /** The production sweep: one named virtual thread per transport, the shape RequestWriteBound's ticker uses. */
 internal class WsDaemonSweeps : WsSweeps {
-    override fun every(periodMs: Long, sweep: Runnable) {
-        Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("splice-ws-sweep").factory())
-            .scheduleWithFixedDelay(sweep, periodMs, periodMs, TimeUnit.MILLISECONDS)
+    override fun every(periodMs: Long, sweep: Runnable): AutoCloseable {
+        val executor =
+            Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("splice-ws-sweep").factory())
+        executor.scheduleWithFixedDelay(sweep, periodMs, periodMs, TimeUnit.MILLISECONDS)
+        // shutdown, never close: the sweep closes its own schedule, and close would wait for the sweep to end.
+        return AutoCloseable { executor.shutdown() }
     }
 }
 

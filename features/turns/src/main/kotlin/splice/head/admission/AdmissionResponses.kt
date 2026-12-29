@@ -188,5 +188,3 @@ internal class AdmissionResponses(private val voice: HeadVoice) {
         )
     }
 }
-
-/** The header Claude Code reads before re-sending a refused request. */

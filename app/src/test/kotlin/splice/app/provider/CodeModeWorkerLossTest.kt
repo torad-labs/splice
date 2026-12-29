@@ -16,7 +16,6 @@ import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.failure.ClientWire
-import splice.core.index.WireBlockIndex
 import splice.core.turn.ErrorType
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.ResponseShape
@@ -27,7 +26,6 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeStep
-import splice.upstream.sse.WireSink
 import java.nio.file.Path
 import splice.codemode.LegacyCodeModeRuntime as JvmCodeModeRuntime
 import splice.codemode.LegacyHostLaunch as HostLaunch
@@ -47,7 +45,7 @@ internal class CodeModeWorkerLossTest {
                     CodeModeStateLocation(tempDir.resolve("state"), tempDir.resolve("old")),
                 ),
             )
-            val initial = Sink()
+            val initial = RecordingToolSink()
             val first = manager.interceptor(turn(), disableParallel = false)
                 .interceptOutcome(body(), initial) { outer() }
             val id = checkNotNull(initial.ids.singleOrNull()) {
@@ -55,7 +53,7 @@ internal class CodeModeWorkerLossTest {
             }
             val pending = async {
                 manager.interceptor(turn(id), disableParallel = false)
-                    .interceptOutcome(body(id), Sink()) { completed() }
+                    .interceptOutcome(body(id), RecordingToolSink()) { completed() }
             }
             runtime.entered.await()
             real.close()
@@ -64,10 +62,11 @@ internal class CodeModeWorkerLossTest {
             assertEquals(ErrorType.OVERLOADED, ClientWire.ownType(failure.cause))
             assertFalse(failure.cause.deterministic)
             var continued = ""
-            val retry = manager.interceptor(turn(id), disableParallel = false).interceptOutcome(body(id), Sink()) {
-                continued = it
-                completed()
-            }
+            val retry = manager.interceptor(turn(id), disableParallel = false)
+                .interceptOutcome(body(id), RecordingToolSink()) {
+                    continued = it
+                    completed()
+                }
             assertTrue(retry is TurnOutcome.Success)
             assertTrue("accepted" in continued)
             assertTrue("sourceRerun\\\":false" in continued, continued)
@@ -130,22 +129,5 @@ internal class CodeModeWorkerLossTest {
             }
             override fun close() = realCell.close()
         }
-    }
-
-    private class Sink : WireSink {
-        val ids = mutableListOf<String>()
-        override suspend fun openText() = WireBlockIndex(0)
-        override suspend fun openThinking() = WireBlockIndex(0)
-        override suspend fun openTool(id: String, name: String): WireBlockIndex {
-            ids += id
-            return WireBlockIndex(ids.lastIndex)
-        }
-        override suspend fun textDelta(index: WireBlockIndex, text: String) = Unit
-        override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) = Unit
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
-        override suspend fun closeBlock(index: WireBlockIndex) = Unit
-        override suspend fun closeAll() = Unit
-        override suspend fun addTextBlock(text: String) = Unit
-        override suspend fun addRedactedThinking(data: String) = Unit
     }
 }

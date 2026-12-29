@@ -82,7 +82,6 @@ internal class CodexCodeModeValidation(private val config: CodeModeBridgeConfig)
     fun results(
         record: CodeModeRecord,
         turn: CodexCodeModeBridge.Turn,
-        exposed: Set<String>,
         current: Map<String, CodeModeResult>,
         mode: CodeModeResultMode = CodeModeResultMode.RESUME,
     ): String? {

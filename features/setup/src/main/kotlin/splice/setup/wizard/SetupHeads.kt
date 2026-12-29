@@ -141,11 +141,15 @@ internal class SetupHeads(
     }
 
     private fun pickFrom(tickable: List<AddProfile>, facts: SetupFacts): List<String>? {
+        val held = tickable.associateWith { held(it, facts) }
         val options = tickable.map { profile ->
-            val hint = listOfNotNull(profile.summary, held(profile, facts)).joinToString(" \u00b7 ")
+            val hint = listOfNotNull(profile.summary, held[profile]).joinToString(" \u00b7 ")
             SelectOption(profile.name, profile.name, hint)
         }
-        val credited = tickable.filter { hasCredential(it, facts) }.map { it.name }.toSet()
+        // A row starts ticked when splice already holds its sign-in or key, or the vendor's own app is signed in on
+        // this machine, which says the person has that plan.
+        val credited = tickable.filter { held[it] != null || it.provider.authKind in facts.vendorCli }
+            .map { it.name }.toSet()
         val initial = if (prompts.hasConsole()) {
             options.map { it.value }.filter { it in credited }.toSet()
         } else if (CLAUDE_PROFILE in credited) {
@@ -161,11 +165,6 @@ internal class SetupHeads(
         }
     }
 
-    /** A row starts ticked when splice already holds its sign-in or key, or the vendor's own app is signed in on this
-     *  machine, which says the person has that plan. */
-    private fun hasCredential(profile: AddProfile, facts: SetupFacts): Boolean =
-        held(profile, facts) != null || profile.provider.authKind in facts.vendorCli
-
     /** What splice already holds for a row, said after the row's own line; null when it holds nothing yet, which the
      *  row's line covers by naming how it signs in. The Claude row holds nothing of its own: it forwards the person's
      *  Claude Code login. Until Nov 11, 2026 every row without a credential read "sign-in needed", the Claude row and
@@ -177,7 +176,7 @@ internal class SetupHeads(
         return when {
             profile.name == CLAUDE_PROFILE && facts.claudeCodeLogin -> "uses your Claude Code sign-in (read-only)"
             kind in facts.spliceOwned -> "signed in"
-            kind != API_KEY_KIND -> null
+            kind != API_KEY_WIRE -> null
             !env(keyName).isNullOrBlank() -> "key found in $keyName"
             KeyStore(KeyStorePath.defaultPath(env)).presence(keyName) == KeyStore.Presence.Stored -> "key saved"
             else -> null
@@ -202,8 +201,3 @@ private val BY_COMMAND = mapOf(
     "api-key" to "another service that takes an API key: splice add api-key --name NAME --base-url URL",
     "local" to "a model server you run: splice add local --name NAME --base-url URL --model ID:WINDOW",
 )
-
-// The literal itself lives in :core beside the registered kinds (API_KEY_WIRE, 2026-09-22); this
-// name stays because the call sites here compare a PROFILE's declared authKind string, not an
-// AuthConfig, so AuthConfig.isApiKey is not the accessor they can use.
-internal const val API_KEY_KIND = API_KEY_WIRE

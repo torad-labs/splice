@@ -99,6 +99,7 @@ class TurnBillObservedPriceTest {
             PerfKeys.OUT_TOKENS,
             PerfKeys.CACHED_TOKENS,
             PerfKeys.CACHE_WRITE_TOKENS,
+            PerfKeys.CACHE_WRITE_1H_TOKENS,
         )
         assertTrue(row.keys.none { it in tokenKeys })
         assertFalse(TurnBill.fullyReported(TurnBill.counters(Usage(reported = emptySet()))))

@@ -5,17 +5,11 @@
 // (The old page had these under a login's menu, "Limit resets"; the rebuilt page left them out until Nov 21, 2026.)
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
+import { loginsAt } from "./accounts-fixture.ts";
 import { launch, stub, type Stub } from "./deck-stub.ts";
 
-const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
-const login = (label: string, name: string, email: string, over: Record<string, unknown> = {}) => ({
-  provider: "anthropic", heads: ["claude"], account_labels: { claude: label }, kind: "client", label, selector_key: label,
-  display_name: name, email, ref: null, credential_present: true, identity_verified: true, can_rename: true, can_remove: true,
-  edit_target: { kind: "pool", id: label }, plan: "max", available: true, selected: false,
-  five_hour_used_percent: 20, five_hour_reset_epoch_seconds: sec(NOW + 2 * HOUR), five_hour_window_seconds: 18_000,
-  seven_day_used_percent: 40, seven_day_reset_epoch_seconds: sec(NOW + 50 * HOUR), seven_day_window_seconds: 604_800,
-  observed_at_epoch_seconds: sec(NOW), ...over,
-});
+const NOW = Date.now();
+const login = loginsAt(NOW);
 const ROWS = [
   login("harbor", "Harbor work", "harbor@made-up.invalid", { selected: true }),
   login("pier", "Pier spare", "pier@made-up.invalid", { seven_day_used_percent: 100 }),

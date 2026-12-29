@@ -10,6 +10,7 @@ package splice.dialect.chat
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
@@ -63,19 +64,18 @@ public class PassedChatStream internal constructor(
     private val usageAsked: Boolean,
     private val meter: ChatAnswerMeter,
 ) {
-    private val json = ChatPassthrough()
     private var done = false
 
     /** [event], one event of the server's stream without the blank line that ends it, as the client gets it: itself,
-     *  unless it carries usage this client did not ask for. Then the frame that carries nothing else is null, and one
-     *  that carries a choice too is that frame without its usage. */
+     *  unless it carries usage this client did not ask for. Then a frame with no choice and no error is null, and one
+     *  that carries either is that frame without its usage. */
     public fun event(event: String): String? {
         val data = event.lineSequence().filter { it.startsWith(DATA_FIELD) }
             .joinToString("\n") { it.removePrefix(DATA_FIELD).trim() }
         if (data == CHAT_DONE) done = true
-        meter.data(data)
-        val frame = unasked(data) ?: return event
-        if ((frame[FRAME_CHOICES] as? JsonArray).isNullOrEmpty()) return null
+        val frame = meter.data(data)?.takeIf { !usageAsked && it[FRAME_USAGE] is JsonObject } ?: return event
+        val failed = (frame[FRAME_ERROR] ?: JsonNull) != JsonNull
+        if (!failed && (frame[FRAME_CHOICES] as? JsonArray).isNullOrEmpty()) return null
         val plain = "$DATA_FIELD ${JsonWire.string(JsonObject(frame - FRAME_USAGE))}"
         return (event.lineSequence().filterNot { it.startsWith(DATA_FIELD) } + plain).joinToString("\n")
     }
@@ -85,17 +85,14 @@ public class PassedChatStream internal constructor(
         meter.closed()
         return "$DATA_FIELD $CHAT_DONE".takeUnless { done }
     }
-
-    /** [data] as the frame it is, when it carries usage this stream's client did not ask for; else null. */
-    private fun unasked(data: String): JsonObject? =
-        if (usageAsked) null else json.objectOf(data)?.takeIf { it[FRAME_USAGE] is JsonObject }
 }
 
-// The two fields of a chat request the relay reads, and the two of a stream's frame.
+// The two fields of a chat request the relay reads, and the three of a stream's frame.
 private const val STREAM_FLAG = "stream"
 private const val STREAM_OPTIONS = "stream_options"
 private const val FRAME_USAGE = "usage"
 internal const val FRAME_CHOICES = "choices"
+private const val FRAME_ERROR = "error"
 
 // An SSE event's data line, and the data that ends an OpenAI chat stream.
 private const val DATA_FIELD = "data:"

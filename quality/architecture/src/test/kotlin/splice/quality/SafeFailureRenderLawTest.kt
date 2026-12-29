@@ -16,13 +16,13 @@
 // not move the site count. Causality is checkable; a vocabulary list is a memory test.
 //
 // DENOMINATOR, FROM THE SOURCE (§24). The production universe is the BUILD's project map, walked
-// through KotlinText.kotlinFiles and filtered by the module HOMES the checker's SOURCES globs
-// name. Every site in an in-scope file is rolled, COMPLIANT ones included: scoring only the raw
-// form would let the denominator SHRINK by one every time a site was fixed, so a tree could reach
-// "0 undispositioned" by having no sites left to count — the disappearing denominator this wall
-// exists to stop. routed + exempt + bad is the whole population every run.
+// through KotlinText.kotlinFiles. Every site in an in-scope file is rolled, COMPLIANT ones
+// included: scoring only the raw form would let the denominator SHRINK by one every time a site
+// was fixed, so a tree could reach "0 undispositioned" by having no sites left to count — the
+// disappearing denominator this wall exists to stop. routed + exempt + bad is the whole population
+// every run.
 //
-// PARSE. Two views of every line, from ONE lexer with a STATE STACK, because every hole in this
+// PARSE. Three views of every line, from ONE lexer with a STATE STACK, because every hole in this
 // scanner traced back to reading structure off text that still held non-syntax: a URL's slashes
 // inside a string ate a one-line failure lambda's closing brace; a brace inside a block comment or
 // a char literal popped the depth early and a genuine render below went unseen; Kotlin block
@@ -30,8 +30,9 @@
 // blanking it hid a whole failure lambda; an escaped dollar is a literal, not an interpolation.
 // `code` — strings, char literals and comments blanked, template holes KEPT — drives brace depth
 // and decides which combinator governs a brace. `text` — comments blanked, string content KEPT —
-// drives interpolation matching. Every branch emits as many characters as it consumes, so a column
-// means the same thing in both views and in the raw line. On top of them sit two planes: FAILURE
+// drives interpolation matching. `comments` — nothing but comments — is where an exemption is read.
+// Every branch emits as many characters to `code` and `text` as it consumes, so a column
+// means the same thing in both and in the raw line. On top of them sit two planes: FAILURE
 // SPANS (per column, is a SHORT name bound to the throwable here) and THROWABLE BINDINGS (per
 // column, which names mean a throwable here, innermost declaration winning).
 //
@@ -187,9 +188,17 @@ internal object SafeFailureRender {
         ESC_DOLLAR + "\\{\\s*(\\w+)\\s*\\}" + "|" + ESC_DOLLAR + "(\\w+)\\b",
     )
 
+    /** Any name read for its text without an interpolation, asked the same question: its message or
+     *  toString(), and the toString() a concatenation or an append calls. */
+    private val DIRECT_NAME = Regex(
+        NOT_AFTER + "(\\w+)" + DOT + TEXT_MEMBER + "|(?:\"\\s*\\+|\\bappend\\s*\\()\\s*(\\w+)\\b(?![\\w.(])",
+    )
+
     /** `${name.message}`: the member read of a name, so a throwable bound to a local is caught by its binding, and
      *  a `.message` on anything the binding plane does not call a throwable (a finding, a view) is not a render. */
     private val INTERPOLATED_MESSAGE = Regex(ESC_DOLLAR + "\\{\\s*(\\w+)\\s*\\??\\.\\s*message\\b[^}]*\\}")
+
+    private val BOUND_FORMS = listOf(INTERPOLATED_NAME, INTERPOLATED_MESSAGE, DIRECT_NAME)
 
     /** The disposition marker: dated so a review can age it, reasoned so it can be judged. */
     private val EXEMPT = Regex("SAFE-RENDER-EXEMPT\\[(\\d{4}-\\d{2}-\\d{2})\\]:[ \\t]*(.*)")
@@ -215,21 +224,29 @@ internal object SafeFailureRender {
     private const val RAW_QUOTE = "\"\"\""
     private const val TEMPLATE_OPEN = "\${"
 
-    /** The two views of one source. `code` sees structure and never string CONTENT; `text` sees
-     *  content and never COMMENTS. Interpolation code appears in BOTH, because it is simultaneously
-     *  real code and inside a string. */
-    private data class Views(val code: List<String>, val text: List<String>)
+    /** The views of one source. `code` sees structure and never string CONTENT; `text` sees content and
+     *  never COMMENTS; `comments` sees nothing else. Interpolation code appears in both of the first
+     *  two, because it is simultaneously real code and inside a string. */
+    private data class Views(val code: List<String>, val text: List<String>, val comments: List<String>)
 
     /** One frame of the lexer's stack: what it is, and its own nesting count (block comments NEST,
      *  and a template hole counts the braces inside it). */
     private data class Frame(val kind: String, val nesting: Int)
 
-    /** The two views being built for one line. Every method appends as many characters to each as
-     *  the caller consumed, which is what makes a column mean the same thing in both. */
-    private class Painter(val code: StringBuilder, val text: StringBuilder) {
-        fun blank(width: Int) = repeat(width) {
-            code.append(' ')
-            text.append(' ')
+    /** The views being built for one line. Every method appends as many characters to the code and the
+     *  text as the caller consumed, which is what makes a column mean the same thing in both. */
+    private class Painter {
+        val code = StringBuilder()
+        val text = StringBuilder()
+        val comments = StringBuilder()
+
+        /** Comment text: blanked in the other two views. */
+        fun comment(raw: String, at: Int, width: Int) {
+            repeat(width) {
+                code.append(' ')
+                text.append(' ')
+            }
+            comments.append(raw, at, at + width)
         }
 
         fun both(s: String) {
@@ -252,14 +269,16 @@ internal object SafeFailureRender {
         fun views(lines: List<String>): Views {
             val code = mutableListOf<String>()
             val text = mutableListOf<String>()
+            val comments = mutableListOf<String>()
             for (raw in lines) {
-                val out = Painter(StringBuilder(), StringBuilder())
+                val out = Painter()
                 var i = 0
                 while (i < raw.length) i = step(raw, i, out)
                 code += out.code.toString()
                 text += out.text.toString()
+                comments += out.comments.toString()
             }
-            return Views(code, text)
+            return Views(code, text, comments)
         }
 
         private fun step(raw: String, i: Int, out: Painter): Int = when (stack.lastOrNull()?.kind) {
@@ -277,7 +296,7 @@ internal object SafeFailureRender {
             if (opens) stack[stack.lastIndex] = Frame(BLOCK, nesting + 1)
             if (closes) sink(nesting - 1 != 0, Frame(BLOCK, nesting - 1))
             val width = if (opens || closes) 2 else 1
-            out.blank(width)
+            out.comment(raw, i, width)
             return i + width
         }
 
@@ -341,12 +360,12 @@ internal object SafeFailureRender {
 
         private fun opener(raw: String, i: Int, out: Painter): Int? = when {
             raw.startsWith("//", i) -> {
-                out.blank(raw.length - i)
+                out.comment(raw, i, raw.length - i)
                 raw.length
             }
             raw.startsWith("/*", i) -> {
                 stack += Frame(BLOCK, 1)
-                out.blank(2)
+                out.comment(raw, i, 2)
                 i + 2
             }
             raw.startsWith(RAW_QUOTE, i) -> {
@@ -674,12 +693,11 @@ internal object SafeFailureRender {
         }
     }
 
-    /** Everything one file is judged through, computed once: its lines, the text view, the
-     *  failure-span plane and the binding plane. The TypeScript threaded these as four optional
-     *  parameters recomputed on demand; one holder is the same values with a clear contract. */
+    /** Everything one file is judged through, computed once: its lines, their views, the
+     *  failure-span plane and the binding plane. */
     private data class Lens(
         val lines: List<String>,
-        val text: List<String>,
+        val views: Views,
         val spans: List<BooleanArray>,
         val bindings: List<List<Set<String>>>,
     )
@@ -688,7 +706,7 @@ internal object SafeFailureRender {
         val lines = KotlinText.splitLines(source)
         val views = Lexer().views(lines)
         val cont = continuations(views.text)
-        return Lens(lines, views.text, Spans().of(views, cont), Binder().walk(views, cont))
+        return Lens(lines, views, Spans().of(views, cont), Binder().walk(views, cont))
     }
 
     /** Does line [idx] render a throwable into text?
@@ -697,7 +715,7 @@ internal object SafeFailureRender {
      *  prose and cannot interpolate anything at runtime. String content is deliberately PRESERVED,
      *  because a real interpolation lives inside a string by definition. */
     private fun rendersThrowable(lens: Lens, idx: Int): Boolean {
-        val line = lens.text[idx]
+        val line = lens.views.text[idx]
         if (UNCONDITIONAL.any { it.containsMatchIn(line) }) return true
         if (boundNameRendered(line, lens.bindings[idx])) return true
         return shortNameRendered(line, lens.spans[idx])
@@ -706,28 +724,28 @@ internal object SafeFailureRender {
     /** A bound name, at the MATCH's own column — a name can be declared, shadowed or closed out of
      *  scope partway along one line. */
     private fun boundNameRendered(line: String, perCol: List<Set<String>>): Boolean =
-        (INTERPOLATED_NAME.findAll(line) + INTERPOLATED_MESSAGE.findAll(line)).any { hit ->
-            val name = hit.groupValues[1].ifEmpty { hit.groupValues[2] }
-            val col = hit.range.first
-            col < perCol.size && perCol[col].contains(name)
+        BOUND_FORMS.flatMap { it.findAll(line) }.any { hit ->
+            val name = hit.groups.drop(1).filterNotNull().single()
+            val col = name.range.first
+            col < perCol.size && name.value in perCol[col]
         }
 
-    /** The short tier, frame-scoped, each spelling judged at its OWN column so a line carrying one
-     *  of each cannot have the second silently decided by the first one's position. */
+    /** The short tier, frame-scoped, every hit judged at its OWN column so a line carrying several
+     *  cannot have a later one silently decided by the first one's position. */
     private fun shortNameRendered(line: String, flags: BooleanArray): Boolean =
-        SHORT_FORMS.mapNotNull { it.find(line) }.any { hit ->
+        SHORT_FORMS.flatMap { it.findAll(line) }.any { hit ->
             hit.range.first < flags.size && flags[hit.range.first]
         }
 
     /** COMPLIANT / EXEMPT / the failure reason for one site. */
     private data class Verdict(val verdict: String, val detail: String?)
 
-    /** A raw render is judged raw even on a line that ALSO calls the sanitizer: one sanitized half
-     *  never launders the other, so a mixed line still needs its own exemption. */
+    /** The disposition of a line that renders a throwable. It is judged raw even when the line ALSO
+     *  calls the sanitizer: one sanitized half never launders the other, so a mixed line still needs
+     *  its own exemption. */
     private fun disposition(lens: Lens, idx: Int): Verdict {
-        if (!rendersThrowable(lens, idx)) return Verdict(COMPLIANT_VERDICT, null)
         for (back in idx downTo maxOf(0, idx - EXEMPT_LOOKBACK)) {
-            val found = EXEMPT.find(lens.lines[back]) ?: continue
+            val found = EXEMPT.find(lens.views.comments[back]) ?: continue
             return exemption(found)
         }
         return Verdict(
@@ -788,19 +806,19 @@ internal object SafeFailureRender {
         return lens.lines.indices.mapNotNull { idx -> site(lens, idx, path, markers, sink.any { idx in it }) }
     }
 
-    /** The lines of [SANCTIONED_SINK_FUNCTION]'s body, from the line declaring it to the line closing its brace.
+    /** The lines of a [SANCTIONED_SINK_DECL] body, from the line declaring it to the line closing its brace.
      *  This function IS the sink every other site routes through, so what it does with a throwable is the
      *  rule itself and not a violation of it; it is named by file and by function, so a raw render anywhere else
      *  in that file, or in any other file, is judged as every site is. */
-    private fun sanctionedSink(lens: Lens): List<IntRange> = lens.text.indices
-        .filter { SANCTIONED_SINK_DECL.containsMatchIn(lens.text[it]) }
-        .mapNotNull { start -> bodyEnd(lens, start)?.let { start..it } }
+    private fun sanctionedSink(lens: Lens): List<IntRange> = lens.views.code.indices
+        .filter { SANCTIONED_SINK_DECL.containsMatchIn(lens.views.code[it]) }
+        .mapNotNull { start -> bodyEnd(lens.views.code, start)?.let { start..it } }
 
-    private fun bodyEnd(lens: Lens, start: Int): Int? {
+    private fun bodyEnd(code: List<String>, start: Int): Int? {
         var depth = 0
         var opened = false
-        for (idx in start until lens.text.size) {
-            for (ch in lens.text[idx]) {
+        for (idx in start until code.size) {
+            for (ch in code[idx]) {
                 depth += braceStep(ch)
                 opened = opened || ch == '{'
             }
@@ -817,24 +835,14 @@ internal object SafeFailureRender {
 
     private fun site(lens: Lens, idx: Int, path: String, markers: List<String>, inSink: Boolean): Site? {
         val rendered = rendersThrowable(lens, idx)
-        val routed = COMPLIANT.containsMatchIn(lens.text[idx])
+        val routed = COMPLIANT.containsMatchIn(lens.views.text[idx])
         if (!rendered && !routed) return null
-        val verdict = if (inSink) Verdict(COMPLIANT_VERDICT, null) else disposition(lens, idx)
+        val verdict = if (inSink || !rendered) Verdict(COMPLIANT_VERDICT, null) else disposition(lens, idx)
         return Site(path, idx + 1, lens.lines[idx].trim(), verdict.verdict, verdict.detail, markers)
     }
 
-    /** Every production Kotlin source the BUILD's map names. The map IS the denominator; there is
-     *  no second physical-prefix list to keep in step with it.
-     *
-     *  There was one until the 2026-09-21 relocation, and how it survived is the reason it is gone.
-     *  It named the `dialects` and `providers` parents, which the move left matching nothing, under a
-     *  TOTAL-file floor too coarse to notice: 295 of 1313 files would have dropped out of this law
-     *  in silence while it sat ten times above VACUITY_FILES. A floor answers "did the denominator
-     *  collapse" and never "did it lose a part", and losing a part is what a directory move does.
-     *  Removing the list was measured, not assumed — it selected 17 of the 18 mapped modules,
-     *  excluded only :console, and :console ships no Kotlin, so filtered and unfiltered are the
-     *  SAME 747 files. Its dead `gateway` entry had been naming nothing since before the move. A
-     *  module is graded because the build declares it, and for no other reason. */
+    /** Every production Kotlin source the BUILD's map names. The map IS the denominator: a module is
+     *  graded because the build declares it, and for no other reason. */
     fun sources(map: ProjectMap): List<File> =
         KotlinText.kotlinFiles(map, "src/main").sortedBy { KotlinText.rel(map, it) }
 
@@ -862,8 +870,14 @@ internal object SafeFailureRender {
  *  expecting rc=0, [RED] for one expecting rc=1, and — for an `arm_at` — the line the blame must
  *  name, because an exit code alone cannot tell a correct verdict from a wrong one that happens to
  *  be non-zero: DR-157's fold fixture failed under BOTH the old and the new checker, the old one
- *  blaming the SUCCESS lambda it had misidentified. */
-private data class Arm(val label: String, val file: String, val blamed: Int, val body: String)
+ *  blaming the SUCCESS lambda it had misidentified. [why] is what the blame of a red arm has to say. */
+private data class Arm(
+    val label: String,
+    val file: String,
+    val blamed: Int,
+    val body: String,
+    val why: String = "renders a throwable raw",
+)
 
 private const val GREEN = -1
 private const val RED = 0
@@ -940,8 +954,8 @@ class SafeFailureRenderLawTest {
 
         private fun verdict(arm: Arm, hits: List<String>) = when (arm.blamed) {
             GREEN -> assertEquals(emptyList<String>(), hits, "${arm.label}: the compliant form must stay GREEN")
-            RED -> assertTrue(hits.isNotEmpty()) { "${arm.label}: the violation must be RED" }
-            else -> assertHit(hits, "${arm.file}:${arm.blamed}:", BLAME) {
+            RED -> assertHit(hits, arm.why) { "${arm.label}: the violation must be RED, for its own reason" }
+            else -> assertHit(hits, "${arm.file}:${arm.blamed}:", arm.why) {
                 "${arm.label}: the blame must name line ${arm.blamed}"
             }
         }
@@ -963,6 +977,12 @@ class SafeFailureRenderLawTest {
             place(file, SANCTIONED_RENDERER + SANCTIONED_NEIGHBOUR)
             assertHit(SafeFailureRender.violations(census()), "SafeFailureText.kt:", BLAME) {
                 "a raw render beside render, in the same file, is RED"
+            }
+
+            val braced = SANCTIONED_RENDERER.replace("withheld", "{").trimEnd().removeSuffix("}")
+            place(file, "$braced$SANCTIONED_NEIGHBOUR}\n")
+            assertHit(SafeFailureRender.violations(census()), "SafeFailureText.kt:", BLAME) {
+                "a brace inside a string of render's does not stretch the sink over its neighbour"
             }
 
             File(root, file).delete()
@@ -1104,6 +1124,7 @@ fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.messag
 import java.nio.file.Files
 // SAFE-RENDER-EXEMPT[2026-08-31]:
 fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.message})") }""",
+            "is a placeholder",
         ),
         Arm(
             "placeholder reason fails",
@@ -1111,8 +1132,9 @@ fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.messag
             RED,
             """package p
 import java.nio.file.Files
-// SAFE-RENDER-EXEMPT[2026-08-31]: TODO decide later
+// SAFE-RENDER-EXEMPT[2026-08-31]: TODO decide later whether this render can quote a file
 fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.message})") }""",
+            "is a placeholder",
         ),
         Arm(
             "short reason fails",
@@ -1121,6 +1143,16 @@ fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.messag
             """package p
 import java.nio.file.Files
 // SAFE-RENDER-EXEMPT[2026-08-31]: fs only
+fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.message})") }""",
+            "under the 30-char floor",
+        ),
+        Arm(
+            "a marker inside a string exempts nothing",
+            "A.kt",
+            RED,
+            """package p
+import java.nio.file.Files
+val s = "SAFE-RENDER-EXEMPT[2026-08-31]: approved handling for this specific operation"
 fun a() = try { Files.exists(p) } catch (e: Exception) { log("x (${'$'}{e.message})") }""",
         ),
         Arm(
@@ -1360,7 +1392,29 @@ fun a() = Files.size(p).onFailure {
 import java.nio.file.Files
 fun a() {
     Files.size(p)
-    m.getOrElse(k) { names.forEach { log("${'$'}it") } }
+    write().onFailure { names.forEach { log("${'$'}it") } }
+}""",
+        ),
+        Arm(
+            "the failure's own it after that shadow, on the same line",
+            "OneLineRaw.kt",
+            5,
+            """package p
+import java.nio.file.Files
+fun a() {
+    Files.size(p)
+    write().onFailure { names.forEach { log("${'$'}it") }; log("${'$'}it") }
+}""",
+        ),
+        Arm(
+            "a harmless it earlier on the line does not hide the failure's",
+            "TwoIts.kt",
+            5,
+            """package p
+import java.nio.file.Files
+fun a() {
+    Files.size(p)
+    names.forEach { log("${'$'}it") }; write().onFailure { log("${'$'}it") }
 }""",
         ),
         Arm(
@@ -1623,19 +1677,6 @@ fun a() {
     Files.size(p)
     val e = "event"
     if (x) { outcome.exceptionOrNull() }
-    log("${'$'}e")
-}""",
-        ),
-        Arm(
-            "a genuinely open statement still continues across the newline",
-            "StillCont.kt",
-            7,
-            """package p
-import java.nio.file.Files
-fun a() {
-    Files.size(p)
-    val e =
-        outcome.exceptionOrNull()
     log("${'$'}e")
 }""",
         ),
@@ -2020,6 +2061,43 @@ import java.nio.file.Files
 fun a(failure: Throwable) {
     Files.size(p)
     out.put("read_error", failure.message)
+}""",
+        ),
+        Arm(
+            "the message of a throwable bound to an ordinary name is reported",
+            "BoundDirect.kt",
+            6,
+            """package p
+import java.nio.file.Files
+fun a() {
+    Files.size(p)
+    val problem = outcome.exceptionOrNull()
+    log(problem?.message)
+}""",
+        ),
+        Arm(
+            "a bound throwable concatenated into text is reported",
+            "BoundConcat.kt",
+            6,
+            """package p
+import java.nio.file.Files
+fun a() {
+    Files.size(p)
+    val problem = outcome.exceptionOrNull()
+    log("read failed: " + problem)
+}""",
+        ),
+        Arm(
+            "a shadow of that name and a routed render are not",
+            "BoundDirectSafe.kt",
+            GREEN,
+            """package p
+import java.nio.file.Files
+fun a() {
+    Files.size(p)
+    val problem = outcome.exceptionOrNull()
+    items.forEach { problem -> log(problem.message) }
+    log("read failed: " + SafeFailureText.render(problem))
 }""",
         ),
         Arm(

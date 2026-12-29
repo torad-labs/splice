@@ -51,7 +51,9 @@ function callsOf(repoRoot: string, settingsText: string): CallMatch[] {
     if (proc.exitCode !== 0) {
       throw new Error(`gate: ast-grep could not read settings.gradle.kts (exit ${proc.exitCode}): ${proc.stderr.toString().trim()}`);
     }
-    const hits = JSON.parse(proc.stdout.toString() || "[]") as { range: { start: { line: number } }; text: string }[];
+    const out = proc.stdout.toString();
+    if (out.trim() === "") throw new Error("gate: ast-grep printed no result for settings.gradle.kts, so its included builds are unknown");
+    const hits = JSON.parse(out) as { range: { start: { line: number } }; text: string }[];
     return hits.map((h) => ({ line: h.range.start.line + 1, text: h.text }));
   } finally {
     rmSync(dir, { recursive: true, force: true });

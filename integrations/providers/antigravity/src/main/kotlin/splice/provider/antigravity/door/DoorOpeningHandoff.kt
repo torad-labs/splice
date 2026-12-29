@@ -49,8 +49,10 @@ public class DoorOpeningHandoff {
         system?.takeIf { it.isNotBlank() }?.let { "System instructions:\n$it" }
 
     internal fun history(earlier: List<String>): String? =
-        earlier.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = "Conversation so far:\n\n")
+        earlier.takeIf { it.isNotEmpty() }?.joinToString("\n\n", prefix = DOOR_HISTORY_PREFIX)
 }
+
+internal const val DOOR_HISTORY_PREFIX: String = "Conversation so far:\n\n"
 
 private const val COMPACT_SUMMARY_OPENING =
     "This session is being continued from a previous conversation that ran out of context."

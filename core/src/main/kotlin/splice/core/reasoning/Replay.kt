@@ -5,9 +5,6 @@
 // empty — byte-identity with JSON.stringify); decode rejects foreign/garbled payloads with
 // null (the block is silently dropped, exactly as under pure amnesia) and requires a
 // non-empty id + encrypted_content; decoded items ALWAYS carry a summary array.
-// The pair were top-level functions until the 2026-08-16 style migration (HD-M8); they now live on
-// the ReasoningReplay object, which makes "encode and decode stay PAIRED" structural rather than a
-// comment. Same names, same bodies, same bytes.
 // 2026-10-23: a run of reasoning items GPT gave in a row reaches Claude Code as ONE redacted_thinking block, whose
 // data is the items' v1 envelopes in order, joined by REASONING_RUN_SEPARATOR, which base64 never writes. Claude
 // Code draws each block as an empty "Thinking…" row, and gpt-6.1-sol gave nine items before one exec call (turn
@@ -79,7 +76,6 @@ public object ReasoningReplay {
     }
 
     /** redacted_thinking `data` -> Responses `reasoning` input item, or null for foreign data. */
-    // foreign/garbled payloads pass through as null
     public fun decodeReasoningEnvelope(data: String?, log: LogSink = LogSink(DaemonLog::write)): JsonObject? {
         val parsed = parseEnvelope(data)
         val tagOk = (parsed?.get(FIELD_TAG) as? JsonPrimitive)?.content == REASONING_ENVELOPE_TAG

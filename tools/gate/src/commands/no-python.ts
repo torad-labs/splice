@@ -10,6 +10,7 @@
 // as the reason. Exit 0 with output would merely be a note nobody has to act on.
 import { WallError, guardVerdict, wall } from "../lib/no-python.ts";
 import { layout } from "../lib/repo.ts";
+import { reportWall } from "../lib/wall-report.ts";
 
 export const usage = "no-python [--guard]                  the no-Python wall; --guard judges a PreToolUse event on stdin";
 
@@ -19,23 +20,7 @@ export async function noPython(argv: readonly string[]): Promise<number> {
     console.error(`gate no-python: unknown argument(s) ${argv.join(" ")} — only --guard is accepted`);
     return 2;
   }
-  try {
-    const report = wall(layout().repoRoot);
-    for (const line of report.lines) console.log(line);
-    if (report.problems.length) {
-      console.error(`\nFAIL: no-python wall — ${report.problems.length} problem(s):`);
-      for (const p of report.problems) console.error("  x " + p);
-      return 1;
-    }
-    console.log(`\n${report.summary}`);
-    return 0;
-  } catch (e) {
-    if (e instanceof WallError) {
-      console.error(e.message);
-      return e.exit;
-    }
-    throw e;
-  }
+  return reportWall("no-python", () => wall(layout().repoRoot), WallError);
 }
 
 async function guard(): Promise<number> {

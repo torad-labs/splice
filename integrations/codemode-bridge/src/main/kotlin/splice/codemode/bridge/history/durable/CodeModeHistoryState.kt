@@ -1,5 +1,3 @@
-// Moved out of CodeModeHistoryStorage.kt on Nov 10, 2026 (concentration): the state a conversation's history holds,
-// and what its journal held when the storage last read or wrote it, which the storage and its migration both build.
 package splice.codemode.bridge.history.durable
 
 import kotlinx.serialization.Serializable

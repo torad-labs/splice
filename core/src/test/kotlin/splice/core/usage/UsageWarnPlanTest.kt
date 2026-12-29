@@ -45,6 +45,9 @@ class UsageWarnPlanTest {
     fun `a window with no reset instant is still live`() {
         val warn = UsageWarnPolicy.computeUsageWarn(plan = plan(sevenDay = QuotaWindowView(90, null)))
         assertEquals(UsageWarn("warn", 90, "quota_7d", null), warn)
+
+        val pastAnyInstant = UsageWarnPolicy.computeUsageWarn(plan = plan(QuotaWindowView(90, Long.MAX_VALUE)))
+        assertEquals(UsageWarn("warn", 90, "quota_5h", null), pastAnyInstant, "no such instant to name")
     }
 
     @Test

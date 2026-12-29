@@ -36,7 +36,7 @@ public object ClaudeArgv {
     /** Each option among [args] where the client reads it, past the values of the options before it, up to the `--`
      *  that is no option's value (`--system-prompt --` takes it). A cluster gives one option per letter, all at its
      *  word. A word that cannot be placed is passed over alone. */
-    internal fun placed(args: List<String>): List<PlacedOption> {
+    public fun placed(args: List<String>): List<PlacedOption> {
         val placed = ArrayList<PlacedOption>()
         var at = 0
         while (at < args.size && args[at] != END_OF_OPTIONS) {
@@ -186,14 +186,14 @@ public data class ClaudeOptions(val names: List<String>, val pluginDirs: List<St
 
 /** One option of an argv: its [name] (`--model`, `-r`), the [index] of the word that names it, the value [attached] to
  *  that word (`--model=opus`, `-rID`), and the words [following] it that it takes. */
-internal data class PlacedOption(
+public data class PlacedOption(
     val name: String,
     val index: Int,
     val attached: String? = null,
     val following: List<String> = emptyList(),
 ) {
-    val values: List<String> get() = listOfNotNull(attached) + following
-    val value: String? get() = attached ?: following.firstOrNull()
+    public val values: List<String> get() = listOfNotNull(attached) + following
+    public val value: String? get() = attached ?: following.firstOrNull()
 }
 
 /** The words read from one place in an argv, and where the next read starts. */

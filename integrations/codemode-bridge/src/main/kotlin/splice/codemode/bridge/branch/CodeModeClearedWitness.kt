@@ -49,11 +49,7 @@ internal class CodeModeClearedWitness(
         items.forEach { element ->
             val item = element as? JsonObject
             val id = item?.let { text(it, "call_id") }.orEmpty()
-            when (item?.let { text(it, "type") }) {
-                "function_call" -> authorize(id, start)
-                "function_call_output" -> Unit
-                else -> Unit
-            }
+            if (item?.let { text(it, "type") } == "function_call") authorize(id, start)
             val replacement = normalized(item, id)
             if (replacement == null) {
                 feed(element)

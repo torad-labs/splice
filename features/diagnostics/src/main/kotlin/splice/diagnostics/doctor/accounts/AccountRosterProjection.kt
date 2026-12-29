@@ -152,16 +152,8 @@ internal class AccountRosterProjection {
         }
     }
 
-    private fun selector(head: String, row: JsonObject): String? {
-        val gatewayLabels = row["gateway_labels"] as? JsonObject
-        val labels = row["account_labels"] as? JsonObject
-        val label = when {
-            gatewayLabels?.containsKey(head) == true -> JsonScalars.str(gatewayLabels, head)
-            labels?.containsKey(head) == true -> JsonScalars.str(labels, head)
-            else -> JsonScalars.str(row, "selector_key") ?: JsonScalars.str(row, ACCOUNT_LABEL_FIELD)
-        }
-        return (label ?: "primary").takeIf(AccountLabelPolicy::isSelector)
-    }
+    private fun selector(head: String, row: JsonObject): String? =
+        (refusals.label(head, row) ?: "primary").takeIf(AccountLabelPolicy::isSelector)
 
     private fun native(head: String, row: JsonObject): NativeLoginHealth? {
         val place = (row["login_place"] as? JsonObject)?.let { JsonScalars.str(it, "id") } ?: return null

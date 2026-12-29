@@ -48,6 +48,14 @@ class TerminalLimitCooldownTest {
 
         assertNull(cooldown.terminalLimit, "a different later cooldown does not revive expired provider words")
         assertEquals(120_000L, cooldown.remainingMs())
+
+        // The other order: the refusal lands while that longer cooldown runs, and still ends at its own 20 s.
+        cooldown.refused(cause)
+        now += 19_999L
+        assertEquals(cause, cooldown.terminalLimit)
+        now += 1L
+        assertNull(cooldown.terminalLimit, "a different earlier cooldown does not lengthen the refusal")
+        assertEquals(100_000L, cooldown.remainingMs(), "and the refusal does not shorten that cooldown")
     }
 
     @Test

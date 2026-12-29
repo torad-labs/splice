@@ -1,19 +1,12 @@
-// NEW: (login UX, 2026-08-01) the in-session login receipt.
+// NEW: (login UX, 2026-08-01) the in-session login receipt: how a sign-in run in a terminal (`<head> login`) ended,
+// told to that head's session.
 //
-// THE PROBLEM. `/login` runs the sign-in DETACHED, so every message the flow prints — "signed in",
-// "the code expired", the kimi user code — goes to /dev/null. The session that asked for the login
-// therefore never learns what happened. That is what "kimi and grok don't confirm the login" is:
-// not a missing browser page but a missing channel back.
+// A browser page cannot confirm every sign-in. kimi is an RFC 8628 device flow: the browser stays on the provider's own
+// page and there is no redirect target for splice to render, so the confirmation is said in the client.
 //
-// A browser page CANNOT be the answer for every head. kimi is an RFC 8628 device flow: the browser
-// stays on the provider's own page and there is no redirect target for splice to render. Both
-// opencode's Kimi plugin and Kilo Code (which deliberately MIGRATED from browser-callback OAuth to
-// device auth, PR #4178) confirm in-client for exactly this reason — a status surface, not a
-// redirect. This file is that surface for splice.
-//
-// SHAPE. The login writes one short line; the head's /login hook reads and deletes it on the next
-// prompt. Deliberately NOT a socket or a daemon call: the login may outlive the session, run
-// before the daemon is up, or be run from a plain terminal, and a file survives all three. Stale
+// SHAPE. The terminal sign-in writes one short line; the head's /login hook (LoginScript) takes it at the next prompt
+// that is no /login. (`/login` itself signs nobody in: it opens the accounts page.) Deliberately NOT a socket or a
+// daemon call: the login may run before the daemon is up and outlive the session, and a file survives both. Stale
 // receipts self-expire so a login from an hour ago cannot confirm today's prompt.
 package splice.client.login
 
@@ -23,6 +16,8 @@ import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 
 public object LoginOutcomeFile {
 
@@ -73,7 +68,8 @@ public object LoginOutcomeFile {
     }
 
     /** Read and CONSUME a fresh receipt, or null. Consuming is the point: a confirmation is shown
-     *  once, not on every prompt for the rest of the session. */
+     *  once, not on every prompt for the rest of the session. It is claimed by renaming it, as the hook claims it, so
+     *  of two readers one tells it, and a receipt written meanwhile is kept for the next. */
     public fun consume(stateDir: Path, head: String, nowMs: Long = System.currentTimeMillis()): String? =
         // A receipt is a one-shot confirmation; an unreadable one is simply not shown.
         try {
@@ -85,9 +81,13 @@ public object LoginOutcomeFile {
 
     private fun readAndRemove(path: Path, nowMs: Long): String? {
         if (!Files.isRegularFile(path)) return null
-        val age = nowMs - Files.getLastModifiedTime(path).toMillis()
-        val text = Files.readString(path).trim()
-        Files.deleteIfExists(path) // consumed either way — a stale receipt must not linger
-        return text.takeIf { it.isNotEmpty() && age in 0..FRESH_WINDOW_MS }
+        val claimed = path.resolveSibling("${path.fileName}.claimed-${UUID.randomUUID()}")
+        Files.move(path, claimed, StandardCopyOption.ATOMIC_MOVE)
+        try {
+            val age = nowMs - Files.getLastModifiedTime(claimed).toMillis()
+            return Files.readString(claimed).trim().takeIf { it.isNotEmpty() && age in 0..FRESH_WINDOW_MS }
+        } finally {
+            Files.deleteIfExists(claimed) // consumed either way — a stale receipt must not linger
+        }
     }
 }

@@ -354,17 +354,14 @@ keeps `cache_control`. Anthropic's own Bedrock Mantle client sends the API key e
    id = "anthropic.claude-opus-5-5"
    label = "Claude Opus 5.5 (Bedrock)"
    context_window = 1000000
-   client_model = "claude-opus-5-5"
    [[providers.bedrock.models]]
    id = "anthropic.claude-sonnet-5"
    label = "Claude Sonnet 5 (Bedrock)"
    context_window = 1000000
-   client_model = "claude-sonnet-5"
    [[providers.bedrock.models]]
    id = "anthropic.claude-haiku-4-5"
    label = "Claude Haiku 4.5 (Bedrock)"
    context_window = 200000
-   client_model = "claude-haiku-4-5"
 
    [heads.claude-bedrock]
    provider = "bedrock"
@@ -377,9 +374,6 @@ keeps `cache_control`. Anthropic's own Bedrock Mantle client sends the API key e
    ```
 
 4. Why each line:
-   - `client_model` makes Claude Code treat the row as the Claude model it knows (capabilities, window), through
-     the head's `modelOverrides`, while the wire still sends the Bedrock id. It must start with `claude-`, one
-     row per name.
    - `discovery = { exclude = ["*"] }` admits nothing from discovery, so a head model no row declares refuses
      instead of waiting for a list. The daemon still asks `<base_url>/v1/models` at start and hourly, and logs
      once that no list came.

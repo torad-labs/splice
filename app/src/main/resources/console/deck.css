@@ -318,7 +318,6 @@
   --comp-line: 2.6rem;
   --comp-text-max: 14rem;
   --pdot: 0.55rem;
-  --chev: 0.85rem;
   --ctx-h: 1.6rem;
   --suggest-w: 26rem;
   --suggest-h: 22rem;
@@ -354,6 +353,23 @@
   /* a phone's foot: the composer, and the switch and the waiting count that sit above it there (max-width: 48rem) */
   --phone-comp-clear: calc(var(--edge) + var(--comp-stack-h) + var(--gap) + var(--bar-h) + var(--gap));
   --phone-switch-w: 10rem;
+
+  /* deterministic project/repo accent palette, derived strictly from the kit's pigments (never --vermilion):
+     deck-common.js projectAccent picks one, and Sessions and Teams draw it */
+  --proj-0: var(--prussian);
+  --proj-1: var(--verdigris);
+  --proj-2: var(--p-claude);
+  --proj-3: var(--p-grok);
+  --proj-4: var(--p-muse);
+  --proj-5: var(--p-chatgpt);
+  --proj-6: var(--p-deepseek);
+  --proj-7: var(--ormolu);
+  --proj-text-mix: 86%;
+  --proj-bg-mix: 14%;
+  --proj-border-mix: 34%;
+  --proj-rail-mix: 65%;
+  --proj-bar-w: 0.22rem;
+  --proj-dot-s: 0.5rem;
 
   --z-field: 0;
   --z-edge: 4;
@@ -442,6 +458,10 @@
   --pt-rim: rgb(64 46 20 / 0.07);
   --pt-rim-on: rgb(64 46 20 / 0.14);
   --pt-shadow: 0 1.4rem 2.6rem -1.4rem rgb(84 60 24 / 0.26), 0 0.2rem 0.6rem rgb(84 60 24 / 0.08);
+  --proj-text-mix: 48%;
+  --proj-bg-mix: 12%;
+  --proj-border-mix: 38%;
+  --proj-rail-mix: 72%;
 }
 @property --mat { syntax: "<number>"; inherits: false; initial-value: 1; }
 html { font-size: var(--root-size); background: var(--ground); color: var(--ink); color-scheme: dark; }
@@ -839,7 +859,8 @@ body.no-comp .scroll-edge.bottom { --bottom-edge-solid: var(--nocomp-edge-solid)
 .lens .lr-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .lens .lr-ask { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-3); font-family: var(--font-data); font-size: var(--fs-small); color: var(--vermilion); }
 .lens .lr-ask span { flex: 1; }
-.lens .lr-why { grid-column: 1 / -1; font-size: var(--fs-small); color: var(--vermilion); }
+.lens .lr-why, .lens .lr-problem { grid-column: 1 / -1; font-size: var(--fs-small); color: var(--vermilion); }
+.lens .lr-problem { overflow-wrap: anywhere; }
 .lens .kvs { display: grid; gap: var(--sp-2); }
 .lens .kvs div { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-small); color: var(--ink-quiet); }
 .lens .kvs b { font-family: var(--font-data); font-weight: var(--w-reg); color: var(--ink); text-align: right; overflow-wrap: anywhere; }
@@ -887,6 +908,7 @@ body.locked .centre > :not(.head):not(.lock-glass), body.locked .rail, body.lock
 .lock-say { color: var(--ink-quiet); }
 .lock-said { font-family: var(--font-data); font-size: var(--fs-small); color: var(--verdigris); }
 .lock-said[data-tone="bad"] { color: var(--vermilion); }
+.lock-blocked { grid-column: 1 / -1; margin: 0; color: var(--ormolu-text); }
 @media (max-width: 70rem) { .lock-glass, .lock-steps { grid-template-columns: 1fr; } }
 
 /* What this daemon left out of splice.toml. Keep this in the document flow, above the page it explains. */

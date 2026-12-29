@@ -45,6 +45,8 @@ function askOnce(text: string): string {
 }
 
 interface RunResult {
+  /** the exit status, or null for a command that never ran or was killed */
+  readonly code: number | null;
   readonly ok: boolean;
   readonly stdout: string;
   readonly stderr: string;
@@ -56,12 +58,27 @@ function run(cwd: string, argv: readonly string[]): RunResult {
   // invisible to git and gh while `Bun.which` — asked with the same PATH — saw it.
   try {
     const proc = Bun.spawnSync([...argv], { cwd, env: { ...process.env }, stdout: "pipe", stderr: "pipe" });
-    return { ok: proc.exitCode === 0, stdout: proc.stdout.toString().trim(), stderr: proc.stderr.toString().trim() };
+    return { code: proc.exitCode, ok: proc.exitCode === 0, stdout: proc.stdout.toString().trim(), stderr: proc.stderr.toString().trim() };
   } catch (error) {
     // A command that is not on PATH throws here; the shell printed "command not found" and carried
     // the failure in the status. Same shape, so every caller's own refusal is what gets reported.
-    return { ok: false, stdout: "", stderr: `promote: ${argv[0]} could not be run (${String(error)})` };
+    return { code: null, ok: false, stdout: "", stderr: `promote: ${argv[0]} could not be run (${String(error)})` };
   }
+}
+
+/** Whether origin has [ref]. `git ls-remote --exit-code` says 2 when it does not; any other failure is no answer. */
+function onOrigin(repoRoot: string, ref: string): boolean | Error {
+  const asked = run(repoRoot, ["git", "ls-remote", "--exit-code", "origin", ref]);
+  if (asked.ok) return true;
+  return asked.code === 2 ? false : new Error(`promote: origin did not say whether ${ref} exists; nothing was promoted\n${asked.stderr}`);
+}
+
+/** The commit origin's main is at now, never the one an earlier fetch left behind. */
+function fetchedMain(repoRoot: string): string | Error {
+  const fetched = run(repoRoot, ["git", "fetch", "-q", "origin"]);
+  if (!fetched.ok) return new Error(`promote: git fetch origin failed, so main may have moved; nothing was promoted\n${fetched.stderr}`);
+  const main = run(repoRoot, ["git", "rev-parse", "--verify", "origin/main"]);
+  return main.ok ? main.stdout : new Error(`promote: origin has no main to promote\n${main.stderr}`);
 }
 
 function fail(...lines: readonly string[]): number {
@@ -76,18 +93,19 @@ export async function promote(
 ): Promise<number> {
   if (argv.length > 0) return fail(`release promote: takes no arguments (got ${argv.join(" ")})`);
 
-  run(repoRoot, ["git", "fetch", "-q", "origin"]);
-
   // Pin the SHA the version is read from — everything below (display, confirmation, push) refers to
   // THIS commit, so what the operator confirms is exactly what ships (review of #86: the first-
   // promotion push resolved origin/main at push time, after an interactive prompt of unbounded
   // duration, so main advancing mid-prompt could silently change what got promoted).
-  const mainSha = run(repoRoot, ["git", "rev-parse", "origin/main"]).stdout;
+  const mainSha = fetchedMain(repoRoot);
+  if (mainSha instanceof Error) return fail(mainSha.message);
   const shim = run(repoRoot, ["git", "show", `${mainSha}:${SHIM_RELATIVE}`]).stdout;
   const version = /^SPLICE_GATEWAY_VERSION="([^"]+)"$/m.exec(shim)?.[1] ?? "";
   if (version === "") return fail("promote: could not read SPLICE_GATEWAY_VERSION from origin/main");
 
-  if (run(repoRoot, ["git", "ls-remote", "--exit-code", "--tags", "origin", `refs/tags/v${version}`]).ok) {
+  const tagged = onOrigin(repoRoot, `refs/tags/v${version}`);
+  if (tagged instanceof Error) return fail(tagged.message);
+  if (tagged) {
     return fail(
       `promote: tag v${version} already exists — bump the version on main first (Versions.kt,`,
       `         ${SHIM_RELATIVE}, package.json move together).`,
@@ -99,7 +117,9 @@ export async function promote(
   // a push event is a push event). So seed from the CURRENT PROD-LESS state only via the API ref
   // create, which is a push of main's tip and WILL fire release.yml once, publishing v<version>.
   // That is the correct first promotion, stated rather than hidden.
-  if (!run(repoRoot, ["git", "ls-remote", "--exit-code", "origin", "refs/heads/prod"]).ok) {
+  const hasProd = onOrigin(repoRoot, "refs/heads/prod");
+  if (hasProd instanceof Error) return fail(hasProd.message);
+  if (!hasProd) {
     console.log("promote: prod does not exist yet. Creating it IS the first promotion:");
     console.log(`         release.yml will fire and publish v${version} to splice.torad.ai/download from ${mainSha}.`);
     if (Bun.env.PROMOTE_YES !== "1") {
@@ -110,15 +130,16 @@ export async function promote(
     // that main still points at the confirmed SHA before pushing it. The push itself uses the
     // PINNED sha — never a re-resolved ref — so a race can only abort, never promote something the
     // operator did not see.
-    run(repoRoot, ["git", "fetch", "-q", "origin"]);
-    const now = run(repoRoot, ["git", "rev-parse", "origin/main"]).stdout;
+    const now = fetchedMain(repoRoot);
+    if (now instanceof Error) return fail(now.message);
     if (now !== mainSha) {
       return fail(
         `promote: main moved while you were confirming (now ${run(repoRoot, ["git", "rev-parse", "--short", "origin/main"]).stdout},`,
         `         confirmed ${mainSha}). Nothing pushed — re-run to promote the new tip.`,
       );
     }
-    const pushed = run(repoRoot, ["git", "push", "origin", `${mainSha}:refs/heads/prod`]);
+    // The empty lease creates prod and never moves it: another promotion may have made it during the prompt.
+    const pushed = run(repoRoot, ["git", "push", "--force-with-lease=refs/heads/prod:", "origin", `${mainSha}:refs/heads/prod`]);
     if (!pushed.ok) return fail(pushed.stderr || "promote: pushing prod failed");
     console.log(`promote: prod created at ${mainSha} — release.yml is publishing v${version} to splice.torad.ai/download.`);
     return 0;

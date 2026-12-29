@@ -123,6 +123,20 @@ class ModHandoverFlushTest {
     }
 
     @Test
+    fun `handover rejects an uncertain receipt that could not have been sent`() = runBlocking {
+        ModHandoverTestRig(root).use { rig ->
+            rig.installRecorder()
+            HttpClient(CIO).use { client ->
+                for ((ordinal, count) in listOf(0 to -1, 0 to 65, -1 to 1)) {
+                    val body = """{"events":[],"dropped":1,"uncertain":{"ordinal":$ordinal,"count":$count}}"""
+                    val status = client.relay(rig.oldHandoverUrl, rig.key.get(), body)
+                    assertEquals(HttpStatusCode.BadRequest, status, body)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a retried receipt does not tell the mod twice`() = runBlocking {
         ModHandoverTestRig(root).use { rig ->
             rig.installRecorder()
@@ -132,19 +146,10 @@ class ModHandoverFlushTest {
                 val event = ModEvent("turn.complete", "repeated", payload)
                 val receipt = ModHandoverBatch(listOf(ModDelivery(event)), sender = "old", ordinal = 1)
                 repeat(2) {
-                    val response = client.post(rig.handoverUrl) {
-                        bearerAuth(rig.key.get())
-                        contentType(ContentType.Application.Json)
-                        setBody(Json.encodeToString(receipt))
-                    }
-                    assertEquals(HttpStatusCode.NoContent, response.status)
+                    assertEquals(HttpStatusCode.NoContent, client.send(rig.handoverUrl, rig.key.get(), receipt))
                 }
             }
-            rig.successorTurn("barrier").completed(
-                splice.core.turn.ObservedTurnEnd("ok", splice.core.turn.ObservedUsage(0, 0, 0, 0), 1, 2),
-            )
-            val events = rig.through("turn.complete", "barrier")
-            assertEquals(1, events.count { it.name == "turn.complete" && it.session == "repeated" })
+            assertEquals(1, barrier(rig).count { it.name == "turn.complete" && it.session == "repeated" })
         }
     }
 
@@ -261,18 +266,21 @@ class ModHandoverFlushTest {
             rig.retire()
             val lines = CopyOnWriteArrayList<String>()
             val scope = CoroutineScope(SupervisorJob())
-            HttpClient(CIO).use { client ->
-                StalledHandover(client, rig.handoverUrl, rig.key.get(), holdReport = true).use { relay ->
-                    val sender = HandoverFixture(scope, relay.port, rig.key, LogSink { lines.add(it) })
-                    sender.offer(ModDelivery(ModEvent("turn.start", "session", JsonObject(emptyMap()))))
-                    sender.leave()
-                    withTimeout(10_000) { relay.batchStarted.await() }
-                    val stopping = launch(start = CoroutineStart.UNDISPATCHED) { sender.finish() }
-                    withTimeout(18_000) { relay.reportStarted.await() }
-                    stopping.cancelAndJoin()
+            try {
+                HttpClient(CIO).use { client ->
+                    StalledHandover(client, rig.handoverUrl, rig.key.get(), holdReport = true).use { relay ->
+                        val sender = HandoverFixture(scope, relay.port, rig.key, LogSink { lines.add(it) })
+                        sender.offer(ModDelivery(ModEvent("turn.start", "session", JsonObject(emptyMap()))))
+                        sender.leave()
+                        withTimeout(10_000) { relay.batchStarted.await() }
+                        val stopping = launch(start = CoroutineStart.UNDISPATCHED) { sender.finish() }
+                        withTimeout(18_000) { relay.reportStarted.await() }
+                        stopping.cancelAndJoin()
+                    }
                 }
+            } finally {
+                scope.cancel()
             }
-            scope.cancel()
             assertTrue(lines.any { "1 events were not delivered" in it }, lines.toString())
         }
     }
@@ -301,12 +309,8 @@ class ModHandoverFlushTest {
             rig.retire()
             HttpClient(CIO).use { client ->
                 val event = ModEvent("turn.complete", "lost", JsonObject(emptyMap()))
-                val response = client.post(rig.handoverUrl) {
-                    bearerAuth(rig.key.get())
-                    contentType(ContentType.Application.Json)
-                    setBody(Json.encodeToString(ModHandoverBatch(listOf(ModDelivery(event)))))
-                }
-                assertEquals(HttpStatusCode.NoContent, response.status)
+                val batch = ModHandoverBatch(listOf(ModDelivery(event)))
+                assertEquals(HttpStatusCode.NoContent, client.send(rig.handoverUrl, rig.key.get(), batch))
                 val catalog = client.get(rig.modsUrl) { bearerAuth(rig.key.get()) }
                 val mods = Json.parseToJsonElement(catalog.bodyAsText()).jsonObject
                 assertEquals(1L, mods.getValue("handoverDropped").jsonPrimitive.long)

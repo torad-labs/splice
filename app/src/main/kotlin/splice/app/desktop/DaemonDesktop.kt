@@ -31,6 +31,7 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.core.util.WallClock
 import splice.desktop.DESKTOP_ERROR_PREFIX
 import splice.desktop.DOOR_PATH
 import splice.desktop.DesktopCaller
@@ -107,6 +108,8 @@ internal class DaemonDesktop(
     private val background: CoroutineScope? = null,
     private val onDemandDesktopRefresh: DesktopRosterRefresh? = null,
     private val offParts: DesktopOffParts = DesktopOffParts { topology.off },
+    /** The time the steer mailbox reads for its records and polls. */
+    private val steerClock: WallClock = WallClock(System::currentTimeMillis),
 ) : DesktopPolicyTarget, HarnessTarget {
     fun off() = offParts()
 
@@ -239,6 +242,7 @@ internal class DaemonDesktop(
             statePaths.desktopSteerFile,
             SignedSteerVerifier(steerPaths.keyPaths()),
             steerPaths,
+            steerClock,
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

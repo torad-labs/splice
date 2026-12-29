@@ -6,7 +6,7 @@ import splice.upstream.retry.gate.GateWaiter
 internal object GateResumptions {
     fun resume(waiters: List<GateWaiter>, gate: InflightGate) {
         for (waiter in waiters) {
-            val continuation = waiter.continuation ?: continue
+            val continuation = checkNotNull(waiter.continuation) { "a drained waiter was queued with its continuation" }
             continuation.resume(true) { _, _, _ -> gate.returnUndelivered(waiter.borrowed) }
         }
     }

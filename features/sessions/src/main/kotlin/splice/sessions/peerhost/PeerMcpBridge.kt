@@ -12,6 +12,7 @@ import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.core.mcp.McpHarness
 import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.util.JsonScalars
+import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
@@ -92,9 +93,11 @@ internal class PeerMcpBridge(
         val firstResult = post(endpoint, firstKey, line, CALL_TIMEOUT_MS)
         val okBody = okBody(firstResult)
         if (okBody != null) return okBody
-        val retry = firstResult is PostReading.Answered
-        if (retry) binding = null
-        return if (retry && hadCached) {
+        // Only a refused key or owner is asked again: the daemon checks both before it runs a call, and after any other
+        // failure the call may have run.
+        val refused = refusedOwner(firstResult)
+        if (refused) binding = null
+        return if (refused && hadCached) {
             retryResolved(line, id, rejectedKey = firstKey, fallback = firstResult)
         } else {
             unavailable(id, firstResult)
@@ -117,7 +120,7 @@ internal class PeerMcpBridge(
         val retryResult = post(endpoint, freshKey, line, CALL_TIMEOUT_MS)
         val okBody = okBody(retryResult)
         if (okBody != null) return okBody
-        if (retryResult is PostReading.Answered) binding = null
+        if (refusedOwner(retryResult)) binding = null
         return unavailable(id, retryResult)
     }
 
@@ -127,11 +130,20 @@ internal class PeerMcpBridge(
     private fun okBody(result: PostReading): String? =
         (result as? PostReading.Answered)?.reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.body
 
+    /** Whether the daemon answered that the key or the peer's owner does not hold, before running anything. */
+    private fun refusedOwner(result: PostReading?): Boolean =
+        result is PostReading.Answered &&
+            (result.reply.status == HttpStatus.UNAUTHORIZED || result.reply.status == HttpStatus.FORBIDDEN)
+
     private fun unavailable(id: JsonElement?, result: PostReading?): String? {
-        val reason = when (result) {
-            PostReading.CutAfterSending -> "the control plane stopped answering; the message may have gone out"
-            PostReading.NotConnected -> "the control plane is not reachable"
-            is PostReading.Answered, null -> "no live auto-subscribed harness owns this MCP session"
+        val status = (result as? PostReading.Answered)?.reply?.status
+        val reason = when {
+            result == PostReading.CutAfterSending ->
+                "the control plane stopped answering; the message may have gone out"
+            result == PostReading.NotConnected -> "the control plane is not reachable"
+            status == null || status in ControlPlaneClient.OK_RANGE || refusedOwner(result) ->
+                "no live auto-subscribed harness owns this MCP session"
+            else -> "the control plane answered HTTP $status; a call it had started may have taken effect"
         }
         return id?.let {
             buildJsonObject {

@@ -1,11 +1,13 @@
 // NEW: preserves exact completed callback evidence when interrupted execution cannot be resumed.
 package splice.codemode.bridge
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.JsonWire
 import splice.upstream.codemode.CodeModeLimits
+import splice.upstream.codemode.CodeModeResult
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -14,59 +16,78 @@ internal object CodeModeInterruption {
      *  upstream output ceiling) bounds it — never the worker's text frame, which it never crosses.
      *  Grading it against the frame limit poisoned every record whose accumulated results passed
      *  64 KiB (five Reads on 2026-09-07: 47 identical failures over 80 minutes, since the same
-     *  request kept resolving to the same poisoned record). When the results outgrow the budget,
-     *  each output is cut to an equal share behind a marker: the model still learns which calls
-     *  ran and what they returned first. */
+     *  request kept resolving to the same poisoned record). When the evidence outgrows the budget,
+     *  its texts (the reason, the script's own output and error, each result) are cut to one common
+     *  length behind a marker, the longest whose JSON fits: the model still learns which calls ran and
+     *  what they returned first. Only when the calls alone outgrow it are the last ones left out, and counted. */
     fun output(record: CodeModeRecord, detail: String, budgetChars: Int): String {
-        var rendered = render(record, detail, cap = null)
-        if (rendered.length <= budgetChars || record.results.isEmpty()) return rendered
-        val overhead = render(record, detail, cap = 0).length
-        var share = ((budgetChars - overhead) / record.results.size - MARKER_RESERVE).coerceAtLeast(MIN_SHARE)
-        rendered = render(record, detail, share)
-        // JSON escaping can inflate a share past its budget; halve until it fits or the floor holds.
-        while (rendered.length > budgetChars && share > MIN_SHARE) {
-            share = (share / 2).coerceAtLeast(MIN_SHARE)
-            rendered = render(record, detail, share)
-        }
-        return rendered
+        val unresolved = record.progress.pending.filter { it.clientId !in record.results }
+        val evidence = Evidence(record, detail, unresolved)
+        val calls = record.results.size + unresolved.size
+        val whole = evidence.render(Int.MAX_VALUE, calls)
+        if (whole.length <= budgetChars) return whole
+        val listed = largest(calls) { evidence.render(0, it).length <= budgetChars }
+        val share = if (listed < calls) 0 else largest(budgetChars) { evidence.render(it, calls).length <= budgetChars }
+        return evidence.render(share, listed)
     }
 
-    private fun render(record: CodeModeRecord, detail: String, cap: Int?): String = buildJsonObject {
-        put("status", "interrupted")
-        put("sourceRerun", false)
-        put("detail", detail)
-        record.progress.output?.let { put("scriptOutput", it) }
-        record.progress.completionError?.let { put("scriptError", it) }
-        putJsonArray("results") {
-            record.results.forEach { (id, result) ->
-                add(
-                    buildJsonObject {
-                        put("id", id)
-                        put("output", bounded(result.output, cap))
-                        put("isError", result.isError)
-                    },
-                )
-            }
+    /** The largest count up to [limit] that [fits], where every count below one that fits does too; else 0. */
+    private inline fun largest(limit: Int, fits: (Int) -> Boolean): Int {
+        var low = 0
+        var high = limit
+        while (low < high) {
+            val middle = high - (high - low) / 2
+            if (fits(middle)) low = middle else high = middle - 1
         }
-        putJsonArray("unresolved") {
-            record.progress.pending.filter { it.clientId !in record.results }.forEach { pending ->
-                add(
-                    buildJsonObject {
-                        put("id", pending.clientId)
-                        put("name", pending.name)
-                        put("status", if (pending.exposed) "result unavailable" else "not scheduled")
-                    },
-                )
-            }
-        }
-    }.let(JsonWire::string)
-
-    private fun bounded(output: String, cap: Int?): String = when {
-        cap == null || output.length <= cap -> output
-        else -> output.take(cap) + " [truncated ${output.length - cap} chars]"
+        return low
     }
 
-    private const val MIN_SHARE = 256
+    private class Evidence(
+        private val record: CodeModeRecord,
+        private val detail: String,
+        private val unresolved: List<CodeModePending>,
+    ) {
+        /** Each text cut to [share] characters, and the first [listed] calls: the answered ones, then the rest. */
+        fun render(share: Int, listed: Int): String {
+            val answered = minOf(listed, record.results.size)
+            val open = listed - answered
+            return buildJsonObject {
+                put("status", "interrupted")
+                put("sourceRerun", false)
+                put("detail", bounded(detail, share))
+                record.progress.output?.let { put("scriptOutput", bounded(it, share)) }
+                record.progress.completionError?.let { put("scriptError", bounded(it, share)) }
+                putJsonArray("results") {
+                    record.results.entries.take(answered).forEach { (id, result) -> add(answer(id, result, share)) }
+                }
+                putJsonArray("unresolved") { unresolved.take(open).forEach { add(waiting(it)) } }
+                if (answered < record.results.size) put("resultsOmitted", record.results.size - answered)
+                if (open < unresolved.size) put("unresolvedOmitted", unresolved.size - open)
+            }.let(JsonWire::string)
+        }
+
+        private fun answer(id: String, result: CodeModeResult, share: Int): JsonObject = buildJsonObject {
+            put("id", id)
+            put("output", bounded(result.output, share))
+            put("isError", result.isError)
+        }
+
+        private fun waiting(pending: CodeModePending): JsonObject = buildJsonObject {
+            put("id", pending.clientId)
+            put("name", pending.name)
+            put("status", if (pending.exposed) "result unavailable" else "not scheduled")
+        }
+
+        /** [text] cut to [share] characters, never inside a surrogate pair. One the marker would not shorten stays. */
+        private fun bounded(text: String, share: Int): String {
+            if (text.length - MARKER_RESERVE <= share) return text
+            val pair = share > 0 && text[share - 1].isHighSurrogate() && text[share].isLowSurrogate()
+            val end = if (pair) share - 1 else share
+            return text.take(end) + " [truncated ${text.length - end} chars]"
+        }
+    }
+
+    // why: " [truncated N chars]" with any Int for N is at most 29 characters, so cutting this many always shortens.
     private const val MARKER_RESERVE = 40
 }
 
@@ -84,7 +105,7 @@ internal object CodeModeExecOutput {
         frame("Script failed", wallMillis, output, error, budgetChars)
 
     /** A script splice ended without rerunning it (new client content, no worker free). Its evidence is
-     *  JSON budgeted per result against the upstream ceiling ([CodeModeInterruption]), never cut here, so
+     *  JSON budgeted whole against the upstream ceiling ([CodeModeInterruption]), never cut here, so
      *  the header's length comes out of that budget instead. */
     fun terminated(record: CodeModeRecord, detail: String, wallMillis: Long, budgetChars: Int): String {
         val header = header("Script terminated", wallMillis)

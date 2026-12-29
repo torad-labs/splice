@@ -30,9 +30,6 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -58,12 +55,6 @@ private fun countOf(haystack: String, needle: String): Int =
  *  (pre-existing) rendering concern, not the per-round dedup this pins. */
 private fun thinkingCountOf(sse: String, needle: String): Int =
     sse.lineSequence().filter { it.contains("\"thinking_delta\"") }.count { it.contains(needle) }
-
-private class FoldFakeAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadServerFoldTest {
@@ -99,7 +90,7 @@ class HeadServerFoldTest {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-luna",
-                auth = FoldFakeAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
                 loginCommand = "claudex login",
@@ -128,8 +119,8 @@ class HeadServerFoldTest {
         mock.stop()
     }
 
-    private suspend fun messages(scenario: String, model: String): String =
-        client.post("http://127.0.0.1:$port/v1/messages") {
+    private suspend fun messages(scenario: String, model: String, headPort: Int = port): String =
+        client.post("http://127.0.0.1:$headPort/v1/messages") {
             header("Content-Type", "application/json")
             setBody(
                 """{"model":"$model","stream":true,"max_tokens":8000,
@@ -228,7 +219,7 @@ class HeadServerFoldTest {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-luna",
-                auth = FoldFakeAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 1.seconds),
                 loginCommand = "claudex login",
@@ -253,7 +244,7 @@ class HeadServerFoldTest {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = catalog,
                 pinnedModel = "gpt-5.6-luna",
-                auth = FoldFakeAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(20.seconds, 1.seconds, 60.seconds),
                 loginCommand = "claudex login",
@@ -287,14 +278,7 @@ class HeadServerFoldTest {
         awaitListening(stallPort)
         try {
             val before = mock.upstreamBodies.size
-            val sse = client.post("http://127.0.0.1:$stallPort/v1/messages") {
-                header("Content-Type", "application/json")
-                setBody(
-                    """{"model":"claude-codex--gpt-5.6-luna","stream":true,"max_tokens":8000,
-                        "system":"You are a test. SCENARIO:foldstall",
-                        "messages":[{"role":"user","content":"go"}]}""",
-                )
-            }.bodyAsText()
+            val sse = messages("foldstall", "claude-codex--gpt-5.6-luna", stallPort)
             val rounds = mock.upstreamBodies.drop(before)
 
             assertEquals(2, rounds.size, "the stalled round must be continued, not abandoned: $sse")

@@ -41,7 +41,6 @@ describe("actual rustc driver fact reader", () => {
   test("bridges cached external DefId directly to its hash-verified declaration bytes", async () => {
     const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.sources);
     const bound = findCompilerBinding(index, { ...f.locate("value.read()"), namespace: "value", kind: "call" });
-    expect(bound.status).toBe("bound");
     if (bound.status !== "bound") throw new Error("actual external method did not bind");
     expect(bound.target.crate).toBe("external_fixture"); expect(bound.target.crateNumber).not.toBe(0);
     expect(bound.target.crateHash).toMatch(/^[a-f0-9]{32}$/); expect(bound.target.stableCrateId).toMatch(/^StableCrateId\(\d+\)$/);
@@ -55,7 +54,6 @@ describe("actual rustc driver fact reader", () => {
     const f = await fixture(), index = await loadCompilerBindings(f.path, await f.seal(), f.sources);
     const first = findCompilerBinding(index, { ...f.locate("first::Worker::run"), namespace: "value" });
     const second = findCompilerBinding(index, { ...f.locate("second::Worker::run"), namespace: "value" });
-    expect(first.status).toBe("bound"); expect(second.status).toBe("bound");
     if (first.status !== "bound" || second.status !== "bound") throw new Error("qualified methods did not bind");
     expect(first.target.key).not.toBe(second.target.key);
     expect(first.declaration?.range?.start).not.toBe(second.declaration?.range?.start);
@@ -83,6 +81,11 @@ describe("actual rustc driver fact reader", () => {
     const g = await fixture(), sealed = await g.seal();
     await writeFile(g.proof.crates[0]!.externs[0]!.path, "different metadata");
     await expect(loadCompilerBindings(g.path, sealed, g.sources)).rejects.toThrow("compiler input");
+    const h = await fixture(), crate = h.proof.crates[0]!, named = `external_fixture=${crate.externs[0]!.path}`;
+    crate.args.splice(crate.args.indexOf("--extern"), 2, `--extern=${named}`);
+    expect((await loadCompilerBindings(h.path, await h.seal(), h.sources)).references.length).toBeGreaterThan(0);
+    crate.args.push("--extern=extra=/tmp/extra.rlib");
+    await expect(loadCompilerBindings(h.path, await h.seal(), h.sources)).rejects.toThrow("extern argv differs");
   });
 
   test("an incomplete stream or incorrect completion count never publishes partial facts", async () => {
@@ -100,7 +103,6 @@ describe("actual rustc driver fact reader", () => {
     const partial = await loadCompilerBindings(f.path, expected, f.sources);
     expect(partial.references.length).toBe(complete.references.length); expect(partial.declarations.length).toBe(complete.declarations.length);
     const result = findCompilerBinding(partial, { ...f.locate("value.read()"), namespace: "value", kind: "call" });
-    expect(result.status).toBe("bound");
     if (result.status !== "bound") throw new Error("exact compiler identity should remain available");
     expect(result.declaration?.range).toBeUndefined();
   });

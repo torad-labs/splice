@@ -81,7 +81,8 @@ scrolls into view; a `data-stagger` parent has its children marked by page.js.
   skips it. The tests fail on any other button or field that does nothing.
 - A copy button the page draws with both words, as the install band's does, holds `<span data-copy-label>` (Copy) and
   `<span data-copied-label aria-hidden="true">` (Copied) and starts `hidden`; `page.js` keeps the markup and adds
-  `is-copied` for 1.6 s, and the page's css slides the labels. A plain button's text is replaced by Copied.
+  `is-copied` for 1.6 s, and the page's css slides the labels. A plain button's text is replaced by Copied. When
+  the browser refuses the clipboard, `page.js` selects the `<code>` beside the button that shows the same text, and the button says Selected.
 - The frame (`fr-`) owns what stands outside `<main>`: Torad's bar and its popover menu (`[data-menu]`), the product bar, the footer and
   the film window (`<dialog id="fr-film">`, opened by `[data-film]` links), and the first screen inside it. Those answer to the viewport
   (`@media`), not to `@container pg`, and take the container as `.fr-wrap` (the same widths as `.pg-in`). Its anchors

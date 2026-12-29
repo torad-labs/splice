@@ -1,10 +1,11 @@
-// Single bounded file / HTTP(S) / shell-free command reader shared by UpstreamDirectorySource and UpstreamStateSource.
+// Single bounded file / HTTP(S) / shell-free command reader that UpstreamTexts makes for each source.
 // No caller credentials are forwarded, stderr is discarded, and output is strictly size- and time-bounded.
 package splice.server.pool
 
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.process.ProcessTree
+import splice.core.util.Cancellables
 import splice.core.util.MonoClock
 import splice.http.HttpClients
 import splice.storage.process.ProcessContext
@@ -20,7 +21,11 @@ import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 // why: drain stdout during the timed wait to let a child write more than the pipe can hold.
 internal const val STDOUT_DRAIN_MS = 25L
@@ -41,6 +46,21 @@ internal class BoundedTextSource(
     private val http = lazy {
         HttpClients().jdk(Duration.ofSeconds(spec.timeoutSeconds))
     }
+
+    // A file system that has stopped answering holds the thread that asked it, whatever interrupts it, so a file is
+    // read on a thread of the source's own and only waited for here.
+    private val files = lazy {
+        val threads = Executors.defaultThreadFactory()
+        Executors.newSingleThreadExecutor { task ->
+            threads.newThread(task).apply {
+                name = "splice-${spec.noun}-file"
+                isDaemon = true
+            }
+        }
+    }
+
+    // The read a caller stopped waiting for, which the next one waits on in turn.
+    private var unanswered: Future<Result<String>>? = null
     private val oversized = "${spec.noun} output is too large"
     private val httpTimeout = "${spec.noun} HTTP request timed out"
 
@@ -48,7 +68,7 @@ internal class BoundedTextSource(
         val file = spec.file
         val url = spec.url
         return when {
-            file != null -> runInterruptible { readFile(configDir.resolve(file)) }
+            file != null -> runInterruptible { awaitFile(configDir.resolve(file)) }
             url != null -> readUrl(url.trim())
             else -> runInterruptible { readCommand(checkNotNull(spec.command)) }
         }
@@ -65,6 +85,20 @@ internal class BoundedTextSource(
 
     fun close() {
         if (http.isInitialized()) http.value.shutdownNow()
+        if (files.isInitialized()) files.value.shutdownNow()
+    }
+
+    private fun awaitFile(path: Path): String {
+        val read = unanswered
+            ?: files.value.submit(Callable { Cancellables.runCatchingCancellable { readFile(path) } })
+        unanswered = read
+        return try {
+            read.get(spec.timeoutSeconds, TimeUnit.SECONDS).getOrThrow()
+        } catch (failure: TimeoutException) {
+            throw BoundedTextReadFailure("${spec.noun} file read timed out", failure)
+        } finally {
+            if (read.isDone) unanswered = null
+        }
     }
 
     private fun readFile(path: Path): String {
@@ -120,4 +154,4 @@ internal class BoundedTextSource(
     }
 }
 
-private class BoundedTextReadFailure(val reason: String) : IOException(reason)
+private class BoundedTextReadFailure(val reason: String, cause: Throwable? = null) : IOException(reason, cause)

@@ -7,7 +7,6 @@ package splice.dialect.responses.stream
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 private val harvest = ResponsesHarvest()
@@ -26,7 +25,6 @@ class HarvestedTest {
             ),
         )
         assertEquals("answer", h.text)
-        assertFalse(h.text.contains("null"), "a null text part must not leak \"null\": ${h.text}")
     }
 
     @Test

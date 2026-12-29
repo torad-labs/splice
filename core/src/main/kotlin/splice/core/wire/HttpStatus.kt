@@ -19,15 +19,6 @@
 // :upstream cannot import :daemon-head — so any module below the top of that fan-in is the only
 // place all of them can reach. Core is the floor they share.
 //
-// 200 IS HERE NOW (2026-09-22), AND THE TEN EXISTING HTTP_OK COPIES ARE NOT TOUCHED. The original
-// note said 200 was "left as it is" because converting it would perturb a baselined COPY group for
-// no correctness gain — which still holds for those ten. What changed is the other direction: a
-// NEW site (`splice models`) had no way to name 200 except by making the group eleven, and
-// ConstSingleSourceLawTest fails a group that GROWS. So the member exists for new code to reach
-// for, the ten stay where they are, and the group stops growing. The non-status magnitudes that
-// merely look like statuses (499/599 range ends, 501) are still not codes any site answers
-// with, so they stay local until something makes them a second site.
-//
 // WALL: quality/rules/kotlin/kt-http-status-single-source.yml names THIS path in its `ignores:` —
 // the sole allowed declaration site, exempt BY PATH, so no other file can claim the exemption.
 package splice.core.wire
@@ -54,7 +45,7 @@ public object HttpStatus {
     /** The client sent something the head cannot parse, or a model it does not proxy. */
     public const val BAD_REQUEST: Int = 400
 
-    /** No credential, or one the upstream rejected outright; always worth a token refresh. */
+    /** No credential, or one the upstream rejected outright. Whether a refresh can help is the login's to say. */
     public const val UNAUTHORIZED: Int = 401
 
     /** Payment Required. deepseek answers a spent balance with it, so it reads as quota exhaustion. */

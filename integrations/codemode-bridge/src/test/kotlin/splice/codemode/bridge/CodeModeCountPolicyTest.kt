@@ -34,14 +34,16 @@ class CodeModeCountPolicyTest : CodeModeBridgeTestSupport() {
     private fun registry(config: CodeModeBridgeConfig = config()) =
         CodexCodeModeRegistry(config, Json { encodeDefaults = true }, 5.minutes)
 
+    private fun finishScripts(registry: CodexCodeModeRegistry, count: Int) = repeat(count) { n ->
+        val record = CodeModeRecords.of("history", n, 1_000)
+        assertTrue(registry.add(record))
+        registry.complete(record, "done")
+    }
+
     @Test
     fun `a default conversation keeps history beyond the old per conversation cap`() {
         val registry = registry()
-        repeat(130) { n ->
-            val record = CodeModeRecords.of("history", n, 1_000)
-            assertTrue(registry.add(record))
-            registry.complete(record, "done")
-        }
+        finishScripts(registry, 130)
         registry.turnStart.begin("history")
         assertEquals(130, registry.recordsFor("history").size)
     }
@@ -49,11 +51,7 @@ class CodeModeCountPolicyTest : CodeModeBridgeTestSupport() {
     @Test
     fun `the default head keeps small records beyond the old total count cap`() {
         val registry = registry()
-        repeat(1_025) { n ->
-            val record = CodeModeRecords.of("history", n, 1_000)
-            assertTrue(registry.add(record))
-            registry.complete(record, "done")
-        }
+        finishScripts(registry, 1_025)
         assertEquals(1_025, registry.recordsFor("history").size)
     }
 

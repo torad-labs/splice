@@ -38,15 +38,18 @@ test('honest terminal validation rejects dropped content despite complete termin
   }
 });
 
+/** Observes the scripted SSE reply with this message ID and line ending, after [change] to its events. */
+function inspectSse(role: 'baseline' | 'candidate', target: 'proxy' | 'direct', id: string, newline: string, change?: (events: any[]) => void) {
+  const m = defaults(); m.role = role; m.target = { kind: target }; m.transport = 'sse';
+  const events: any[] = structuredClone(frames(m)); events[0].message.id = id; change?.(events);
+  const observer = new WireObserver(m, () => 1);
+  for (const event of events) observer.chunk(new TextEncoder().encode(['event: ' + event.type, 'data: ' + JSON.stringify(event), '', ''].join(newline)));
+  const sample = initial(0, 0, 'steady', 0); observer.finish(sample);
+  return { manifest: m, sample };
+}
+
 test('proxy Anthropic wire fingerprints normalize only the generated message ID', () => {
-  const inspect = (role: 'baseline' | 'candidate', id: string, change?: (events: any[]) => void) => {
-    const m = defaults(); m.role = role; m.target = { kind: 'proxy' }; m.transport = 'sse';
-    const events: any[] = structuredClone(frames(m)); events[0].message.id = id; change?.(events);
-    const observer = new WireObserver(m, () => 1);
-    for (const event of events) observer.chunk(new TextEncoder().encode('event: ' + event.type + '\r\ndata: ' + JSON.stringify(event) + '\r\n\r\n'));
-    const sample = initial(0, 0, 'steady', 0); observer.finish(sample);
-    return { manifest: m, sample };
-  };
+  const inspect = (role: 'baseline' | 'candidate', id: string, change?: (events: any[]) => void) => inspectSse(role, 'proxy', id, '\r\n', change);
   const baseline = inspect('baseline', 'msg_1794079955675_1');
   const candidate = inspect('candidate', 'msg_1794080363569_1');
   expect(baseline.sample.terminal_correct).toBe(true);
@@ -62,17 +65,12 @@ test('proxy Anthropic wire fingerprints normalize only the generated message ID'
   expect(compareWireFingerprints(baseline.manifest, [baseline.sample], changedPayload.manifest, [changedPayload.sample])).toBe('changed');
   const changedOrder = inspect('candidate', 'msg_1794080363569_3', events => { [events[1], events[2]] = [events[2], events[1]]; });
   expect(changedOrder.sample.wire_fingerprint_sha256).not.toBe(baseline.sample.wire_fingerprint_sha256);
-  expect(compareWireFingerprints(baseline.manifest, [baseline.sample], changedOrder.manifest, [changedOrder.sample])).toBe('changed');
+  expect(changedOrder.sample).toMatchObject({ terminal_correct: false, outcome: 'failed' });
+  expect(compareWireFingerprints(baseline.manifest, [baseline.sample], changedOrder.manifest, [changedOrder.sample])).toBe('invalid');
 });
 
 test('fingerprint evidence rejects invalid or reused IDs and old samples; direct fixture bytes stay exact', () => {
-  const inspect = (target: 'proxy' | 'direct', id: string) => {
-    const m = defaults(); m.role = 'candidate'; m.target = { kind: target }; m.transport = 'sse';
-    const events: any[] = structuredClone(frames(m)); events[0].message.id = id;
-    const observer = new WireObserver(m, () => 1);
-    for (const event of events) observer.chunk(new TextEncoder().encode(['event: ' + event.type, 'data: ' + JSON.stringify(event), '', ''].join(String.fromCharCode(10))));
-    const sample = initial(0, 0, 'steady', 0); observer.finish(sample); return { manifest: m, sample };
-  };
+  const inspect = (target: 'proxy' | 'direct', id: string) => inspectSse('candidate', target, id, '\n');
   const malformed = inspect('proxy', 'msg_fixture');
   expect(malformed.sample.wire_fingerprint_valid).toBe(false);
   expect(malformed.sample.wire_fingerprint_sha256).toBeNull();

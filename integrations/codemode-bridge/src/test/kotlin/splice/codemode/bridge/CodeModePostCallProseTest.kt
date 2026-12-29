@@ -18,7 +18,6 @@ import splice.core.turn.TurnOutcome
 import splice.core.util.JsonScalars
 import splice.dialect.responses.request.AssistantPhase
 import splice.dialect.responses.request.ResponsesAssistantText
-import splice.upstream.RoundResult
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 
@@ -70,15 +69,6 @@ class CodeModePostCallProseTest : CodeModeSealedItemSupport() {
             post.terminalRelease.complete(Unit)
             manager.onHeadStop()
         }
-    }
-
-    private suspend fun restoredInput(manager: CodexCodeModeBridge, client: String): JsonArray {
-        var posted: JsonObject? = null
-        manager.interceptor(turn(), disableParallel = false).intercept(client, SourceSink()) {
-            posted = Json.parseToJsonElement(it).jsonObject
-            RoundResult.Outcome(completedOutcome())
-        }
-        return checkNotNull(posted).getValue("input").jsonArray
     }
 
     private fun assertNativeSource(input: JsonArray, post: SealedPost) {

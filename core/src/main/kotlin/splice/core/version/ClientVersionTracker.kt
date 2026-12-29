@@ -81,18 +81,20 @@ public class ClientVersionTracker(
     public fun remembered(): Int = observed.size
 
     /** One aggregate warning per caller invocation; reading it never consumes another surface. */
-    public fun aggregateWarning(): String? = observed.values
-        .filter { it > tested }
-        .maxOrNull()
-        ?.let(::warning)
+    public fun aggregateWarning(): String? {
+        val against = tested
+        return observed.values.maxOrNull()?.takeIf { it > against }?.let { warning(it, against) }
+    }
 
     /** The warning at most once for this client session during this daemon's lifetime. */
     public fun statuslineWarning(sessionId: String?): String? {
         val session = sessionId?.takeIf(String::isNotBlank) ?: return null
-        val version = observed[session]?.takeIf { it > tested } ?: return null
-        return warning(version).takeIf { statuslineWarned.add(session) }
+        val against = tested
+        val version = observed[session]?.takeIf { it > against } ?: return null
+        return warning(version, against).takeIf { statuslineWarned.add(session) }
     }
 
-    private fun warning(version: ClientVersion): String =
-        "Claude Code ${version.wire} is newer than the version splice $GATEWAY_VERSION was tested with (${tested.wire})"
+    /** [than] is the tested version [version] was compared with: the price table can name a later one at any time. */
+    private fun warning(version: ClientVersion, than: ClientVersion): String =
+        "Claude Code ${version.wire} is newer than the version splice $GATEWAY_VERSION was tested with (${than.wire})"
 }

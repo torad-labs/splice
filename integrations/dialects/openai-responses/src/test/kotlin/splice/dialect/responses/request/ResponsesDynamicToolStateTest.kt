@@ -211,13 +211,16 @@ class ResponsesDynamicToolStateTest {
             toolChoice = """{"type":"auto"}""",
         )
         val items = input(request)
-        val outputIndex = items.indexOfFirst { type(it) == "function_call_output" }
+        val outputIndex = items.indexOfFirst {
+            type(it) == "function_call_output" && it["call_id"]?.jsonPrimitive?.content == "load"
+        }
         val declarationIndex = items.indexOfFirst { type(it) == "additional_tools" }
         val deferredCallIndex = items.indexOfLast { type(it) == "function_call" }
         val choice = request.getValue("tool_choice").jsonObject
 
         assertEquals(listOf("eager"), topLevelToolNames(request))
         assertEquals(listOf("deferred_schema"), declarationTools(request).map(::schemaKey))
+        assertTrue(outputIndex >= 0, "the loading call has its output: $items")
         assertTrue(outputIndex < declarationIndex)
         assertTrue(declarationIndex < deferredCallIndex)
         assertEquals("allowed_tools", choice.getValue("type").jsonPrimitive.content)
@@ -230,24 +233,17 @@ class ResponsesDynamicToolStateTest {
             tool("loader", "loader_schema"),
             tool("withheld", "initial_schema", deferred = true),
         )
-        val oldRequest = build(
+        fun request(introduced: String): JsonObject = build(
             tools = tools,
             messages = listOf(
                 user("Start."),
-                system(inlineDefinition("withheld", "old_schema")),
+                system(inlineDefinition("withheld", introduced)),
                 assistantToolUse("loader", "loader"),
                 toolResultWithLoadedTool("loader", "withheld"),
             ),
         )
-        val revisedRequest = build(
-            tools = tools,
-            messages = listOf(
-                user("Start."),
-                system(inlineDefinition("withheld", "revised_schema")),
-                assistantToolUse("loader", "loader"),
-                toolResultWithLoadedTool("loader", "withheld"),
-            ),
-        )
+        val oldRequest = request("old_schema")
+        val revisedRequest = request("revised_schema")
 
         assertEquals(listOf("old_schema", "old_schema"), declarationTools(oldRequest).map(::schemaKey))
         assertEquals(listOf("revised_schema", "revised_schema"), declarationTools(revisedRequest).map(::schemaKey))
@@ -291,8 +287,12 @@ class ResponsesDynamicToolStateTest {
                 listOf("eager", "withheld", "eager", "introduced", "withheld", "introduced"),
                 functionCallNames(request),
             )
-            assertTrue(callIndexes[0] < declarationIndexes[0])
-            assertTrue(declarationIndexes.indices.drop(1).all { declarationIndexes[it] < callIndexes[it + 1] })
+            declarationIndexes.forEachIndexed { at, declared ->
+                assertTrue(
+                    callIndexes[at] < declared && declared < callIndexes[at + 1],
+                    "declaration $at sits between calls $at and ${at + 1}: $declarationIndexes, $callIndexes",
+                )
+            }
             assertEquals("allowed_tools", choice.getValue("type").jsonPrimitive.content)
             assertEquals("auto", choice.getValue("mode").jsonPrimitive.content)
             assertEquals(listOf("eager", "withheld", "introduced"), allowedToolNames(choice))

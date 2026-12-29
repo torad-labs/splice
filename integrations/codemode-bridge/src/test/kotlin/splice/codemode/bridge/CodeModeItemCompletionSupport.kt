@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assertions.assertEquals
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
@@ -32,6 +33,12 @@ import java.nio.file.StandardOpenOption.CREATE
 /** Protocol gates exercise the provider's public stream and on-disk recovery boundaries. */
 abstract class CodeModeItemCompletionSupport : CodeModeStatementStreamSupport() {
     protected val script = "await tools.Read({}); await tools.Edit({}); return 'done';"
+
+    protected fun assertSameTool(expected: SeenTool, actual: SeenTool) {
+        assertEquals(expected.id, actual.id, "reconnect replays the durable callback id")
+        assertEquals(expected.name, actual.name, "reconnect replays the callback tool name")
+        assertEquals(expected.args.toString(), actual.args.toString(), "reconnect replays the callback arguments")
+    }
 
     protected inner class EffectRuntime(
         private val effects: Path,

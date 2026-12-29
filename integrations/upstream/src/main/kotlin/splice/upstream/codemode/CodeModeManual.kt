@@ -46,6 +46,10 @@ public object CodeModeManual {
         val metadata: Metadata = Metadata(),
     ) {
         val codeModeName: String get() = CodeModeManual.codeModeName(name, metadata.namespace)
+
+        /** The namespace the tool belongs to: a tool that names none is a plain function. */
+        internal val namespace: String
+            get() = metadata.namespace?.takeIf { it.isNotEmpty() } ?: DEFAULT_FUNCTION_NAMESPACE
     }
 
     /** Model-owned optional text replaces only its corresponding section; empty strings suppress it. */
@@ -113,9 +117,8 @@ public object CodeModeManual {
     )
 
     /** Runtime catalogs carry augmented descriptions, then drop schemas already rendered into them. */
-    public fun prepare(tools: List<NestedTool>, toolDescriptionFirst: Boolean = true): List<NestedTool> = tools
-        .filter { it.codeModeName != TOOL_NAME && it.codeModeName != "wait" }
-        .map { tool ->
+    public fun prepare(tools: List<NestedTool>, toolDescriptionFirst: Boolean = true): List<NestedTool> =
+        CodeModeToolDefinitions.prompt(tools).map { tool ->
             val description = CodeModeSamples.withNamespace(tool, toolDescriptionFirst)
             val definition = withInputBudget(
                 tool,
@@ -123,6 +126,4 @@ public object CodeModeManual {
             ).copy(description = description)
             tool.copy(description = augmented(definition), inputSchema = null, outputSchema = null)
         }
-        .sortedWith(compareBy(CodeModeText.order, NestedTool::codeModeName))
-        .distinctBy(NestedTool::codeModeName)
 }

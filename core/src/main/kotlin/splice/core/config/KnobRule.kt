@@ -59,7 +59,8 @@ internal enum class CountRule(val min: Long? = null, val max: Long? = null) : Kn
     override fun parse(text: String): Long? = when {
         this == STRICT_COUNT -> text.toLongOrNull()?.takeIf { it >= checkNotNull(min) }
         this == ADMISSION && text.lowercase() in UNLIMITED -> 0L
-        else -> text.lowercase().toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+        // A double holds whole numbers exactly only up to 2^53, so a whole number is read as one first.
+        else -> text.toLongOrNull() ?: text.lowercase().toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
     }
 
     fun minimum(testIdleFloor: Boolean): Long? = if (this == STREAM_IDLE && testIdleFloor) TEST_IDLE_MS else min
@@ -87,8 +88,14 @@ internal enum class TextRule(val words: List<String>? = null) : KnobRule {
     BASE_URL {
         override fun normalized(text: String): String = text.trimEnd('/')
     },
+
+    // Empty is the default of both folder lists: no folder beyond the ones splice reads anyway.
+    GIT_ROOTS {
+        override fun parse(text: String): String = text
+    },
     PROJECT_FOLDERS {
-        override fun parse(text: String): String? = text.takeIf { it.split(':').all(UserHome::rooted) }
+        override fun parse(text: String): String? =
+            text.takeIf { it.isEmpty() || it.split(':').all(UserHome::rooted) }
     },
     HISTORY_WINDOW {
         override fun parse(text: String): String? = HistoryWindowWords.of(text)?.text
@@ -119,7 +126,8 @@ internal enum class TextRule(val words: List<String>? = null) : KnobRule {
 
     override val kind: KnobKind get() = KnobKind.STRING
 
-    // An empty endpoint or signal list deliberately disables export. Ordinary text cannot be blank.
+    // An empty endpoint or signal list deliberately disables export, and an empty folder list names none.
+    // Ordinary text cannot be blank.
     override fun parse(text: String): String? =
         if (words == null) text.ifEmpty { null } else text.lowercase().takeIf { it in words }
 

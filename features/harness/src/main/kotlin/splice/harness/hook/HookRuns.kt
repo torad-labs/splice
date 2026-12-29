@@ -164,7 +164,8 @@ internal class HookRuns(
         put("session", session.id)
     }
 
-    private val phaseTwo = HookPhaseTwo(this)
+    /** The hooks of a turn's rounds: around each tool call, over the answer and when the model stops. */
+    val phaseTwo = HookPhaseTwo(this)
 
     /** Wraps [inner] with [HookRounds] when [session] has any `on_stop` or `response` hooks, else returns [inner]. */
     fun wrapRounds(
@@ -176,27 +177,6 @@ internal class HookRuns(
         val has = at(HookMoment.ON_STOP, s).isNotEmpty() || at(HookMoment.RESPONSE, s).isNotEmpty()
         return if (has) HookRounds(s, this, inner, ask) else inner
     }
-
-    /** Runs `before_tool_call` hooks for one tool call; `Rewrite` chains input, `Refuse` stops. */
-    suspend fun beforeToolCall(session: AgentSession, tool: String, input: JsonElement): ToolBefore =
-        phaseTwo.beforeToolCall(session, tool, input)
-
-    /** Runs `after_tool_call` hooks for one tool call; `Replace` chains result text, `Refuse` stops. */
-    suspend fun afterToolCall(
-        session: AgentSession,
-        tool: String,
-        input: JsonElement,
-        text: String,
-        isError: Boolean,
-    ): ToolAfter = phaseTwo.afterToolCall(session, tool, input, text, isError)
-
-    /** Runs `response` hooks over the model's assembled content blocks. */
-    suspend fun response(session: AgentSession, blocks: List<JsonObject>): ResponseDecision =
-        phaseTwo.response(session, blocks)
-
-    /** Runs `on_stop` hooks when the model finishes with no tool calls. */
-    suspend fun onStop(session: AgentSession, blocks: List<JsonObject>, text: String): StopDecision =
-        phaseTwo.onStop(session, blocks, text)
 
     /** What the request hooks leave a turn: the body to send (null leaves it as it was), and the mode and reason of a
      *  refusal. */

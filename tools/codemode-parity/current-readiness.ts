@@ -36,11 +36,14 @@ export type CurrentReceipt = {
 export function sealCurrentReceipt(receipt: CurrentReceipt, key: Uint8Array): string {
   return createHmac("sha256", key).update(JSON.stringify({ ...receipt, seal: undefined })).digest("hex");
 }
+function currentReceiptSealed(receipt: any, key: Uint8Array | undefined): boolean {
+  return key !== undefined && typeof receipt.seal === "string" && /^[a-f0-9]{64}$/.test(receipt.seal) && timingSafeEqual(Buffer.from(receipt.seal, "hex"), Buffer.from(sealCurrentReceipt(receipt, key), "hex"));
+}
 export function currentReceiptFindings(receipt: any, expected: {
   sourceRevision: string; inventorySha256: string; dispositionsSha256: string; referenceLockSha256: string; harnessSha256: string;
   referenceRelease: string; referenceCliSha256: string; nativeHostSha256: string; provenanceSha256: string; probeRunnerSha256?: string; now?: number; requireInstalled?: boolean;
   compilerBindings?: CompilerScopeIdentity;
-}, key: Uint8Array): string[] {
+}, key: Uint8Array | undefined): string[] {
   if (!receipt || receipt.schema !== 2 || receipt.claim !== "current-complete-CodeMode") return ["historical bounded receipt cannot establish current complete CodeMode parity; current schema-2 execution receipt is required"];
   const findings: string[] = [];
   if (typeof receipt.runId !== "string" || !/^[a-f0-9]{32}$/.test(receipt.runId)) findings.push("malformed current run identity");
@@ -54,8 +57,7 @@ export function currentReceiptFindings(receipt: any, expected: {
   const start = Date.parse(receipt.startedAt), finish = Date.parse(receipt.finishedAt), now = expected.now ?? Date.now();
   if (!Number.isFinite(start) || !Number.isFinite(finish) || finish < start || finish > now + 1000 || start < now - 86_400_000) findings.push("current evidence is stale or has malformed time");
   if (expected.requireInstalled !== false && !receipt.installed) findings.push("current configured listener installation proof is missing");
-  const expectedSeal = sealCurrentReceipt(receipt, key);
-  if (typeof receipt.seal !== "string" || !/^[a-f0-9]{64}$/.test(receipt.seal) || !timingSafeEqual(Buffer.from(receipt.seal, "hex"), Buffer.from(expectedSeal, "hex"))) findings.push("current receipt is unsealed or changed; a claimed PASS is not execution evidence");
+  if (!currentReceiptSealed(receipt, key)) findings.push("current receipt is unsealed or changed; a claimed PASS is not execution evidence");
   if (expected.requireInstalled !== false && receipt.qualified !== true) findings.push("current runner did not qualify this installed candidate");
   if (receipt.candidateConformant !== true) findings.push("current candidate did not pass complete conformance");
   if (["pass", "status", "skipped"].some(name => name in receipt)) findings.push("manually asserted current result fields are forbidden");
@@ -112,22 +114,23 @@ export async function currentSealKey(create: boolean): Promise<Uint8Array> {
   return localSealKey(resolve(repo, git.stdout.toString().trim(), "codemode-parity-seal.key"), create);
 }
 
-export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined, inputs: Awaited<ReturnType<typeof loadCurrentInputs>>, options: Map<string, string>, key: Uint8Array, phase: "candidate" | "installed" = "installed"): Promise<string[]> {
+export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined, inputs: Awaited<ReturnType<typeof loadCurrentInputs>>, options: Map<string, string>, key: Uint8Array | undefined, phase: "candidate" | "installed" = "installed"): Promise<string[]> {
   const { lock, inventory, dispositions, hashes } = inputs;
   const findings = [...inputs.findings];
   try { await observeCurrentReference(lock); } catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }
   findings.push(...currentReceiptFindings(receipt, { ...hashes, sourceRevision: lock.sourceRevision, inventorySha256: inventory.denominatorSha256,
     referenceRelease: lock.release, referenceCliSha256: lock.cliSha256, nativeHostSha256: lock.nativeHostSha256, provenanceSha256: lock.nativeProvenanceSha256,
     ...(inventory.compilerBindings ? { compilerBindings: inventory.compilerBindings } : {}), requireInstalled: phase === "installed" }, key));
-  if (!receipt || receipt.schema !== 2) return findings;
+  // What follows starts programs and opens files that the receipt names, so only a receipt this checkout sealed gets there.
+  if (!receipt || receipt.schema !== 2 || !key || !currentReceiptSealed(receipt, key)) return findings;
   findings.push(...executionFindings(inventory, dispositions, receipt.executions, { runId: receipt.runId, candidateJarSha256: receipt.candidateJar.sha256, nativeHostSha256: lock.nativeHostSha256 }));
   const caseWitnesses = (receipt.executions ?? []).flatMap(execution => execution.cases ?? []);
   findings.push(...await coreCorpusFindings(receipt.executions?.find(execution => execution.id === "current.tools-and-description"), receipt.runId));
-  findings.push(...await executedCaseWitnessFindings(caseWitnesses.filter(witness => witness.producer === undefined || witness.producer === "core-source") as CoreCaseWitness[], inventory, receipt.runId));
+  findings.push(...await executedCaseWitnessFindings(caseWitnesses.filter(witness => witness.producer === undefined || witness.producer === "core-source") as CoreCaseWitness[], inventory, receipt.runId, receipt.candidateJar, receipt.probeRunner));
   findings.push(...await apiWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-api-llvm") as ApiCaseWitness[], inventory, receipt.runId, receipt.candidateJar, receipt.probeRunner));
   if (receipt.probeRunner) {
     findings.push(...await sourceCliWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-cli-llvm") as CliSourceCaseWitness[], inventory, receipt.runId, receipt.candidateJar, lock, receipt.probeRunner));
-    findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, receipt.probeRunner, inventory));
+    findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, receipt.probeRunner));
   }
   findings.push(...await clientWitnessFindings(caseWitnesses.filter(witness => witness.producer === "rust-client-llvm") as ClientCaseWitness[], inventory, receipt.runId, receipt.candidateJar, { execution: receipt.executions?.find(entry => entry.id === "current.rust-client")?.known_soft_spots ?? [], receipt: receipt.known_soft_spots ?? [] }));
   findings.push(...await evidenceFindings(receipt.nativeProvenance, "native provenance"), ...await evidenceFindings(receipt.regressionFloor, "current regression floor"));
@@ -177,9 +180,9 @@ export async function currentReadiness(options: Map<string, string>): Promise<vo
     inputs = await loadCurrentInputs(options.get("--source-repo"), options.get("--compiler-bindings"));
     try { receipt = JSON.parse(await readFile(resolve(evidence, "receipt-current.json"), "utf8")); }
     catch (error: any) { if (error.code === "ENOENT") findings.push("no current execution receipt; the historical 24-family receipt is only a bounded regression floor"); else throw error; }
-    let key: Uint8Array;
+    let key: Uint8Array | undefined;
     try { key = await currentSealKey(false); }
-    catch (err) { recordHandledError("parity.readiness.seal-key", err); findings.push("current qualification seal key is unavailable; execute candidate conformance first"); key = Buffer.alloc(32); }
+    catch (err) { recordHandledError("parity.readiness.seal-key", err); findings.push("current qualification seal key is unavailable; execute candidate conformance first"); }
     findings.push(...await inspectCurrentReceipt(receipt, inputs, options, key));
   } catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }
   if (locationValid) await writeCurrentProgress(receipt, [...new Set(findings)], evidence, inputs);

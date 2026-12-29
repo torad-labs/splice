@@ -5,14 +5,19 @@
 // roster refreshed while the daemon runs reaches the next turn.
 package splice.codemode.bridge
 
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelRuntimeMetadata
+import splice.upstream.BuiltTurn
 
 class BackendCodeModeOnlyTest : CodeModeBridgeTestSupport() {
 
-    /** The marks the backend's catalog carried on 2026-09-29: seven listed rows and gpt-5.5, which has none. */
+    /** Rows as the backend's catalog marked them on 2026-09-29: gpt-5.5 has no mark. */
     private val backend = listOf(
         DiscoveredModel("gpt-6.1-sol", runtimeMetadata = ModelRuntimeMetadata(toolMode = "code_mode_only")),
         DiscoveredModel("gpt-6-luna", runtimeMetadata = ModelRuntimeMetadata(toolMode = "code_mode_only")),
@@ -30,11 +35,22 @@ class BackendCodeModeOnlyTest : CodeModeBridgeTestSupport() {
     private fun builder(operator: List<String>? = null) =
         CodexCodeModeTurnBuilder(bridge(ScriptedRuntime(ArrayDeque())), media(), operator, port)
 
-    /** True when the turn on [model] was armed with the exec surface, which returns a new BuiltTurn; a turn
+    /** True when the turn on [model] was armed: marked as code mode, with exec and wait as its only tools. A turn
      *  that is not eligible comes back as the very object it went in as. */
     private fun offered(builder: CodexCodeModeTurnBuilder, model: String): Boolean {
         val original = built(model, lite = true)
-        return builder.prepare(toolBody(), "session", original) !== original
+        val prepared = builder.prepare(toolBody(), "session", original)
+        if (prepared === original) return false
+        assertTrue(prepared.meta.tools.codeMode, "a rebuilt turn on $model runs code mode")
+        assertEquals(listOf("exec", "wait"), declared(prepared))
+        return true
+    }
+
+    /** The names in the one namespace that holds everything the lite turn declares. */
+    private fun declared(turn: BuiltTurn): List<String> {
+        val declaration = turn.requestBody.getValue("input").jsonArray.first().jsonObject
+        val namespace = declaration.getValue("tools").jsonArray.single().jsonObject
+        return namespace.getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }
     }
 
     @Test

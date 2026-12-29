@@ -1,50 +1,17 @@
 // NEW: exact pre-optimization cache identity and request bytes pin the preparation contract.
 package splice.dialect.responses.request
 
-import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.core.util.JsonWire
-import splice.dialect.responses.CacheKeyStrategy
-import splice.dialect.responses.PromptCachePolicy
-import splice.dialect.responses.ResponsesBackendQuirks
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesPreparationGoldenTest {
     @Test
     fun `cache key and all request bytes match the preparation baseline`() {
-        val quirks = ResponsesQuirks(
-            providerTag = "synthetic",
-            backend = ResponsesBackendQuirks(
-                promptCache = PromptCachePolicy(key = CacheKeyStrategy.FIRST_MESSAGE_HASH),
-                sendClientMetadata = true,
-            ),
-            lite = ResponsesLiteQuirks(
-                responsesLiteModelRegex = Regex("gpt-6"),
-            ),
-        )
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(
-                original = "synthetic",
-                upstream = "gpt-6.1-sol",
-            ),
-            reasoning = RequestedReasoning(
-                effort = "high",
-                summary = "detailed",
-                display = ReasoningDisplay.TEXT,
-            ),
-            handoff = ReasoningHandoff(
-                replay = InjectPriorReasoning(false),
-                decode = { JsonObject(emptyMap()) },
-            ),
-        )
         val parsed = AnthropicParse.parseAnthropicBody(GOLDEN_BODY)
-        val built = ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options)
+        val built = ResponsesRequestBuilder(SyntheticHead.quirks)
+            .build(parsed.typed, parsed.raw, SyntheticHead.options)
         assertEquals(GOLDEN_KEY, built.meta.scope.conversationKey)
         assertEquals(GOLDEN_REQUEST, JsonWire.string(built.req))
     }

@@ -155,9 +155,12 @@ private class Stated(private val reply: FailedReply?) {
                 ?.let { ReplyFacts.liftAfter(reply, wholeSeconds(it), LiftSource.RETRY_AFTER) }
     }
 
-    /** [ms] rounded up to whole seconds, in milliseconds. */
-    private fun wholeSeconds(ms: Double): Long =
-        Duration.ofSeconds(ceil(ms / Duration.ofSeconds(1).toMillis()).toLong()).toMillis()
+    /** [ms] rounded up to whole seconds, in milliseconds: the longest Long for a wait no Long holds, which
+     *  [ReplyFacts.liftAfter] then cuts to the furthest lift it takes. */
+    private fun wholeSeconds(ms: Double): Long {
+        val second = Duration.ofSeconds(1).toMillis()
+        return (ceil(ms / second) * second).toLong()
+    }
 
     /** An explicitly exhausted bucket has a quota reset, not just a suggested retry time. With no
      *  exhausted bucket, prefer the pushback and use the bucket times only when it is absent. */

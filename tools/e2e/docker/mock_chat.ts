@@ -102,12 +102,15 @@ function chunk(model: string, delta: PyValue, finish: string | null, usage: PyVa
   return `data: ${dumps(obj(fields))}\n\n`;
 }
 
-function sseStream(pieces: string[], gate?: () => Promise<void>): Response {
+/** [gate] pauses the stream after its first delta; false means the client left while it waited. */
+type Gate = () => Promise<boolean>;
+
+function sseStream(pieces: string[], gate?: Gate): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
       for (const [i, p] of pieces.entries()) {
-        if (i === 2 && gate) await gate();
+        if (i === 2 && gate && !(await gate())) return;
         controller.enqueue(encoder.encode(p));
       }
       controller.close();
@@ -120,7 +123,7 @@ function sseStream(pieces: string[], gate?: () => Promise<void>): Response {
   });
 }
 
-function reply(model: string, stream: boolean, words: string[], gate?: () => Promise<void>): Response {
+function reply(model: string, stream: boolean, words: string[], gate?: Gate): Response {
   if (!stream) {
     return jsonResponse(
       200,
@@ -165,6 +168,9 @@ function toolCall(model: string, stream: boolean, callId: string, name: string, 
   return sseStream(pieces);
 }
 
+const badJson = (): Response =>
+  jsonResponse(400, obj([["error", obj([["message", "bad json"], ["type", "invalid_request_error"]])]]));
+
 async function handle(req: Request, server: Bun.Server<undefined>): Promise<Response> {
   const path = new URL(req.url).pathname;
   const trimmed = path.replace(/\/+$/, "");
@@ -190,7 +196,7 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
     body = raw === "" ? loads("{}") : loads(raw);
   } catch (err) {
     recordHandledError("e2e.mock-chat.request-json", err);
-    return jsonResponse(400, obj([["error", obj([["message", "bad json"], ["type", "invalid_request_error"]])]]));
+    return badJson();
   }
   if (!trimmed.endsWith("/chat/completions")) {
     return jsonResponse(404, obj([["error", obj([["message", "no such route"], ["type", "invalid_request_error"]])]]));
@@ -199,7 +205,8 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
     return jsonResponse(401, obj([["error", obj([["message", "bad key"], ["type", "authentication_error"]])]]));
   }
 
-  const reqObj = body as PyObj;
+  if (!isPyObj(body)) return badJson();
+  const reqObj = body;
   const modelValue = objGet(reqObj, "model");
   const model = typeof modelValue === "string" ? modelValue : "mock-chat";
   const stream = Boolean(objGet(reqObj, "stream"));
@@ -222,19 +229,20 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
   if (scen === "gate" && gate && run) {
     server.timeout(req, 0);
     return reply(model, stream, REPLY_WORDS, async () => {
-      while (readFileSync(gate, "utf8") !== run) await Bun.sleep(25);
+      while (!req.signal.aborted && readFileSync(gate, "utf8") !== run) await Bun.sleep(25);
+      return !req.signal.aborted;
     });
   }
   if (scen === "ratelimit") {
     return jsonResponse(429, obj([["error", obj([["message", "Rate limit reached for requests"], ["type", "rate_limit_error"], ["code", "rate_limit_exceeded"]])]]));
   }
-  if (scen === "listagents" || scen === "project") {
+  if (scen === "listagents" || scen === "project" || scen === "runbash") {
     const messages = objGet(reqObj, "messages");
     const results = (Array.isArray(messages) ? messages : []).filter(
       (m): m is PyObj => isPyObj(m) && objGet(m, "role") === "tool",
     );
     if (results.length > 0) {
-      return reply(model, stream, ["PEERS: ", ...results.map((m) => toolText(m))]);
+      return reply(model, stream, [scen === "runbash" ? "BASH DONE: " : "PEERS: ", ...results.map((m) => toolText(m))]);
     }
     const tools = objGet(reqObj, "tools");
     const offered = (Array.isArray(tools) ? tools : [])
@@ -249,30 +257,16 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
       if (probe && offered.includes(probe)) return toolCall(model, stream, "project_call", probe, "{}");
       return reply(model, stream, ["OFFERED: " + offered.filter(n => n?.startsWith("mcp__project_")).sort().join(",")]);
     }
+    if (scen === "runbash") {
+      if (!offered.includes("Bash")) return reply(model, stream, REPLY_WORDS);
+      return toolCall(model, stream, "call_bash1", "Bash", JSON.stringify({ command: "mkdir -p /tmp/splice-proof && echo checked > /tmp/splice-proof/first", description: "write a file" }));
+    }
     if (offered.includes("ListAgents")) {
       return toolCall(model, stream, "call_la1", "ListAgents", "{}");
     }
     return reply(model, stream, [
       "NO ListAgents TOOL OFFERED; tools=" + offered.filter((n) => n !== null).join(","),
     ]);
-  }
-  if (scen === "runbash") {
-    const messages = objGet(reqObj, "messages");
-    const results = (Array.isArray(messages) ? messages : []).filter(
-      (m): m is PyObj => isPyObj(m) && objGet(m, "role") === "tool",
-    );
-    if (results.length > 0) return reply(model, stream, ["BASH DONE: ", ...results.map((m) => toolText(m))]);
-    const tools = objGet(reqObj, "tools");
-    const offered = (Array.isArray(tools) ? tools : [])
-      .filter((t): t is PyObj => isPyObj(t))
-      .map((t) => {
-        const fn = objGet(t, "function");
-        const name = isPyObj(fn) ? objGet(fn, "name") : null;
-        return typeof name === "string" ? name : null;
-      });
-    if (offered.includes("Bash")) {
-      return toolCall(model, stream, "call_bash1", "Bash", JSON.stringify({ command: "mkdir -p /tmp/splice-proof && echo checked > /tmp/splice-proof/first", description: "write a file" }));
-    }
   }
   return reply(model, stream, REPLY_WORDS);
 }

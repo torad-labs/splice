@@ -3,7 +3,6 @@ package splice.upstream.codemode
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
-// Codex's codex-utils-string approximation: one token for every four UTF-8 bytes, rounded up.
 // why: codex-utils-string approximates one token per four UTF-8 bytes, rounding token counts upward.
 private const val NATIVE_BYTES_PER_TOKEN: Long = 4
 
@@ -15,8 +14,9 @@ private const val UTF8_CONTINUATION_TAG: Int = 0x80
 
 /** Ports Codex output-truncation and UTF-8 middle truncation, retaining media order and omission markers. */
 internal object NativeCodeModeTruncation {
-    public fun tokens(text: String): Long =
-        (text.encodeToByteArray().size.toLong() + NATIVE_BYTES_PER_TOKEN - 1) / NATIVE_BYTES_PER_TOKEN
+    public fun tokens(text: String): Long = tokens(text.encodeToByteArray())
+
+    private fun tokens(bytes: ByteArray): Long = (bytes.size + NATIVE_BYTES_PER_TOKEN - 1) / NATIVE_BYTES_PER_TOKEN
 
     public fun content(items: List<JsonObject>, maxTokens: Int): List<JsonObject> {
         require(maxTokens >= 0) { "Native output token budget must be nonnegative" }
@@ -30,8 +30,12 @@ internal object NativeCodeModeTruncation {
     public fun text(text: String, maxTokens: Int): String {
         require(maxTokens >= 0) { "Native output token budget must be nonnegative" }
         val bytes = text.encodeToByteArray()
-        val budget = maxTokens.toLong() * NATIVE_BYTES_PER_TOKEN
-        if (bytes.size <= budget || bytes.isEmpty()) return text
+        val budget = maxTokens * NATIVE_BYTES_PER_TOKEN
+        return if (bytes.size <= budget) text else middle(bytes, budget)
+    }
+
+    /** [bytes] of text past [budget], with their middle cut out between two code points. */
+    private fun middle(bytes: ByteArray, budget: Long): String {
         val leftBudget = (budget / 2).toInt()
         val rightBudget = (budget - leftBudget).toInt()
         var prefixEnd = leftBudget
@@ -52,11 +56,13 @@ internal object NativeCodeModeTruncation {
             combined.append(JsonScalars.str(item, "text").orEmpty())
         }
         val value = combined.toString()
-        if (value.encodeToByteArray().size.toLong() <= maxTokens.toLong() * NATIVE_BYTES_PER_TOKEN) return items
-        val lines = if (value.isEmpty()) 0 else value.count { it == '\n' } + if (value.endsWith('\n')) 0 else 1
-        val warning = "Warning: truncated output (original token count: ${tokens(value)})\n" +
+        val bytes = value.encodeToByteArray()
+        val budget = maxTokens * NATIVE_BYTES_PER_TOKEN
+        if (bytes.size <= budget) return items
+        val lines = value.count { it == '\n' } + if (value.endsWith('\n')) 0 else 1
+        val warning = "Warning: truncated output (original token count: ${tokens(bytes)})\n" +
             "Total output lines: $lines\n\n"
-        return listOf(NativeCodeModeOutput.textItem(warning + text(value, maxTokens)))
+        return listOf(NativeCodeModeOutput.textItem(warning + middle(bytes, budget)))
     }
 
     /** Charges items against one budget in their order; media other than audio is free and empty text is dropped. */

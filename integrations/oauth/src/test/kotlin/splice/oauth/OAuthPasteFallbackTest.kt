@@ -27,6 +27,8 @@ class OAuthPasteFallbackTest {
             flow.extractCode("  http://localhost:8080/callback?state=s1&code=abc123XYZ  "),
             "order must not matter, and surrounding whitespace is normal when pasting",
         )
+        assertEquals("abc123XYZ", flow.extractCode("http://localhost:8080/callback?code=abc123XYZ#top"))
+        assertEquals("abc123XYZ", flow.extractCode("code=abc123XYZ"), "the parameter copied without its URL")
     }
 
     /** Some providers put the code in the fragment rather than the query. */

@@ -4,7 +4,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
@@ -17,12 +16,16 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import splice.core.parse.AnthropicParse
 import splice.core.parse.lenientJson
-import splice.core.turn.ReasoningDisplay
 import splice.core.util.JsonWire
 import splice.core.wire.AnthropicRequest
-import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
+import splice.dialect.responses.request.DocumentRequestFixture.blockText
+import splice.dialect.responses.request.DocumentRequestFixture.document
+import splice.dialect.responses.request.DocumentRequestFixture.options
+import splice.dialect.responses.request.DocumentRequestFixture.request
+import splice.dialect.responses.request.DocumentRequestFixture.source
+import splice.dialect.responses.request.DocumentRequestFixture.standard
+import splice.dialect.responses.request.DocumentRequestFixture.text
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -244,81 +247,9 @@ class ResponsesDocumentSourcesTest {
         }
     }
 
-    private fun request(blocks: List<JsonObject>, toolResult: Boolean): JsonObject = buildJsonObject {
-        put("model", "m")
-        put(
-            "messages",
-            buildJsonArray {
-                if (toolResult) {
-                    add(
-                        buildJsonObject {
-                            put("role", "assistant")
-                            put(
-                                "content",
-                                buildJsonArray {
-                                    add(
-                                        buildJsonObject {
-                                            put("type", "tool_use")
-                                            put("id", "call-document")
-                                            put("name", "Read")
-                                            put("input", buildJsonObject {})
-                                        },
-                                    )
-                                },
-                            )
-                        },
-                    )
-                }
-                add(
-                    buildJsonObject {
-                        put("role", "user")
-                        put(
-                            "content",
-                            if (toolResult) {
-                                buildJsonArray {
-                                    add(
-                                        buildJsonObject {
-                                            put("type", "tool_result")
-                                            put("tool_use_id", "call-document")
-                                            put("content", JsonArray(blocks))
-                                        },
-                                    )
-                                }
-                            } else {
-                                JsonArray(blocks)
-                            },
-                        )
-                    },
-                )
-            },
-        )
-    }
-
-    private fun source(type: String, field: String, value: JsonElement, mime: String? = null): JsonObject =
-        buildJsonObject {
-            put("type", type)
-            mime?.let { put("media_type", it) }
-            put(field, value)
-        }
-
-    private fun document(source: JsonObject): JsonObject = buildJsonObject {
-        put("type", "document")
-        put("source", source)
-    }
-
-    private fun blockText(value: String): JsonObject = buildJsonObject {
-        put("type", "text")
-        put("text", value)
-    }
-
     private fun blockImage(source: JsonObject): JsonObject = buildJsonObject {
         put("type", "image")
         put("source", source)
-    }
-
-    private fun text(value: String): JsonObject = buildJsonObject {
-        put("type", "input_text")
-        put("text", value)
     }
 
     private fun image(value: String): JsonObject = buildJsonObject {
@@ -345,13 +276,6 @@ class ResponsesDocumentSourcesTest {
         """{"type":"image","source":{"type":"url","url":"literal"}}""",
         """[{"type":"text","text":"still literal"}]""",
         "quotes \" backslash \\ newline\n雪",
-    )
-    private val standard = ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks())
-    private val options = BuildOptions(
-        compact = false,
-        models = ModelIds(original = "openai--gpt-4.1", upstream = "gpt-4.1"),
-        reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-        handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
     )
 }
 

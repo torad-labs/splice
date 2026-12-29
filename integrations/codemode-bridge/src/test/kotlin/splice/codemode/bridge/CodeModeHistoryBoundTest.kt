@@ -15,6 +15,7 @@ import splice.codemode.bridge.history.durable.CodeModeHistoryCheckpoint
 import splice.codemode.bridge.history.durable.CodeModeHistoryState
 import splice.codemode.bridge.history.durable.CodeModeHistoryStorage
 import splice.core.perf.InputDigest
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 
@@ -103,13 +104,23 @@ class CodeModeHistoryBoundTest : CodeModeBridgeTestSupport() {
             cacheBytes = BOUND_BYTES,
         )
         var last = emptyList<JsonElement>()
+        val payloads = mutableListOf<WeakReference<JsonElement>>()
+        var held = 0
         repeat(TURNS) { turn ->
             last = listOf(user("turn-$turn-" + "m".repeat(POST_CHARS)))
+            payloads += WeakReference(last.single())
             ledger.record("memory", CodeModeLedgerEntry(last, last, emptyList()))
+            val now = ledger.entries("memory").size
+            // Checked on the turn that lets posts go: the next turn's own list would drop what this one still holds.
+            if (now <= held) assertTrue(payloads.dropLast(now).all(::collected), "a post let go is still in memory")
+            held = now
         }
         val posts = ledger.entries("memory")
         assertEquals(last, posts.first().sent)
-        assertTrue(posts.size < TURNS, "every post of a memory-only conversation was kept")
+        val newest = (TURNS downTo TURNS - posts.size + 1).map(Int::toLong)
+        assertEquals(newest, posts.map { it.id }, "the posts kept are not the newest")
+        val kept = posts.sumOf { post -> (post.covered + post.sent).sumOf { it.toString().length } }
+        assertTrue(kept <= BOUND_BYTES, "${posts.size} posts of $kept characters were kept in $BOUND_BYTES bytes")
 
         // An old post that is still written to stays, without the ones between it and the newest.
         val sizes = mapOf(3L to 1, 2L to POST_CHARS, 1L to 1)
@@ -141,6 +152,14 @@ class CodeModeHistoryBoundTest : CodeModeBridgeTestSupport() {
         assertFalse(Files.exists(journal("cold").resolveSibling("${journal("cold").fileName}.lock")))
         assertEquals(listOf(user("hot")), ledger().entries("hot").first().sent)
         assertTrue(ledger().entries("cold").isEmpty())
+    }
+
+    private fun collected(item: WeakReference<JsonElement>): Boolean {
+        repeat(20) {
+            if (item.get() == null) return true
+            System.gc()
+        }
+        return item.get() == null
     }
 
     private fun ledger() = CodeModeUpstreamLedger(storage = CodeModeHistoryStorage(stateLocation(), json, BOUND_BYTES))

@@ -9,16 +9,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.capability.Capability
-import splice.core.capability.CapabilityCaller
-import splice.core.capability.CapabilityCalling
-import splice.core.capability.CapabilityTool
 import splice.harness.agent.AgentOffer
 import splice.harness.agent.AgentOfferedTool
 import splice.harness.agent.AgentSession
@@ -53,7 +48,7 @@ class ModeHookModelPreservationTest(@param:TempDir private val tmp: Path) {
                     },
                 )
             }
-            val head = rig.head(listOf(advisorCap()), workers = RigWorkers(hooks = hooks, tools = modeToolsPort()))
+            val head = rig.head(listOf(rig.advisorCap()), workers = RigWorkers(hooks = hooks, tools = modeToolsPort()))
 
             rig.send(head, Turn("s1", opening("Fix the bug")))
 
@@ -91,20 +86,6 @@ class ModeHookModelPreservationTest(@param:TempDir private val tmp: Path) {
         override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
             AgentToolAnswer("ok", error = false)
     }
-
-    private fun advisorCap(): Capability = rig.capability("advisor").copy(
-        call = CapabilityCalling(
-            CapabilityCaller.AGENT,
-            tool = CapabilityTool(
-                "advisor",
-                "Ask the advisor.",
-                buildJsonObject {
-                    put("type", "object")
-                    putJsonObject("properties") { putJsonObject("question") { put("type", "string") } }
-                },
-            ),
-        ),
-    )
 }
 
 private const val TIMEOUT_MS = 5_000L

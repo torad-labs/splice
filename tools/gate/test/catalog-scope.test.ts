@@ -193,10 +193,12 @@ describe("the pushed paths decide whether the catalog is read at all", () => {
       catalog: [{ glob: "gradle/libs.versions.toml", accessor: "libs", why: "is the version catalog" }],
     }),
   );
-  const tip: Record<string, string> = { "gradle/libs.versions.toml": edited('guava = "33.7.1-jre"', 'guava = "33.8.0-jre"') };
 
   test("a push that does not change the catalog reads nothing", () => {
-    expect(catalogImpactOf({ changed: ["core/src/main/kotlin/A.kt"], scope, read: (path) => tip[path], before: () => CATALOG, texts: () => TEXTS })).toBeUndefined();
+    const unread = (what: string) => (): never => {
+      throw new Error(`read the ${what} for a push that changes no catalog`);
+    };
+    expect(catalogImpactOf({ changed: ["core/src/main/kotlin/A.kt"], scope, read: unread("tip"), before: unread("base"), texts: unread("build scripts") })).toBeUndefined();
   });
 
   test("a build script the scope marks full reads for every module: a catalog entry only it reads runs everything", () => {

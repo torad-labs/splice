@@ -31,11 +31,11 @@ export type ExecutedVerifier = {
   known_soft_spots?: string[];
 };
 export type NativeProvenance = {
-  schema: 1 | 2; release: string; tag: string; sourceRevision: string;
+  schema: 2; release: string; tag: string; sourceRevision: string;
   known_soft_spots?: string[];
   artifacts: Array<{
-    platform: string; release?: string; sourceRevision: string; archive?: string; archiveSha256: string;
-    executable?: string; sha256: string; origin: string; assetId?: number;
+    platform: string; release?: string; sourceRevision: string; archiveSha256: string;
+    sha256: string; origin: string; assetId?: number;
     packagedGzip?: Artifact; packagedManifest?: Artifact;
     sourceLinkage: { state: "verified"; method: "sigstore-attestation" | "official-actions-artifact";
       sourceRevision: string; executableSha256: string; evidence: Artifact[];
@@ -96,21 +96,22 @@ export function dispositionFindings(inventory: CurrentInventory, dispositions: D
     if (item.disposition === "native-reuse" && !nativeOwnedClosure(unit)) findings.push(`ported source cannot claim native binary reuse outside the actual host-owned closure: ${item.id}`);
     if (item.disposition === "context" && (!item.reason || item.reason !== contextReason(unit, inventory, reach))) findings.push(`in-scope behavior cannot be removed as implementation context: ${item.id}`);
     if (!Array.isArray(item.witnesses)) findings.push(`missing explicit named source witnesses: ${item.id}`);
+    if (!Array.isArray(item.verifiers) || !Array.isArray(item.witnesses)) continue;
     if (item.disposition === "verify") {
       const observableMember = ["const_item", "struct_item", "enum_item", "enum_variant", "field_declaration", "ordered_field_declaration_list"].includes(unit.kind) || unit.kind.startsWith("typescript-");
       const valueVerifier = item.verifiers[0] === "current.tools-and-description" ||
         item.verifiers[0] === "current.core-gateway" && (reviewedCliResponseMember(unit, inventory) || reviewedCliSearchMember(unit, inventory));
-      if (item.verifiers.length !== 1 || !["current.tools-and-description", "current.rust-client", "current.core-gateway"].includes(item.verifiers[0]!) || !item.witnesses?.length ||
+      if (item.verifiers.length !== 1 || !["current.tools-and-description", "current.rust-client", "current.core-gateway"].includes(item.verifiers[0]!) || !item.witnesses.length ||
         unit.kind !== "function_item" && (!observableMember || !valueVerifier)) findings.push(`uncovered ported source unit; no supported per-unit invocation/value witness: ${item.id}`);
-      for (const witness of item.witnesses ?? []) {
+      for (const witness of item.witnesses) {
         const source = /^core\/[a-z_]+\/[a-f0-9]{20}$/.test(witness.caseId) && /^(?:splice\.upstream\.codemode\.diagnostics\.CodeModeCoreProbe|splice\.codemode\.probes\.CodeMode(?:Arguments|Catalog|ToolList)Probe|splice\.models\.discovery\.ModelMetadataProbe)\.evaluate$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.tools-and-description";
         const client = /^rust-client(?:-fault)?\/(?:[a-z0-9-]+\/)?[a-z0-9-]+$/.test(witness.caseId) && /^(?:splice\.codemode\.nativehost\.NativeConnection\.operation|splice\.codemode\.NativeCodeModeRuntime\.(?:startNativeSession|controlNativeSession|openNativeSession))$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.rust-client";
         const gateway = /^cli-source\/[a-z0-9-]+$/.test(witness.caseId) && witness.productionEntrypoint === "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run" && item.verifiers[0] === "current.core-gateway";
         if (witness.referenceEntrypoint !== item.id || !/^[a-f0-9]{64}$/.test(witness.inputSha256) || (!source && !client && !gateway)) findings.push(`misassigned or unknown named source/case witness: ${item.id}`);
         if (!planned(witness)) findings.push(`named source witness has no matching mandatory executable case/input/entrypoint: ${item.id}: ${witness.caseId}`);
       }
-    } else if (item.witnesses?.length) findings.push(`non-executable source context/native ownership cannot claim a case coverage PASS: ${item.id}`);
-    if (item.disposition === "context" && item.verifiers?.length) findings.push(`implementation context cannot receive coverage PASS: ${item.id}`);
+    } else if (item.witnesses.length) findings.push(`non-executable source context/native ownership cannot claim a case coverage PASS: ${item.id}`);
+    if (item.disposition === "context" && item.verifiers.length) findings.push(`implementation context cannot receive coverage PASS: ${item.id}`);
     if (item.disposition === "native-reuse" && JSON.stringify(item.verifiers) !== JSON.stringify(["current.packaged-identities", "current.native-protocol"])) findings.push(`native reuse lacks mandatory actual identity/protocol executions: ${item.id}`);
   }
   for (const id of expected.keys()) if (!seen.has(id)) findings.push(`missing disposition unit: ${id}`);
@@ -162,7 +163,7 @@ export function executionFindings(inventory: CurrentInventory, dispositions: Dis
 
 export async function nativeProvenanceFindings(provenance: NativeProvenance | undefined, expected: { release: string; tag: string; sourceRevision: string; nativeHostSha256: string }): Promise<string[]> {
   const findings: string[] = [];
-  if (!provenance || ![1, 2].includes(provenance.schema) || provenance.release !== expected.release || provenance.tag !== expected.tag || provenance.sourceRevision !== expected.sourceRevision || !Array.isArray(provenance.artifacts)) return ["current native source-to-binary provenance is unverified or mismatched"];
+  if (!provenance || provenance.schema !== 2 || provenance.release !== expected.release || provenance.tag !== expected.tag || provenance.sourceRevision !== expected.sourceRevision || !Array.isArray(provenance.artifacts)) return ["current native source-to-binary provenance is unverified or mismatched"];
   const platforms = ["linux-amd64", "linux-aarch64", "darwin-aarch64", "windows-amd64"];
   const names = provenance.artifacts.map(item => item.platform);
   if (names.length !== platforms.length || new Set(names).size !== names.length || platforms.some(platform => !names.includes(platform))) findings.push("native provenance must bind every packaged platform exactly once");
@@ -170,25 +171,20 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
     const prefix = `native provenance ${item.platform}`;
     let packagedBytes: Buffer | undefined;
     if (item.sourceRevision !== expected.sourceRevision || !item.origin?.startsWith("https://github.com/openai/codex/releases/")) findings.push(`${prefix}: official source/release origin is missing`);
-    if (provenance.schema === 2) {
-      for (const [entry, label] of [[item.packagedGzip, "packaged gzip"], [item.packagedManifest, "packaged manifest"]] as const) {
-        try {
-          if (!entry) throw new Error("missing packaged payload proof");
-          const bytes = await readFile(resolve(import.meta.dir, "../..", entry.path));
-          if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) findings.push(`${prefix}: ${label} bytes changed`);
-          if (label === "packaged gzip") {
-            packagedBytes = gunzipSync(bytes);
-            if (sha256(packagedBytes) !== item.sha256) findings.push(`${prefix}: packaged native executable identity changed`);
-          }
-          if (label === "packaged manifest") {
-            const properties = new Map(bytes.toString().split(/\r?\n/).filter(line => line.includes("=")).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
-            if (properties.get("sourceRevision") !== expected.sourceRevision || properties.get("sha256") !== item.sha256 || properties.get("release") !== expected.release) findings.push(`${prefix}: packaged source manifest does not match verified reference`);
-          }
-        } catch (err) { recordHandledError("parity.coverage.packaged-payload", err); findings.push(`${prefix}: ${label} unavailable; restore the repository native payloads`); }
-      }
-    } else for (const [path, digest, label] of [[item.archive, item.archiveSha256, "archive"], [item.executable, item.sha256, "executable"]] as const) {
-      try { if (!path || !/^[a-f0-9]{64}$/.test(digest) || sha256(await readFile(path)) !== digest) findings.push(`${prefix}: ${label} bytes changed`); }
-      catch (err) { recordHandledError("parity.coverage.legacy-payload", err); findings.push(`${prefix}: ${label} is unavailable`); }
+    for (const [entry, label] of [[item.packagedGzip, "packaged gzip"], [item.packagedManifest, "packaged manifest"]] as const) {
+      try {
+        if (!entry) throw new Error("missing packaged payload proof");
+        const bytes = await readFile(resolve(import.meta.dir, "../..", entry.path));
+        if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) findings.push(`${prefix}: ${label} bytes changed`);
+        if (label === "packaged gzip") {
+          packagedBytes = gunzipSync(bytes);
+          if (sha256(packagedBytes) !== item.sha256) findings.push(`${prefix}: packaged native executable identity changed`);
+        }
+        if (label === "packaged manifest") {
+          const properties = new Map(bytes.toString().split(/\r?\n/).filter(line => line.includes("=")).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+          if (properties.get("sourceRevision") !== expected.sourceRevision || properties.get("sha256") !== item.sha256 || properties.get("release") !== expected.release) findings.push(`${prefix}: packaged source manifest does not match verified reference`);
+        }
+      } catch (err) { recordHandledError("parity.coverage.packaged-payload", err); findings.push(`${prefix}: ${label} unavailable; restore the repository native payloads`); }
     }
     const linkage = item.sourceLinkage;
     if (!linkage || linkage.state !== "verified" || !["sigstore-attestation", "official-actions-artifact"].includes(linkage.method) || linkage.sourceRevision !== expected.sourceRevision || linkage.executableSha256 !== item.sha256 || !Array.isArray(linkage.evidence) || !linkage.evidence.length) { findings.push(`${prefix}: actual verified source linkage evidence is absent`); continue; }
@@ -201,20 +197,18 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
         if (proof.path.endsWith(".sigstore")) bundlePath = resolve(import.meta.dir, "../..", proof.path);
       } catch (err) { recordHandledError("parity.coverage.source-linkage-evidence", err); findings.push(`${prefix}: source linkage raw evidence is unavailable`); }
     }
-    if (provenance.schema === 2) {
-      const asset = release?.assets?.find((asset: any) => asset.id === item.assetId);
-      if (!asset || asset.browser_download_url !== item.origin || asset.digest !== `sha256:${item.archiveSha256}`) findings.push(`${prefix}: original official release metadata does not bind the archive identity`);
-      try {
-        if (!packagedBytes || sha256(packagedBytes) !== item.sha256) throw new Error("packaged executable bytes are unavailable or mismatched");
-        if (item.platform.startsWith("linux-")) {
-          if (linkage.method !== "sigstore-attestation" || !bundlePath) throw new Error("actual Sigstore source/signature bundle is missing");
-          await verifyLinuxSigstore(packagedBytes, bundlePath, expected);
-        } else {
-          if (linkage.method !== "official-actions-artifact" || !linkage.workflowRunId || !linkage.artifactId || !linkage.artifactDigest || !linkage.archiveMembers) throw new Error("actual official Actions source/archive/extraction proof is missing");
-          await verifyActionsArtifact(packagedBytes, { workflowRunId: linkage.workflowRunId, artifactId: linkage.artifactId, artifactDigest: linkage.artifactDigest, members: linkage.archiveMembers }, expected.sourceRevision);
-        }
-      } catch (error) { findings.push(`${prefix}: ${error instanceof Error ? error.message : String(error)}`); }
-    } else findings.push(`${prefix}: current provenance requires tracked packaged bytes and fresh independent verification (schema 2)`);
+    const asset = release?.assets?.find((asset: any) => asset.id === item.assetId);
+    if (!asset || asset.browser_download_url !== item.origin || asset.digest !== `sha256:${item.archiveSha256}`) findings.push(`${prefix}: original official release metadata does not bind the archive identity`);
+    try {
+      if (!packagedBytes || sha256(packagedBytes) !== item.sha256) throw new Error("packaged executable bytes are unavailable or mismatched");
+      if (item.platform.startsWith("linux-")) {
+        if (linkage.method !== "sigstore-attestation" || !bundlePath) throw new Error("actual Sigstore source/signature bundle is missing");
+        await verifyLinuxSigstore(packagedBytes, bundlePath, expected);
+      } else {
+        if (linkage.method !== "official-actions-artifact" || !linkage.workflowRunId || !linkage.artifactId || !linkage.artifactDigest || !linkage.archiveMembers) throw new Error("actual official Actions source/archive/extraction proof is missing");
+        await verifyActionsArtifact(packagedBytes, { workflowRunId: linkage.workflowRunId, artifactId: linkage.artifactId, artifactDigest: linkage.artifactDigest, members: linkage.archiveMembers }, expected.sourceRevision);
+      }
+    } catch (error) { findings.push(`${prefix}: ${error instanceof Error ? error.message : String(error)}`); }
   }
   if (provenance.artifacts.find(item => item.platform === "linux-amd64")?.sha256 !== expected.nativeHostSha256) findings.push("current Linux host does not match source-verified native artifact");
   return findings;

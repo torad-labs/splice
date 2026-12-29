@@ -49,7 +49,8 @@ internal object KnobKeysDocumented {
     private val DEFAULT_ARGUMENT = Regex("^typedDefault\\s*=\\s*(.*)$", RegexOption.DOT_MATCHES_ALL)
     private val DEFAULT_WRAPPER = Regex("^KnobDefault\\.(Count|Text|Flag)\\(.*\\)$", RegexOption.DOT_MATCHES_ALL)
     private val STRING_LITERAL = Regex("^\\s*\"([^\"]*)\"\\s*$")
-    private val RESTART_TRUE = Regex("\\brestartRequired\\s*=\\s*true\\b")
+    private val RESTART_TRUE = Regex("restartRequired\\s*=\\s*true")
+    private val RESTART_PARAMETER = Regex("\\brestartRequired\\s*:")
 
     /** [restartRequired] is the entry's own flag, read off its argument list so the liveness twin
      *  (KnobLivenessDocumentedLawTest) shares this parser's denominator and its guards instead of
@@ -62,8 +63,8 @@ internal object KnobKeysDocumented {
     )
 
     /** The enum's entry-list text (a Kotlin enum's entries end at the first top-level `;`; members
-     *  follow), or the problem that stops the parse. */
-    private fun enumEntries(source: String, label: String): Pair<String?, String?> {
+     *  follow), or the problem that stops the parse. The env-var law reads its aliases from it too. */
+    fun enumEntries(source: String, label: String): Pair<String?, String?> {
         val decl = ENUM_DECL.find(source)
         val ctor = decl?.let { KotlinText.balancedSpan(source, it.range.last + 1, '(', ')') }
         val body = ctor?.let { KotlinText.balancedSpan(source, it.closerAt, '{', '}') }
@@ -80,11 +81,12 @@ internal object KnobKeysDocumented {
     }
 
     /** The key of one enum entry, or the problem that hides it; (null, null) when [raw] is no entry. */
-    private fun entryKey(raw: String, label: String): Pair<KnobKey?, String?> {
+    private fun entryKey(raw: String, restartAt: Int, label: String): Pair<KnobKey?, String?> {
         val head = ENTRY_HEAD.find(raw) ?: return missingEntry(raw, label)
         val entry = head.groupValues[1]
         val args = KotlinText.balancedSpan(raw, head.range.last, '(', ')')
-        val first = args?.let { KotlinText.splitTopLevel(raw.substring(it.bodyStart, it.closerAt), ',').firstOrNull() }
+        val listed = args?.let { KotlinText.splitTopLevel(raw.substring(it.bodyStart, it.closerAt), ',') }.orEmpty()
+        val first = listed.firstOrNull()
         val literal = first?.let { STRING_LITERAL.find(it) }
         val problem = when {
             args == null -> "$label: $entry argument list could not be parsed"
@@ -94,8 +96,9 @@ internal object KnobKeysDocumented {
                     "(${KotlinText.pyRepr(first.trim())}) — the key cannot be read from the source"
             else -> null
         }
-        val kind = entryKind(raw, args)
-        return literal?.let { KnobKey(entry, it.groupValues[1], restartFlag(raw, args), kind) } to
+        val values = listed.map { it.trim() }
+        val kind = entryKind(values)
+        return literal?.let { KnobKey(entry, it.groupValues[1], restartFlag(values, restartAt), kind) } to
             entryProblem(problem, kind, entry, label)
     }
 
@@ -125,19 +128,23 @@ internal object KnobKeysDocumented {
     }
 
     /** Legacy fixtures declare the kind; the catalogue derives it from the default after the aliases. */
-    private fun entryKind(raw: String, span: KotlinText.Span?): String? {
-        if (span == null) return null
-        val args = KotlinText.splitTopLevel(raw.substring(span.bodyStart, span.closerAt), ',').map { it.trim() }
+    private fun entryKind(args: List<String>): String? {
         val namedKind = args.firstNotNullOfOrNull { EXPLICIT_KIND.matchEntire(it)?.groupValues?.get(1) }
         val default = args.firstNotNullOfOrNull { DEFAULT_ARGUMENT.matchEntire(it)?.groupValues?.get(1) }
             ?: args.getOrNull(2)
         return namedKind ?: defaultKind(default)
     }
 
-    /** Whether this entry's argument list sets the restart flag; its own function so reading the flag does not
-     *  add a branch to [entryKey], which is already at the complexity the rules allow. */
-    private fun restartFlag(raw: String, args: KotlinText.Span?): Boolean =
-        args != null && RESTART_TRUE.containsMatchIn(raw.substring(args.bodyStart, args.closerAt))
+    /** Whether the entry sets the restart flag, by its name or by its place in the constructor. */
+    private fun restartFlag(args: List<String>, restartAt: Int): Boolean =
+        args.any { RESTART_TRUE.matches(it) } || args.getOrNull(restartAt) == "true"
+
+    /** Which constructor parameter the restart flag is, or -1 when the constructor declares none. */
+    private fun restartPosition(source: String): Int {
+        val ctor = ENUM_DECL.find(source)?.let { KotlinText.balancedSpan(source, it.range.last + 1, '(', ')') }
+        val parameters = ctor?.let { KotlinText.splitTopLevel(source.substring(it.bodyStart, it.closerAt), ',') }
+        return parameters.orEmpty().indexOfFirst { RESTART_PARAMETER.containsMatchIn(it) }
+    }
 
     /** (keys, problems): problems only on a parse that cannot be trusted. */
     fun parseKnobs(source: String, label: String): Pair<List<KnobKey>, List<String>> {
@@ -145,8 +152,9 @@ internal object KnobKeysDocumented {
         if (entriesText == null) return emptyList<KnobKey>() to listOfNotNull(stop)
         val problems = mutableListOf<String>()
         val keys = mutableListOf<KnobKey>()
+        val restartAt = restartPosition(source)
         for (raw in KotlinText.splitTopLevel(entriesText, ',')) {
-            val (key, problem) = entryKey(raw, label)
+            val (key, problem) = entryKey(raw, restartAt, label)
             if (key != null) keys += key
             if (problem != null) problems += problem
         }
@@ -170,24 +178,20 @@ internal object KnobKeysDocumented {
     fun snake(key: String): String = key.replace(Regex("(?<!^)(?=[A-Z])"), "_").lowercase()
 
     /** `key =` in EITHER spelling: live, commented, or inline-table entry. */
-    private fun keyToken(key: String): Regex {
+    fun keyToken(key: String): Regex {
         val spellings = setOf(key, snake(key)).sorted()
         return Regex("(?<![\\w-])(?:${spellings.joinToString("|") { Regex.escape(it) }})\\s*=")
     }
 
-    /** Whether any surface disposes of [key]: a retirement marker (an unreasoned one is its own
-     *  problem) or the key in either spelling. */
-    private fun disposed(key: String, texts: Map<String, String>, problems: MutableList<String>): Boolean {
-        var disposed = false
-        for ((rel, text) in texts) {
-            val (marked, reason) = KotlinText.retiredReason(text, key)
-            if (marked && reason.isEmpty()) {
-                problems += "$rel: $key is retired with NO reason — a retirement without a written reason is an " +
-                    "absence wearing a label"
-            }
-            if (marked || keyToken(key).containsMatchIn(text)) disposed = true
+    /** Whether [text] disposes of [key]: a retirement marker (an unreasoned one is its own problem) or the
+     *  key in either spelling. */
+    private fun disposed(key: String, rel: String, text: String, problems: MutableList<String>): Boolean {
+        val (marked, reason) = KotlinText.retiredReason(text, key)
+        if (marked && reason.isEmpty()) {
+            problems += "$rel: $key is retired with NO reason — a retirement without a written reason is an " +
+                "absence wearing a label"
         }
-        return disposed
+        return marked || keyToken(key).containsMatchIn(text)
     }
 
     fun audit(source: File, sourceRel: String, surface: File, surfaceRel: String): List<String> {
@@ -201,21 +205,36 @@ internal object KnobKeysDocumented {
                 "denominator is what this wall exists to prevent"
             return problems
         }
-        val texts = linkedMapOf<String, String>()
-        if (surface.isFile) {
-            texts[surfaceRel] = surface.readText()
-        } else {
+        val text = if (surface.isFile) surface.readText() else null
+        if (text == null) {
             problems += "$surfaceRel: disposition surface missing — a surface that cannot be read cannot document " +
                 "anything"
         }
         for (knob in keys) {
-            if (disposed(knob.key, texts, problems)) continue
+            if (text != null && disposed(knob.key, surfaceRel, text, problems)) continue
             problems += "NO DISPOSITION: ${knob.key} (Knob.${knob.entry}) is documented nowhere in $surfaceRel; " +
                 "document it there with its default, its unit and what it does, or retire it with `# retired: " +
                 "${knob.key} — <reason>`"
         }
         return problems
     }
+}
+
+/** The synthetic tree the knob laws' red proofs write into, the Knob enum and the example config, and the [law]
+ *  that reads the two. */
+internal class KnobTree(root: File, private val law: (File, String, File, String) -> List<String>) {
+    val surface = File(root, KnobKeysDocumented.EXAMPLE_CONFIG)
+    private val sourceRel = "core/src/main/kotlin/${KnobKeysDocumented.SOURCE_IN_CORE}"
+    private val source = File(root, sourceRel)
+
+    fun write(src: String, doc: String) {
+        source.parentFile.mkdirs()
+        source.writeText(src)
+        surface.parentFile.mkdirs()
+        surface.writeText(doc)
+    }
+
+    fun audit(): List<String> = law(source, sourceRel, surface, KnobKeysDocumented.EXAMPLE_CONFIG)
 }
 
 class KnobKeysDocumentedLawTest {
@@ -236,29 +255,9 @@ class KnobKeysDocumentedLawTest {
         }
     }
 
-    /** The synthetic tree the red proof writes into: the Knob enum and the example config. */
-    private class Tree(root: File) {
-        val source = File(root, "core/src/main/kotlin/${KnobKeysDocumented.SOURCE_IN_CORE}")
-        val surface = File(root, KnobKeysDocumented.EXAMPLE_CONFIG)
-
-        fun write(src: String, doc: String, runtime: String = "") {
-            source.parentFile.mkdirs()
-            source.writeText(src)
-            surface.parentFile.mkdirs()
-            surface.writeText(doc + runtime)
-        }
-
-        fun audit() = KnobKeysDocumented.audit(
-            source,
-            "core/src/main/kotlin/${KnobKeysDocumented.SOURCE_IN_CORE}",
-            surface,
-            KnobKeysDocumented.EXAMPLE_CONFIG,
-        )
-    }
-
     @Test
     fun `a compliant tree is green, and an undocumented or fake key is reported by name - V4-87`(@TempDir root: File) {
-        with(Tree(root)) {
+        with(KnobTree(root, KnobKeysDocumented::audit)) {
             write(COMPLIANT_SOURCE, COMPLIANT_DOC)
             assertEquals(emptyList<String>(), audit())
             assertEquals(
@@ -278,7 +277,7 @@ class KnobKeysDocumentedLawTest {
 
             write(COMPLIANT_SOURCE, RUNTIME_MAP_DOC)
             assertHit(audit(), "grokPort") { "a key with no disposition at all must be RED by name" }
-            write(COMPLIANT_SOURCE, RUNTIME_MAP_DOC, RUNTIME_MAP)
+            write(COMPLIANT_SOURCE, RUNTIME_MAP_DOC + RUNTIME_MAP)
             assertHit(audit(), "grokPort") { "a key named only in a runtime report map is not documented" }
         }
     }
@@ -287,7 +286,7 @@ class KnobKeysDocumentedLawTest {
     fun `an unreasoned retirement, an untrustworthy parse and a missing surface are each reported - V4-87`(
         @TempDir root: File,
     ) {
-        with(Tree(root)) {
+        with(KnobTree(root, KnobKeysDocumented::audit)) {
             write(COMPLIANT_SOURCE, RETIRED_NOREASON_DOC)
             assertEquals(1, audit().size, "an unreasoned retirement is ONE problem, not a duplicate pair")
 

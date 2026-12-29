@@ -23,6 +23,7 @@ import splice.upstream.codemode.ProcessWaiter
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.UnaryOperator
 
 // why: finishing the retired daemon cannot wait indefinitely for a successor that never opens.
 private const val HANDOVER_FLUSH_MS = 12_000L
@@ -46,8 +47,6 @@ internal class ModHandover(
     private val url = "http://127.0.0.1:$port$MOD_HANDOVER_PATH"
     private val ready = CompletableDeferred<Collection<ModPendingSession>>()
     private val sender = "${ProcessHandle.current().pid()}/${UUID.randomUUID()}"
-
-    @Volatile private var ordinal = 0L
 
     private val waiter = ProcessWaiter()
     private var waitingForSuccessor = false
@@ -89,8 +88,10 @@ internal class ModHandover(
         queued.close()
         var told = false
         try {
-            if (withTimeoutOrNull(HANDOVER_FLUSH_MS) { worker.join() } == null) worker.cancel()
-            val missing = progress.get() ?: return
+            withTimeoutOrNull(HANDOVER_FLUSH_MS) { worker.join() }
+            worker.cancel()
+            // A cancelled writer may still be running: what it does from here on changes nothing that is reported.
+            val missing = progress.updateAndGet { it?.copy(closed = true) } ?: return
             told = missing.count <= 0 || report(missing)
         } finally {
             // The count is taken only here, after the report was confirmed or has failed: a stop that cancels the wait
@@ -110,8 +111,8 @@ internal class ModHandover(
         if (!ready.isCompleted) return false
         val recorded = withTimeoutOrNull(HANDOVER_REPORT_MS) {
             HttpClients().javaEngine(followRedirects = false).use { client ->
-                val loss = ModHandoverBatch(emptyList(), missing.count, sender, ordinal, uncertain = missing.pending)
-                post(client, key.get(), loss)
+                val (count, pending, ordinal) = missing
+                post(client, key.get(), ModHandoverBatch(emptyList(), count, sender, ordinal, uncertain = pending))
             }
         }
         if (recorded == null) lastFailure = "the next daemon did not answer within ${HANDOVER_REPORT_MS / 1000} s"
@@ -131,7 +132,7 @@ internal class ModHandover(
                 val one = event.sealed()
                 if (one != null) sealed.add(one) else handled++
             }
-            progress.updateAndGet { it?.copy(count = it.count - handled) }
+            written { it.copy(count = it.count - handled) }
             if (sealed.isNotEmpty()) deliver(client, key, ModHandoverBatch(sealed))
         }
     }
@@ -149,9 +150,10 @@ internal class ModHandover(
     }
 
     private suspend fun deliver(client: HttpClient, key: String, batch: ModHandoverBatch) {
-        val numbered = batch.copy(sender = sender, ordinal = ordinal++)
-        val receipt = ModHandoverReceipt(numbered.ordinal, batch.events.size)
-        progress.updateAndGet { it?.copy(pending = receipt) }
+        val ordinal = progress.get()?.ordinal ?: return
+        val numbered = batch.copy(sender = sender, ordinal = ordinal)
+        val receipt = ModHandoverReceipt(ordinal, batch.events.size)
+        written { it.copy(ordinal = ordinal + 1, pending = receipt) }
         while (withTimeoutOrNull(HANDOVER_ATTEMPT_MS) { post(client, key, aged(numbered)) } != true) {
             if (!waitingForSuccessor) {
                 log("[mods] waiting for the successor to accept the handover\n")
@@ -159,7 +161,12 @@ internal class ModHandover(
             }
             waiter.wait(HANDOVER_RETRY_MS)
         }
-        progress.updateAndGet { it?.copy(count = it.count - receipt.count, pending = null) }
+        written { it.copy(count = it.count - receipt.count, pending = null) }
+    }
+
+    /** What the writer did, counted until the flush closes. */
+    private fun written(change: UnaryOperator<RelayProgress>) {
+        progress.updateAndGet { held -> held?.let { if (it.closed) it else change.apply(it) } }
     }
 
     private fun aged(batch: ModHandoverBatch): ModHandoverBatch =
@@ -175,7 +182,13 @@ internal class ModHandover(
         }
     }
 
-    private data class RelayProgress(val count: Long, val pending: ModHandoverReceipt? = null)
+    /** The events not confirmed yet, the receipt still waited for, and the next batch's number. */
+    private data class RelayProgress(
+        val count: Long,
+        val pending: ModHandoverReceipt? = null,
+        val ordinal: Long = 0,
+        val closed: Boolean = false,
+    )
 
     private suspend fun post(client: HttpClient, key: String, batch: ModHandoverBatch): Boolean =
         Cancellables.runCatchingCancellable {

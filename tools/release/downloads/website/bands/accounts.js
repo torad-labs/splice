@@ -9,6 +9,7 @@
   var cards = rail.querySelectorAll(":scope > .card");
   if (cards.length !== 2) return;
 
+  var provider = rail.parentElement;
   var lockedAt = 440;
   var takenAt = 700;
   var done = [cards[0], cards[1]];
@@ -61,16 +62,16 @@
   var watcher = new IntersectionObserver(function (entries) {
     if (!entries[entries.length - 1].isIntersecting) return;
     watcher.disconnect();
-    // keep the rail as tall as it ends, so nothing below it moves while the two logins change
+    // keep the provider as tall as it ends, so nothing below it moves while the two logins change
     first.replaceWith(done[0]);
     second.replaceWith(done[1]);
-    rail.style.minHeight = rail.offsetHeight + "px";
+    provider.style.minHeight = provider.offsetHeight + "px";
     done[0].replaceWith(first);
     done[1].replaceWith(second);
     setTimeout(function () { swap(first, done[0]); }, lockedAt);
     setTimeout(function () {
       swap(second, done[1]);
-      setTimeout(function () { rail.style.minHeight = ""; }, 600);
+      setTimeout(function () { provider.style.minHeight = ""; }, 600);
     }, takenAt);
   });
   watcher.observe(rail);

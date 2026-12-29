@@ -120,19 +120,23 @@ describe("the accounts band's rotation", () => {
     await page.locator("#accounts").evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
     await page.waitForFunction(`document.querySelector(".ac-in").classList.contains("is-seen")`);
     await page.waitForTimeout(1_500);
-    const seen = await page.evaluate<string[]>(`new Promise((done) => {
-      const seen = [];
+    const { seen, tall, rail } = await page.evaluate<{ seen: string[]; tall: number[]; rail: number[] }>(`new Promise((done) => {
+      const seen = [], tall = [], rail = [];
       const until = performance.now() + 3000;
       const look = () => {
         const now = [...document.querySelectorAll("[data-rotate] > .card")].map((c) => (c.classList.contains("held") ? "at its limit" : c.classList.contains("serving") ? "serving" : "waiting")).join(", ");
-        if (seen.at(-1) !== now) seen.push(now);
-        if (performance.now() < until) requestAnimationFrame(look); else done(seen);
+        const line = document.querySelector("[data-rotate]");
+        if (seen.at(-1) !== now) { seen.push(now); tall.push(line.parentElement.offsetHeight); rail.push(line.offsetHeight); }
+        if (performance.now() < until) requestAnimationFrame(look); else done({ seen, tall, rail });
       };
       document.querySelector('label[for="ac-v-acc"]').click();
       requestAnimationFrame(look);
     })`);
     expect(seen).toEqual(["serving, waiting", "at its limit, waiting", "at its limit, serving"]);
-    expect(await page.evaluate<string>(`document.querySelector("[data-rotate]").style.minHeight`)).toBe("");
+    // nothing below moves, and the line beside the logins ends with them
+    expect(new Set(tall).size).toBe(1);
+    expect(rail[0]).toBeLessThan(rail[2]!);
+    expect(await page.evaluate<string>(`document.querySelector("[data-rotate]").parentElement.style.minHeight`)).toBe("");
     await page.context().close();
   }, 60_000);
 

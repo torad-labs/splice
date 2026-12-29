@@ -82,7 +82,7 @@ internal class ResponsesRequestBuilder(
         val surfaceBody = surface(wireBody, tools.offered, tools.listed)
         val partition = toolPlan.partition(surfaceBody, tools.searchOptions(opts, policy))
         val historyTools = HistoryTools(
-            declareByName = toolPlan.declarationCandidates(surfaceBody, partition),
+            declareByName = toolPlan.declarationCandidates(partition),
             listed = tools.listed,
             policy = policy,
         )

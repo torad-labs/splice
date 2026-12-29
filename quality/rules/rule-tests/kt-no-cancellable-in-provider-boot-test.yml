@@ -3,3 +3,5 @@ valid:
   - 'Cancellables.runCatchingBestEffort { serve(provider, route, trace) }'
 invalid:
   - 'Cancellables.runCatchingCancellable { serve(provider, route, trace) }'
+  # imported bare
+  - 'runCatchingCancellable { serve(provider, route, trace) }'

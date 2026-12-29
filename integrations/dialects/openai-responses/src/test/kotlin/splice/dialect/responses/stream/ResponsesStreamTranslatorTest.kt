@@ -6,11 +6,9 @@ package splice.dialect.responses.stream
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -19,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
-import splice.core.index.WireBlockIndex
 import splice.core.turn.ErrorType
 import splice.core.turn.SharedSummaryParts
 import splice.core.turn.TurnOutcome
@@ -31,50 +28,7 @@ import splice.dialect.responses.WatchdogCaps
 import splice.dialect.responses.reasoning.EmitEncryptedReasoning
 import splice.upstream.TurnSignals
 import splice.upstream.retry.WatchdogFired
-import splice.upstream.sse.WireSink
 import splice.upstream.transport.BufferCapacity
-
-internal class RecordingSink : WireSink {
-    val calls = mutableListOf<String>()
-    private var next = 0
-
-    override suspend fun openText(): WireBlockIndex =
-        WireBlockIndex(next++).also { calls.add("openText#${it.value}") }
-
-    override suspend fun openThinking(): WireBlockIndex =
-        WireBlockIndex(next++).also { calls.add("openThinking#${it.value}") }
-
-    override suspend fun openTool(id: String, name: String): WireBlockIndex =
-        WireBlockIndex(next++).also { calls.add("openTool#${it.value}($id,$name)") }
-
-    override suspend fun textDelta(index: WireBlockIndex, text: String) {
-        calls.add("text#${index.value}:$text")
-    }
-
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
-        calls.add("think#${index.value}:$thinking")
-    }
-
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
-        calls.add("json#${index.value}:$partialJson")
-    }
-
-    override suspend fun closeBlock(index: WireBlockIndex) {
-        calls.add("close#${index.value}")
-    }
-
-    override suspend fun closeAll() {
-        calls.add("closeAll")
-    }
-
-    override suspend fun addTextBlock(text: String) {
-        calls.add("addText:$text")
-    }
-
-    override suspend fun addRedactedThinking(data: String) {
-        calls.add("redacted:$data")
-    }
-}
 
 /** A round whose client stays, with its own summary parts and no dedupe: a test that needs otherwise says so
  *  through copy. */
@@ -104,12 +58,6 @@ internal fun ctx(
         dedupeRepeatedParts = false,
         partsShared = SharedSummaryParts(),
     ),
-)
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-
-private val completed = ev(
-    """{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":100,"output_tokens":7}}}""",
 )
 
 class ResponsesStreamTranslatorTest {
@@ -1325,7 +1273,6 @@ class ResponsesEndingLineTest {
         )
         val lines = endingLines("""{"type":"error","code":"synthetic words here","error":"rate limit exceeded"}""")
         assertEquals(listOf("upstream round ended on error status=- code=? type=-"), lines)
-        assertFalse(lines.single().contains("synthetic") || lines.single().contains("rate limit"), lines.single())
     }
 
     @Test

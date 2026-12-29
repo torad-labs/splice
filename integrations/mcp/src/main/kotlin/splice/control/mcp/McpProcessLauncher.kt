@@ -6,6 +6,7 @@ import splice.core.config.UserHome
 import splice.core.mcp.McpServerProvenance
 import splice.core.mcp.McpServerSpec
 import splice.core.util.HandledFailures
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.storage.process.UserManagerBus
 import java.io.IOException
@@ -68,14 +69,14 @@ internal class McpStderr(private val log: LogSink) {
                 process.errorStream.use { stream ->
                     while (stream.read(bytes) != -1) {
                         if (!reported) {
-                            log("[mcp-host] $name: child stderr emitted (content withheld)\n")
+                            log("[mcp-host] ${LogSafe.str(name)}: child stderr emitted (content withheld)\n")
                             reported = true
                         }
                     }
                 }
             } catch (failure: IOException) {
                 HandledFailures.record("mcp.process_launcher.stderr_read", failure)
-                if (process.isAlive) log("[mcp-host] $name: child stderr could not be read\n")
+                if (process.isAlive) log("[mcp-host] ${LogSafe.str(name)}: child stderr could not be read\n")
             }
         }.apply {
             isDaemon = true

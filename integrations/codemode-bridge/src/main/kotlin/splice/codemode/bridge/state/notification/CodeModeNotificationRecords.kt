@@ -1,15 +1,10 @@
 package splice.codemode.bridge.state.notification
 
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.state.CodeModeRecordChanges
 import splice.codemode.bridge.state.CodeModeRegistryAccess
-import splice.codemode.bridge.state.CodeModeWeight
 import splice.codemode.bridge.state.collection.CodeModeRecordKeys
 import splice.codemode.bridge.state.query.CodeModeQueryPreparation
-import splice.dialect.responses.request.AssistantPhase
-import splice.dialect.responses.request.ResponsesAssistantText
 import splice.upstream.codemode.NativeCodeModeNotification
 
 /** A live receiver keeps stable ownership fields, never an evicted record's payload graph. */
@@ -43,11 +38,7 @@ internal class CodeModeNotificationRecords(
                 !record.nativeCompleted &&
                 record.error == null
             if (!owned) return@withKey null
-            val receipt = ResponsesAssistantText.item(notification.text, AssistantPhase.COMMENTARY)
-            val output = buildJsonObject {
-                put("type", "custom_tool_call_output"); put("call_id", notification.callId)
-                put("name", "exec"); put("output", notification.text)
-            }
+            val received = CodeModeExecNotification(notification.callId, notification.text)
             val delivered = record.deliveredOnly
             val notifications = record.progress.nativeNotifications
             changes.save(
@@ -57,15 +48,8 @@ internal class CodeModeNotificationRecords(
                         copy(deliveredOnly = delivered, progress = progress.copy(nativeNotifications = notifications))
                     }
                 },
-                growthBytes = CodeModeWeight.STORED.json(receipt) + CodeModeWeight.STORED.json(output),
-            ) {
-                it.update {
-                    copy(
-                        deliveredOnly = delivered + receipt,
-                        progress = progress.copy(nativeNotifications = notifications + output),
-                    )
-                }
-            }
+                growthBytes = received.bytes,
+            ) { received.append(it) }
             record
         }
 }

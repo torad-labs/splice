@@ -18,8 +18,6 @@ import splice.core.util.JsonScalars
 import splice.dialect.responses.reasoning.ReadableReasoning
 import splice.dialect.responses.tools.ResponsesToolSearchParse
 
-// Harvested lives in Harvested.kt (concentration, 2026-08-19).
-
 /**
  * The terminal-object readers. Every member keeps the name and argument list it had as a file-level
  * function (Kotlin main sources carry no top-level functions), so a call site only gained a

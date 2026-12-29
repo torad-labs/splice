@@ -1,4 +1,7 @@
 import { counter } from './control';
+import { counters } from './costs';
+import { boundedIdentityCohortProjection, FIXTURE_HISTOGRAM_METRICS, retainedSeedIdentity } from './history';
+import type { DeskIdentity } from './identity';
 import type { Manifest } from './manifest';
 
 /** Recompute the requested study's validity from returned receipts, not success flags alone. */
@@ -7,6 +10,8 @@ export function historyStudy(m: Manifest, rows: unknown[]) {
   if (!selection) return { requested: false, status: 'not_requested', reasons: [] as string[], expected_queries: 0, recorded_queries: rows.length, completed_queries: 0, queries: rows };
   const reasons = new Set<string>(), seen = new Set<string>(), owners = new Map<number, string>();
   const expected = (selection.query_source === 'history' ? 48 : 1) * selection.query_window_ms / 60000;
+  const verified = (m.provenance as { process_identities?: DeskIdentity[] } | undefined)?.process_identities ?? [];
+  const seed = JSON.stringify(retainedSeedIdentity(selection.source_commit));
   let complete = 0, bounds: string | null = null;
   if (rows.length !== m.repetitions * 2) reasons.add('history_query_receipts_missing_or_extra');
   if (m.cache_state !== 'cold') reasons.add('history_process_not_cold');
@@ -26,19 +31,24 @@ export function historyStudy(m: Manifest, rows: unknown[]) {
     if (row.status !== 'ok' || row.error_class !== null) issues.add('history_query_partial_or_failed');
     if (row.population_complete !== true || row.coverage?.complete !== true || row.coverage?.observed_ms !== selection.query_window_ms) issues.add('history_coverage_incomplete');
     if (selection.query_source === 'history' && (row.identity_cohorts_valid !== true || row.identity_cohorts_truncated !== false
-      || !Array.isArray(row.identity_cohorts) || row.identity_cohorts.length < 1 || row.identity_cohort_count !== row.identity_cohorts.length)) issues.add('history_identity_cohorts_invalid');
+      || !Array.isArray(row.identity_cohorts) || row.identity_cohort_count !== row.identity_cohorts.length || !boundedIdentityCohortProjection(row.identity_cohorts).valid
+      || boundedIdentityCohortProjection(row.identity_cohorts).cohorts.some(cohort => JSON.stringify(cohort) !== seed))) issues.add('history_identity_cohorts_invalid');
     const observed = counter(selection.query_source === 'history' ? row.histogram_count : row.observed_arrivals);
     const declared = counter(selection.query_source === 'history' ? row.expected_histogram_count : row.expected_arrivals);
     const population = selection.query_source === 'history' ? 'aggregate_histogram_observations' : 'request_arrivals';
     if (row.population !== population || observed !== expected || declared !== expected || row.observed_count_matches_fixture !== true) issues.add('history_population_mismatch');
+    if (selection.query_source === 'history' && (row.histogram_profiles?.valid !== true
+      || FIXTURE_HISTOGRAM_METRICS.reduce((sum, metric) => sum + (counter(row.histogram_profiles.metrics?.[metric]?.count) ?? 0), 0) !== observed)) issues.add('history_histogram_profiles_invalid');
     if (counter(row.as_of_ms) === null || row.as_of_ms < row.until_ms) issues.add('history_as_of_unknown');
     if (selection.query_source === 'evidence' && (counter(row.evidence_as_of_ms) === null || row.evidence_as_of_ms < row.until_ms || counter(row.settled_until_ms) === null || row.settled_until_ms < row.until_ms || row.coverage_basis !== 'committed_observations_as_of' || row.event_time_final !== false)) issues.add('history_evidence_proof_incomplete');
-    if (row.work_cost?.status !== 'observed') issues.add('history_work_cost_unavailable');
+    if (row.work_cost?.status !== 'observed' || row.work_cost.process_id !== row.binding?.process_id
+      || ['aggregate', 'evidence'].some(owner => counters.some(key => counter(row.work_cost.sources?.[owner]?.delta?.[key]) === null))) issues.add('history_work_cost_unavailable');
     if (counter(row.binding?.process_id) === null || row.binding.process_id < 1 || typeof row.binding?.start_ticks !== 'string' || !/^\d+$/.test(row.binding.start_ticks) || row.binding?.artifact_sha256 !== m.artifact_sha256) issues.add('history_process_binding_unverified');
     else if (repetition !== null) {
       const owner = `${row.binding.process_id}:${row.binding.start_ticks}`;
       if (owners.has(repetition) && owners.get(repetition) !== owner) issues.add('history_repeat_process_changed');
       owners.set(repetition, owner);
+      if (row.binding.process_id !== verified[repetition]?.pid || row.binding.start_ticks !== verified[repetition]?.start_ticks) issues.add('history_process_binding_unverified');
     }
     if (issues.size === 0) complete++;
     for (const issue of issues) reasons.add(issue);

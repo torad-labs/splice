@@ -63,7 +63,10 @@ dependencies {
         os = providers.systemProperty("os.name").get(),
         arch = providers.systemProperty("os.arch").get(),
     )
-    referenceEngine("org.graalvm.js:js-isolate-$hostPlatform-community:${libs.versions.graaljs.get()}")
+    // Null on a machine with no code-mode host (an Intel Mac): another platform's isolate could not load there.
+    if (hostPlatform != null) {
+        referenceEngine("org.graalvm.js:js-isolate-$hostPlatform-community:${libs.versions.graaljs.get()}")
+    }
     referenceEngine(libs.graaljs.community)
     // Statement boundaries and binding scopes come from the exact parser used by the worker.
     referenceEngine("org.graalvm.js:js-language:${libs.versions.graaljs.get()}")

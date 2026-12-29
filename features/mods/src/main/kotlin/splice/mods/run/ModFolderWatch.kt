@@ -34,6 +34,9 @@ internal class ModFolderWatch(
     private val errors = mutableMapOf<Path, String>()
     private val blocked = mutableMapOf<Path, String>()
     private val changed = mutableSetOf<Path>()
+
+    // Packages whose manifest the last look did not find.
+    private val unnamed = mutableSetOf<Path>()
     private val pending = mutableMapOf<Path, ModSupervisor>()
     private val retiring = mutableSetOf<ModSupervisor>()
     private var stopped = false
@@ -101,6 +104,7 @@ internal class ModFolderWatch(
         seen.keys.retainAll(children)
         errors.keys.retainAll(children)
         blocked.keys.retainAll(children)
+        unnamed.retainAll(children)
         for (path in children) {
             if (job?.isCancelled == true) return
             Cancellables.runCatchingBestEffort { inspect(path) }.onFailure { failure ->
@@ -119,8 +123,11 @@ internal class ModFolderWatch(
         if (!synchronized(runner) { needsStage(path, stamp) }) return
         if (Path.of(MOD_MANIFEST_PATH) !in stamp) {
             seen.remove(path)
+            // A package being replaced has no manifest for a moment, so only a second look without one is a removal.
+            if (!unnamed.add(path)) withdrawFrom(path)
             return
         }
+        unnamed.remove(path)
         seen[path] = stamp
         blocked.remove(path)
         val mod = source.stage(path, stamp)
@@ -131,6 +138,11 @@ internal class ModFolderWatch(
         } finally {
             if (!owned) mod.generation?.close()
         }
+    }
+
+    private fun withdrawFrom(path: Path): Unit = synchronized(runner) {
+        if (stopped) return
+        roster.values.filter { ours(it) && it.mod.source == path.toString() }.forEach(::withdraw)
     }
 
     private fun needsStage(path: Path, stamp: Map<Path, ModEntry>): Boolean {
@@ -237,6 +249,14 @@ internal class ModFolderWatch(
             changed.add(it)
             discard(it)
         }
+    }
+
+    /** Fences the watch for good and withdraws its packages, which no later look would. Called under the runner lock
+     *  its folder is let go in: the packages are found by their folder, so a later watch of it must not have begun. */
+    fun release(): List<ModSupervisor> {
+        val held = fence()
+        roster.values.filter(::ours).forEach(::withdraw)
+        return held + retiring
     }
 
     fun fence(): List<ModSupervisor> {

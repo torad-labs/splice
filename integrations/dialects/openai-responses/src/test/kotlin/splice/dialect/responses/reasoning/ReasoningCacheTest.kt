@@ -1,7 +1,7 @@
 // RC-2 walls: any-id lookup, re-read grace (a client-retried request sees the same envelopes),
 // TTL expiry against an injected clock, oldest-first eviction under both bounds, stale eviction,
-// conversation scoping (review 2026-07-24: one instance serves every concurrent conversation on
-// a head — a bare-id lookup could cross-inject), and the reasoningCacheActive gate seam.
+// and conversation scoping (review 2026-07-24: one instance serves every concurrent conversation on
+// a head — a bare-id lookup could cross-inject).
 package splice.dialect.responses.reasoning
 
 import kotlinx.serialization.json.Json
@@ -13,11 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.ResponsesRoundTripQuirks
 
 private val cachePolicy = ReasoningCachePolicy()
 
@@ -224,32 +220,6 @@ class ReasoningCacheTest {
         val c = ReasoningCache(clock = { 0L })
         c.put(CONV, listOf("call_a"), emptyList())
         assertNull(c.lookup(CONV, "call_a"))
-    }
-}
-
-// The response-side gate (capture, collect): a compaction's own reasoning is never stored. The
-// request side (lookup, include) rides every turn since 2026-09-05 so a compaction's input matches
-// the session's — see ReasoningCachePolicy.
-class ReasoningCacheActiveTest {
-
-    private val quirksOn = ResponsesQuirks(
-        lite = ResponsesLiteQuirks(),
-        providerTag = "t",
-        roundTrip = ResponsesRoundTripQuirks(
-            reasoningCache = true,
-        ),
-    )
-
-    @Test
-    fun `active only when the quirk is on AND the turn is not a compaction`() {
-        assertTrue(cachePolicy.reasoningCacheActive(quirksOn, compact = false))
-        assertFalse(
-            cachePolicy.reasoningCacheActive(quirksOn, compact = true),
-            "a compaction's own reasoning is never stored",
-        )
-        val quirksOff = quirksOn.copy(roundTrip = quirksOn.roundTrip.copy(reasoningCache = false))
-        assertFalse(cachePolicy.reasoningCacheActive(quirksOff, compact = false))
-        assertFalse(cachePolicy.reasoningCacheActive(quirksOff, compact = true))
     }
 }
 

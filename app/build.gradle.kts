@@ -229,7 +229,7 @@ tasks.test {
 
     // THE APP TESTS RUN IN FOUR JVMs AT ONCE, each with a home of its own. They write config and legacy Graal test worker
     // files under their home, so forks sharing one would race on those files. The wrapper java gives every JVM
-    // a fresh `fork-<pid>` home under build/fork-homes, and the doFirst below clears the previous run's.
+    // a fresh `fork-XXXXXX` home under build/fork-homes, and the doFirst below clears the previous run's.
     maxParallelForks = 4
     // JUnit owns each temporary tree. On macOS the system temp path alone eats most of the Unix socket limit.
     if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/tmp")

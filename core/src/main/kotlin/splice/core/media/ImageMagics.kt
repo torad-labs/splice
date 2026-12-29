@@ -1,5 +1,4 @@
-// NEW: (DR-155) the format signatures, split from ImageHeaderProbe.kt with the rest of that file's
-// concerns when the concentration wall flagged it.
+// NEW: (DR-155) the format signatures.
 //
 // As LATIN-1 text rather than byte literals: ISO-8859-1 maps every char to the byte of the same
 // value, so each string below IS its signature, spelled the way the format's own spec spells it,

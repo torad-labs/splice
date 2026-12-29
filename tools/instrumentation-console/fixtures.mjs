@@ -4,12 +4,14 @@ export const histogram = { count: 125, sum: 150000, min: 32, max: 8000, p50: 100
 export const gauge = { last: 4, max: 8, time_weighted_mean: 3.2, sample_count: 80, scope_count: 2, covered_ms: 450000, covered_ms_semantics: 'sum_over_observed_scopes', aggregation: { last: 'latest_single_scope_reading_not_process_sum', max: 'maximum_observed_scope_sample', time_weighted_mean: 'covered_time_weighted_mean_over_observed_scopes' } };
 export const settings = { schema_version: 1, revision: 'canonical-fixture-r1', objectives: [{ id: 'interactive', revision: 'objective-fixture-r1', cohort: {}, first_content_ms: 2000, completion_ms: 60000, queue_ms: 5000, progress_gap_ms: 10000 }], rules: [] };
 export function comparisonEvidence(s, complete = false) {
+  const arrivals = s.counts.known_arrivals, empty = arrivals === 0;
+  const reasons = empty ? ['no_observed_arrivals'] : complete ? [] : ['request_population_partial'];
   return {
-    status: complete ? 'ready' : 'insufficient_evidence', readiness_scope: 'measured_workload_and_effective_knob_policy_only', reasons: complete ? [] : ['request_population_partial'],
-    workload: { status: complete ? 'complete' : 'partial', population_complete: complete, observed_arrivals: 138, measured_requests: complete ? 138 : 0, matching_requests: complete ? 138 : 0,
-      matching_basis: 'exact_joint_frequency_v1', distribution_id: complete ? 'a'.repeat(64) : null, truncated: false, reasons: complete ? [] : ['request_population_partial'],
+    status: complete ? 'ready' : 'insufficient_evidence', readiness_scope: 'measured_workload_and_effective_knob_policy_only', reasons,
+    workload: { status: empty ? 'empty' : complete ? 'complete' : 'partial', population_complete: complete || empty, observed_arrivals: arrivals, measured_requests: complete ? arrivals : 0, matching_requests: complete ? arrivals : 0,
+      matching_basis: 'exact_joint_frequency_v1', distribution_id: complete ? 'a'.repeat(64) : null, truncated: false, reasons,
       as_of_ms: s.as_of_ms, coverage_basis: 'accepted_retained_observations_as_of', event_time_final: false,
-      partitions: complete ? [{ scope: { head: 'codex', model: 'gpt-fixture', transport: 'http', work: 'request', local: false, compact: false, streaming: true, outcome: 'ok' }, input_tokens: 1000, output_tokens: 100, cached_tokens: 800, cache_write_tokens: 0, cache_write_1h_tokens: 0, absorbed_rounds: 0, cut_rounds: 0, no_request: 0, count: 138 }] : [] },
+      partitions: complete ? [{ scope: { head: 'codex', model: 'gpt-fixture', transport: 'http', work: 'request', local: false, compact: false, streaming: true, outcome: 'ok' }, input_tokens: 1000, output_tokens: 100, cached_tokens: 800, cache_write_tokens: 0, cache_write_1h_tokens: 0, absorbed_rounds: 0, cut_rounds: 0, no_request: 0, count: arrivals }] : [] },
     measurement_semantics: {
       population: 'arrivals_in_requested_window_followed_through_as_of', filter_attribution: 'request_scope_resolved_at_terminal_or_latest_checkpoint',
       input_tokens: 'canonical_inclusive_input_across_owned_rounds; includes_cache_read_and_write; not_prompt_length', output_tokens: 'canonical_output_including_reasoning_and_absorbed_output_once',
@@ -41,14 +43,16 @@ export function summary(url, state = 'partial') {
     gauges: { gate_permits: gauge, gate_queued: { ...gauge, last: 2 }, gate_limit: { ...gauge, last: 8 }, gate_saturated: { ...gauge, last: 0, max: 1, time_weighted_mean: .2 }, runtime_cpu_ratio: { ...gauge, last: .31 }, runtime_heap_used_bytes: { ...gauge, last: 345000000 } },
     outcomes: { ok: 121, 'failure:overloaded_error': 4 }, legacy: { codex: { count: 125, local_steps: 24, total_ms: histogram, metrics_complete: true, read_status: 'readable' } }, missing_fields: ['downstream_bytes'], resolution_ms: 60000, truncated: false,
   };
-  data.comparison = comparisonEvidence(data, state === 'ok');
   if (state === 'empty') {
     data.coverage = { ...coverage, complete: true, observed_ms: until - from, issues: [] };
+    data.population_coverage = { request_scope_resolved_at_terminal_or_latest_checkpoint: data.coverage };
     data.observed_duration_ms = until - from;
     data.counts = { record_unit: 'request', known_arrivals: 0, known_completions: 0, known_successful_completions: 0, population_complete: true, arrivals: 0, completions: 0 };
     data.rates = Object.fromEntries(Object.entries(data.rates).map(([k, v]) => [k, typeof v === 'number' ? 0 : v]));
+    data.rates.coverage = data.coverage;
     Object.assign(data, { goodput: { status: 'unconfigured' }, histograms: {}, counters: {}, gauges: {}, legacy: {}, outcomes: {}, missing_fields: [] });
   }
+  data.comparison = comparisonEvidence(data, state === 'ok');
   if (['error', 'busy', 'unsupported'].includes(state)) {
     for (const key of ['rates','histograms','counters','gauges','legacy','outcomes','goodput','comparison']) delete data[key];
     data.settled_until_ms = null;

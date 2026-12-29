@@ -96,10 +96,10 @@ export interface ElsewhereVerdict {
 /** Runs [legs] through the runner this checkout names (elsewhere.ts), in one job, and prints each leg as runDirectLegs
  *  does. A leg that fails there fails here. A runner that ends before the legs report is named as the failure, never as a
  *  leg's red and never as a pass: the push has no verdict on those legs. With no runner named, they run here. */
-export async function runLegsElsewhere(root: string, legs: readonly Leg[]): Promise<ElsewhereVerdict> {
+export async function runLegsElsewhere(root: string, legs: readonly Leg[], native = false): Promise<ElsewhereVerdict> {
   if (legs.length === 0) return { failed: [] };
   const names = legs.map((leg) => leg.task).join(", ");
-  const where = await legsElsewhere({ buildRoot: root, env: spawnEnv({}) }, legs.map((leg) => legArgv(leg.command)));
+  const where = await legsElsewhere({ buildRoot: root, env: spawnEnv({}) }, legs.map((leg) => legArgv(leg.command)), native);
   if (where.kind === "here") return { failed: await runDirectLegs(root, legs) };
   if (where.kind === "broken") {
     console.error(`  ✗ ${names} could not run off this machine: ${where.why}. To run them on this machine, set ${BUILD_HERE}=1.`);

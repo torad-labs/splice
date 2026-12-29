@@ -4,8 +4,6 @@ package splice.head
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.buildJsonObject
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.TurnVoice
 import splice.core.perf.TurnPerf
@@ -53,13 +51,6 @@ private const val TRACE_DAY_EPOCH_MS = 1_789_725_600_000L
 /** The file [codexDayStore] keeps its one day in. */
 internal const val CODEX_DAY_FILE = "codex-2026-09-18.jsonl"
 
-/** A login whose bearer never changes, not even by a refresh. */
-internal class FixedLogin(private val token: String = "tok") : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer(token, "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
-
 /** The claudex head's provider, sending to [baseUrl] and reading its failures as [replies] does. */
 internal fun claudexProvider(
     baseUrl: String = UNSENT_URL,
@@ -69,7 +60,7 @@ internal fun claudexProvider(
         name = ProviderName(key = "codex", label = "claudex"),
         catalog = solCatalog(),
         pinnedModel = "gpt-5.6-sol",
-        auth = FixedLogin(),
+        auth = SignedInAuth(),
         locations = ProviderLocations(baseUrl = baseUrl),
         watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
         loginCommand = "claudex login",
@@ -81,7 +72,7 @@ internal fun claudexProvider(
 /** An API-key head's provider: Sol under the `claude-openai--` prefix, with no login command to name. */
 internal fun openAiProvider(
     baseUrl: String = UNSENT_URL,
-    auth: RefreshableAuthProvider = FixedLogin(),
+    auth: RefreshableAuthProvider = SignedInAuth(),
 ): TestResponsesProvider = TestResponsesProvider(
     tuning = ProviderTuning(
         name = ProviderName(key = "openai", label = "openai"),

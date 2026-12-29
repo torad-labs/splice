@@ -1,6 +1,6 @@
 // A sandbox for running install.sh in SPLICE_JAR mode (a prebuilt jar with its sibling launcher, no release server) over
 // an install of a chosen shape, shared by the tests of what the installer does to the share folder. The sandbox is
-// install-rollback.test.ts's: a PATH farm of the real tools the script needs, java faked (the fake reads a jar's first
+// a PATH farm of the real tools the script needs, java faked (the fake reads a jar's first
 // line, `jar <version> <label>`, as the release it reports), and a copy of the script outside the repo so it never
 // builds. Tools can be wrapped to fail or to stop the script at an exact step, which is how a failure is put "after the
 // jar was replaced".
@@ -14,7 +14,7 @@ const workspaces: string[] = [];
 
 /** Removes every sandbox the tests of this file made. Call it from afterAll. */
 export function removeSandboxes() {
-  for (const dir of workspaces) rmSync(dir, { recursive: true, force: true });
+  for (const dir of workspaces.splice(0)) rmSync(dir, { recursive: true, force: true });
 }
 
 const INSTALLER_SOURCE = join(repoRoot, "install.sh");
@@ -27,6 +27,30 @@ const TOOLS = [
 export function exe(path: string, body: string) {
   writeFileSync(path, body);
   chmodSync(path, 0o755);
+}
+
+// The real tools install.sh calls in release mode, where it downloads and checks the release's files.
+const RELEASE_TOOLS = [
+  "bash", "env", "sh", "uname", "curl", "sha256sum", "awk", "grep", "sed", "mktemp", "cmp", "cp", "mv", "rm",
+  "ln", "readlink", "install", "chmod", "mkdir", "dirname", "cat", "head", "tr", "printf", "perl", "mkfifo",
+];
+
+/** For the tests that run install.sh in release mode with fakes of their own: a copy of the script outside the repo,
+ *  the way `curl … | bash` runs it, so it never builds, and one folder of links to the real tools, which a test puts on
+ *  PATH behind its fakes. A missing tool fails the setup. [timeout] adds `timeout` where the machine has it: it is
+ *  optional to the installer and is not on a stock Mac. The suite removes the two folders, [made], when it is done. */
+export function releaseFarm(name: string, timeout = false): { installer: string; tools: string; made: string[] } {
+  const script = mkdtempSync(join(tmpdir(), `${name}-script-`));
+  const tools = mkdtempSync(join(tmpdir(), `${name}-tools-`));
+  writeFileSync(join(script, "install.sh"), readFileSync(INSTALLER_SOURCE));
+  for (const tool of RELEASE_TOOLS) {
+    const real = Bun.which(tool);
+    if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
+    symlinkSync(real, join(tools, tool));
+  }
+  const realTimeout = timeout ? Bun.which("timeout") : null;
+  if (realTimeout) symlinkSync(realTimeout, join(tools, "timeout"));
+  return { installer: join(script, "install.sh"), tools, made: [script, tools] };
 }
 
 /** What a fake jar says it is: `splice <version>` from its first line. */
@@ -55,7 +79,9 @@ export function sandbox(candidateVersion = "9.9.9"): Box {
   mkdirSync(bin);
   for (const tool of TOOLS) {
     const real = Bun.which(tool);
-    if (!real) continue; // kill is a builtin on most shells; the installer never needs a binary of it
+    // printf is a bash builtin, so the installer runs where there is no program of it; the rest it runs as programs.
+    if (!real && tool === "printf") continue;
+    if (!real) throw new Error(`the installer test needs ${tool} on PATH`);
     symlinkSync(real, join(bin, tool));
   }
   exe(join(bin, "java"), `#!/usr/bin/env bash

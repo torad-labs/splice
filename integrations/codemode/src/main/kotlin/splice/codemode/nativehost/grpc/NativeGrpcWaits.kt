@@ -11,8 +11,6 @@ import splice.codemode.nativehost.NativeOperation
 import splice.codemode.nativehost.grpc.state.NativeGrpcWaitRun
 import splice.codemode.nativehost.grpc.state.NativeGrpcWaitSlots
 import splice.codemode.nativehost.trace.NativeTracing
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -187,6 +185,8 @@ internal class NativeGrpcWaitInterrupts(
     private val sink: NativeGrpcRunSink,
     private val active: ConcurrentHashMap<Long, NativeGrpcWaitRun>,
 ) {
+    private val yields = NativeGrpcYields(channel, sink)
+
     suspend fun cancel(operation: Long) {
         val run = beginRetirement(operation) ?: return
         finishRetirement(run)
@@ -260,33 +260,9 @@ internal class NativeGrpcWaitInterrupts(
             run.waiting
         }
         if (waiting) {
-            HandledFailures.recordResult(
-                Cancellables.runCatchingBestEffort {
-                    try {
-                        NativeGrpcDeadlines.startup("yield observation") {
-                            channel.unary(
-                                NativeGrpcRequest(
-                                    "YieldObservation",
-                                    NativeGrpcWire.message(
-                                        "YieldObservationRequest",
-                                        mapOf("session_id" to run.session.id, "wait_id" to run.wait),
-                                    ),
-                                    run.session.route,
-                                    null,
-                                ),
-                            )
-                        }
-                    } catch (error: NativeGrpcProtocolException) {
-                        HandledFailures.record("codemode.nativeGrpcWait.yieldProtocol", error)
-                        if (error.invalidatesSession) sink.invalidate(run.session, error)
-                    } catch (error: StatusRuntimeException) {
-                        HandledFailures.record("codemode.nativeGrpcWait.yieldStatus", error)
-                        if (NativeGrpcDeadlines.invalidatesRequest(error, run.session.route != null)) {
-                            sink.invalidate(run.session, error)
-                        }
-                    }
-                },
-                "codemode.nativeGrpcWait.yield",
+            yields.request(
+                run.session,
+                NativeGrpcYieldTarget("wait_id", run.wait, "codemode.nativeGrpcWait.yield"),
             )
         }
         return true

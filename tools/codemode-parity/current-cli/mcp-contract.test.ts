@@ -31,27 +31,30 @@ function candidate(calls: McpExchange[]): ObjectValue {
   };
 }
 
+/** Send the requests to the actual stdio peer; its answers and the protocol log that it kept. */
+async function peerExchange(requests: object[]): Promise<{ responses: any[]; log: string }> {
+  const directory = mkdtempSync(join(tmpdir(), "codemode-mcp-peer-")), log = join(directory, "peer.jsonl");
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "mcp-peer.ts"), log], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  try {
+    child.stdin.write(requests.map(request => JSON.stringify(request)).join("\n") + "\n"); child.stdin.end();
+    const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect(exit, stderr).toBe(0);
+    return { responses: stdout.trim().split("\n").map(line => JSON.parse(line)), log: readFileSync(log, "utf8") };
+  } finally { child.kill(); await child.exited; rmSync(directory, { recursive: true, force: true }); }
+}
+
 describe("typed MCP delegation evidence", () => {
   test("the actual stdio peer returns full MCP values, ordinary failure and structured content", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "codemode-mcp-peer-"));
-    const log = join(directory, "peer.jsonl");
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "mcp-peer.ts"), log], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    try {
-      const requests = [
-        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
-        { jsonrpc: "2.0", id: 2, method: "tools/list" },
-        ...["echo", "ordinary_failure", "structured"].map((name, index) => ({ jsonrpc: "2.0", id: index + 3, method: "tools/call", params: { name, arguments: { value: "actual-peer" } } })),
-      ];
-      child.stdin.write(requests.map(request => JSON.stringify(request)).join("\n") + "\n"); child.stdin.end();
-      const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-      expect(exit, stderr).toBe(0);
-      const responses = stdout.trim().split("\n").map(line => JSON.parse(line));
-      expect(responses[2].result.content).toEqual([{ type: "text", text: "mcp-echo-actual-peer" }]);
-      expect(responses[3].result.isError).toBe(true);
-      expect(responses[4].result.structuredContent).toEqual({ value: "actual-peer", zero: 0, flag: false, empty: [], nested: { _meta: "public-nested-value" } });
-      expect(responses[4].result._meta.privateFixtureMetadata).toBe("excluded-from-code-mode-result");
-      expect(parseMcpTranscript(readFileSync(log, "utf8")).calls.map(call => call.name)).toEqual(["echo", "ordinary_failure", "structured"]);
-    } finally { child.kill(); await child.exited; rmSync(directory, { recursive: true, force: true }); }
+    const { responses, log } = await peerExchange([
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      ...["echo", "ordinary_failure", "structured"].map((name, index) => ({ jsonrpc: "2.0", id: index + 3, method: "tools/call", params: { name, arguments: { value: "actual-peer" } } })),
+    ]);
+    expect(responses[2].result.content).toEqual([{ type: "text", text: "mcp-echo-actual-peer" }]);
+    expect(responses[3].result.isError).toBe(true);
+    expect(responses[4].result.structuredContent).toEqual({ value: "actual-peer", zero: 0, flag: false, empty: [], nested: { _meta: "public-nested-value" } });
+    expect(responses[4].result._meta.privateFixtureMetadata).toBe("excluded-from-code-mode-result");
+    expect(parseMcpTranscript(log).calls.map(call => call.name)).toEqual(["echo", "ordinary_failure", "structured"]);
   });
 
   test("actual request ownership, schema and complete responses are required", () => {
@@ -102,20 +105,14 @@ describe("typed MCP delegation evidence", () => {
   });
 
   test("the actual peer sends a bound JSON-RPC failure with no successful result", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "codemode-mcp-rpc-")), log = join(directory, "peer.jsonl");
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "mcp-peer.ts"), log], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    try {
-      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n" + JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo", arguments: { value: "rpc-error-probe/object" } } }) + "\n"); child.stdin.end();
-      const stdout = await new Response(child.stdout).text(); expect(await child.exited).toBe(0);
-      const response = JSON.parse(stdout.trimEnd().split("\n")[1]!);
-      expect(response.error).toEqual(mcpRpcErrorVectors[0]!.error); expect(response.result).toBeUndefined();
-      const actual = parseMcpTranscript(readFileSync(log, "utf8"));
-      const callbacks = mcpGatewayFields(actual).callbacks as ObjectValue[];
-      expect(callbacks[0]!.origin).toBe("MCP_RPC_ERROR"); expect(callbacks[0]!.rpcError).toEqual(response.error); expect(callbacks[0]!.result).toBeUndefined();
-      const forged = readFileSync(log, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
-      forged.at(-1).response.result = { content: [] };
-      expect(() => parseMcpTranscript(forged.map(row => JSON.stringify(row)).join("\n") + "\n")).toThrow("cannot also claim");
-    } finally { child.kill(); await child.exited; rmSync(directory, { recursive: true, force: true }); }
+    const { responses: [, response], log } = await peerExchange([{ jsonrpc: "2.0", id: 1, method: "tools/list" },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo", arguments: { value: "rpc-error-probe/object" } } }]);
+    expect(response.error).toEqual(mcpRpcErrorVectors[0]!.error); expect(response.result).toBeUndefined();
+    const callbacks = mcpGatewayFields(parseMcpTranscript(log)).callbacks as ObjectValue[];
+    expect(callbacks[0]!.origin).toBe("MCP_RPC_ERROR"); expect(callbacks[0]!.rpcError).toEqual(response.error); expect(callbacks[0]!.result).toBeUndefined();
+    const forged = log.trimEnd().split("\n").map(line => JSON.parse(line));
+    forged.at(-1).response.result = { content: [] };
+    expect(() => parseMcpTranscript(forged.map(row => JSON.stringify(row)).join("\n") + "\n")).toThrow("cannot also claim");
   });
 
   test("a refused newer-protocol handshake precedes the catalog and cannot be answered as if it were supported", () => {

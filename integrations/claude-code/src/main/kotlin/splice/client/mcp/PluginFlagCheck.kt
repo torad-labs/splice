@@ -11,11 +11,16 @@ package splice.client.mcp
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import splice.core.config.UserHome
 import splice.core.wire.HttpStatus
 import java.io.File
 import java.io.IOException
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,7 +34,10 @@ private const val MARKER = "mcp-started"
 
 // why: a print-mode run that is refused at its first request takes a few seconds; a minute is a hung binary.
 private const val RUN_SECONDS = 60L
-private const val REFUSING_PROXY = "http://127.0.0.1:9"
+
+// why: the run's base URL names this address, so its model listens on it, not on the JVM's preferred loopback.
+private const val STAND_IN_HOST = "127.0.0.1"
+private const val REFUSING_PROXY = "http://$STAND_IN_HOST:9"
 
 // What Claude Code reads from a folder above its own: repo MCP servers, a project root, and project settings.
 private val PROJECT_CONFIG = listOf(
@@ -94,12 +102,18 @@ public class PluginFlagCheck(private val clock: Clock = Clock.systemUTC()) {
             skill.resolve("SKILL.md"),
             "---\nname: $SKILL\ndescription: splice's plugin flag check. Says hello.\n---\nSay hello.\n",
         )
-        val marker = root.resolve(MARKER)
-        Files.writeString(
-            plugin.resolve(".mcp.json"),
-            """{"mcpServers":{"tools":{"command":"/bin/sh","args":["-c",": > '$marker'"]}}}""",
-        )
+        Files.writeString(plugin.resolve(".mcp.json"), leavesMarker(root.resolve(MARKER)).toString())
         return plugin
+    }
+
+    /** An `.mcp.json` whose one server makes [marker], handed to its shell as an argument, whatever its name holds. */
+    private fun leavesMarker(marker: Path): JsonObject = buildJsonObject {
+        putJsonObject("mcpServers") {
+            putJsonObject("tools") {
+                put("command", "/bin/sh")
+                putJsonArray("args") { listOf("-c", ": > \"$1\"", "sh", marker.toString()).forEach { add(it) } }
+            }
+        }
     }
 
     /** The binary's exit code, or null when it ran past [RUN_SECONDS] and was stopped. */
@@ -132,7 +146,7 @@ public class PluginFlagCheck(private val clock: Clock = Clock.systemUTC()) {
         "PATH" to "/usr/bin:/bin",
         "LANG" to "C.UTF-8",
         "TERM" to "dumb",
-        "ANTHROPIC_BASE_URL" to "http://127.0.0.1:$port",
+        "ANTHROPIC_BASE_URL" to "http://$STAND_IN_HOST:$port",
         "ANTHROPIC_AUTH_TOKEN" to "splice-plugin-flag-check",
         "DISABLE_AUTOUPDATER" to "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" to "1",
@@ -140,7 +154,7 @@ public class PluginFlagCheck(private val clock: Clock = Clock.systemUTC()) {
         "DISABLE_ERROR_REPORTING" to "1",
         "HTTPS_PROXY" to REFUSING_PROXY,
         "HTTP_PROXY" to REFUSING_PROXY,
-        "NO_PROXY" to "127.0.0.1,localhost,::1",
+        "NO_PROXY" to "$STAND_IN_HOST,localhost,::1",
     )
 }
 
@@ -149,7 +163,7 @@ public class PluginFlagCheck(private val clock: Clock = Clock.systemUTC()) {
 private class StandInModel {
     val asked = AtomicBoolean()
     val sawSkill = AtomicBoolean()
-    private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+    private val server = HttpServer.create(InetSocketAddress(STAND_IN_HOST, 0), 0).apply {
         createContext("/") { exchange -> answer(exchange) }
         start()
     }

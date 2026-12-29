@@ -11,7 +11,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.security.MessageDigest
 
 private const val STEER_STATE_VERSION: Int = 2
 private const val STEER_RETENTION_MS: Long = 7L * 24L * 60L * 60L * 1000L
@@ -100,12 +99,13 @@ public sealed class SteerSubmission {
  */
 public class DesktopSteer(
     private val stateFile: Path,
-    private val verifier: SignedSteerVerifier,
+    verifier: SignedSteerVerifier,
     private val paths: SignedSteerPaths? = null,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val waitForModMs: Long = DEFAULT_WAIT_FOR_MOD_MS,
     private val pollSilenceUnknownMs: Long = DEFAULT_POLL_SILENCE_UNKNOWN_MS,
 ) {
+    private val input = SteerInput(verifier)
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
     private val prettyJson = SpliceJson.pretty
@@ -124,7 +124,7 @@ public class DesktopSteer(
         text: String,
         signature: String,
     ): SteerSubmission {
-        val rejected = validateSubmission(target, id, text, signature)
+        val rejected = input.refusedSigned(target, id, text, signature)
         if (rejected != null) return rejected
         return handToWaiter(target, id, text, asUser = true, onReceipt = null)
     }
@@ -137,12 +137,7 @@ public class DesktopSteer(
         text: String,
         onReceipt: SteerReceiptListener? = null,
     ): SteerSubmission {
-        val rejected = when {
-            target.isBlank() -> SteerSubmission.InvalidInput("target is required")
-            !verifier.isValidId(id) -> SteerSubmission.InvalidInput("id must match $STEER_ID_PATTERN")
-            text.trim().isEmpty() -> SteerSubmission.InvalidInput("text is required")
-            else -> null
-        }
+        val rejected = input.refused(target, id, text)
         if (rejected != null) return rejected
         return handToWaiter(target, id, text, asUser = false, onReceipt = onReceipt)
     }
@@ -155,22 +150,25 @@ public class DesktopSteer(
         onReceipt: SteerReceiptListener?,
     ): SteerSubmission {
         val normalizedText = text.trim()
-        val digest = payloadDigest(target, normalizedText)
+        val digest = input.digest(target, normalizedText)
         val aliases = paths?.resolveAliases(target) ?: setOf(target)
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 
         val waiter = takeWaiterOrWait(aliases) ?: return SteerSubmission.NotActive(id, target)
-        val recorded = recordHanded(id, target, digest, aliases)
-        if (recorded is SteerSubmission.Handed) {
-            if (onReceipt != null) {
-                synchronized(lock) { receiptCallbacks[id] = onReceipt }
+        var handed: DeliveredSteer? = null
+        try {
+            val recorded = recordHanded(id, target, digest, aliases)
+            if (recorded is SteerSubmission.Handed) {
+                if (onReceipt != null) {
+                    synchronized(lock) { receiptCallbacks[id] = onReceipt }
+                }
+                handed = DeliveredSteer(id, normalizedText, asUser = asUser)
             }
-            waiter.complete(DeliveredSteer(id, normalizedText, asUser = asUser))
-        } else {
-            waiter.complete(null)
+            return recorded
+        } finally {
+            waiter.complete(handed)
         }
-        return recorded
     }
 
     /** Looks up the current delivery state of [id]; `handed` stays `handed` while polls continue, else `unknown`. */
@@ -187,7 +185,7 @@ public class DesktopSteer(
     /** Match a pre-upgrade handoff against its original payload, never just its ID or the current chat title. */
     internal fun acceptedPeer(mail: DesktopProjectMail): ProjectSteerHandoff? = synchronized(lock) {
         val entry = state.accepted[mail.steerId]?.takeIf { it.target == mail.peer } ?: return null
-        val text = mail.formats.firstOrNull { payloadDigest(mail.peer, it.trim()) == entry.digest } ?: return null
+        val text = mail.formats.firstOrNull { input.digest(mail.peer, it.trim()) == entry.digest } ?: return null
         // Untagged legacy prompts were indistinguishable by content. One UUID can satisfy only one handoff.
         val earlier = if (text == mail.formatted) {
             0
@@ -251,7 +249,8 @@ public class DesktopSteer(
 
     /**
      * Holds a long-poll request for [sessionId] up to [timeoutMs] waiting for a verified message.
-     * Supersedes any older held request for the same [sessionId] (e.g. after a mod reload).
+     * Supersedes any older held request for the same [sessionId] (e.g. after a mod reload). Once a message has been
+     * picked for this request, it waits past [timeoutMs] for the handoff to be recorded.
      */
     public suspend fun takeNext(sessionId: String, timeoutMs: Long = 25_000L): DeliveredSteer? {
         if (sessionId.isBlank()) return null
@@ -267,15 +266,21 @@ public class DesktopSteer(
         superseded?.complete(null)
         toNotify.forEach { it.complete(Unit) }
         return try {
-            withTimeoutOrNull(timeoutMs) { deferred.await() }
+            val taken = withTimeoutOrNull(timeoutMs) { deferred.await() }
+            // Whoever takes a waiter out of the map always completes it.
+            if (taken != null || withdraw(sessionId, deferred)) taken else deferred.await()
         } finally {
-            val endedAt = clock()
-            synchronized(lock) {
-                if (waiters[sessionId] === deferred) {
-                    waiters.remove(sessionId)
-                    lastPollSeenMs[sessionId] = endedAt
-                }
-            }
+            withdraw(sessionId, deferred)
+        }
+    }
+
+    /** Stops [waiter] from being picked; false when it is no longer waiting to be. */
+    private fun withdraw(sessionId: String, waiter: CompletableDeferred<DeliveredSteer?>): Boolean {
+        val endedAt = clock()
+        return synchronized(lock) {
+            val waiting = waiters.remove(sessionId, waiter)
+            if (waiting) lastPollSeenMs[sessionId] = endedAt
+            waiting
         }
     }
 
@@ -308,14 +313,14 @@ public class DesktopSteer(
 
     private fun checkExisting(id: String, target: String, digest: String): SteerSubmission? {
         val now = clock()
-        synchronized(lock) {
-            val existing = state.accepted[id] ?: return null
-            return if (existing.digest == digest) {
-                SteerSubmission.Duplicate(id, target, resolveDeliveryLocked(existing, now))
-            } else {
-                SteerSubmission.IdConflict(id)
-            }
-        }
+        return synchronized(lock) { knownLocked(id, target, digest, now) }
+    }
+
+    /** What an [id] accepted before answers now, or null when it is new. */
+    private fun knownLocked(id: String, target: String, digest: String, now: Long): SteerSubmission? {
+        val existing = state.accepted[id] ?: return null
+        if (existing.digest != digest) return SteerSubmission.IdConflict(id)
+        return SteerSubmission.Duplicate(id, target, resolveDeliveryLocked(existing, now))
     }
 
     private fun recordHanded(
@@ -326,14 +331,8 @@ public class DesktopSteer(
     ): SteerSubmission {
         val now = clock()
         synchronized(lock) {
-            val existing = state.accepted[id]
-            if (existing != null) {
-                return if (existing.digest == digest) {
-                    SteerSubmission.Duplicate(id, target, resolveDeliveryLocked(existing, now))
-                } else {
-                    SteerSubmission.IdConflict(id)
-                }
-            }
+            // Another submission of this ID may have been recorded while this one waited for a poll.
+            knownLocked(id, target, digest, now)?.let { return it }
             val accepted = AcceptedSteer(id, target, digest, SteerDelivery.HANDED.wire, now, aliases.toList())
             state = pruneAndSaveLocked(state.accepted + (id to accepted), now)
             return SteerSubmission.Handed(id, target, aliases)
@@ -347,21 +346,6 @@ public class DesktopSteer(
         if (keys.any { it in waiters }) return SteerDelivery.HANDED
         val lastSeen = keys.mapNotNull { lastPollSeenMs[it] }.maxOrNull() ?: entry.updatedAtMs
         return if (nowMs - lastSeen >= pollSilenceUnknownMs) SteerDelivery.UNKNOWN else SteerDelivery.HANDED
-    }
-
-    private fun validateSubmission(target: String, id: String, text: String, signature: String): SteerSubmission? =
-        when {
-            target.isBlank() -> SteerSubmission.InvalidInput("target is required")
-            !verifier.isValidId(id) -> SteerSubmission.InvalidInput("id must match $STEER_ID_PATTERN")
-            text.trim().isEmpty() -> SteerSubmission.InvalidInput("text is required")
-            signature.isBlank() -> SteerSubmission.InvalidInput("signature is required")
-            !verifier.verify(target, id, text, signature) -> SteerSubmission.InvalidSignature
-            else -> null
-        }
-
-    private fun payloadDigest(target: String, normalizedText: String): String {
-        val bytes = "$target\u0000$normalizedText".toByteArray(Charsets.UTF_8)
-        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }
 
     private fun pruneAndSaveLocked(entries: Map<String, AcceptedSteer>, nowMs: Long): SteerStateFile {

@@ -58,7 +58,7 @@ class CodeModeTailJournalTest : CodeModeTailJournalSupport() {
             val input = if (restart) {
                 manager.onHeadStop()
                 manager = bridge(EffectRuntime(effects))
-                restoredTailInput(manager, transcript(finished.calls, post.text))
+                restoredInput(manager, transcript(finished.calls, post.text))
             } else {
                 Json.parseToJsonElement(post.continuation.await()).jsonObject.getValue("input").jsonArray
             }

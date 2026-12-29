@@ -369,16 +369,20 @@ async function handoverTurn(run: ModRun, baseline: Answer, supervisor: number, s
   if (orphan) assert.ok(finishedMs < 20_000, "the stderr-orphan handover took at least 20 s");
 }
 
-function median(samples: number[]): number {
-  const sorted = samples.toSorted((a, b) => a - b);
+/** The median of samples already in ascending order. */
+function middle(sorted: number[]): number {
   const mid = (sorted.length - 1) / 2;
   return (sorted[Math.floor(mid)]! + sorted[Math.ceil(mid)]!) / 2;
+}
+
+function median(samples: number[]): number {
+  return middle(samples.toSorted((a, b) => a - b));
 }
 
 function latency(samples: number[]): string {
   const sorted = samples.toSorted((a, b) => a - b);
   const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1]!;
-  return `median ${median(samples).toFixed(2)} ms, p95 ${p95.toFixed(2)} ms`;
+  return `median ${middle(sorted).toFixed(2)} ms, p95 ${p95.toFixed(2)} ms`;
 }
 
 function ticks(pid: number): number {

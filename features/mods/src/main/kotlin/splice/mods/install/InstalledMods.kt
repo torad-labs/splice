@@ -169,11 +169,11 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
             rosterWarning = null
             return
         }
-        // Only syntax/format damage is backed up and replaced; an OS permission error still surfaces cleanly.
+        // Only syntax/format damage is backed up and replaced; an OS permission error still surfaces cleanly. The
+        // roster stays unreadable until the install is written: a refused one leaves the file for a repair to be read.
         val backup = directory.resolve("mods.json.bak")
         try {
             SecureFile.writeAtomic0600(backup, Files.readAllBytes(file))
-            unreadable = null
             rosterWarning = "backed up corrupt mod roster to $backup ($priorUnreadable)"
         } catch (denied: AccessDeniedException) {
             throw IOException(priorUnreadable, denied)

@@ -50,29 +50,28 @@
  * from a known-good implementation (104/104, `cd server && node --test`).
  */
 import http from "node:http";
-import net from "node:net";
-import { execFileSync, spawn } from "node:child_process";
+import type net from "node:net";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
-  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv } from "../daemon-env.ts";
 import { bootFailure, DAEMON_READY_SECONDS } from "../daemon-startup.ts";
+import { portInUse } from "../lib/port-in-use.ts";
+import { ReplayRun } from "../lib/replay-run.ts";
 
 export const usage =
   "oracle [replay] [--scenario NAME] [--keep] [--json OUT] [--artifact JAR] [--fixtures DIR]   " +
@@ -92,7 +91,6 @@ const INSERTED_FIELD = /^expected_upstream_requests\[\]\.input\[(\d+)\]$/;
 const START = "import http from 'node:http';";
 const END = "mock.listen(0, '127.0.0.1');";
 
-const EMPTY_LOCK_STALE_MS = 30_000; // >> the create->write window; only a crashed pre-write lock survives it
 const REQUEST_TIMEOUT_MS = 60_000; // a replayed fixture answers in ms; 60s means WEDGED, not slow
 const RUN_LOCK_WAIT_MS = 10 * 60_000; // a whole replay takes ~20 s; ten minutes of waiting means a wedged holder
 // CI-hermetic fixed scratch ports (OSS-M pattern), BELOW the kernel's ephemeral range (Linux 32768+,
@@ -169,9 +167,18 @@ export function extractMock(oracleDir: string): { region: string; sha256: string
   return { region, sha256: createHash("sha256").update(region).digest("hex") };
 }
 
+/** The captured scenarios, read from the directory: a checker that reads them from a table cannot see what it omits. */
+function fixtureNames(oracleDir: string): string[] {
+  return readdirSync(oracleDir)
+    .filter((f) => f.endsWith(".json") && f !== MANIFEST_NAME)
+    .map((f) => f.replace(/\.json$/, ""))
+    .sort();
+}
+
 /**
  * The corpus's integrity checks, shared by the replay and its test: the vendored mock region must
- * hash to the manifest's pin and every enrolled fixture must hash to its recorded sha256. Returns
+ * hash to the manifest's pin, the manifest must name exactly the fixtures on disk, and each must hash to its
+ * recorded sha256. Returns
  * the FATAL diagnostic, or null when the corpus is intact.
  */
 export function corpusDrift(oracleDir: string): string | null {
@@ -184,7 +191,13 @@ export function corpusDrift(oracleDir: string): string | null {
     );
   }
   // fixture integrity — same NO-SAVED-TRUTH rule the wall enforces
-  for (const [name, meta] of Object.entries(manifest.scenarios ?? {})) {
+  const recorded = manifest.scenarios ?? {};
+  const onDisk = fixtureNames(oracleDir);
+  const unrecorded = onDisk.filter((name) => !Object.hasOwn(recorded, name));
+  if (unrecorded.length) return `FATAL fixture never captured: ${unrecorded.join(", ")} has no sha256 in ${MANIFEST_NAME}`;
+  const missing = Object.keys(recorded).filter((name) => !onDisk.includes(name));
+  if (missing.length) return `FATAL fixture missing: ${MANIFEST_NAME} records ${missing.join(", ")}, which is not on disk`;
+  for (const [name, meta] of Object.entries(recorded)) {
     const digest = createHash("sha256").update(readFileSync(join(oracleDir, `${name}.json`))).digest("hex");
     if (digest !== meta.sha256) return `FATAL fixture tampered: ${name}.json sha256 mismatch vs ${MANIFEST_NAME}`;
   }
@@ -217,22 +230,21 @@ export function corpusDrift(oracleDir: string): string | null {
  */
 export function enrolmentDrift(oracleDir: string): string | null {
   const text = readExpectations(oracleDir);
-  const onDisk = new Set(
-    readdirSync(oracleDir)
-      .filter((f) => f.endsWith(".json") && f !== MANIFEST_NAME)
-      .map((f) => f.replace(/\.json$/, "")),
-  );
+  const onDisk = new Set(fixtureNames(oracleDir));
   const problems: string[] = [];
-  const blocks = (tag: string) => text.split(new RegExp(`^\\[\\[${tag}\\]\\]$`, "m")).slice(1);
 
   const enrolled = new Set<string>();
-  for (const block of blocks("scenario")) {
+  const enrol = (name: string): void => {
+    if (enrolled.has(name)) problems.push(`DUPLICATE    ${name}: more than one row names it, and only one of them would be graded`);
+    enrolled.add(name);
+  };
+  for (const block of tables(text, "scenario")) {
     const name = tomlStr(block, "name");
     if (name === undefined) {
       problems.push("a [[scenario]] row has no name — it can grade nothing");
       continue;
     }
-    enrolled.add(name);
+    enrol(name);
     if (!onDisk.has(name)) {
       problems.push(`NO FIXTURE   ${name}: enrolled row names a fixture that is not on disk`);
     }
@@ -261,13 +273,13 @@ export function enrolmentDrift(oracleDir: string): string | null {
         problems.push(`UNKNOWN      ${name}: status ${status === undefined ? "(absent)" : JSON.stringify(status)} is not one this table defines`);
     }
   }
-  for (const block of blocks("excluded")) {
+  for (const block of tables(text, "excluded")) {
     const name = tomlStr(block, "name");
     if (name === undefined) {
       problems.push("an [[excluded]] row has no name — nothing is excluded by it");
       continue;
     }
-    enrolled.add(name);
+    enrol(name);
     if (onDisk.has(name)) {
       problems.push(`CONTRADICTED ${name}: excluded from the corpus, yet a fixture for it is on disk`);
     }
@@ -275,7 +287,7 @@ export function enrolmentDrift(oracleDir: string): string | null {
       problems.push(`UNEXPLAINED  ${name}: excluded with no reason — a disposition with nothing in it`);
     }
   }
-  for (const block of blocks("divergence")) {
+  for (const block of tables(text, "divergence")) {
     const field = tomlStr(block, "field");
     if (field === undefined) {
       problems.push("a [[divergence]] row names no field — it sanctions nothing");
@@ -316,125 +328,19 @@ export function enrolmentDrift(oracleDir: string): string | null {
   return problems.length === 0 ? null : `FATAL enrolment drift:\n  ${problems.join("\n  ")}`;
 }
 
-/** True when something is already listening — used to fail closed on a leaked daemon. */
-function portInUse(port: number): Promise<boolean> {
-  return new Promise((res) => {
-    const sock = new net.Socket();
-    sock.setTimeout(400);
-    sock.once("connect", () => {
-      sock.destroy();
-      res(true);
-    });
-    sock.once("timeout", () => {
-      sock.destroy();
-      res(false);
-    });
-    sock.once("error", () => res(false));
-    sock.connect(port, "127.0.0.1");
-  });
-}
-
-/** Atomic exclusive run lock via O_EXCL (portable; node has no flock). Returns true on acquire.
- *  A lock naming a DEAD pid is reclaimed — an interrupted run that never ran its exit handler must
- *  not wedge every future run. A lock held by a live pid, or one too young to rule out a competing
- *  run mid-create, → refuse (F6). */
-function acquireRunLock(lockPath: string): boolean {
-  try {
-    const fd = openSync(lockPath, "wx"); // wx = O_CREAT|O_EXCL: fails if the file exists
-    writeFileSync(fd, String(process.pid));
-    closeSync(fd);
-    return true;
-  } catch (err) {
-    if (!isErrno(err, "EEXIST")) throw err;
-    // FAIL CLOSED on an unreadable owner. openSync+writeFileSync are two syscalls, so a competing
-    // run can read this file in the microseconds after it is CREATED and before the pid lands.
-    // Treating that empty read as "no owner => dead" let the second run delete a LIVE run's lock
-    // and proceed, putting both into the preflight where one SIGKILLs the other's daemon as
-    // "leaked" — reinstating the mutual assassination this lock was written to stop.
-    // Only a lock naming a pid that is genuinely gone is reclaimable; an empty lock is reclaimed
-    // solely once it is old enough that no in-flight create could still be mid-write.
-    const raw = runCatchRead(lockPath).trim();
-    const owner = Number(raw);
-    const reclaimable = raw === "" ? ageMs(lockPath) > EMPTY_LOCK_STALE_MS : Number.isInteger(owner) && owner > 0 && !pidAlive(owner);
-    if (!reclaimable) return false;
-    try {
-      rmSync(lockPath, { force: true });
-    } catch (rmErr) {
-      if (!isErrno(rmErr, "ENOENT")) recordHandledError("e2e.oracle.reclaim-lock-rm", rmErr);
-    }
-    try {
-      const fd = openSync(lockPath, "wx");
-      writeFileSync(fd, String(process.pid));
-      closeSync(fd);
-      return true;
-    } catch (retryErr) {
-      if (isErrno(retryErr, "EEXIST")) return false;
-      throw retryErr;
-    }
-  }
-}
-
-/** Age of [p] in ms; Infinity when it cannot be stat'd (a vanished lock is maximally stale). */
-function ageMs(p: string): number {
-  try {
-    return Date.now() - statSync(p).mtimeMs;
-  } catch (err) {
-    if (isErrno(err, "ENOENT")) return Infinity;
-    throw err;
-  }
-}
-function runCatchRead(p: string): string {
-  try {
-    return readFileSync(p, "utf8");
-  } catch (err) {
-    if (isErrno(err, "ENOENT")) return "";
-    throw err;
-  }
-}
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** SIGKILL a leaked ORACLE daemon holding [port]; true if one was killed. Scoped by cmdline to
- *  the build-tree jar (app-all.jar) — the production daemon runs ~/.local/share/splice/splice.jar,
- *  so the real gateway on :3099/:3096 is unreachable from here by construction. Only reached while
- *  we hold the run lock, so a squatter here is a prior interrupted run, never a live concurrent one. */
-function killLeakedOracleDaemon(port: number): boolean {
-  try {
-    const out = execFileSync("ss", ["-ltnpH", `( sport = :${port} )`], { encoding: "utf8" });
-    let killed = false;
-    for (const pid of new Set([...out.matchAll(/pid=(\d+)/g)].map((m) => m[1]!))) {
-      const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
-      if (cmd.includes("app-all.jar") && cmd.includes("daemon")) {
-        console.error(`[preflight] killing oracle daemon pid ${pid} leaked by an earlier run (held :${port})`);
-        process.kill(Number(pid), "SIGKILL");
-        killed = true;
-      }
-    }
-    return killed;
-  } catch (err) {
-    recordHandledError("e2e.oracle.kill-leaked-daemon", err);
-    return false;
-  }
-}
-
 // ── minimal field-wise deep diff for upstream request objects ────────────────
 export function jsonDiff(exp: unknown, obs: unknown, path = "", out: DiffEntry[] = []): DiffEntry[] {
-  if (typeof exp !== typeof obs || (exp === null) !== (obs === null)) {
+  if (typeof exp !== typeof obs || (exp === null) !== (obs === null) || Array.isArray(exp) !== Array.isArray(obs)) {
     out.push({ path, exp, obs });
     return out;
   }
   if (Array.isArray(exp)) {
-    if (!Array.isArray(obs) || exp.length !== obs.length) {
-      out.push({ path: `${path}.length`, exp: exp.length, obs: Array.isArray(obs) ? obs.length : typeof obs });
+    const items = obs as unknown[];
+    if (exp.length !== items.length) {
+      out.push({ path: `${path}.length`, exp: exp.length, obs: items.length });
       return out;
     }
-    exp.forEach((v, i) => jsonDiff(v, obs[i], `${path}[${i}]`, out));
+    exp.forEach((v, i) => jsonDiff(v, items[i], `${path}[${i}]`, out));
     return out;
   }
   if (exp && typeof exp === "object") {
@@ -459,9 +365,13 @@ function tomlStr(block: string, key: string): string | undefined {
     new RegExp(`^${key}\\s*=\\s*'([^']+)'`, "m").exec(block)?.[1]
   );
 }
+/** The rows of one table array, each ending where the next table of any name begins. */
+function tables(text: string, tag: string): string[] {
+  return text.split(/^(?=\[\[?\w+\]\]?[ \t]*$)/m).filter((table) => table.startsWith(`[[${tag}]]`));
+}
 export function sanctionedFields(text: string): SanctionedField[] {
   const rows: SanctionedField[] = [];
-  for (const block of text.split(/^\[\[divergence\]\]$/m).slice(1)) {
+  for (const block of tables(text, "divergence")) {
     const field = tomlStr(block, "field");
     if (tomlStr(block, "kind") === INSERTED_ITEM) continue; // graded by withoutSanctionedInserts, never field-wise
     if (field && tomlStr(block, "status") === "sanctioned") {
@@ -480,7 +390,7 @@ export function sanctionedFields(text: string): SanctionedField[] {
  *  every Responses request whose head sets no prompt. The row pins the item's bytes, sha256(JSON.stringify(item)). */
 export function sanctionedInserts(text: string): SanctionedInsert[] {
   const rows: SanctionedInsert[] = [];
-  for (const block of text.split(/^\[\[divergence\]\]$/m).slice(1)) {
+  for (const block of tables(text, "divergence")) {
     if (tomlStr(block, "kind") !== INSERTED_ITEM || tomlStr(block, "status") !== "sanctioned") continue;
     const field = tomlStr(block, "field");
     const sha256 = tomlStr(block, "pinned_sha256");
@@ -518,7 +428,7 @@ export function withoutSanctionedInserts(observed: unknown[], inserts: readonly 
 
 export function sanctionedScenarios(text: string): Record<string, SanctionedScenario> {
   const rows: Record<string, SanctionedScenario> = {};
-  for (const block of text.split(/^\[\[scenario\]\]$/m).slice(1)) {
+  for (const block of tables(text, "scenario")) {
     const name = tomlStr(block, "name");
     if (name && tomlStr(block, "status") === "sanctioned") {
       const row: SanctionedScenario = {};
@@ -548,16 +458,16 @@ function readExpectations(oracleDir: string): string {
   return existsSync(p) ? readFileSync(p, "utf8") : "";
 }
 
-// a diff entry is sanctioned iff its path matches a sanctioned field pattern
-// (pattern like "expected_upstream_requests[].prompt_cache_key" -> path suffix ".prompt_cache_key")
+// a diff entry is sanctioned iff its whole path is a sanctioned field
+// ("upstream[3].prompt_cache_key" is "expected_upstream_requests[].prompt_cache_key" of any request)
 // AND the observed value equals the row's pin — a sanction is still a pin, never a wildcard.
 export function isSanctioned(entry: DiffEntry, sanctioned: readonly SanctionedField[]): boolean {
+  const field = entry.path.replace(/^upstream\[\d+\]/, "expected_upstream_requests[]");
   return sanctioned.some((s) => {
-    const leaf = s.field.split(".").pop();
-    if (!entry.path.endsWith(`.${leaf}`)) return false;
+    if (s.field !== field) return false;
     if (s.pinnedValue !== undefined) return JSON.stringify(entry.obs) === s.pinnedValue;
-    // A sanction with NO runner-readable pin sanctioned EVERY observed value at that leaf, at any
-    // depth — the wildcard the comment above says cannot exist. It passed the wall too, because the
+    // A sanction with NO runner-readable pin sanctioned EVERY observed value of that
+    // field — the wildcard the comment above says cannot exist. It passed the wall too, because the
     // wall checks `pinned_sha256` while the runner reads `pinned_value` / the without-header value:
     // two checkers, different fields, both green. Fail closed here; the wall now enforces that the
     // sha256 is the hash OF the runner-readable pin, so the two can no longer drift apart.
@@ -599,11 +509,10 @@ function post(port: number, body: Json, bearer: string, path = "/v1/messages"): 
         timeout: REQUEST_TIMEOUT_MS,
       },
       (r) => {
-        let t = "";
-        r.on("data", (c) => {
-          t += c;
-        });
-        r.on("end", () => res({ status: r.statusCode ?? 0, sse: t }));
+        // Decoded once, whole: a character split across two chunks is not two broken ones.
+        const chunks: Buffer[] = [];
+        r.on("data", (c: Buffer) => chunks.push(c));
+        r.on("end", () => res({ status: r.statusCode ?? 0, sse: Buffer.concat(chunks).toString("utf8") }));
       },
     );
     req.on("timeout", () => {
@@ -740,6 +649,7 @@ async function replay({ oracleDir, jar, only, keep, jsonOut }: ReplayOptions): P
     mock: http.Server;
     upstreamBodies: Array<{ body: unknown }>;
     AUTH_PATH: string;
+    stateRoot: string;
   };
   // The captured mock predates every GET the daemon now sends this origin — the quota poller's
   // /backend-api/wham/usage (2026-09-02), the model discovery's /models (2026-09-22) — and it
@@ -807,50 +717,41 @@ command = "claudex"
     CODEX_OAUTH_TOKEN_URL: `http://127.0.0.1:${mockPort}/oauth/token`,
   });
 
-  // EXCLUSIVE RUN LOCK (F6, 2026-08-12). The ports are FIXED and shared, so two concurrent runs
-  // cannot coexist. Before this lock the second run's preflight SIGKILLed the FIRST run's LIVE
-  // daemon (mislabelled "leaked"), so two CI jobs on one runner mutually assassinated at ~50%.
-  // An exclusive, non-blocking lock makes concurrent = fail-fast-and-refuse; only after we hold it
-  // does the preflight treat a port-squatter as a genuine leak from an interrupted PRIOR run.
-  // A run that finds the lock held WAITS its turn, bounded, rather than refusing: a replay takes about 20 s, and a local
-  // gate and a push each judge in their own build tree, so their replays can meet on this box. Refusing turned that
-  // meeting into a red leg. Only the lock's holder ever reaches the preflight, so waiting keeps the F6 guarantee.
-  const lockPath = join(tmpdir(), "splice-oracle-replay.lock");
+  // EXCLUSIVE RUN LOCK (F6, 2026-08-12). The ports are FIXED and shared, so two concurrent runs cannot coexist: before
+  // the lock, the second run's preflight killed the FIRST run's live daemon as "leaked". A run that finds the lock held
+  // WAITS its turn, bounded, rather than refusing: a replay takes about 20 s, and a local gate and a push each judge in
+  // their own build tree, so their replays can meet on this box.
+  const lockPath = join(tmpdir(), "splice-oracle-replay.sqlite");
   const lockDeadline = Date.now() + RUN_LOCK_WAIT_MS;
-  let announced = false;
-  while (!acquireRunLock(lockPath)) {
+  let claimed = ReplayRun.claim(lockPath);
+  if (claimed === null) console.error("oracle: another replay holds the run lock (fixed ports); waiting for it to finish");
+  while (claimed === null) {
     if (Date.now() >= lockDeadline) {
       throw new HarnessError(`another oracle replay held the run lock for ${RUN_LOCK_WAIT_MS / 1000} s — concurrent runs share fixed ports`);
     }
-    if (!announced) console.error("oracle: another replay holds the run lock (fixed ports); waiting for it to finish");
-    announced = true;
     await Bun.sleep(500);
+    claimed = ReplayRun.claim(lockPath);
   }
-  process.on("exit", () => {
-    try {
-      rmSync(lockPath, { force: true });
-    } catch (err) {
-      if (!isErrno(err, "ENOENT")) recordHandledError("e2e.oracle.exit-lock-rm", err);
-    }
-  });
+  using run = claimed;
 
-  // PREFLIGHT (2026-08-11). Now that we hold the lock, any daemon still on these ports is a leak
-  // from an interrupted PRIOR run, never a live concurrent one. If the squatter is OUR OWN oracle
-  // daemon (app-all.jar cmdline — production runs splice.jar, so this can never touch the real
-  // gateway), kill it and continue. Anything else on the port: refuse loudly.
-  for (const port of [HEAD_PORT, CONTROL_PORT]) {
-    if (!(await portInUse(port))) continue;
-    if (killLeakedOracleDaemon(port)) {
-      for (let i = 0; i < 30 && (await portInUse(port)); i++) await sleep(100);
-    }
+  // PREFLIGHT (2026-08-11). An interrupted run can leave its daemon on these ports. The lock file names that daemon, so
+  // it is stopped here. Whatever else holds a port was never a replay's, and is left alone.
+  const leaked = run.leaked();
+  if (leaked !== null) {
+    console.error(`[preflight] killing oracle daemon pid ${leaked} leaked by an earlier run`);
+    process.kill(leaked, "SIGKILL");
+  }
+  for (const port of ORACLE_PORTS) {
+    for (let i = 0; leaked !== null && i < 30 && (await portInUse(port)); i++) await sleep(100);
     if (await portInUse(port)) {
-      throw new HarnessError(`port ${port} is held by a process that is not a leaked oracle daemon — refusing to validate against another process's gateway`);
+      throw new HarnessError(`port ${port} is held by a process that is not a leaked oracle daemon — stop that process and run the replay again`);
     }
   }
 
   const logFd = join(tmp, "daemon.stdout.log");
   const bootStarted = performance.now();
   const daemon = spawn("java", ["-Xmx1024m", "-jar", jar, "daemon"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  if (daemon.pid !== undefined) run.started(daemon.pid);
   let dlog = "";
   daemon.stdout.on("data", (c) => {
     dlog += c;
@@ -872,12 +773,12 @@ command = "claudex"
     }
   };
   process.on("exit", killDaemon);
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.on(sig, () => {
-      killDaemon();
-      process.exit(130);
-    });
-  }
+  const interrupted = () => {
+    killDaemon();
+    process.exit(130);
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const sig of signals) process.on(sig, interrupted);
   // A rejecting twin of `dead` for the boot race ONLY. It must be marked handled immediately:
   // if health wins the race, the daemon's LATER exit (including our own SIGTERM in cleanup)
   // still triggers this rejection, and an unhandled rejection is fatal in modern node — the
@@ -906,10 +807,7 @@ command = "claudex"
       (async () => {
         const deadline = bootStarted + DAEMON_READY_SECONDS * 1000;
         await waitHttp(CONTROL_PORT, "/health", deadline);
-        await waitHttp(HEAD_PORT, "/health", deadline).catch((err) => {
-          recordHandledError("e2e.oracle.head-health-fallback", err);
-          return waitHttp(HEAD_PORT, "/", deadline);
-        });
+        await waitHttp(HEAD_PORT, "/health", deadline);
       })(),
       deadBeforeHealthy,
     ]).catch((error: Error) => {
@@ -920,10 +818,7 @@ command = "claudex"
     const expectations = readExpectations(oracleDir);
     const sanctioned = sanctionedFields(expectations);
     const inserts = sanctionedInserts(expectations);
-    const roster = readdirSync(oracleDir)
-      .filter((f) => f.endsWith(".json") && f !== MANIFEST_NAME)
-      .map((f) => f.replace(/\.json$/, ""))
-      .sort();
+    const roster = fixtureNames(oracleDir);
 
     const sanctionedRows = sanctionedScenarios(expectations);
     // A typo'd --scenario used to skip every iteration and exit 0 on "0/0 byte-match": a
@@ -1003,6 +898,8 @@ command = "claudex"
     if (await portInUse(HEAD_PORT)) {
       console.error(`WARNING: :${HEAD_PORT} still held after cleanup — the next replay will self-heal it.`);
     }
+    process.off("exit", killDaemon);
+    for (const sig of signals) process.off(sig, interrupted);
     m.mock.close();
     writeFileSync(logFd, dlog);
   }
@@ -1022,6 +919,7 @@ command = "claudex"
   }
   console.log(`\nreplay: ${passed}/${total} scenarios byte-match the oracle${exit === HARNESS_EXIT ? " (HARNESS FAILURE — not a gateway verdict)" : ""}`);
   if (exit !== 0 || keep) console.log(`scratch kept for post-mortem: ${tmp} (daemon log: ${logFd})`);
-  else rmSync(tmp, { recursive: true, force: true });
+  // The vendored mock makes two directories of its own beside the scratch one.
+  else for (const own of [tmp, dirname(m.AUTH_PATH), m.stateRoot]) rmSync(own, { recursive: true, force: true });
   return exit;
 }

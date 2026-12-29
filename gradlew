@@ -139,9 +139,10 @@ splice_in_slot () {
     esac
     splice_holder=${SPLICE_GRADLE_SLOT##*:}
     case $splice_holder in
-      '' | *[!0-9]*) return 0 ;;        # nothing to judge the marker by; take it at its word
+      *[!0-9]*) return 1 ;;             # no pid, so no run to be alive
+      *[1-9]*) kill -0 "$splice_holder" 2> /dev/null ;;
+      *) return 1 ;;                    # empty, or 0, which kill reads as this process group
     esac
-    kill -0 "$splice_holder" 2> /dev/null
 }
 
 # Whether these arguments would actually build something.

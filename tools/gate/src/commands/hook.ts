@@ -75,7 +75,7 @@ export {
   type GateRun, type GateRunner, type HookDeps, type Judged, namedFiles, failedTasks, liveGradleElsewhere,
   isCollision, judgedRun, rerunTasks, seatOwner, failureLines, slotRunner,
 } from "./hook/gradle.ts";
-export { readLadder, runDirectLegs } from "./hook/legs.ts";
+export { readLadder, runDirectLegs, runLegsElsewhere } from "./hook/legs.ts";
 
 export const usage =
   "hook <pre-commit|pre-push|install>  the git hooks: pre-commit runs the walls and judges the commit's Kotlin, pre-push the worktree; install writes the shims";

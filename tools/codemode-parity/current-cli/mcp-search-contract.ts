@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import { mcpFixtureNames, mcpFixtureTools } from "./mcp-contract";
 import { mcpSearchProbes, mcpSearchScenario, mcpSearchScores, type McpSearchProbe } from "./mcp-search-cases";
-import type { CliRun, Json, ObjectValue } from "./types";
+import { objectValue as object } from "./object-value";
+import type { CliRun, ObjectValue } from "./types";
 
-function object(value: Json | undefined, label: string): ObjectValue {
-  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value), `${label} must be an object`);
-  return value;
-}
-
-function output(packets: ObjectValue[], callId: string): { packet: ObjectValue; text: ObjectValue; value: ObjectValue } {
+function output(packets: ObjectValue[], callId: string): { call: ObjectValue; text: ObjectValue; value: ObjectValue } {
   const calls = packets.filter(packet => packet.type === "custom_tool_call" && packet.call_id === callId);
   const matches = packets.filter(packet => packet.type === "custom_tool_call_output" && packet.call_id === callId);
   assert.equal(calls.length, 1, "Search result lacks exactly one originating exec");
@@ -20,7 +16,7 @@ function output(packets: ObjectValue[], callId: string): { packet: ObjectValue; 
   assert.equal(typeof text.text, "string");
   const value = object(JSON.parse(text.text as string), "Search script value");
   assert.equal(JSON.stringify(value), text.text, "Search result JSON serialization changed");
-  return { packet, text, value };
+  return { call: calls[0]!, text, value };
 }
 
 function tools(value: ObjectValue, probe: McpSearchProbe): ObjectValue[] {
@@ -80,8 +76,7 @@ export function canonicalMcpSearchPackets(source: CliRun, reference: ObjectValue
     for (const probe of mcpSearchProbes) {
       const callId = `probe-${source.scenario.id}-${probe.action}`;
       const actual = output(result, callId);
-      const call = result.find(packet => packet.type === "custom_tool_call" && packet.call_id === callId)!;
-      assert.equal(call.input, source.scenario.actions[probe.action]!.kind === "exec" ? (source.scenario.actions[probe.action] as { source: string }).source : undefined);
+      assert.equal(actual.call.input, source.scenario.actions[probe.action]!.kind === "exec" ? (source.scenario.actions[probe.action] as { source: string }).source : undefined);
       const canonical = canonicalTools(tools(actual.value, probe), probe, declarations);
       actual.text.text = JSON.stringify({ ...actual.value, value: { tools: canonical } });
     }

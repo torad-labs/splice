@@ -8,6 +8,7 @@ import splice.core.json.SpliceJson
 import splice.core.mcp.McpServerInput
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.storage.config.StatePaths
 import splice.storage.io.KeptReading
@@ -48,7 +49,7 @@ public class McpGlobalRead(
         val read = if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) read() else Declared()
         val reason = read.reason
         if (reason != null && reason != lastFailure) {
-            log("[mcp-host] $reason; server discovery unavailable (file content withheld)\n")
+            log("[mcp-host] ${LogSafe.str(reason)}; server discovery unavailable (file content withheld)\n")
         }
         lastFailure = reason
         return read.servers

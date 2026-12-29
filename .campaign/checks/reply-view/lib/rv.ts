@@ -6,10 +6,12 @@
 //
 // Every value here is made up. Nothing comes from anyone's machine or conversation.
 
-import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+export { browser } from "../../console-night-deck/lib/deck.ts";
 
 export const ROOT = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dir, encoding: "utf8" }).stdout.trim();
 export const CONSOLE = join(ROOT, "app/src/main/resources/console");
@@ -214,10 +216,6 @@ export function stub(o: { transcripts?: Record<string, Msg[]>; answers?: Record<
   return st;
 }
 
-export async function browser(): Promise<Browser> {
-  return chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox", "--disable-background-networking"] });
-}
-
 export interface Opened {
   ctx: BrowserContext;
   page: Page;
@@ -294,7 +292,8 @@ export async function readable(page: Page, selector = ".rv"): Promise<string> {
 }
 
 /** Nothing past the right edge: the page does not scroll sideways, and no element drawn inside the reader reaches past
- *  the reader's own right edge, except inside a block that scrolls sideways by itself (code, a result). */
+ *  the reader's own right edge, except inside a block that scrolls sideways by itself (code, a result) or a line that
+ *  shows with an ellipsis that it was cut. What any other block hides past its edge nobody can reach, so it is named. */
 export async function spills(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
@@ -303,17 +302,18 @@ export async function spills(page: Page): Promise<string[]> {
     const root = document.querySelector(".rv");
     if (!root) return out;
     const edge = root.getBoundingClientRect().right + 1;
-    const scrolls = (el: Element | null): boolean => {
+    const contained = (el: Element | null): boolean => {
       for (let p = el; p && p !== root; p = p.parentElement) {
-        const ox = getComputedStyle(p).overflowX;
-        if (ox === "auto" || ox === "scroll" || ox === "hidden" || ox === "clip") return true;
+        const { overflowX, textOverflow } = getComputedStyle(p);
+        if (overflowX === "auto" || overflowX === "scroll") return true;
+        if (overflowX !== "visible" && textOverflow === "ellipsis") return true;
       }
       return false;
     };
     for (const el of root.querySelectorAll("*")) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.right <= edge) continue;
-      if (scrolls(el.parentElement)) continue;
+      if (contained(el.parentElement)) continue;
       out.push(`${el.tagName.toLowerCase()}.${(el as HTMLElement).className} reaches ${Math.round(r.right)} past ${Math.round(edge)}`);
       if (out.length > 5) break;
     }
@@ -426,3 +426,12 @@ export const SESSIONS = {
 export const ev = (event: string, data: Record<string, unknown>): Ev => ({ event, data });
 export const turnEv = (turn: string, message: string | null, over: Record<string, unknown> = {}): Ev =>
   ev("turn", { turn, message, agent: null, model: "claude-opus-5-5", head: "claude-splice", compact: false, at: NOW, ...over });
+export const hello = (live: string[] = []): Ev => ev("hello", { session: SESSION, live });
+export const text = (turn: string, index: number, delta: string): Ev => ev("text", { turn, index, delta });
+export const end = (turn: string, stop: string | null = "end_turn", error: string | null = null): Ev => ev("end", { turn, stop_reason: stop, error });
+
+/** How many times [needle] stands in [hay]. */
+export const count = (hay: string, needle: string): number => hay.split(needle).length - 1;
+/** The live turn [id], as a selector and as an element of [page]. */
+export const sel = (id: string): string => `.rv .rv-turn[data-turn="${id}"]`;
+export const turnEl = (page: Page, id: string) => page.locator(sel(id));

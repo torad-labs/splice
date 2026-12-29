@@ -48,9 +48,6 @@ import splice.upstream.WsRound
 import splice.upstream.WsRoundAbort
 import splice.upstream.WsRoundRunner
 
-// ResponsesRoundEnd + HandshakeHeaders live in ResponsesRoundEnd.kt (concentration, 2026-08-19).
-// Identity + terminal observation live in ResponsesWsIdentity.kt (concentration, 2026-08-19).
-
 internal class ResponsesWsRunner(
     private val transport: WsUpstream,
     private val session: ResponsesWsSession,
@@ -69,7 +66,6 @@ internal class ResponsesWsRunner(
     private val prefiller = ResponsesWsPrefiller(
         transport,
         session,
-        identity,
         requestMetadata,
         wssUrl,
         frameLimit,

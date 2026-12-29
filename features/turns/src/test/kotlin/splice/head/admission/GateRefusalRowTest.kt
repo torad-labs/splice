@@ -40,8 +40,8 @@ import splice.core.perf.OutcomeTag
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.FixedLogin
 import splice.head.HeadServer
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
 import splice.head.headStores
@@ -172,7 +172,7 @@ class GateRefusalRowTest {
                             defaultContextWindow = 1_000,
                         ),
                         pinnedModel = "m",
-                        auth = FixedLogin(),
+                        auth = SignedInAuth(),
                         locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
                         watchdog = WatchdogBudget(1.seconds, 1.seconds, 1.seconds),
                     ),

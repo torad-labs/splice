@@ -76,9 +76,11 @@ public object MessageFragmentInputs {
 
     /** Conservative retained graph weight; never serializes the complete typed message to select a hit. */
     public fun bytes(input: AnthropicMessage): Long = HeapJson.add(
-        HeapJson.add(HeapJson.text(input.role), input.phase?.let(HeapJson::text) ?: 0L),
+        HeapJson.add(HeapJson.text(input.role), optional(input.phase)),
         blockBytes(input.content),
     )
+
+    private fun optional(text: String?): Long = text?.let(HeapJson::text) ?: 0L
 
     private fun blockBytes(blocks: List<ContentBlock>): Long =
         blocks.fold(MESSAGE_FRAGMENT_OWNER_BYTES) { total, block ->
@@ -90,7 +92,7 @@ public object MessageFragmentInputs {
                 is ToolResultBlock -> HeapJson.add(HeapJson.text(block.toolUseId), blockBytes(block.content))
                 is UnknownBlock -> HeapJson.bytes(block.raw)
                 is TextBlock -> HeapJson.text(block.text)
-                is ThinkingBlock -> HeapJson.text(block.thinking)
+                is ThinkingBlock -> HeapJson.add(HeapJson.text(block.thinking), optional(block.signature))
                 is RedactedThinkingBlock -> HeapJson.text(block.data)
                 is ImageBlock -> MessageFragmentMedia.bytes(block.source)
                 is DocumentBlock -> MessageFragmentMedia.bytes(block)

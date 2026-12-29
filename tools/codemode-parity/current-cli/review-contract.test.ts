@@ -18,6 +18,8 @@ async function directory() {
 
 test("the inherited-provider plan is stable while its declared review output belongs to one fresh run", () => {
   expect(reviewProviderScenario()).toEqual(reviewProviderScenario());
+  expect(reviewProviderScenario()).toEqual({ schema: 1, id: "review-inherited-provider", review: { kind: "uncommitted" },
+    actions: [{ kind: "exec", source: 'text("REVIEW_INHERITED_CODEMODE_PROVIDER");' }] });
   const first = reviewFinalText("a".repeat(32)), second = reviewFinalText("b".repeat(32));
   expect(first).not.toBe(second);
   expect(JSON.parse(first)).toEqual({ findings: [], overall_correctness: "patch is correct",

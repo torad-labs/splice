@@ -124,12 +124,7 @@ export const register: Register = on => {
   ) => {
     while (activeTurnId !== null && generation === myGen) {
       while (mainToolDepth > 0 && activeTurnId !== null && generation === myGen && heldQueue.length > 0) {
-        const nextItem = heldQueue.shift()!
-        if (nextItem.turnId !== activeTurnId) {
-          await sendReceipt(fetchFn, readAuth, nextItem.id, 'missed')
-          continue
-        }
-        await submitNow(fetchFn, readAuth, submitFn, nextItem)
+        await submitNow(fetchFn, readAuth, submitFn, heldQueue.shift()!)
       }
       notifyDrainIdle()
       if (activeTurnId === null || generation !== myGen) return
@@ -186,18 +181,26 @@ export const register: Register = on => {
     }
   }
 
+  const startLoops = ($: {
+    http: { fetch: FetchFn }
+    fs: { read(path: string): Promise<string> }
+    prompt: { submit: SubmitFn }
+    clock: { sleep: SleepFn }
+  }) => {
+    const myGen = ++generation
+    const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
+    const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
+    void runDrainLoop(fetchFn, readAuth, opts => $.prompt.submit(opts), myGen)
+    void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+  }
+
   on('session.start', async ($, e, next) => {
     const answer = await next(e)
     const info = await $.session.info()
     sessionId = sessionIdFromPath(info?.transcriptPath)
     if (sessionId && info?.state?.status === 'busy' && activeTurnId === null) {
       activeTurnId = `busy-${Date.now()}`
-      const myGen = ++generation
-      const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
-      const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      const submitFn: SubmitFn = opts => $.prompt.submit(opts)
-      void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-      void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+      startLoops($)
     }
     return answer
   })
@@ -210,14 +213,7 @@ export const register: Register = on => {
     }
     activeTurnId = e?.turnId ?? `turn-${Date.now()}`
     mainToolDepth = 0
-    if (sessionId) {
-      const myGen = ++generation
-      const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
-      const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      const submitFn: SubmitFn = opts => $.prompt.submit(opts)
-      void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-      void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
-    }
+    if (sessionId) startLoops($)
     return next(e)
   })
 

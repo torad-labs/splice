@@ -186,7 +186,7 @@ private class RecordingProvider(models: List<String>) : AutoCloseable {
         val listing = models.joinToString(",", """{"data":[""", "]}") { """{"id":"$it"}""" }
         val events = listOf(
             """{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"m",""" +
-            """"content":[],"usage":{"input_tokens":1,"output_tokens":0}}}""",
+                """"content":[],"usage":{"input_tokens":1,"output_tokens":0}}}""",
             """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
             """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}""",
             """{"type":"content_block_stop","index":0}""",

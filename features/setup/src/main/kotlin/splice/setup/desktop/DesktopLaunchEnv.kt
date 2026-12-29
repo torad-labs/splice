@@ -104,7 +104,8 @@ internal class DesktopLaunchEnv(
             HandledFailures.record("cli.desktop_launch_env.parse_uri", failure)
             return false
         }
-        return uri.host in LOOPBACK && uri.port == port && uri.path.orEmpty().trimEnd('/') in DOOR_PATHS
+        val ours = uri.scheme.equals("http", ignoreCase = true) && uri.host in LOOPBACK && uri.port == port
+        return ours && uri.path.orEmpty().trimEnd('/') in DOOR_PATHS
     }
 
     private fun key(): String =

@@ -10,6 +10,7 @@ import splice.core.auth.CredentialKey
 import splice.core.usage.QuotaHeaderRead
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.upstream.failure.SentKey
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -18,6 +19,8 @@ public class UpstreamResponse(
     /** How [bodyTextLimited] opens the body channel — the real response in production, a torn-peer
      *  double in the DR-21 production-path test. Default references the ctor's [resp]. */
     private val bodyChannelSource: BodyChannelSource = BodyChannelSource { resp.bodyAsChannel() },
+    /** The credential this attempt sent, for masking it out of a failure its stream reports. */
+    public val sent: SentKey = SentKey { _, _ -> true },
 ) {
     private var opened: ByteReadChannel? = null
 

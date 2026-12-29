@@ -7,9 +7,11 @@ import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
 import splice.storage.io.TopologyFileLock
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -18,12 +20,12 @@ internal data class PendingMessage(
     val message: ProjectMessage,
     val ticket: String? = null,
     val takenAt: Long = 0,
-    val uncertain: Boolean = false,
+    val turn: String? = null,
 ) {
     fun receipt(now: Long): ProjectReceipt {
         val state = when {
             ticket == null -> "queued"
-            uncertain || now - takenAt >= RECEIPT_WAIT_MS -> "unknown"
+            now - takenAt >= RECEIPT_WAIT_MS -> "unknown"
             else -> "taken"
         }
         return ProjectReceipt(message.id, message.target, state)
@@ -58,8 +60,30 @@ internal class ProjectJournal(private val directory: Path) {
         val message = row.message
         val receipt = ProjectReceipt(message.id, message.target, delivery)
         val stamp = ProjectStamp(receipt, message.digest(), row.ticket)
-        SecureFile.writeAtomic0600(receiptFile(message.id), Json.encodeToString(stamp))
+        saveStamp(stamp)
         return receipt
+    }
+
+    /** The queue can discard the plaintext even on an explicit unknown. Its ticket still admits a late entry. */
+    fun settle(ticket: String, id: String, delivery: SteerDelivery): Boolean {
+        val stamp = stamp(id)?.takeIf { it.ticket == ticket } ?: return false
+        if (stamp.receipt.delivery == "unknown" && delivery == SteerDelivery.ENTERED) {
+            saveStamp(stamp.copy(receipt = stamp.receipt.copy(delivery = delivery.wire)))
+        }
+        return true
+    }
+
+    private fun saveStamp(stamp: ProjectStamp) {
+        val file = receiptFile(stamp.receipt.id)
+        SecureFile.writeAtomic0600(file, Json.encodeToString(stamp))
+        force(file.parent)
+        force(directory)
+        force(directory.parent)
+    }
+
+    // SecureFile forces the contents before rename. A claim must also survive loss of the directory cache.
+    private fun force(folder: Path) {
+        FileChannel.open(folder, StandardOpenOption.READ).use { it.force(true) }
     }
 
     inline fun <T> edit(block: (MutableList<PendingMessage>) -> T): T {
@@ -68,7 +92,11 @@ internal class ProjectJournal(private val directory: Path) {
             val before = if (hasWork()) read<List<PendingMessage>>(pending) else emptyList()
             val rows = before.filterTo(mutableListOf()) { stamp(it.message.id) == null }
             val result = block(rows)
-            if (rows != before) SecureFile.writeAtomic0600(pending, Json.encodeToString(rows))
+            if (rows != before) {
+                SecureFile.writeAtomic0600(pending, Json.encodeToString(rows))
+                force(directory)
+                force(directory.parent)
+            }
             result
         }
     }

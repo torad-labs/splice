@@ -79,26 +79,36 @@ public class ProjectInbox internal constructor(
                 rows.add(rows.indexOfLast { it.message.action == HURRY } + 1, next)
                 next.receipt(clock())
             }
+            !verified(row.message) -> {
+                val renewed = row.copy(message = message)
+                rows[rows.indexOf(row)] = renewed
+                renewed.receipt(clock())
+            }
             else -> row.receipt(clock())
         }
     }
 
     /** Bind the waiter and a fresh receipt capability together, under the same lock as cancellation and restart. */
-    internal inline fun take(session: String, claim: () -> Boolean): DeliveredSteer? {
+    internal inline fun take(session: String, poll: ProjectPoll, claim: () -> Boolean): DeliveredSteer? {
         if (!journal.hasWork()) return null
         return journal.edit { rows ->
             val now = clock()
             val sessionRows = rows.filter { it.message.session == session }
             if (sessionRows.any { it.receipt(now).delivery == "taken" }) return@edit null
-            val row = sessionRows.firstOrNull { it.ticket == null } ?: return@edit null
+            val row = sessionRows.firstOrNull { eligible(it, poll) } ?: return@edit null
+            if (row.turn == poll.turn || !claim()) return@edit null
             val message = row.message
-            if (message.action != SEND && message.action != HURRY) return@edit null
-            if (!verified(message) || !matches(message)) return@edit null
-            if (!claim()) return@edit null
             val ticket = "$PROJECT_TICKET${message.id}:${UUID.randomUUID()}"
-            rows[rows.indexOf(row)] = row.copy(ticket = ticket, takenAt = now)
+            rows[rows.indexOf(row)] = row.copy(ticket = ticket, takenAt = now, turn = poll.turn)
             DeliveredSteer(ticket, message.text)
         }
+    }
+
+    private fun eligible(row: PendingMessage, poll: ProjectPoll): Boolean {
+        if (row.ticket != null) return false
+        val message = row.message
+        if (message.action != SEND && message.action != HURRY) return false
+        return verified(message) && matches(message, poll)
     }
 
     /** Only the current attempt can be missed. An old or guessed ticket cannot settle its replacement. */
@@ -107,12 +117,11 @@ public class ProjectInbox internal constructor(
         var wake: String? = null
         val found = journal.edit { rows ->
             val index = rows.indexOfFirst { it.ticket == ticket }
-            if (index < 0) return@edit journal.stamp(id)?.ticket == ticket
+            if (index < 0) return@edit journal.settle(ticket, id, delivery)
             val row = rows[index]
             when (delivery) {
-                SteerDelivery.ENTERED -> journal.finish(rows.removeAt(index), delivery.wire)
-                SteerDelivery.MISSED -> if (!row.uncertain) rows[index] = PendingMessage(row.message)
-                SteerDelivery.UNKNOWN -> rows[index] = row.copy(uncertain = true)
+                SteerDelivery.ENTERED, SteerDelivery.UNKNOWN -> journal.finish(rows.removeAt(index), delivery.wire)
+                SteerDelivery.MISSED -> rows[index] = PendingMessage(row.message, turn = row.turn)
                 SteerDelivery.HANDED, SteerDelivery.NOT_ACTIVE -> return@edit false
             }
             wake = row.message.session
@@ -122,9 +131,9 @@ public class ProjectInbox internal constructor(
         return found
     }
 
-    private fun matches(message: ProjectMessage): Boolean {
+    private fun matches(message: ProjectMessage, poll: ProjectPoll? = null): Boolean {
         val file = paths.projectFile(message.target) ?: return false
-        return chats.matchesProject(file, message.space, message.session)
+        return chats.matchesProject(file, message.space, message.session) && poll?.owns(file, message.session) != false
     }
 
     private fun valid(message: ProjectMessage): Boolean {

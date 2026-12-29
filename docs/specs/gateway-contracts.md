@@ -171,8 +171,9 @@ routes the old aggregate served; the full set is whatever the mounts under
   the same ID gives 409. Cancel before send also reserves the ID. Hurry moves queued input ahead of ordinary
   messages, in hurry order. Neither action changes an already claimed message.
   `queued` means saved, not entered. The existing session hook receives an attempt-specific ID and exact
-  user text only while polling the matching Project session. `taken` means handed to this path. A confirmed
-  miss returns to the queue. No receipt after 30 seconds or an uncertain submit gives `unknown`, never an
+  user text only while polling the matching Project session. The poll names its turn; the Linux loopback
+  connection must belong to the live CLI registered in that chat's own folder. A shared hook key is not
+  enough. `taken` means handed to this path. A confirmed miss returns to the queue for a different turn. No receipt after 30 seconds or an uncertain submit gives `unknown`, never an
   automatic resend. A late `entered` can settle it. Only pending records contain signed words, under
   owner-only `project-inbox` state. Terminal `entered` and `cancelled` receipts keep a digest, not the text.
   This is separate from active-only `/api/desktop/steer` and from peer messages.

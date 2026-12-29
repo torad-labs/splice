@@ -8,6 +8,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.storage.io.SecureFile
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -53,6 +54,10 @@ public data class DeliveredSteer(
     public val text: String,
     public val asUser: Boolean = true,
 )
+
+private class SteerWaiter(val project: ProjectPoll?) {
+    val delivery = CompletableDeferred<DeliveredSteer?>()
+}
 
 /** Current persisted state of a steering ID, returned by `GET /api/desktop/steer/{id}`. */
 public data class SteerStatus(
@@ -113,7 +118,7 @@ public class DesktopSteer(
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
     private val prettyJson = SpliceJson.pretty
-    private val waiters = mutableMapOf<String, CompletableDeferred<DeliveredSteer?>>()
+    private val waiters = mutableMapOf<String, SteerWaiter>()
     private val lastPollSeenMs = mutableMapOf<String, Long>()
     private val arrivalSignals = mutableListOf<Pair<Set<String>, CompletableDeferred<Unit>>>()
     private val receiptCallbacks = mutableMapOf<String, SteerReceiptListener>()
@@ -240,13 +245,14 @@ public class DesktopSteer(
         delivery == SteerDelivery.ENTERED || delivery == SteerDelivery.MISSED || delivery == SteerDelivery.UNKNOWN
 
     /** Immediately removes any held long-poll waiter for [sessionId] when its main turn completes. */
-    public fun markIdle(sessionId: String) {
+    public fun markIdle(sessionId: String, turn: String? = null) {
         if (sessionId.isBlank()) return
         val removed = synchronized(lock) {
+            if (waiters[sessionId]?.project?.turn != turn) return
             lastPollSeenMs.remove(sessionId)
             waiters.remove(sessionId)
         }
-        removed?.complete(null)
+        removed?.delivery?.complete(null)
     }
 
     /** Whether a live session mod is currently holding a `/hooks/steer/next` request for [sessionId]. */
@@ -257,46 +263,57 @@ public class DesktopSteer(
      * Supersedes any older held request for the same [sessionId] (e.g. after a mod reload). Once a message has been
      * picked for this request, it waits past [timeoutMs] for the handoff to be recorded.
      */
-    public suspend fun takeNext(sessionId: String, timeoutMs: Long = 25_000L): DeliveredSteer? {
+    public suspend fun takeNext(
+        sessionId: String,
+        timeoutMs: Long = 25_000L,
+        project: ProjectPoll? = null,
+    ): DeliveredSteer? {
         if (sessionId.isBlank()) return null
-        val deferred = CompletableDeferred<DeliveredSteer?>()
-        var superseded: CompletableDeferred<DeliveredSteer?>?
+        val waiter = SteerWaiter(project)
+        val deferred = waiter.delivery
+        var superseded: SteerWaiter?
         val toNotify: List<CompletableDeferred<Unit>>
         val startedAt = clock()
         synchronized(lock) {
             lastPollSeenMs[sessionId] = startedAt
-            superseded = waiters.put(sessionId, deferred)
+            superseded = waiters.put(sessionId, waiter)
             toNotify = arrivalSignals.filter { (aliases, _) -> sessionId in aliases }.map { it.second }
         }
-        superseded?.complete(null)
+        superseded?.delivery?.complete(null)
         toNotify.forEach { it.complete(Unit) }
         return try {
             offerProject(sessionId)
             val taken = withTimeoutOrNull(timeoutMs) { deferred.await() }
             // Whoever takes a waiter out of the map always completes it.
-            if (taken != null || withdraw(sessionId, deferred)) taken else deferred.await()
+            if (taken != null || withdraw(sessionId, waiter)) taken else deferred.await()
         } finally {
-            withdraw(sessionId, deferred)
+            withdraw(sessionId, waiter)
         }
     }
 
     /** Claim only after finding a verified queued message. Publish only after the claim is on disk. */
     private fun offerProject(session: String) {
-        if (projects == null || !isListening(session)) return
-        var waiter: CompletableDeferred<DeliveredSteer?>? = null
+        val waiter = synchronized(lock) { waiters[session] } ?: return
+        val poll = waiter.project ?: return
+        var claimed = false
         var item: DeliveredSteer? = null
         try {
-            item = projects.take(session) {
-                waiter = removeMatchingWaiter(setOf(session))
-                waiter != null
+            item = projects?.take(session, poll) {
+                claimed = withdraw(session, waiter)
+                claimed
             }
+        } catch (failure: IOException) {
+            // The management route reports broken storage. It must not take peer and ordinary steer down too.
+            HandledFailures.recordTypeOnly("desktop.project.poll", failure)
+        } catch (failure: UncheckedIOException) {
+            HandledFailures.recordTypeOnly("desktop.project.scan", failure)
         } finally {
-            waiter?.complete(item)
+            if (claimed) waiter.delivery.complete(item)
         }
     }
 
     /** Stops [waiter] from being picked; false when it is no longer waiting to be. */
-    private fun withdraw(sessionId: String, waiter: CompletableDeferred<DeliveredSteer?>): Boolean {
+    private fun withdraw(sessionId: String, waiter: SteerWaiter): Boolean {
         val endedAt = clock()
         return synchronized(lock) {
             val waiting = waiters.remove(sessionId, waiter)
@@ -329,7 +346,7 @@ public class DesktopSteer(
     private fun removeMatchingWaiterLocked(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
         val key = aliases.firstOrNull { it in waiters } ?: return null
         lastPollSeenMs[key] = clock()
-        return waiters.remove(key)
+        return waiters.remove(key)?.delivery
     }
 
     private fun checkExisting(id: String, target: String, digest: String): SteerSubmission? {

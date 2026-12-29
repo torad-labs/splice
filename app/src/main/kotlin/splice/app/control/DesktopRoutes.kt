@@ -63,8 +63,11 @@ import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
 import splice.desktop.setup.DesktopAct
+import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopThreadRelay
+import splice.desktop.steer.ProjectOrigin
+import splice.desktop.steer.ProjectPoll
 import splice.desktop.steer.SteerDelivery
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
@@ -81,6 +84,7 @@ internal class DesktopRoutes(
     /** Where the harness routes find the daemon's harness map: the daemon's own, but a test's fixture. */
     harnessTargets: HarnessTargetSource = HarnessTargetSource { ports.desktop },
     private val threads: DesktopThreadRelay? = null,
+    private val projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
 ) {
     private val projects = ProjectInboxRoutes()
     private val io = ProcessDispatchers().io()
@@ -308,7 +312,9 @@ internal class DesktopRoutes(
             ?.toLongOrNull()
             ?.coerceIn(STEER_POLL_MIN_MS, STEER_POLL_MAX_MS)
             ?: STEER_POLL_DEFAULT_MS
-        val delivered = withContext(io) { steer.takeNext(session, timeoutMs) }
+        val turn = call.request.queryParameters["turn"]?.takeIf { it.isNotBlank() }
+        val poll = turn?.let { ProjectPoll(it, call, projectOrigin) }
+        val delivered = withContext(io) { steer.takeNext(session, timeoutMs, poll) }
         if (delivered == null) {
             JsonReply(HttpStatusCode.NoContent, "").send(call)
             return
@@ -347,7 +353,7 @@ internal class DesktopRoutes(
     private suspend fun steerIdle(call: ApplicationCall) {
         val steer = steerOf(call) ?: return
         val session = sessionOf(call) ?: return
-        steer.markIdle(session)
+        steer.markIdle(session, call.request.queryParameters["turn"])
         JsonReply(HttpStatusCode.NoContent, "").send(call)
     }
 

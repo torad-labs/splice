@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test
 import splice.core.config.UserHome
 import splice.core.util.WallClock
 import splice.desktop.steer.ProjectMessage
+import splice.desktop.steer.ProjectOrigin
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -88,8 +89,8 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
             header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
         }
 
-        suspend fun poll(cli: String = session, wait: String = "50") =
-            client.get("$root/hooks/steer/next?session=$cli&timeout_ms=$wait") {
+        suspend fun poll(cli: String = session, wait: String = "50", turn: String = "one") =
+            client.get("$root/hooks/steer/next?session=$cli&timeout_ms=$wait&turn=$turn") {
                 header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
             }
 
@@ -100,7 +101,14 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
         }
     }
 
-    private suspend fun rig() = steerRig(state, keys, xdg, clock = WallClock { now })
+    // Ktor's in-process client has no TCP peer. Model that transport only, keep all on-disk checks real.
+    private suspend fun rig() = steerRig(
+        state,
+        keys,
+        xdg,
+        clock = WallClock { now },
+        projectOrigin = ProjectOrigin { _, file, cli -> file.fileName.toString() == "$target.json" && cli == session },
+    )
 
     private suspend fun HttpResponse.value(name: String = "delivery"): String {
         assertEquals(HttpStatusCode.OK, status)
@@ -205,15 +213,17 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
                 val old = polls.single { it.status == HttpStatusCode.OK }.value("id")
                 assertEquals("taken", after.send(item).value())
                 assertEquals(HttpStatusCode.OK, after.report(old, "missed").status)
-                val current = before.poll().value("id")
+                assertEquals(HttpStatusCode.NoContent, before.poll().status)
+                val current = before.poll(turn = "two").value("id")
                 assertNotEquals(old, current)
                 assertEquals(HttpStatusCode.NotFound, before.report(old, "entered").status)
                 now += RECEIPT_LOST
                 assertEquals("unknown", after.status(item.id).value())
                 assertEquals("unknown", before.send(item).value())
                 assertEquals(HttpStatusCode.NoContent, after.poll().status)
-                assertEquals(HttpStatusCode.OK, before.report(current, "unknown").status)
                 val beforeCommit = Files.readString(pending)
+                assertEquals(HttpStatusCode.OK, before.report(current, "unknown").status)
+                assertFalse(Files.readString(pending).contains("first line"))
                 assertEquals(HttpStatusCode.OK, after.report(current, "entered").status)
                 // A crash after the terminal stamp but before the queue rewrite leaves precisely this older file.
                 Files.writeString(pending, beforeCommit)
@@ -257,6 +267,20 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
         }
 
     @Test
+    fun `a shared hook key and claimed CLI cannot collect a Project without its registered process`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                chat()
+                val daemon = steerRig(state, keys, xdg)
+                routing { daemon.routes.register(this) }
+                val phone = Bridge(client, daemon)
+                assertEquals("queued", phone.send(message("private")).value())
+                assertEquals(HttpStatusCode.NoContent, phone.poll().status)
+                assertEquals("queued", phone.status("private").value())
+            }
+        }
+
+    @Test
     fun `unreadable pending records are neither replaced nor quoted to the caller`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {
@@ -270,6 +294,7 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
                 val failed = phone.send(message("two"))
                 assertEquals(HttpStatusCode.InternalServerError, failed.status)
                 assertFalse(failed.bodyAsText().contains(damaged))
+                assertEquals(HttpStatusCode.NoContent, phone.poll().status)
                 assertEquals(damaged, Files.readString(pending))
             }
         }

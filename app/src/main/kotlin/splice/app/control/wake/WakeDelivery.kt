@@ -83,7 +83,7 @@ internal class WakeDelivery(
     private fun leave(ask: WakeAsk, reason: String): Boolean {
         write(ask, WakeAction.LEFT_ALONE, reason)
         open.close(ask.session)
-        log("[session-wake] left ${LogSafe.str(ask.session)} alone: $reason")
+        log("[session-wake] left ${LogSafe.str(ask.session)} alone: ${LogSafe.str(reason)}")
         return false
     }
 

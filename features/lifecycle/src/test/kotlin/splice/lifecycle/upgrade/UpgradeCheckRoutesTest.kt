@@ -122,7 +122,7 @@ class UpgradeCheckRoutesTest {
             env = EnvReader { null },
             clock = WallClock { now },
             settings = beta,
-            channel = ReleaseChannel(UpgradeFetch { list.toByteArray() }),
+            channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { list.toByteArray() }),
         )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1+build.7", read.latest)
@@ -137,7 +137,7 @@ class UpgradeCheckRoutesTest {
             env = EnvReader { null },
             clock = WallClock { now },
             settings = beta,
-            channel = ReleaseChannel(UpgradeFetch { url -> lists += url; list.toByteArray() }),
+            channel = ReleaseChannel(EnvReader { null }, UpgradeFetch { url -> lists += url; list.toByteArray() }),
         )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1-beta.2", read.latest)

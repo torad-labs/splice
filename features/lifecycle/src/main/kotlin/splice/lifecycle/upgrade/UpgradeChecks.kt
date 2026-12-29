@@ -59,7 +59,7 @@ public class UpgradeChecks(
         // The JVM this daemon runs on, which install.sh chose: the java on PATH may be older than 21, or none.
         ProcessHandle.current().info().command().orElse("java"),
     ),
-    private val channel: ReleaseChannel = ReleaseChannel(),
+    private val channel: ReleaseChannel = ReleaseChannel(env),
 ) {
 
     private val last = AtomicReference(UpgradeSnapshot(UpgradeReadState.NEVER, null, null, null))

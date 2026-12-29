@@ -6,6 +6,8 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
 
+private const val HTTP_OK = 200
+
 internal class LocalReleaseSite(releases: String) : AutoCloseable {
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
         createContext("/releases.json") { exchange ->
@@ -19,8 +21,4 @@ internal class LocalReleaseSite(releases: String) : AutoCloseable {
     val url: String = "http://127.0.0.1:${server.address.port}"
 
     override fun close() = server.stop(0)
-
-    private companion object {
-        const val HTTP_OK = 200
-    }
 }

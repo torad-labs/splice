@@ -20,6 +20,15 @@ private const val SPACES_JSON: String = "spaces.json"
 private const val SHORT_ID_LENGTH: Int = 8
 private const val SPACE_ID = "spaceId"
 
+/** Only CURRENT permits handoff. The bridge must not redirect a queued message under the old signature. */
+public enum class ProjectChatStatus(public val reason: String?) {
+    CURRENT(null),
+    CHANGED("session_changed"),
+    ARCHIVED("archived"),
+    GONE("gone"),
+    UNAVAILABLE("unavailable"),
+}
+
 /** A thread and the main chat that Desktop recorded for it in this account and Project. */
 public data class DesktopThread(val session: String, val main: String, val mainCli: String?)
 
@@ -65,22 +74,41 @@ public class DesktopProjectChatLiveness {
     }
 
     /** Dispatch requires a positive match, not the tolerant “possibly alive” used during discovery. */
-    public fun matchesProject(file: Path, space: String, cli: String): Boolean {
+    public fun matchesProject(file: Path, space: String, cli: String): Boolean =
+        projectStatus(file, space, cli) == ProjectChatStatus.CURRENT
+
+    public fun projectStatus(file: Path, space: String, cli: String): ProjectChatStatus {
+        val chat = readJsonOrNull(file) ?: return ProjectChatStatus.UNAVAILABLE
         val id = file.fileName.toString().removeSuffix(".json")
-        val chat = hostChat(readJsonOrNull(file), id) ?: return false
-        if (chat[SPACE_ID] != JsonPrimitive(space) || chat["cliSessionId"] != JsonPrimitive(cli)) return false
-        val account = file.parent
-        if (!knownSpace(account.resolve(SPACES_JSON), space)) return false
-        if (chat["sessionType"] == JsonPrimitive("main_chat")) return true
-        val main = JsonScalars.str(chat, "mainChatSessionId")?.takeIf(localId::matches)
-        return main != null && threadIn(account, chat, main) != null
+        if (chat[SPACE_ID] != JsonPrimitive(space) || chat["sessionId"] != JsonPrimitive(id)) {
+            return ProjectChatStatus.GONE
+        }
+        if (isArchived(chat)) return ProjectChatStatus.ARCHIVED
+        val project = spaceStatus(file.resolveSibling(SPACES_JSON), space)
+        if (project != ProjectChatStatus.CURRENT) return project
+        return sessionStatus(file.parent, chat, cli)
     }
 
-    private fun knownSpace(file: Path, space: String): Boolean {
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return false
-        val spaces = readJsonOrNull(file)?.get("spaces") as? JsonArray ?: return false
+    private fun sessionStatus(account: Path, chat: JsonObject, cli: String): ProjectChatStatus {
+        if (chat["hostLoopMode"] != JsonPrimitive(true)) return ProjectChatStatus.UNAVAILABLE
+        if (chat["sessionType"] != JsonPrimitive("main_chat")) {
+            val parent = JsonScalars.str(chat, "mainChatSessionId")?.takeIf(localId::matches)
+            if (parent == null || threadIn(account, chat, parent) == null) return ProjectChatStatus.UNAVAILABLE
+        }
+        val session = JsonScalars.strIfString(chat["cliSessionId"])
+        return when {
+            session.isBlank() -> ProjectChatStatus.UNAVAILABLE
+            session != cli -> ProjectChatStatus.CHANGED
+            else -> ProjectChatStatus.CURRENT
+        }
+    }
+
+    private fun spaceStatus(file: Path, space: String): ProjectChatStatus {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return ProjectChatStatus.UNAVAILABLE
+        val spaces = readJsonOrNull(file)?.get("spaces") as? JsonArray ?: return ProjectChatStatus.UNAVAILABLE
         val project = spaces.filterIsInstance<JsonObject>().singleOrNull { it["id"] == JsonPrimitive(space) }
-        return project != null && !isArchived(project)
+            ?: return ProjectChatStatus.GONE
+        return if (isArchived(project)) ProjectChatStatus.ARCHIVED else ProjectChatStatus.CURRENT
     }
 
     private data class ChatLocation(val accountDir: Path, val shortId: String)

@@ -176,7 +176,10 @@ routes the old aggregate served; the full set is whatever the mounts under
   enough. `taken` means handed to this path. A confirmed miss returns to the queue for a different turn. No receipt after 30 seconds or an uncertain submit gives `unknown`, never an
   automatic resend. A late `entered` can settle it. Only pending records contain signed words, under
   owner-only `project-inbox` state. Terminal `entered` and `cancelled` receipts keep a digest, not the text.
-  This is separate from active-only `/api/desktop/steer` and from peer messages.
+  GET explains blocked queued messages with `reason`: `session_changed`, `archived`, `gone`, `unavailable`
+  or `signing_key_changed`. The original binding never changes silently. Only after confirmed cancellation
+  can the bridge sign a fresh ID for a different CLI. This is separate from active-only
+  `/api/desktop/steer` and from peer messages.
 - **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/lifecycle/`):
   every head runs inside the daemon's one JVM, so start, drain, stop and restart exist once per head,
   serialized under one mutex, behind the `Head` contract in `core/.../head/Head.kt`. The console's

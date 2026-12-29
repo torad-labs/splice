@@ -2,6 +2,7 @@ package splice.desktop.steer
 
 import splice.core.util.WallClock
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
+import splice.sessions.peerhost.owner.ProjectChatStatus
 import java.nio.file.Path
 import java.util.UUID
 
@@ -54,9 +55,19 @@ public class ProjectInbox internal constructor(
     public fun status(id: String): ProjectResult {
         if (!verifier.isValidId(id)) return ProjectResult.Invalid
         return journal.edit { rows ->
-            journal.stamp(id)?.receipt ?: rows.firstOrNull { it.message.id == id }?.receipt(clock())
+            journal.stamp(id)?.receipt ?: rows.firstOrNull { it.message.id == id }?.let(::currentReceipt)
                 ?: ProjectResult.Absent
         }
+    }
+
+    private fun currentReceipt(row: PendingMessage): ProjectReceipt {
+        val receipt = row.receipt(clock())
+        if (row.ticket != null) return receipt
+        val message = row.message
+        val file = paths.projectFile(message.target)
+        val status = file?.let { chats.projectStatus(it, message.space, message.session) } ?: ProjectChatStatus.GONE
+        val reason = status.reason ?: if (verified(message)) null else "signing_key_changed"
+        return receipt.copy(reason = reason)
     }
 
     // A signed cancellation arriving before the original send also leaves a tombstone. Once claimed, cancellation

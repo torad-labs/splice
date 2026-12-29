@@ -206,6 +206,10 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
     private var read: Map<String, Double> = emptyMap()
     private var generation = 0L
 
+    /** Runs under this monitor after each refusal is written ([RateLimitCooldown.onRefused]). */
+    @Volatile
+    var onRefused: Runnable? = null
+
     /** Posting and acceptance share the refusal writers' monitor, never a clock comparison. */
     @Synchronized
     fun posted(): Long = generation
@@ -219,6 +223,7 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
     fun refusing(write: HoldChange) {
         generation++
         write()
+        onRefused?.run()
     }
 
     private fun snapshot(): ProviderHold = ProviderHold(resetAt, plan, models, read)

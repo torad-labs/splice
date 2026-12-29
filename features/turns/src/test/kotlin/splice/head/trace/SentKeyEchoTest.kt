@@ -1,6 +1,7 @@
 // NEW: a provider that repeats the key a request carried. The daemon's log and the turn's trace keep what the provider
 // said and lose the key, wherever it stands: in a frame that is no JSON, in a page where a stream should be, and at the
 // place where a size limit cuts the text, which leaves only the first part of the key.
+// A credential header the provider quotes loses its value too when that value is an array, however deep it is quoted.
 package splice.head.trace
 
 import kotlinx.coroutines.runBlocking
@@ -24,6 +25,12 @@ private val KEY = "plumcat9-" + "synthetic-".repeat(9) + "end"
 
 /** What is left of [KEY] in a text that lost its end. */
 private const val KEY_START = "plumcat9"
+
+/** A made-up credential the request did not carry, so only the name of its header gives it away. */
+private const val QUOTED_LOGIN = "plumcat9-other"
+
+/** How deep a header is quoted: 0 is the text itself, 1 a string in it, and so on. */
+private const val NESTINGS = 5
 
 private const val STARTED = """data: {"type":"response.created","response":{"id":"resp_1"}}"""
 
@@ -83,5 +90,25 @@ class SentKeyEchoTest {
 
         assertEquals("$filler****\n[… omitted …]", traced)
         assertFalse(KEY_START in logged, logged)
+    }
+
+    @Test
+    fun `a refusal that quotes credential headers with array values is traced without them`(@TempDir tmp: Path) {
+        val quoted = List(NESTINGS) { nesting ->
+            val quote = "\\".repeat((1 shl nesting) - 1) + "\""
+            val kept = "${quote}x-request-id$quote:[${quote}req-1$quote]"
+            "{\"message\":\"sent {${quote}x-api-key$quote:[${quote}a]b$quote,${quote}$QUOTED_LOGIN$quote],$kept}\"}" to
+                "{\"message\":\"sent {${quote}x-api-key$quote:$quote[redacted]$quote,$kept}\"}"
+        } + listOf(
+            """{"sent-headers":[{"authorization":"Bearer $QUOTED_LOGIN","x-request-id":"req-1"}]}""" to
+                """{"sent-headers":[{"authorization":"[redacted]","x-request-id":"req-1"}]}""",
+            """{"message":"sent {\"x-api-key\":[7","code":7}""" to
+                """{"message":"sent {\"x-api-key\":\"[redacted]\"","code":7}""",
+            """{"message":"sent {\"x-api-key\":[\"$QUOTED_LOGIN""" to
+                """{"message":"sent {\"x-api-key\":\"[redacted]\"""",
+        )
+        val (_, traced) = turn(tmp, quoted.joinToString("\n") { it.first }, status = 400)
+
+        assertEquals(quoted.joinToString("\n") { it.second }, traced)
     }
 }

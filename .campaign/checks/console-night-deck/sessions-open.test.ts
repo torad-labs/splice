@@ -1,5 +1,5 @@
 // nd-sessions-open: pressing a session on the board opens its conversation in place: what it said, read live from its
-// transcript; the live band with its own lane and its teammates'; the composer pointed at it, sending what is typed
+// transcript; its teammates, one press away; the composer pointed at it, sending what is typed
 // to that session; and Back returns to the board.
 import { afterAll, beforeAll, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
@@ -23,7 +23,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await b?.close(); d?.stop(); });
 
-test("a session opens into its conversation, its team's lanes and the composer, and Back returns to the board", async () => {
+test("a session opens into its conversation, its teammates and the composer, and Back returns to the board", async () => {
   for (const size of [undefined, WIDE]) {
     const o = await open(b, d, "sessions.html", size);
     try {
@@ -31,8 +31,9 @@ test("a session opens into its conversation, its team's lanes and the composer, 
       await expect(o.page.locator("#conv")).toBeVisible({ timeout: 10_000 });
       await expect(o.page.locator("#board")).toBeHidden();
       await expect(o.page.locator("#thread")).toContainText("The tide table parser now reads the new column.");
-      await expect(o.page.locator("#bdLanes")).toContainText("api-fixer");
-      await expect(o.page.locator("#bdLanes")).toContainText("map-builder");
+      const teammates = o.page.getByRole("navigation", { name: "Teammates" });
+      await expect(teammates.getByRole("button", { name: "api-fixer" })).toBeVisible();
+      await expect(teammates.getByRole("button", { name: "map-builder" })).toBeVisible();
       await expect(o.page.locator(".comp-context")).toContainText("api-fixer");
       await o.page.locator("#back").click();
       await expect(o.page.locator("#board")).toBeVisible();

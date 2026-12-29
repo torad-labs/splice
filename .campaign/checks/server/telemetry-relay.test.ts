@@ -3,7 +3,7 @@
 // server sets `splice.person`, `splice.team` and `user.email` on every resource, whatever the client claimed, keeps
 // everything else, and forwards the request to the collector in the same encoding, without the person's key. The
 // profile names the relay. No key is a 401; a server with no relay has no such route. A forward_to that is no http(s)
-// URL is a boot finding.
+// URL leaves [server] off, named in daemon.log and by `splice doctor`, and the rest of splice runs.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { freePort } from "./lib/harness.ts";
@@ -208,12 +208,15 @@ test("the profile names the relay, and a server with no relay has neither the ro
   }
 }, 900_000);
 
-test("a forward_to that is no http(s) URL refuses boot, with a finding that names server.telemetry.forward_to", async () => {
+test("a forward_to that is no http(s) URL leaves the server off, says which setting, and runs the rest", async () => {
   const bad = await Server.boot({ toml: `\n[server.telemetry]\nforward_to = "otel.lan:4318"\n`, noStart: true });
   try {
-    await expect(bad.s.start()).rejects.toThrow();
-    const log = readFileSync(bad.s.log, "utf8");
-    expect(log).toContain("server.telemetry.forward_to");
+    await bad.s.start();
+    expect(readFileSync(bad.s.log, "utf8")).toMatch(/\[config\] OFF: server.*telemetry\.forward_to/);
+    expect(bad.s.cli(["doctor"]).out).toContain("telemetry.forward_to");
+    // the team listener is off, and the machine's own control plane answers
+    await expect(fetch(`${bad.base}/health`)).rejects.toThrow();
+    expect((await bad.s.api("/api/heads")).status).toBe(200);
   } finally {
     await bad.dispose();
   }

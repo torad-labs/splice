@@ -38,7 +38,8 @@ export function homeAt(root: string): Home {
     bin: join(root, "bin"),
     work: join(root, "work", "harbor"),
     log: join(root, "daemon.log"),
-    jar: join(root, "splice.jar"),
+    // where `splice install` puts it, and where the launcher shim the probe session runs looks for it
+    jar: join(root, ".local", "share", "splice", "splice.jar"),
   };
 }
 
@@ -80,7 +81,7 @@ export function makeHome(prefix = PREFIX): Home {
   refuseForeign(h);
   mkdirSync(h.root, { mode: 0o700 });
   writeFileSync(join(h.root, MARKER), String(lstatSync(h.root).ino));
-  for (const d of [h.state, dirname(h.config), h.tmux, h.bin, h.work]) mkdirSync(d, { recursive: true });
+  for (const d of [h.state, dirname(h.config), h.tmux, h.bin, h.work, dirname(h.jar)]) mkdirSync(d, { recursive: true });
   return h;
 }
 

@@ -91,6 +91,7 @@ names = [
     "StreamStart",
     "TurnEnd",
     "UpstreamBytes",
+    "UnregisteredWork",
     "WsRoundAbort",
     "NativeGrpcProtocolEvent",
     "NativeGrpcWaitReleased",

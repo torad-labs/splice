@@ -58,18 +58,13 @@ private val OWNED_ID_SHAPE = Regex("[A-Za-z0-9_-]{1,128}")
 
 public data class OwnedSession(val id: String, val cwd: String, val transcript: String, val at: Long)
 
-/** The daemon's monitors, one per config folder. */
-private object OwnershipLocks {
-    val shared = ConcurrentHashMap<Path, Any>()
-}
-
 public class SessionOwnership(
     private val configDir: Path,
     private val clock: Clock = Clock.systemUTC(),
     private val log: LogSink = LogSink(DaemonLog::write),
-    /** One monitor per config folder, shared by every instance that writes it: the hook route builds an instance per
-     *  hook, so a lock of the instance's own would let two hooks read the same file and each save without the other. */
-    private val locks: ConcurrentHashMap<Path, Any> = OwnershipLocks.shared,
+    /** One monitor per config folder. The hook route builds an instance per hook and passes them all its own map, so two
+     *  hooks never read the same file and each save without the other. */
+    private val locks: ConcurrentHashMap<Path, Any> = ConcurrentHashMap(),
 ) {
     private val json = SpliceJson.ignoreUnknown
     private val file: Path get() = configDir.resolve(SESSION_OWNERSHIP_FILE)

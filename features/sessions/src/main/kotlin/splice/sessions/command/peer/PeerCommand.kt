@@ -44,12 +44,12 @@ internal class PeerCommand(
     private val env: EnvReader,
     private val stdin: PeerStdin,
     private val terminal: StreamTerminal,
+    private val tailnet: PeerTailnetVerbs = PeerTailnetVerbs(env, out, err),
 ) {
     private val call = PeerCall(env, err)
     private val ask = ControlAsk(call, out)
     private val reader = PeerReader(call, out, err)
     private val hooks = HarnessHook(stdin::read, terminal, err)
-    private val tailnet = PeerTailnetVerbs(env, out, err)
 
     suspend fun run(args: List<String>): Int {
         val verb = args.firstOrNull().orEmpty()

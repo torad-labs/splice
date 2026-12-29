@@ -61,12 +61,12 @@ public class SeatdPeerBridge(
     public suspend fun liveSeatNames(): Set<String>? =
         events.held()?.liveSeatNames() ?: listed()?.filter { it.alive }?.mapTo(HashSet()) { it.seat }
 
-    /** Live and recently exited seats from `seatd list --by none --json`, or null when seatd is unreachable. */
+    /** Live and recently exited seats from `seatd list --by none --json`, or null when seatd is unreachable or its answer
+     *  is not a whole list of named seats: a seat missing from this list has gone, and its peer is revoked. */
     public suspend fun listed(): List<SeatdSeat>? {
         val exec = runner.run(listOf("list", "--by", "none", SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
-        val result = Wire.okResult(exec) ?: return null
-        val seats = result["seats"] as? JsonArray ?: return emptyList()
-        return seats.mapNotNull { Wire.parseSeat(it as? JsonObject) }
+        val seats = Wire.okResult(exec)?.get("seats") as? JsonArray ?: return null
+        return seats.mapNotNull { Wire.parseSeat(it as? JsonObject) }.takeIf { it.size == seats.size }
     }
 
     /** Matches a live seat by explicit hint, seat name, session id, launchedAs, or pid / `cc-<pid>`. */
@@ -179,7 +179,7 @@ public class SeatdPeerBridge(
         }
 
         fun parseSeat(obj: JsonObject?): SeatdSeat? {
-            val name = JsonScalars.str(obj, "seat") ?: return null
+            val name = PeerReplies.string(obj, "seat") ?: return null
             val exited = (obj?.get("exited") as? JsonPrimitive)?.booleanOrNull ?: false
             return SeatdSeat(
                 seat = name,

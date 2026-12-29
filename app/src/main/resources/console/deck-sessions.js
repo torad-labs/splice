@@ -2100,7 +2100,8 @@
     placeholder: 'Message the open session, a @team or a @session. / for actions',
     workingText: 'Sending',
     onSend,
-    onStop: () => { if (openId) stopSession(openId); },
+    // with no session open the message goes to the manager or to the ones it names, and there is nothing here to stop
+    get onStop() { return openId ? () => stopSession(openId) : undefined; },
   });
 
   /* ---------- the steering row: message, redirect, continue on another model, switch account, stop ---------- */

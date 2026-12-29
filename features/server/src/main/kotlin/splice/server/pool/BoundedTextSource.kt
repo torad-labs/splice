@@ -5,6 +5,7 @@ package splice.server.pool
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.process.ProcessTree
+import splice.core.util.Cancellables
 import splice.core.util.MonoClock
 import splice.http.HttpClients
 import splice.storage.process.ProcessContext
@@ -21,7 +22,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.Callable
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -60,7 +60,7 @@ internal class BoundedTextSource(
     }
 
     // The read a caller stopped waiting for, which the next one waits on in turn.
-    private var unanswered: Future<String>? = null
+    private var unanswered: Future<Result<String>>? = null
     private val oversized = "${spec.noun} output is too large"
     private val httpTimeout = "${spec.noun} HTTP request timed out"
 
@@ -89,18 +89,16 @@ internal class BoundedTextSource(
     }
 
     private fun awaitFile(path: Path): String {
-        val read = unanswered ?: files.value.submit(Callable { readFile(path) })
+        val read = unanswered
+            ?: files.value.submit(Callable { Cancellables.runCatchingCancellable { readFile(path) } })
         unanswered = read
-        val text = try {
-            read.get(spec.timeoutSeconds, TimeUnit.SECONDS)
-        } catch (failure: ExecutionException) {
-            unanswered = null
-            throw checkNotNull(failure.cause) { "a failed file read names no cause: $failure" }
+        return try {
+            read.get(spec.timeoutSeconds, TimeUnit.SECONDS).getOrThrow()
         } catch (failure: TimeoutException) {
             throw BoundedTextReadFailure("${spec.noun} file read timed out", failure)
+        } finally {
+            if (read.isDone) unanswered = null
         }
-        unanswered = null
-        return text
     }
 
     private fun readFile(path: Path): String {

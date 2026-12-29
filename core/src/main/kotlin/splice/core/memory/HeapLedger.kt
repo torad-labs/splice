@@ -48,7 +48,7 @@ internal class HeapLedger(val limitBytes: Long, private val parent: HeapLedger? 
     ): HeapLease? = synchronized(lock) {
         require(bytes >= 0L)
         if (closed || !charge(bytes)) return@synchronized null
-        val allocation = HeapAllocation(bytes, category, state)
+        val allocation = HeapAllocation(this, bytes, category, state)
         retention.acquire(allocation)
         HeapLease(this, allocation, state)
     }
@@ -56,7 +56,7 @@ internal class HeapLedger(val limitBytes: Long, private val parent: HeapLedger? 
     /** Observations do not read or mutate admission availability or closed-view admission state. */
     fun observe(bytes: Long, category: HeapCategory, state: HeapOwnerState): HeapObservation = synchronized(lock) {
         require(bytes >= 0L)
-        val allocation = HeapAllocation(bytes, category, state, accounting = HeapAccounting.OBSERVED)
+        val allocation = HeapAllocation(this, bytes, category, state, accounting = HeapAccounting.OBSERVED)
         retention.acquire(allocation)
         HeapObservation(HeapLease(this, allocation, state))
     }
@@ -73,12 +73,32 @@ internal class HeapLedger(val limitBytes: Long, private val parent: HeapLedger? 
         require(bytes >= 0L)
         check(allocation.owners > 0)
         val growth = bytes - allocation.bytes
-        if (allocation.accounting == HeapAccounting.CHARGED && !charge(growth)) return@synchronized false
+        val charged = allocation.accounting == HeapAccounting.CHARGED
+        if (charged && !allocation.home.charge(growth)) return@synchronized false
+        record(allocation, bytes)
+        true
+    }
+
+    /** Grows [allocation] against the process root alone and gives the shares below it back what they held of it. */
+    fun resizeInRoot(allocation: HeapAllocation, bytes: Long): Boolean = synchronized(lock) {
+        check(allocation.owners > 0)
+        var root = allocation.home
+        while (true) root = root.parent ?: break
+        if (!root.charge(bytes - allocation.bytes)) return@synchronized false
+        while (allocation.home !== root) {
+            allocation.home.free += allocation.bytes
+            allocation.home = checkNotNull(allocation.home.parent)
+        }
+        record(allocation, bytes)
+        true
+    }
+
+    private fun record(allocation: HeapAllocation, bytes: Long) {
+        val freed = allocation.bytes - bytes
         retention.remove(allocation)
-        if (growth < 0L) retention.shrunk(allocation, -growth)
+        if (freed > 0L) retention.shrunk(allocation, freed)
         allocation.bytes = bytes
         retention.record(allocation)
-        true
     }
 
     fun split(allocation: HeapAllocation, bytes: Long, state: HeapOwnerState): HeapLease = synchronized(lock) {
@@ -87,7 +107,14 @@ internal class HeapLedger(val limitBytes: Long, private val parent: HeapLedger? 
         retention.remove(allocation)
         allocation.bytes -= bytes
         retention.record(allocation)
-        val partition = HeapAllocation(bytes, allocation.category, state, allocation.startedAtMs, allocation.accounting)
+        val partition = HeapAllocation(
+            allocation.home,
+            bytes,
+            allocation.category,
+            state,
+            allocation.startedAtMs,
+            allocation.accounting,
+        )
         retention.acquire(partition)
         HeapLease(this, partition, state)
     }
@@ -112,7 +139,9 @@ internal class HeapLedger(val limitBytes: Long, private val parent: HeapLedger? 
             check(allocation.owners > 0)
             retention.remove(allocation)
             allocation.adjust(state, -1)
-            if (allocation.owners == 0 && allocation.accounting == HeapAccounting.CHARGED) refund(allocation.bytes)
+            if (allocation.owners == 0 && allocation.accounting == HeapAccounting.CHARGED) {
+                allocation.home.refund(allocation.bytes)
+            }
             retention.released(allocation, reason)
         }
     }

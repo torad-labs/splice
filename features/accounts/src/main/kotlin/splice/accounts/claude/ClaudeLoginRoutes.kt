@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import splice.accounts.AccountReplies
 import splice.accounts.signin.LoginStatusJson
-import splice.core.util.JsonScalars
 import splice.http.JsonBody
 
 private const val CODE_SHAPE = "native login code body must be {\"code\": \"...\"}"
@@ -64,7 +63,7 @@ public class ClaudeLoginRoutes(
         val owner = owner(call) ?: return
         val id = call.parameters["id"].orEmpty()
         val status = owner.poll(id)
-        val code = JsonScalars.str(body.parse(call), "code")
+        val code = AccountReplies.stringField(body.parse(call), "code")
         when {
             status == null || status.head != keys.keyOf(call.parameters["head"].orEmpty()) ->
                 AccountReplies.respondError(call, "unknown native login id", HttpStatusCode.NotFound)

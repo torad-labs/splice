@@ -16,7 +16,6 @@ import splice.core.terminal.TerminalOutput
 import splice.lifecycle.hub.HubUnits
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 internal const val HUB_HOLDER = "splice-mcp-holder"
 internal const val HUB_FRONT = "splice-mcp-front"
@@ -40,14 +39,15 @@ internal class UpgradeHub(
         val hadLive = pair.associateWith { Files.isRegularFile(share.resolve(it)) }
         pair.forEach { keep(it, fromDir) }
         pair.forEach {
-            replace(dir.resolve(it), share.resolve(it))
+            LiveFile().replace(dir.resolve(it), share.resolve(it))
             swapped[it] = hadLive.getValue(it)
         }
     }
 
     /** Puts back what [swap] replaced for [name]: the copy kept in [fromDir], or no program when none was live. */
     fun restore(name: String, hadLive: Boolean, fromDir: Path) {
-        if (hadLive) replace(fromDir.resolve(name), share.resolve(name)) else Files.deleteIfExists(share.resolve(name))
+        val live = share.resolve(name)
+        if (hadLive) LiveFile().replace(fromDir.resolve(name), live) else Files.deleteIfExists(live)
     }
 
     /** Says the pair went in, and has a running front take it by reload over splice's own units only. */
@@ -63,18 +63,6 @@ internal class UpgradeHub(
         val kept = fromDir.resolve(name)
         if (Files.isRegularFile(kept) && Files.mismatch(live, kept) == -1L) return
         Files.createDirectories(fromDir)
-        replace(live, kept)
-    }
-
-    /** A sibling temp copy, then one rename: [to] is never half written, and a process running the old file
-     *  keeps it. */
-    private fun replace(from: Path, to: Path) {
-        val tmp = to.resolveSibling(".${to.fileName}.upgrade-${ProcessHandle.current().pid()}-${System.nanoTime()}.tmp")
-        try {
-            Files.copy(from, tmp, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
-            Files.move(tmp, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            Files.deleteIfExists(tmp)
-        }
+        LiveFile().replace(live, kept)
     }
 }

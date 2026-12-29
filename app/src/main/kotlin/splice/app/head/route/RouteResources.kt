@@ -55,8 +55,6 @@ internal class RouteResources(
             held = AddedClaudeLogins(),
         )
 
-    /** The head's stores. Its own function since V4-216 added the compaction recordings, which took
-     *  [splice.app.head.HeadServerFactory.headServerFor] past detekt's method-length ceiling. */
     fun headStores(
         ctx: ProviderBuild,
         stores: HeadStores,

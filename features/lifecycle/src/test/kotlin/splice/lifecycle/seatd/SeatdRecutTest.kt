@@ -153,6 +153,44 @@ class SeatdRecutTest(@TempDir scratch: Path) {
         assertFalse(notice.contains(backups.getValue("second").toString()), notice)
     }
 
+    @Test
+    fun `an install leaves the commands on a newer seatd that already runs`() = inHome {
+        val newer = program(Files.createDirectories(share.resolve("seatd/4.0.0")).resolve("seatd"), "newer")
+        Files.createSymbolicLink(newer.resolveSibling("seat"), Path.of("seatd"))
+        Files.createDirectories(bin)
+        for (name in listOf("seatd", "seat")) {
+            Files.createSymbolicLink(bin.resolve(name), newer.resolveSibling(name))
+        }
+        val pinned = build("pinned")
+
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(pinned))
+        assertEquals(listOf("newer", "newer"), listOf("seatd", "seat").map { launch(bin.resolve(it)) })
+
+        assertInstanceOf(SeatdInstaller.Result.AlreadyInstalled::class.java, installFrom(pinned))
+        assertEquals(listOf("newer", "newer"), listOf("seatd", "seat").map { launch(bin.resolve(it)) })
+        assertEquals("pinned", launch(target))
+    }
+
+    @Test
+    fun `a command whose path only looks like it is in the store stays the person's`() = inHome {
+        val mine = program(Files.createDirectories(home.resolve("mine/sub")).resolveSibling("seat"), "mine")
+        val root = Files.createDirectories(share.resolve("seatd"))
+        val jump = Files.createSymbolicLink(root.resolve("jump"), mine.resolveSibling("sub"))
+        Files.createDirectories(bin)
+        Files.createSymbolicLink(bin.resolve("seat"), Path.of("$jump/../seat"))
+        assertEquals("mine", launch(bin.resolve("seat")))
+
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("splice")))
+
+        assertEquals("mine", launch(bin.resolve("seat")))
+        assertEquals("splice", launch(bin.resolve("seatd")))
+    }
+
+    private fun program(path: Path, prints: String): Path {
+        Files.writeString(path, "#!/bin/sh\necho $prints\n")
+        return Files.setPosixFilePermissions(path, fullAccess)
+    }
+
     private class Build(val pin: SeatdPin, private val bytes: ByteArray) {
         fun archive(): ByteArray = bytes.copyOf()
     }

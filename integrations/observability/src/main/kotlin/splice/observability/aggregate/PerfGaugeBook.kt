@@ -56,7 +56,8 @@ internal class PerfGaugeBook(private val cells: PerfCells, private val memory: P
 
     fun hasReadings(): Boolean = readings.isNotEmpty()
 
-    fun oldestReadingAt(): Long? = readings.values.minOfOrNull(Reading::at)
+    /** Asked only while [hasReadings]. */
+    fun oldestReadingAt(): Long = readings.values.minOf(Reading::at)
 
     fun clear() {
         memory.release(readings.size * PerfObservationLimits.GAUGE_BYTES)

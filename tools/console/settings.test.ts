@@ -117,7 +117,7 @@ test("When a budget runs out names each budget that is not in force, and an open
   try {
     await page.locator('[data-part="limits"]').click();
     const row = glass(page).locator('[data-item="budgetDefaultAction"]');
-    await expect(row).toContainText(typo);
+    await expect(row).toContainText(`budgets.json, ${typo}`);
 
     await edited({ unreadable: "/home/you/.splice/state/budgets.json could not be read", budgets: [], wrong_rows: [] });
     await expect(row).toContainText("no budget applies until the file is fixed");

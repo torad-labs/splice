@@ -7,7 +7,6 @@ package splice.dialect.responses.stream
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -73,25 +72,6 @@ private class SeamsSink : WireSink {
     override suspend fun addRedactedThinking(data: String) {
         out.add("redacted:$data")
     }
-}
-
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-
-private val completed = ev(
-    """{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":1,"output_tokens":1}}}""",
-)
-
-private fun round(id: String, vararg parts: String): List<JsonObject> = buildList {
-    add(ev("""{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"$id"}}"""))
-    parts.forEachIndexed { i, p ->
-        add(
-            ev(
-                """{"type":"response.reasoning_summary_text.done","item_id":"$id","output_index":0,""" +
-                    """"summary_index":$i,"text":"$p"}""",
-            ),
-        )
-    }
-    add(completed)
 }
 
 private fun codexSeams(
@@ -169,10 +149,10 @@ private class ReasoningCapacityReplay(cache: ReasoningCache) {
                 reasoning("r1"),
                 ev("""{"type":"response.output_item.added","output_index":1,"item":$call}"""),
                 ev("""{"type":"response.output_item.done","output_index":1,"item":$call}"""),
-                completed,
+                roundCompleted,
             ),
         )
-        drive(request("original"), listOf(reasoning("r2"), completed))
+        drive(request("original"), listOf(reasoning("r2"), roundCompleted))
     }
 
     fun ids(result: String): List<String> {
@@ -306,9 +286,10 @@ class SeamsCrossRoundDedupTest {
         val p2 = "Assessing partitioning constraints and FK strategies"
 
         val sink1 = SeamsSink()
-        seams.streamTranslator(meta, signals).driveTurn(round("rs_r1", p0, p1).asFlow(), sink1)
+        seams.streamTranslator(meta, signals).driveTurn(reasoningRound("rs_r1", p0, p1).asFlow(), sink1)
+        assertEquals(listOf(1, 1), listOf(p0, p1).map { part -> sink1.out.count { part in it } }, "${sink1.out}")
         val sink2 = SeamsSink()
-        seams.streamTranslator(meta, signals).driveTurn(round("rs_r2", p0, p1, p2).asFlow(), sink2)
+        seams.streamTranslator(meta, signals).driveTurn(reasoningRound("rs_r2", p0, p1, p2).asFlow(), sink2)
 
         assertEquals(
             0,

@@ -7,50 +7,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.index.WireBlockIndex
-import splice.upstream.sse.WireSink
-
-private class RecordingSink : WireSink {
-    val calls = mutableListOf<String>()
-    private var next = 0
-
-    override suspend fun openText(): WireBlockIndex =
-        WireBlockIndex(next++).also { calls.add("openText#${it.value}") }
-
-    override suspend fun openThinking(): WireBlockIndex =
-        WireBlockIndex(next++).also { calls.add("openThinking#${it.value}") }
-
-    override suspend fun openTool(id: String, name: String): WireBlockIndex =
-        WireBlockIndex(next++).also { calls.add("openTool#${it.value}($id,$name)") }
-
-    override suspend fun textDelta(index: WireBlockIndex, text: String) {
-        calls.add("text#${index.value}:$text")
-    }
-
-    override suspend fun thinkingDelta(index: WireBlockIndex, thinking: String) {
-        calls.add("think#${index.value}:$thinking")
-    }
-
-    override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
-        calls.add("json#${index.value}:$partialJson")
-    }
-
-    override suspend fun closeBlock(index: WireBlockIndex) {
-        calls.add("close#${index.value}")
-    }
-
-    override suspend fun closeAll() {
-        calls.add("closeAll")
-    }
-
-    override suspend fun addTextBlock(text: String) {
-        calls.add("addText:$text")
-    }
-
-    override suspend fun addRedactedThinking(data: String) {
-        calls.add("redacted:$data")
-    }
-}
+import splice.dialect.responses.stream.RecordingSink
 
 class BufferingWireSinkTest {
 

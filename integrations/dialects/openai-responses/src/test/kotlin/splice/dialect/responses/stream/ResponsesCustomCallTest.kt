@@ -16,26 +16,19 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.index.WireBlockIndex
-import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
 import splice.core.turn.SharedSummaryParts
 import splice.core.turn.TurnOutcome
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesTurnState
 import splice.dialect.responses.StreamTurnContext
 import splice.dialect.responses.SummaryHandling
 import splice.dialect.responses.WatchdogCaps
 import splice.dialect.responses.reasoning.EmitEncryptedReasoning
-import splice.dialect.responses.reasoning.InjectPriorReasoning
-import splice.dialect.responses.request.BuildOptions
-import splice.dialect.responses.request.ModelIds
-import splice.dialect.responses.request.ReasoningHandoff
-import splice.dialect.responses.request.RequestedReasoning
-import splice.dialect.responses.request.ResponsesRequestBuilder
 import splice.upstream.TurnSignals
 import splice.upstream.sse.CustomToolSource
 import splice.upstream.sse.WireSink
+
+/** The recorder's names for every call that shows the client text or thinking. */
+private val PROSE_CALLS = listOf("openText", "text#", "addText", "openThinking", "think#", "signature", "redacted")
 
 /** What the runtime observed of the script, and every call the client sink received. */
 private class ProgressSink(private val recorded: RecordingSink = RecordingSink()) : WireSink by recorded {
@@ -51,11 +44,10 @@ private class ProgressSink(private val recorded: RecordingSink = RecordingSink()
         recorded.calls.add("signature#${index.value}:$signature")
     }
 
-    /** Nothing a client renders: no block was opened, written to or signed for the script. The turn-end closeAll sweep
-     *  is not counted: with no block open it writes nothing. */
+    /** Nothing a client reads: no text or thinking was opened, written or signed for the script. A real tool's block
+     *  is not counted, nor is the turn-end closeAll sweep: with no block open it writes nothing. */
     fun assertNothingShown() {
-        assertEquals(emptyList<String>(), calls.filter { it.startsWith("think") || it.startsWith("openThinking") })
-        assertEquals(emptyList<String>(), calls.filter { it.startsWith("signature") })
+        assertEquals(emptyList<String>(), calls.filter { call -> PROSE_CALLS.any { call.startsWith(it) } })
     }
 }
 
@@ -136,7 +128,6 @@ class ResponsesCustomCallTest {
         assertFalse(sink.calls.any { script in it }, "no script byte on the client: ${sink.calls}")
         sink.openTool("client-call", "Read")
         assertTrue(sink.calls.contains("openTool#0(client-call,Read)"), "the call it dispatches still shows as a tool")
-        assertEquals(replayRequest(null).toString(), replayRequest(null).toString())
     }
 
     @Test
@@ -242,45 +233,6 @@ class ResponsesCustomCallTest {
     private fun terminal(call: JsonObject) = buildJsonObject {
         put("type", "response.completed")
         put("response", buildJsonObject { put("output", JsonArray(listOf(call))) })
-    }
-
-    private fun replayRequest(progress: JsonObject?): JsonObject {
-        val content = buildList {
-            progress?.let(::add)
-            add(
-                buildJsonObject {
-                    put("type", "text")
-                    put("text", "answer")
-                },
-            )
-        }
-        val body = buildJsonObject {
-            put("model", "m")
-            val message = buildJsonObject {
-                put("role", "assistant")
-                put("content", JsonArray(content))
-            }
-            put("messages", JsonArray(listOf(message)))
-        }
-        val parsed = AnthropicParse.parseAnthropicBody(body.toString())
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(
-                original = "claudex--m",
-                upstream = "m",
-            ),
-            reasoning = RequestedReasoning(
-                effort = null,
-                summary = null,
-                display = ReasoningDisplay.TEXT,
-            ),
-            handoff = ReasoningHandoff(
-                replay = InjectPriorReasoning(false),
-                decode = { null },
-            ),
-        )
-        return ResponsesRequestBuilder(ResponsesQuirks(providerTag = "claudex", lite = ResponsesLiteQuirks()))
-            .build(parsed.typed, parsed.raw, options).req
     }
 
     private fun item(id: String): JsonObject = buildJsonObject {

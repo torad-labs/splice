@@ -39,16 +39,7 @@ internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
     private fun ownDoor(state: JsonObject) {
         out.line("Door: ${JsonScalars.str(state, "door").orEmpty()}")
         out.line("Default model: ${JsonScalars.str(state, "default_model") ?: "none: no provider is in the door"}")
-        val models = (state["models"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        out.line(if (models.isEmpty()) "Models: none" else "Models:")
-        models.forEach { m ->
-            out.line("  ${text(m, "model")}  ${text(m, "label")}  (${text(m, "provider")})")
-        }
-        val left = (state["left_out"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        if (left.isNotEmpty()) out.line("Left out:")
-        left.forEach { h ->
-            out.line("  ${text(h, "provider")}: ${text(h, "reason")}")
-        }
+        DoorPicker(out).lines(state, heading = "Models:", none = "Models: none")
         features(state)
         val last = state["last_turn"] as? JsonObject
         if (last == null) {

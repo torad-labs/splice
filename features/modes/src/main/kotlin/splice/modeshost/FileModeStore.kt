@@ -29,9 +29,17 @@ internal class FileModeStore(stateDir: Path, mode: String) : ModeStore {
         SecureFile.writeAtomic0600(file(session), text)
     }
 
-    /** The session's file: its id made filename-safe, every character outside letters, digits, `-` and `_` an `_`. */
-    private fun file(session: String): Path = dir.resolve(session.replace(UNSAFE, "_").ifEmpty { "_" } + ".json")
+    /** The session's file, which no other session has: its id, every character outside letters, digits, `-` and `_`
+     *  written as `%` and its four hex digits, and a lone `%` for an empty id. */
+    private fun file(session: String): Path {
+        val name = session.replace(UNSAFE) { unsafe ->
+            unsafe.value.map { "%" + it.code.toString(HEX).padStart(HEX_DIGITS, '0') }.joinToString("")
+        }
+        return dir.resolve(name.ifEmpty { "%" } + ".json")
+    }
 }
 
 private const val STORE_DIR = "modes"
+private const val HEX = 16
+private const val HEX_DIGITS = 4
 private val UNSAFE = Regex("[^A-Za-z0-9_-]")

@@ -46,7 +46,8 @@ stage("changedArchive", "changed", listOf("linux-amd64"))
 stage("missingArchive", "missing", listOf("linux-amd64"))
 """
 
-private fun sha256(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+private fun sha256(bytes: ByteArray): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
 class NativeCodeModeHostTest(@param:TempDir private val dir: Path) {
     /** A release archive holding [platform]'s host, as the release publishes one. */

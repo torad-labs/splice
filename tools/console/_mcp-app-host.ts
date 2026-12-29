@@ -2,7 +2,7 @@
 // hello, and hands it messages as a client does.
 import type { Browser } from "@playwright/test";
 
-export interface Message { id?: unknown; method?: string; params?: unknown; result?: unknown; error?: unknown }
+export interface Message { jsonrpc?: string; id?: unknown; method?: string; params?: unknown; result?: unknown; error?: unknown }
 interface HostWindow { said: Message[]; tell(message: Message): void }
 
 /** What a host does beside answering ui/initialize. */

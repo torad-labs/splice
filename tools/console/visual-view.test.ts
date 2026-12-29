@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser } from "@playwright/test";
 import { launch } from "./deck-stub.ts";
-import { type HostScript, openView } from "./mcp-app-host.ts";
+import { type HostScript, openView } from "./_mcp-app-host.ts";
 
 const view = await Bun.file(new URL("../../modes/visual/resources/reply.html", import.meta.url)).text();
 let browser: Browser;

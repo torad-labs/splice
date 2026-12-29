@@ -167,14 +167,14 @@ public class ServerBackupStore public constructor(
     private fun applyRestore(store: SnapshotTarget, bytes: ByteArray, marker: Path) {
         val parsed = codec.decode(bytes)
         Files.createDirectories(folder)
-        writeStateFile(marker, parsed.takenAt.toByteArray())
+        SecureFile.writeAtomic0600(marker, parsed.takenAt.toByteArray())
         for (name in snapshotStateFiles) {
             val destination = folder.resolve(name)
             val content = parsed.files[name]
             when {
                 content == null -> Files.deleteIfExists(destination)
                 name in journalStateFiles -> restoreJournal(store, destination, parsed.segments[name], content)
-                else -> writeStateFile(destination, content.toByteArray())
+                else -> SecureFile.writeAtomic0600(destination, content.toByteArray())
             }
         }
         Files.deleteIfExists(marker)
@@ -198,10 +198,6 @@ public class ServerBackupStore public constructor(
             is SnapshotRead.Failed -> read.why
         }
         error("refusing to start empty over a backup whose ${key.path} cannot be read (${config.to}): $why")
-    }
-
-    private fun writeStateFile(path: Path, content: ByteArray) {
-        SecureFile.writeAtomic0600(path, content)
     }
 
     /** One scheduled snapshot. A stop does not cut it off: its hour's file and `latest.json` are written together. */

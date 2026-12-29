@@ -73,7 +73,7 @@ internal class BudgetLedger(
 
     override fun spentOn(account: String?, atMs: Long, model: String, counters: Map<String, Long>, outcome: String) {
         if (plans(account)) return // a plan covered it: not a key's spend, and not a request without a price
-        val usd = measuredCost(model, counters, atMs)
+        val usd = price.lowerBoundUsd(model, counters, atMs)
         synchronized(lock) { tallyAt(atMs)?.let { charge(it, usd, counters, outcome) } }
         val limit = limit() ?: return
         val noPrice = usd == null && counters[PerfKeys.LOCAL_STEP] != 1L
@@ -145,7 +145,6 @@ internal class BudgetLedger(
     private fun beforeBoot(day: Long): DayTally {
         val before = DayTally(day)
         val dayStart = context.dayStart(day)
-        if (context.bootMs <= dayStart) return before
         val window = Cancellables.runCatchingCancellable { rows.window(dayStart) }
             .onFailure {
                 before.historyReadable = false
@@ -161,15 +160,12 @@ internal class BudgetLedger(
             unread("${window.skipped} historical request records could not be read")
         }
         window.rows.filter { it.ts in dayStart until context.bootMs && !plans(it.facts.account) }
-            .forEach { charge(before, measuredCost(it.facts.model, it.fields, it.ts), it.fields, it.outcome) }
+            .forEach { charge(before, price.lowerBoundUsd(it.facts.model, it.fields, it.ts), it.fields, it.outcome) }
         return before
     }
 
-    /** Budgets enforce reported spend even when a failed stream's whole price is unknown. */
-    private fun measuredCost(model: String?, fields: Map<String, Long>, atMs: Long): Double? =
-        price.lowerBoundUsd(model, fields, atMs)
-
-    /** Dollars are charged for every row. A request with no price is COUNTED only when the Requests page lists it, and
+    /** Dollars are charged for every row: [usd] is its lower bound, so reported spend counts even when a failed stream's
+     *  whole price is unknown. A request with no price is COUNTED only when the Requests page lists it, and
      *  that page leaves out the steps splice answered itself, so a local step with no price is no request to count. */
     // why: a row that reported no usage is classified as the hourly economics classifies it, failed or without a price.
     // Its lower bound on a priced model is $0.00, not null, and charging that booked every 429 as $0 of inexact spend:

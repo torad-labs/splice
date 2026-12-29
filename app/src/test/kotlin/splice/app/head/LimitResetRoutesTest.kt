@@ -32,6 +32,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -281,7 +282,9 @@ class LimitResetRoutesTest {
             spendAnswer = """{"result":"reset","resets_left":1}"""
             assertEquals(HttpStatusCode.OK, spend("""{"label":"$LOGIN","kind":"fable"}""").status)
             assertEquals(2, spends.size)
-            assertEquals(text(spends[0], "request_id"), text(spends[1], "request_id"))
+            val asked = spends[0]["request_id"] as? JsonPrimitive
+            assertTrue(asked?.isString == true && asked.content.isNotBlank(), spends.toString())
+            assertEquals(spends[0], spends[1], "asked again as the very same request")
         }
 
     @Test

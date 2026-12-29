@@ -252,7 +252,7 @@ internal abstract class SessionRelaunchRig {
     /** The launch the daemon serves, its wrap under [home]: `claude` linked to the launch shim, the real binary
      *  kept. */
     private fun launchService(wrapped: Boolean): LaunchService {
-        Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
+        Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n").toFile().setExecutable(true)
         Files.createSymbolicLink(bin.resolve("claude"), realClaude)
         val wrap = WrappedHead(
             home = home,

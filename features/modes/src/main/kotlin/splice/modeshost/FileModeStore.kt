@@ -9,6 +9,7 @@ import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.util.HexFormat
 
 /** Mode [mode]'s store under [stateDir]. */
 internal class FileModeStore(stateDir: Path, mode: String) : ModeStore {
@@ -33,13 +34,11 @@ internal class FileModeStore(stateDir: Path, mode: String) : ModeStore {
      *  written as `%` and its four hex digits, and a lone `%` for an empty id. */
     private fun file(session: String): Path {
         val name = session.replace(UNSAFE) { unsafe ->
-            unsafe.value.map { "%" + it.code.toString(HEX).padStart(HEX_DIGITS, '0') }.joinToString("")
+            unsafe.value.map { "%" + HexFormat.of().toHexDigits(it) }.joinToString("")
         }
         return dir.resolve(name.ifEmpty { "%" } + ".json")
     }
 }
 
 private const val STORE_DIR = "modes"
-private const val HEX = 16
-private const val HEX_DIGITS = 4
 private val UNSAFE = Regex("[^A-Za-z0-9_-]")

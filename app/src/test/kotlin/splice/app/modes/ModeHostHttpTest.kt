@@ -1,6 +1,6 @@
 // What a mode's own code meets over HTTP: the store each session keeps to itself, and a turn observer that throws while
 // another one still decides on the request.
-package splice.modeshost
+package splice.app.modes
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -58,6 +58,11 @@ import splice.modes.api.ModeTool
 import splice.modes.api.ModeTurnDecision
 import splice.modes.api.ModeTurnObserver
 import splice.modes.api.ModeTurnRequest
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeLaunchLookup
+import splice.modeshost.ModeLifecycleSource
+import splice.modeshost.ModeTools
+import splice.modeshost.ModesNow
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

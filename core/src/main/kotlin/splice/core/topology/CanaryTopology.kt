@@ -1,7 +1,7 @@
 // NEW: the sanitized splice.toml a candidate jar boots against in the isolated install canary. The real topology's
 // provider dialect, models, windows, local-runtime flags, discovery filters and per-head overrides ride along so
-// boot runs the same window and assembly checks; credentials, header secrets, prompts, telemetry, mods, shares,
-// server listeners, harnesses and daemon side effects do not.
+// boot runs the same window and assembly checks; credentials, header secrets, prompts, telemetry, served-window probes,
+// mods, shares, server listeners, harnesses and daemon side effects do not.
 package splice.core.topology
 
 private const val PLACEHOLDER_COMMAND = "true"
@@ -28,6 +28,7 @@ public class CanaryTopology(private val topology: Topology) {
         modelsUrl = provider.modelsUrl?.let(::url),
         upstreams = provider.upstreams.map { it.copy(url = url(it.url)) },
         overrides = knobMap(provider.overrides),
+        servedWindow = null,
         systemPrompt = null,
         systemPromptFile = null,
         systemPromptMode = null,
@@ -67,19 +68,12 @@ public class CanaryTopology(private val topology: Topology) {
 
     /** URLs without userinfo, query or fragment, any of which can carry a password or token. */
     private fun url(raw: String): String {
-        val scheme = raw.indexOf(SCHEME_SEPARATOR)
-        val noUser = if (scheme < 0) {
-            raw
-        } else {
-            val authority = raw.substring(scheme + SCHEME_SEPARATOR.length)
-            val at = authority.indexOf('@')
-            val slash = authority.indexOf('/')
-            val hasUserInfo = at >= 0 && (slash < 0 || at < slash)
-            if (hasUserInfo) raw.substring(0, scheme + SCHEME_SEPARATOR.length) + authority.substring(at + 1) else raw
-        }
-        val query = noUser.indexOf('?')
-        val fragment = noUser.indexOf('#')
-        val cut = listOf(query, fragment).filter { it >= 0 }.minOrNull() ?: return noUser
-        return noUser.substring(0, cut)
+        // The query and fragment go first: either may hold an `@` or a `/`, which would read as the authority's.
+        val address = raw.substringBefore('?').substringBefore('#')
+        if (SCHEME_SEPARATOR !in address) return address
+        val host = address.indexOf(SCHEME_SEPARATOR) + SCHEME_SEPARATOR.length
+        val path = address.indexOf('/', host).let { if (it < 0) address.length else it }
+        return address.substring(0, host) + address.substring(host, path).substringAfterLast('@') +
+            address.substring(path)
     }
 }

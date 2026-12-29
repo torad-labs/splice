@@ -15,7 +15,6 @@ package splice.desktop
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.AGENT_HEADER
-import splice.core.model.ModelTierSuffix
 import splice.core.parse.lenientJson
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -39,17 +38,12 @@ internal class DoorRelay(
         ask: DoorAsk,
         counting: Boolean,
     ) {
-        // reply-stream: the body asks for the provider's own id, so the turn carries the canonical door model id
-        // (preserving any `[1m]` hint for ClientWindowWitness while emitters strip it for transcript replies).
-        val askedModel = route.canonicalId?.let { canonical ->
-            if (ModelTierSuffix.isOneMillion(ask.model)) "$canonical[1m]" else canonical
-        } ?: ask.model
         val request = ask.asking(route.upstream)
         val turn = GatewayTurn(
             JsonWire.bytes(request),
             caller.named,
             sessionWindow(caller, ask),
-            read = GatewayRead(askedModel, ask.appWindow, request, ask.admission?.project),
+            read = GatewayRead(route.askedModel(ask), ask.appWindow, request, ask.admission?.project),
         )
         if (counting) return route.provider.countTokens(call, turn)
         val at = Instant.ofEpochMilli(clock()).toString()

@@ -39,6 +39,17 @@ class McpUserRegistryTest {
         assertThrows(IOException::class.java) { registry.merge(listOf(rec)) }
         assertThrows(IOException::class.java) { registry.rememberHarnesses(setOf(McpHarness.AGY)) }
         assertEquals("{not-valid-json", Files.readString(registry.file))
+
+        val newer = """{"version":2,"servers":{}}"""
+        Files.writeString(registry.file, newer)
+        assertThrows(IOException::class.java) { registry.merge(listOf(rec)) }
+        assertEquals(newer, Files.readString(registry.file))
+
+        // A link whose target is gone is a registry that can't be read, not a missing one.
+        Files.delete(registry.file)
+        Files.createSymbolicLink(registry.file, tmp.resolve("elsewhere.json"))
+        assertThrows(IOException::class.java) { registry.merge(listOf(rec)) }
+        assertTrue(Files.isSymbolicLink(registry.file))
     }
 
     @Test
@@ -65,13 +76,31 @@ class McpUserRegistryTest {
             entry = buildJsonObject { put("command", "uvx") },
             source = McpImportSource.CODEX,
         )
+        val previous = Files.readString(registry.file)
         val updated = registry.merge(listOf(second), setOf(McpHarness.CODEX))
+        assertEquals(updated, McpUserRegistry(paths).read(), "what merge returns is what the file holds")
         assertEquals(setOf("dev-notes", "ast-grep"), updated.servers.keys)
         assertEquals(setOf(McpHarness.CLAUDE, McpHarness.AGY, McpHarness.CODEX), updated.harnesses)
 
         val backups = paths.stateDir.resolve("mcp-registry-backups")
         assertTrue(Files.isDirectory(backups))
-        assertEquals(1, Files.list(backups).use { it.count() })
+        val backup = Files.list(backups).use { it.toList() }.single()
+        assertEquals(previous, Files.readString(backup))
+
+        // What this version can't read stays in the file through a change.
+        val odd = """{"version":1,"servers":{"odd":{"note":"no entry"}},"harnesses":["agy","tomorrow"]}"""
+        Files.writeString(registry.file, odd)
+        registry.merge(listOf(second))
+        val kept = Files.readString(registry.file)
+        assertTrue("no entry" in kept && "tomorrow" in kept && "uvx" in kept, kept)
+
+        // Two holders adding different servers at once lose neither.
+        val adding = (1..8).map { n ->
+            Thread { McpUserRegistry(paths).merge(listOf(second.copy(name = "added-$n"))) }.apply { start() }
+        }
+        adding.forEach(Thread::join)
+        val names = registry.read().servers.keys
+        assertEquals((1..8).map { "added-$it" }.toSet(), names.filter { it.startsWith("added-") }.toSet())
     }
 
     @Test

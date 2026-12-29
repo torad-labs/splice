@@ -124,13 +124,24 @@ internal class ActivityLabel {
     /** [segment] past its prelude: assignments, privilege and the shell's own words, and a wrapper with its options and
      *  duration (`timeout -k 5 600`, `nice -n 10`, `nohup`), so what is left starts at the command they run. */
     private fun dropPrelude(segment: List<String>): List<String> {
-        val start = segment.indexOfFirst { it !in COMMAND_PREFIXES && !it.contains('=') }
-        if (start < 0 || segment[start] !in WRAPPERS) return if (start < 0) emptyList() else segment.drop(start)
-        var at = start + 1
+        var at = 0
+        while (at < segment.size) {
+            at = when {
+                segment[at] in COMMAND_PREFIXES || '=' in segment[at] -> at + 1
+                segment[at] in WRAPPERS -> pastWrapperArgs(segment, at + 1)
+                else -> return segment.drop(at)
+            }
+        }
+        return emptyList()
+    }
+
+    /** Where a wrapper's own options and duration end, from its first word after the wrapper at [from]. */
+    private fun pastWrapperArgs(segment: List<String>, from: Int): Int {
+        var at = from
         while (at < segment.size && WRAPPER_ARG.matches(segment[at])) {
             at += if (segment[at] in VALUED_OPTIONS) 2 else 1
         }
-        return dropPrelude(segment.drop(at))
+        return at
     }
 
     private fun str(input: JsonObject, key: String): String? =

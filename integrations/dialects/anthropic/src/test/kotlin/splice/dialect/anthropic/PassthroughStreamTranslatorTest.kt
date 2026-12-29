@@ -33,7 +33,8 @@ import splice.upstream.sse.WireSink
 import splice.upstream.transport.BufferCapacity
 import java.io.IOException
 
-private class Rec : WireSink {
+/** Records what a turn wrote to the client, one token per call. */
+internal class Rec : WireSink {
     val calls = mutableListOf<String>()
     val toolOpens = mutableListOf<Pair<String, String>>()
     val relayed = mutableListOf<JsonObject>()
@@ -250,8 +251,10 @@ class PassthroughStreamTranslatorTest {
             ev("""{"type":"message_stop"}"""),
         )
         // the empty delta still forwards verbatim; the synthetic one must ALSO arrive
-        assertTrue(sink.calls.contains("sig:splice-synth-v1"), sink.calls.joinToString())
-        assertTrue(sink.calls.indexOf("sig:splice-synth-v1") < sink.calls.indexOf("close"))
+        assertEquals(
+            listOf("openThinking", "think:t", "sig:", "sig:splice-synth-v1", "close", "closeAll"),
+            sink.calls,
+        )
     }
 
     @Test
@@ -372,7 +375,6 @@ class PassthroughStreamTranslatorTest {
         )
         val s = outcome as TurnOutcome.Success
         assertEquals("real", s.text.bodyText)
-        assertFalse(s.text.bodyText.contains("null"))
         assertEquals(10, s.usage.inputTokens)
     }
 
@@ -879,15 +881,20 @@ class PassthroughBlockEvictionTest {
             ev("""{"type":"content_block_stop","index":0}"""),
             ev("""{"type":"message_stop"}"""),
         )
+        // Both blocks are signed, and the evicted one closes BEFORE its replacement opens.
         assertEquals(
-            2,
-            sink.calls.count { it == "sig:splice-synth-v1" },
-            "both thinking blocks must be signed, not just the survivor: ${sink.calls}",
-        )
-        // the evicted block retires BEFORE the replacement opens — never interleaved
-        assertTrue(
-            sink.calls.indexOf("close") < sink.calls.lastIndexOf("openThinking"),
-            "the occupant must close before the new block opens: ${sink.calls}",
+            listOf(
+                "openThinking",
+                "think:first",
+                "sig:splice-synth-v1",
+                "close",
+                "openThinking",
+                "think:second",
+                "sig:splice-synth-v1",
+                "close",
+                "closeAll",
+            ),
+            sink.calls,
         )
     }
 

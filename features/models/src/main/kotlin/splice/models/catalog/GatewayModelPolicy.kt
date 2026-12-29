@@ -30,14 +30,22 @@ public data class ProviderModelPolicy(
     @SerialName("enabled_ids") val enabledIds: List<String> = emptyList(),
     @SerialName("disabled_ids") val disabledIds: List<String> = emptyList(),
 ) {
-    /** Effective serving mode, folding legacy `custom` into `none` (when empty) or `latest` (preserving overrides). */
+    /** Effective serving mode, folding legacy `custom` into `none` (when it names no model) or `latest` (preserving
+     *  overrides). */
     public val effectiveMode: ModelServeMode
         get() = when (mode) {
-            ModelServeMode.CUSTOM -> if (enabledIds.isEmpty()) ModelServeMode.NONE else ModelServeMode.LATEST
+            ModelServeMode.CUSTOM -> if (named(enabledIds).isEmpty()) ModelServeMode.NONE else ModelServeMode.LATEST
             ModelServeMode.ALL -> ModelServeMode.ALL
             ModelServeMode.LATEST -> ModelServeMode.LATEST
             ModelServeMode.NONE -> ModelServeMode.NONE
         }
+
+    /** The models [ids] name, each once under its bare id; a blank entry names none. */
+    internal fun named(ids: List<String>): List<String> = ids
+        .map { ModelTierSuffix.strip(it).trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .sorted()
 }
 
 /** Whole gateway model serving policy across all providers. Absent or empty = LATEST for every provider. */
@@ -56,8 +64,8 @@ public data class GatewayModelPolicy(
     public fun withProvider(providerKey: String, policy: ProviderModelPolicy): GatewayModelPolicy {
         val next = LinkedHashMap(providers)
         val mode = policy.effectiveMode
-        val disabled = cleanIds(policy.disabledIds)
-        val enabled = cleanIds(policy.enabledIds).filterNot { it in disabled }
+        val disabled = policy.named(policy.disabledIds)
+        val enabled = policy.named(policy.enabledIds).filterNot { it in disabled }
         val stored = when (mode) {
             ModelServeMode.NONE -> ProviderModelPolicy(ModelServeMode.NONE)
             ModelServeMode.ALL -> ProviderModelPolicy(ModelServeMode.ALL, disabledIds = disabled)
@@ -71,12 +79,6 @@ public data class GatewayModelPolicy(
         }
         return copy(version = GATEWAY_MODELS_VERSION, providers = next)
     }
-
-    private fun cleanIds(ids: List<String>): List<String> = ids
-        .map { ModelTierSuffix.strip(it).trim() }
-        .filter { it.isNotEmpty() }
-        .distinct()
-        .sorted()
 }
 
 // Version 1 is the existing gateway-models.json wire format. Optional exclusions need no migration.

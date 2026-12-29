@@ -159,23 +159,30 @@ class DaemonStopDeadlineTest {
             }
         }
 
-        loop.start()
         val stop = Thread { runBlocking { headLifecycle.stopHeads(listOf(idle, busy), 30_000, log = {}) {} } }
-        stop.start()
-        assertTrue(busyDraining.await(10, TimeUnit.SECONDS), "the busy head never reached its drain")
-        assertTrue(idle.drained.await(10, TimeUnit.SECONDS), "the idle head never finished its drain")
-        // While the busy head drains, the idle head has nothing left to do — and must still answer.
-        val afterIdleDrained = connected.get()
-        val probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (connected.get() < afterIdleDrained + 10 && System.nanoTime() < probeDeadline) {
-            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10))
+        val refusedWhileDraining: Int
+        val connectedWhileDraining: Int
+        try {
+            loop.start()
+            stop.start()
+            assertTrue(busyDraining.await(10, TimeUnit.SECONDS), "the busy head never reached its drain")
+            assertTrue(idle.drained.await(10, TimeUnit.SECONDS), "the idle head never finished its drain")
+            // While the busy head drains, the idle head has nothing left to do — and must still answer.
+            val afterIdleDrained = connected.get()
+            val probeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (connected.get() < afterIdleDrained + 10 && System.nanoTime() < probeDeadline) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10))
+            }
+            refusedWhileDraining = refused.get()
+            connectedWhileDraining = connected.get() - afterIdleDrained
+        } finally {
+            // Whatever failed, neither thread nor listener outlives the test.
+            letBusyFinish.countDown()
+            stop.join(TimeUnit.SECONDS.toMillis(30))
+            stopLooping.set(true)
+            loop.join(TimeUnit.SECONDS.toMillis(10))
+            listOf(idle, busy).forEach { it.socket.close() }
         }
-        val refusedWhileDraining = refused.get()
-        val connectedWhileDraining = connected.get() - afterIdleDrained
-        letBusyFinish.countDown()
-        stop.join(TimeUnit.SECONDS.toMillis(30))
-        stopLooping.set(true)
-        loop.join(TimeUnit.SECONDS.toMillis(10))
 
         assertTrue(connectedWhileDraining >= 10, "the loop only reached the idle head $connectedWhileDraining times")
         assertEquals(

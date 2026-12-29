@@ -11,24 +11,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.perf.PerfSnapshot
 import splice.core.terminal.TerminalOutput
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.TurnScope
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.core.util.WallClock
-import splice.head.syntheticWireRequest
-import splice.head.wire.ClientInbound
-import splice.head.wire.TurnIdMint
-import splice.storage.ActivityDays
 import splice.storage.config.StatePaths
-import splice.storage.io.AsyncFileIo
-import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireResponse
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,56 +32,9 @@ class TraceCommandTest {
     /** One configured head, `openrouter`, as app's topology read would report it. */
     private val heads = TraceHeadSource { TraceHeads.Configured("splice.toml", setOf("openrouter")) }
 
-    private fun meta(session: String) = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "medium",
-            summary = null,
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "claude-openrouter--m1",
-            upstreamModel = "m1",
-            clientMaxTokens = 8000,
-        ),
-        scope = TurnScope(sessionId = session),
-    )
-
     /** Two turns as the daemon would write them: ids turn-1 and turn-2, sessions alpha and beta. */
     private fun writeTrace(env: EnvReader) {
-        val ids = ArrayDeque(listOf("turn-1", "turn-2"))
-        val store = splice.head.syntheticTraceStore(
-            ActivityDays(StatePaths(envReader = env).traceDir, "openrouter", 7, WallClock { DAY_ONE }, true),
-            "openrouter",
-            maxBodyChars = 1 shl 20,
-            now = WallClock { DAY_ONE },
-            ids = TurnIdMint { ids.removeFirst() },
-        )
-        listOf("alpha-session", "beta-session").forEachIndexed { n, session ->
-            val trace = store.begin(
-                meta(session),
-                ClientInbound("POST", "/v1/messages", mapOf("authorization" to "[redacted]"), """{"client":$n}"""),
-            )
-            trace.responseText("data: {\"n\":$n}\n\n")
-            trace.attempted(
-                WireAttempt(
-                    attempt = 1,
-                    request = syntheticWireRequest(
-                        url = "https://openrouter.ai/api/v1/chat/completions",
-                        body = """{"upstream":$n}""",
-                        headers = mapOf("Authorization" to "[redacted]", "content-type" to "application/json"),
-                    ),
-                    response = WireResponse(status = 200, headers = mapOf("x-request-id" to "r$n"), errorText = null),
-                    failure = null,
-                    durationMs = 40,
-                ),
-            )
-            trace.clientFrame("event: message_start\ndata: {}\n\n")
-            trace.finish("ok", PerfSnapshot(mapOf("total" to 120L + n), mapOf("in_tokens" to 3L)))
-        }
-        assertTrue(AsyncFileIo.drain(), "the file lane drained")
+        writeTrace(StatePaths(envReader = env).traceDir)
     }
 
     /** Runs `splice trace [args]` against [source] with each stream recorded, as the terminal would show it. */

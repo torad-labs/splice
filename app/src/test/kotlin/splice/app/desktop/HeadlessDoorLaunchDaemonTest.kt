@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -49,6 +50,25 @@ class HeadlessDoorLaunchDaemonTest {
     fun `claude on a door with no heads outlives its providers' wall and keeps the caller's NO_PROXY`(
         @TempDir tmp: Path,
     ) = withDoor(tmp) { mgmt, home -> checkLaunch(launch(mgmt, home)) }
+
+    @Test
+    fun `a login command the disk refuses leaves the built-in login on`(@TempDir tmp: Path) =
+        withDoor(tmp) { mgmt, home ->
+            Files.writeString(Files.createDirectories(home.resolve(".claude")).resolve("commands"), "not a folder")
+
+            val env = launch(mgmt, home).getValue("env").jsonObject
+
+            assertFalse("DISABLE_LOGIN_COMMAND" in env, "no /login is left to sign in with")
+        }
+
+    @Test
+    fun `a person's own login command keeps answering instead of the built-in one`(@TempDir tmp: Path) =
+        withDoor(tmp) { mgmt, home ->
+            val commands = Files.createDirectories(home.resolve(".claude/commands"))
+            Files.writeString(commands.resolve("login.md"), "my own login\n")
+
+            assertEquals("1", launch(mgmt, home).getValue("env").jsonObject.field("DISABLE_LOGIN_COMMAND"))
+        }
 
     @Test
     fun `a served resume updates its registry row labels without adding a headless twin`(@TempDir tmp: Path) =

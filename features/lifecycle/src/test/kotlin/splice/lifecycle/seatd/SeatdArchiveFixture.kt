@@ -6,34 +6,6 @@ import org.apache.commons.compress.archivers.tar.TarConstants
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 
-private val FIXTURE_SYMLINKS = listOf(
-    "seat",
-    "seatd-pipe",
-    "seatd-daemon",
-    "seatd-holder",
-    "seatd-attach",
-    "seatd-send",
-    "seatd-web",
-    "seatd-workflows",
-)
-
-private val FIXTURE_LINUX_FILES = listOf(
-    "libseatd_screen.so",
-    "seatd.service",
-    "seatd-holder.service",
-    "seatd-web.service",
-    "seatd-agy-mirror.service",
-    "seatd-workflows.service",
-)
-
-private val FIXTURE_DARWIN_FILES = listOf(
-    "libseatd_screen.dylib",
-    "ai.torad.seatd.plist",
-    "ai.torad.seatd-holder.plist",
-    "ai.torad.seatd-web.plist",
-    "ai.torad.seatd-workflows.plist",
-)
-
 internal class SeatdArchiveFixture(
     binary: ByteArray,
     version: String,
@@ -43,7 +15,7 @@ internal class SeatdArchiveFixture(
     val notices = "Stand-in third-party notices"
     private val key = requireNotNull(platform.key())
     private val prefix = "seatd-$version-$key/"
-    private val platformFiles = (if (platform.linux) FIXTURE_LINUX_FILES else FIXTURE_DARWIN_FILES)
+    private val platformFiles = SeatdBundleFiles.beside(platform.linux)
         .associate { "$prefix$it" to "fixture $it\n".toByteArray() }
     private val regular = mapOf(
         "${prefix}seatd" to binary,
@@ -81,9 +53,9 @@ internal class SeatdArchiveFixture(
 
     private fun writeSymlinks(tar: TarArchiveOutputStream, kind: String) {
         val links = if (kind == "missing pipe symlink") {
-            FIXTURE_SYMLINKS.filterNot { it == "seatd-pipe" }
+            SeatdBundleFiles.links.filterNot { it == "seatd-pipe" }
         } else {
-            FIXTURE_SYMLINKS
+            SeatdBundleFiles.links
         }
         for (link in links) {
             val target = if (kind == "symlink escape" && link == "seatd-pipe") "../seatd" else "seatd"

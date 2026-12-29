@@ -27,10 +27,8 @@ internal enum class AddCause(val wire: String) {
     NOT_LISTED("not_listed"),
 }
 
-/** What GET /models yielded: the dialect has no list, the endpoint could not serve it, or the ids. */
+/** What GET /models yielded: nothing to ask it with, a list the endpoint could not serve, or the ids. */
 internal sealed class ListedModels {
-    data object Absent : ListedModels()
-
     /** [blocking] false is a list the add could not read but goes on without (the models the person entered stand). */
     data class Unreadable(
         val detail: String,

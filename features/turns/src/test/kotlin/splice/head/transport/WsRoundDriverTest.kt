@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -47,7 +46,6 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
@@ -62,9 +60,6 @@ import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.SESSION_HEADER
 import splice.core.failure.FailureCause
-import splice.core.failure.FailureEvidence
-import splice.core.failure.Moment
-import splice.core.failure.Position
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -72,13 +67,12 @@ import splice.core.perf.WsAttemptTiming
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.PlanLimit
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
@@ -87,25 +81,15 @@ import splice.dialect.responses.ResponsesReplies
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
+import splice.head.NoopTerminal
 import splice.head.RecordingSink2
 import splice.head.TestResponsesProvider
 import splice.head.admission.RequestMaterializationGate
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.headDeps
 import splice.head.headStores
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
 import splice.head.solCatalog
-import splice.head.testVoice
-import splice.head.turn.TurnDrive
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
-import splice.head.turn.ZeroEventClassifier
-import splice.head.usage.OutputClamp
+import splice.head.solDrive
 import splice.head.wire.BufferingWireSink
-import splice.head.wire.ClientChannel
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
 import splice.provider.codex.failure.CodexReplies
 import splice.storage.io.AsyncFileIo
@@ -134,8 +118,6 @@ import splice.upstream.credentials.AccountQuotaSource
 import splice.upstream.credentials.PoolAccount
 import splice.upstream.credentials.Selection
 import splice.upstream.failure.Replies
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
@@ -144,7 +126,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -355,17 +336,6 @@ private class StallingRunner(
     override fun roundBypassed(meta: TurnMeta) = Unit
 }
 
-/** A terminal that records instead of throwing — the cold-flow arms that are NOT about a failing
- *  start need the round to actually run. */
-private class RecordingTerminal : TurnTerminal, WireSink by RecordingSink2() {
-    override val hasEnded: Boolean = false
-
-    override suspend fun ensureStarted() = Unit
-    override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) = Unit
-    override suspend fun emitError(cause: FailureCause) = Unit
-    override fun abandon() = Unit
-}
-
 /** DR-91: stands in for a turn cancelled while attempt() is in flight — the WS send may already
  *  have advanced the runner's chaining state when the cancellation unwinds. */
 private class CancellingAttemptRunner(private val cancel: CancellationException) : WsRoundRunner {
@@ -480,56 +450,16 @@ private class WsDriverFixture(private val tmp: Path, private val baseUrl: String
         bridge,
     )
 
-    private val codexMeta = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "high",
-            summary = "detailed",
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "claude-codex--gpt-5.6-sol",
-            upstreamModel = "gpt-5.6-sol",
-            clientMaxTokens = 100,
-        ),
-    )
-
     suspend fun inputs(
         emitter: TurnTerminal,
         scope: CoroutineScope,
         budget: WatchdogBudget = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
         sink: WireSink = RecordingSink2(),
     ): WsRoundInputs {
-        val slot = InflightGate(LiveLimit { 1 }).admittedSlot()
-        val drive = TurnDrive(
-            inputs = TurnInputs(
-                built = BuiltTurn(
-                    requestBody = buildJsonObject { },
-                    meta = codexMeta,
-                    extraHeaders = emptyMap(),
-                    toolSearch = null,
-                ),
-                slot = TurnSlot(slot) {},
-                t0 = 0,
-                perf = TurnPerf(),
-                trace = null,
-                voice = testVoice,
-            ),
-            emitter = emitter,
+        val drive = solDrive(
+            emitter,
+            tmp.resolve("cold-flow-compact.jsonl"),
             watchdog = TurnWatchdog(budget),
-            pipeline = TurnPipeline(
-                CompactStats(tmp.resolve("cold-flow-compact.jsonl")),
-                log = {},
-                clampOutput = OutputClamp { it },
-            ),
-            signals = RunnerSignals(),
-            channel = ClientChannel(
-                ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-                Mutex(),
-                AtomicBoolean(false),
-            ),
         )
         return WsRoundInputs(
             drive = drive,
@@ -538,8 +468,56 @@ private class WsDriverFixture(private val tmp: Path, private val baseUrl: String
             scope = scope,
             turnJob = Job(),
             frameEmittedThisRound = ClientFrameEmitted { false },
-            eventsBase = 0,
         )
+    }
+}
+
+/** One test class's upstream and client, and the heads it serves whose rounds ride a runner of the test's own. Each
+ *  class owns one, in its own directory, and closes it. */
+private class WsHeadRig(private val tmp: Path) : AutoCloseable {
+    val mock = MockChatGptUpstream()
+    val fixture = WsDriverFixture(tmp, mock.baseUrl)
+    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
+
+    /** Heads built so far: each one's store files are keyed by it, since the port it binds (0, so
+     *  the OS assigns one with no lease-then-bind window) is not known until it starts. */
+    private var built = 0
+
+    fun head(
+        runner: WsRoundRunner,
+        bridge: CodexCodeModeBridge? = null,
+        suffix: String = "-${++built}",
+        upstream: UpstreamClient = UpstreamClient(totalTimeoutMs = 30_000),
+        log: LogSink = LogSink { },
+    ): HeadServer = HeadServer(
+        provider = fixture.provider(runner, bridge),
+        listenPort = 0,
+        deps = headDeps(
+            tmp = tmp,
+            upstream = upstream,
+            log = log,
+            seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
+        ).copy(stores = headStores(tmp, suffix = suffix)),
+    )
+
+    /** The one perf row of the head built last under its own number. */
+    fun perfRow(): JsonObject = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+
+    suspend fun send(port: Int, messages: String, session: String? = null): String =
+        client.post("http://127.0.0.1:$port/v1/messages") {
+            if (session != null) header(SESSION_HEADER, session)
+            setBody(
+                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
+                    "messages":$messages}""",
+            )
+        }.bodyAsText()
+
+    fun turn(port: Int, content: String = "hi", session: String? = null): String =
+        runBlocking { send(port, """[{"role":"user","content":"$content"}]""", session) }
+
+    override fun close() {
+        client.close()
+        mock.stop()
     }
 }
 
@@ -562,7 +540,7 @@ class WatchdogProgressRoundTest {
         val fixture = WsDriverFixture(tmp, "http://127.0.0.1:9")
         val source = progressSource(scenario.substringAfter('-')) { delay(37) }
         val provider = fixture.provider(progressRunner(source))
-        val original = fixture.inputs(RecordingTerminal(), this, budget)
+        val original = fixture.inputs(NoopTerminal(), this, budget)
         val inputs = original.copy(
             drive = original.drive.let {
                 it.copy(
@@ -642,7 +620,7 @@ class WatchdogProgressRoundTest {
         channel: ByteChannel?,
     ): TurnOutcome? {
         if (channel == null) {
-            return WsRoundDriver(provider, {}, ZeroEventClassifier { _, outcome, _, _ -> outcome }).run(inputs)
+            return WsRoundDriver(provider, {}).run(inputs)
         }
         val events = TearAwareEvents(provider, {}).run(
             inputs.drive,
@@ -676,26 +654,10 @@ class WatchdogProgressRoundTest {
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WsCompletionTest(@param:TempDir private val tmp: Path) {
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private var built = 0
+    private val rig = WsHeadRig(tmp)
 
     @AfterAll
-    fun close() {
-        client.close()
-        mock.stop()
-    }
-
-    private fun head(runner: ScriptedRunner, bridge: CodexCodeModeBridge? = null): HeadServer = HeadServer(
-        provider = WsDriverFixture(tmp, mock.baseUrl).provider(runner, bridge),
-        listenPort = 0,
-        deps = headDeps(
-            tmp = tmp,
-            upstream = UpstreamClient(totalTimeoutMs = 30_000),
-            log = {},
-            seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
-        ).copy(stores = headStores(tmp, suffix = "-completion-${++built}")),
-    )
+    fun close() = rig.close()
 
     private fun responseBurst(kind: String): List<String> = buildList {
         add("""{"type":"response.created","response":{"id":"synthetic-burst"}}""")
@@ -735,12 +697,7 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
         port: Int,
         messages: String = """[{"role":"user","content":"synthetic burst"}]""",
     ): String = withTimeout(5_000L) {
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                    "messages":$messages}""",
-            )
-        }.bodyAsText()
+        rig.send(port, messages)
     }
 
     @ParameterizedTest
@@ -756,7 +713,7 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
                     """"usage":{"input_tokens":10,"output_tokens":3}}}""",
             ),
         )
-        val h = head(runner)
+        val h = rig.head(runner)
         h.start()
         try {
             val body = boundedTurn(h.port)
@@ -789,7 +746,7 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
                 else -> null
             },
         )
-        val h = head(runner, bridge)
+        val h = rig.head(runner, bridge)
         h.start()
         try {
             val first = boundedTurn(h.port)
@@ -913,58 +870,11 @@ class WsCompletionTest(@param:TempDir private val tmp: Path) {
  *  answers, what the client sink is never given, and the line the fallback logs. Split from WsRoundDriverTest
  *  (detekt LargeClass, 2026-10-08). */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class WsRoundReserveTest {
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var tmp: Path
-
-    @BeforeAll
-    fun setUp(@TempDir tempDir: Path) {
-        tmp = tempDir
-    }
+class WsRoundReserveTest(@TempDir tmp: Path) {
+    private val rig = WsHeadRig(tmp)
 
     @AfterAll
-    fun tearDown() {
-        client.close()
-        mock.stop()
-    }
-
-    /** Heads built so far: each one's store files are keyed by it, since the port it binds (0, so
-     *  the OS assigns one with no lease-then-bind window) is not known until it starts. */
-    private var built = 0
-
-    private fun provider(runner: WsRoundRunner): Provider = WsDriverFixture(tmp, mock.baseUrl).provider(runner)
-
-    private fun head(
-        runner: WsRoundRunner,
-        bridge: CodexCodeModeBridge? = null,
-        log: (String) -> Unit = {},
-    ): HeadServer = HeadServer(
-        provider = WsDriverFixture(tmp, mock.baseUrl).provider(runner, bridge),
-        listenPort = 0,
-        deps = headDeps(
-            tmp = tmp,
-            upstream = UpstreamClient(totalTimeoutMs = 30_000),
-            log = log,
-            seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
-        ).copy(stores = headStores(tmp, suffix = "-${++built}")),
-    )
-
-    private suspend fun coldFlowInputs(
-        emitter: TurnTerminal,
-        scope: CoroutineScope,
-        budget: WatchdogBudget = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-        sink: WireSink = RecordingSink2(),
-    ): WsRoundInputs = WsDriverFixture(tmp, mock.baseUrl).inputs(emitter, scope, budget, sink)
-
-    private fun turn(port: Int): String = runBlocking {
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                    "messages":[{"role":"user","content":"hi"}]}""",
-            )
-        }.bodyAsText()
-    }
+    fun close() = rig.close()
 
     /** FAILURE BEFORE ANY CLIENT FRAME -> the round is abandoned and SSE serves the turn, so the
      *  upstream POST happens and the client sees the normal answer. Without this the failure is
@@ -972,20 +882,20 @@ class WsRoundReserveTest {
     @Test
     fun `a failure terminal before any client frame falls back to the SSE path`() {
         val runner = ScriptedRunner(listOf("""{"type":"response.failed","response":{"id":"r1"}}"""))
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         val port = h.port
         try {
-            val before = mock.upstreamBodies.size
-            val sse = turn(port)
+            val before = rig.mock.upstreamBodies.size
+            val sse = rig.turn(port)
             assertEquals(1, runner.attempts, "the overlay was tried")
             assertEquals(1, runner.bypassed, "and it reported the bypass so the chain is cleared")
             assertEquals(0, runner.endedOk, "a failure terminal is NOT a clean round")
             assertEquals(0, runner.endedNotOk, "the bypass is reported by roundBypassed, never roundEnded - V4-114")
-            assertTrue(mock.upstreamBodies.size > before, "the SSE upstream must have served the turn")
+            assertTrue(rig.mock.upstreamBodies.size > before, "the SSE upstream must have served the turn")
             assertTrue(sse.contains("event: message_stop"), "the client sees a normal completed turn")
             assertTrue(AsyncFileIo.drain(), "the attempt counter reached its perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals("2", row.getValue("attempts").toString(), "the websocket send and HTTP fallback both count")
             assertEquals(
                 "1",
@@ -997,33 +907,23 @@ class WsRoundReserveTest {
         }
     }
 
-    private fun turnInSession(port: Int, session: String): String = runBlocking {
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            header(SESSION_HEADER, session)
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                    "messages":[{"role":"user","content":"hi"}]}""",
-            )
-        }.bodyAsText()
-    }
-
     // 2026-10-27: a live limit or a drop before any output reconnects at once on the same login, with no
     // backoff. HTTP is for a socket that fails again. The backend ends every websocket at 60 minutes with this error.
     @Test
     fun `a connection limit before any client frame is answered on a fresh socket, not over HTTP`() {
         val runner = ScriptedRunner(listOf(CONNECTION_LIMIT), continuationEvents = WS_ANSWER)
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            val answer = turn(h.port)
+            val before = rig.mock.upstreamBodies.size
+            val answer = rig.turn(h.port)
             assertTrue(answer.contains("late text"), "the fresh socket's answer reached the client: $answer")
             assertTrue(answer.contains("event: message_stop"), "and the turn completed: $answer")
-            assertEquals(before, mock.upstreamBodies.size, "no HTTP request was sent")
+            assertEquals(before, rig.mock.upstreamBodies.size, "no HTTP request was sent")
             assertEquals(2, runner.attempts, "the round was sent twice over the websocket")
             assertEquals(1, runner.endedOk, "the second round is a clean terminal")
             assertTrue(AsyncFileIo.drain(), "the counters reached the perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals("1", row[PerfKeys.WS_FRESH_SOCKET_RETRIES]?.toString(), "the fresh-socket retry is counted")
             assertFalse(PerfKeys.WS_PRE_OUTPUT_FALLBACKS in row, "nothing fell back to HTTP")
         } finally {
@@ -1037,10 +937,10 @@ class WsRoundReserveTest {
     fun `a connection limit mid-answer is a planned rotation, continued with no line to the person`() {
         val lines = ConcurrentLinkedQueue<String>()
         val runner = ScriptedRunner(TEXT_ROUND + CONNECTION_LIMIT, continuationEvents = WS_ANSWER)
-        val h = head(runner, log = { lines += it })
+        val h = rig.head(runner, log = { lines += it })
         runBlocking { h.start() }
         try {
-            val answer = turn(h.port)
+            val answer = rig.turn(h.port)
             assertTrue(answer.contains("event: message_stop"), "the turn completed: $answer")
             assertFalse(answer.contains("[splice]"), "the person read no line about the rotation: $answer")
             assertFalse(answer.contains("overloaded"), "nothing called it an overload: $answer")
@@ -1056,20 +956,21 @@ class WsRoundReserveTest {
     fun `a socket that fails twice before output goes to HTTP with a warning naming session, login and reason`() {
         val lines = ConcurrentLinkedQueue<String>()
         val runner = ScriptedRunner(listOf(CONNECTION_LIMIT))
-        val h = head(runner, log = { lines += it })
+        val h = rig.head(runner, log = { lines += it })
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            assertTrue(turnInSession(h.port, "sess-ws-retry").contains("event: message_stop"), "HTTP answered the turn")
+            val before = rig.mock.upstreamBodies.size
+            val answer = rig.turn(h.port, session = "sess-ws-retry")
+            assertTrue(answer.contains("event: message_stop"), "HTTP answered the turn")
             assertEquals(2, runner.attempts, "one fresh-socket retry, then HTTP")
-            assertEquals(before + 1, mock.upstreamBodies.size, "exactly one HTTP request")
+            assertEquals(before + 1, rig.mock.upstreamBodies.size, "exactly one HTTP request")
             val warning = lines.single { "websocket fallback to HTTP" in it }
             assertTrue("warning:" in warning, warning)
             assertTrue("session=sess-ws-retry" in warning, warning)
             assertTrue("login=" in warning, warning)
             assertTrue("code=websocket_connection_limit_reached" in warning, warning)
             assertTrue(AsyncFileIo.drain(), "the counters reached the perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals("1", row[PerfKeys.WS_FRESH_SOCKET_RETRIES]?.toString())
             assertEquals("1", row[PerfKeys.WS_PRE_OUTPUT_FALLBACKS]?.toString())
         } finally {
@@ -1106,13 +1007,13 @@ class WsRoundReserveTest {
     fun `a socket that cannot take the round is answered on a fresh socket the second time`() {
         val scripted = ScriptedRunner(WS_ANSWER)
         val runner = SocketDecliningRunner(scripted, declines = 1)
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            val answer = turn(h.port)
+            val before = rig.mock.upstreamBodies.size
+            val answer = rig.turn(h.port)
             assertTrue(answer.contains("late text"), "the fresh socket's answer reached the client: $answer")
-            assertEquals(before, mock.upstreamBodies.size, "no HTTP request was sent")
+            assertEquals(before, rig.mock.upstreamBodies.size, "no HTTP request was sent")
             assertEquals(2, runner.tries, "the round was offered to the websocket twice")
         } finally {
             runBlocking { h.stop() }
@@ -1123,20 +1024,20 @@ class WsRoundReserveTest {
     fun `a socket that cannot take the round twice goes to HTTP with a warning naming session, login and reason`() {
         val lines = ConcurrentLinkedQueue<String>()
         val runner = SocketDecliningRunner(ScriptedRunner(WS_ANSWER), declines = 2)
-        val h = head(runner, log = { lines += it })
+        val h = rig.head(runner, log = { lines += it })
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            assertTrue(turnInSession(h.port, "sess-ws-decline").contains("event: message_stop"), "HTTP answered")
+            val before = rig.mock.upstreamBodies.size
+            assertTrue(rig.turn(h.port, session = "sess-ws-decline").contains("event: message_stop"), "HTTP answered")
             assertEquals(2, runner.tries, "one fresh-socket retry, then HTTP")
-            assertEquals(before + 1, mock.upstreamBodies.size, "exactly one HTTP request")
+            assertEquals(before + 1, rig.mock.upstreamBodies.size, "exactly one HTTP request")
             val warning = lines.single { "websocket fallback to HTTP" in it }
             assertTrue("warning:" in warning, warning)
             assertTrue("session=sess-ws-decline" in warning, warning)
             assertTrue("login=" in warning, warning)
             assertTrue("code=transport_declined" in warning, warning)
             assertTrue(AsyncFileIo.drain(), "the counters reached the perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals("2", row[PerfKeys.WS_TRANSPORT_DECLINES]?.toString())
             assertEquals("1", row[PerfKeys.WS_FRESH_SOCKET_RETRIES]?.toString())
             assertEquals("1", row[PerfKeys.WS_PRE_OUTPUT_FALLBACKS]?.toString())
@@ -1151,13 +1052,13 @@ class WsRoundReserveTest {
     fun `a frame the socket refused as too large goes straight to HTTP`() {
         val lines = ConcurrentLinkedQueue<String>()
         val runner = SocketDecliningRunner(ScriptedRunner(WS_ANSWER), declines = 1, tooLarge = true)
-        val h = head(runner, log = { lines += it })
+        val h = rig.head(runner, log = { lines += it })
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            assertTrue(turnInSession(h.port, "sess-ws-big").contains("event: message_stop"), "HTTP answered")
+            val before = rig.mock.upstreamBodies.size
+            assertTrue(rig.turn(h.port, session = "sess-ws-big").contains("event: message_stop"), "HTTP answered")
             assertEquals(1, runner.tries, "no fresh socket for a frame the peer refused by size")
-            assertEquals(before + 1, mock.upstreamBodies.size, "exactly one HTTP request")
+            assertEquals(before + 1, rig.mock.upstreamBodies.size, "exactly one HTTP request")
             val warning = lines.single { "websocket fallback to HTTP" in it }
             assertTrue("code=frame_too_large" in warning, warning)
             assertTrue("session=sess-ws-big" in warning, warning)
@@ -1171,10 +1072,10 @@ class WsRoundReserveTest {
     @Test
     fun `a round the socket path does not take goes to HTTP with a warning naming session, login and reason`() {
         val lines = ConcurrentLinkedQueue<String>()
-        val h = head(DecliningRunner(), log = { lines += it })
+        val h = rig.head(DecliningRunner(), log = { lines += it })
         runBlocking { h.start() }
         try {
-            assertTrue(turnInSession(h.port, "sess-ws-bypass").contains("event: message_stop"), "HTTP answered")
+            assertTrue(rig.turn(h.port, session = "sess-ws-bypass").contains("event: message_stop"), "HTTP answered")
             val warning = lines.single { "websocket fallback to HTTP" in it }
             assertTrue("warning:" in warning, warning)
             assertTrue("session=sess-ws-bypass" in warning, warning)
@@ -1182,7 +1083,7 @@ class WsRoundReserveTest {
             assertTrue("code=socket_bypassed" in warning, warning)
             assertTrue(lines.none { "fresh socket" in it }, "a bypass is not a socket fault, so no fresh socket")
             assertTrue(AsyncFileIo.drain(), "the counter reached the perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals("1", row[PerfKeys.WS_PRE_OUTPUT_FALLBACKS]?.toString())
         } finally {
             runBlocking { h.stop() }
@@ -1204,12 +1105,12 @@ class WsRoundReserveTest {
                 """{"type":"response.failed","response":{"id":"r1"}}""",
             ),
         )
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         val port = h.port
         try {
-            val before = mock.upstreamBodies.size
-            val sse = turn(port)
+            val before = rig.mock.upstreamBodies.size
+            val sse = rig.turn(port)
             // Rounds > 1 are the head's own re-anchor retries, which a post-content failure gets on
             // EITHER transport — pre-existing behaviour and not what this test is about.
             assertTrue(runner.attempts >= 1, "the overlay served the round")
@@ -1219,7 +1120,7 @@ class WsRoundReserveTest {
                 "content was already emitted, so the pre-content fallback must NOT fire — re-serving " +
                     "over SSE would duplicate output the client already has",
             )
-            assertEquals(before, mock.upstreamBodies.size, "no SSE upstream request may be made")
+            assertEquals(before, rig.mock.upstreamBodies.size, "no SSE upstream request may be made")
             assertTrue(sse.contains("hello"), "the content the client already saw is preserved")
             // What the client finally reads: the failed round ends its message as an error, never as a
             // clean end_turn over the partial text.
@@ -1234,6 +1135,9 @@ class WsRoundReserveTest {
         }
     }
 
+    // The line names the failure in every shape the dialect's reducer reads, since the backend picks the shape: an
+    // error object under `response`, the flat event, and a plain string (DR-109). A multi-line message stays one log
+    // line.
     @Test
     fun `the SSE fallback line carries a nested error object's message`() =
         assertFallbackLineCarries(
@@ -1259,11 +1163,11 @@ class WsRoundReserveTest {
     private fun assertFallbackLineCarries(event: String, expected: String) {
         val runner = ScriptedRunner(listOf(event))
         val lines = mutableListOf<String>()
-        val h = head(runner, log = { synchronized(lines) { lines += it } })
+        val h = rig.head(runner, log = { synchronized(lines) { lines += it } })
         runBlocking { h.start() }
         val port = h.port
         try {
-            val sse = turn(port)
+            val sse = rig.turn(port)
             assertTrue(sse.contains("event: message_stop"), "the SSE path served the turn")
             assertEquals(1, runner.bypassed, "the failure terminal before any frame is a bypass")
         } finally {
@@ -1277,57 +1181,41 @@ class WsRoundReserveTest {
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class WsRoundDriverTest {
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var tmp: Path
-
-    @BeforeAll
-    fun setUp(@TempDir tempDir: Path) {
-        tmp = tempDir
-    }
+class WsRoundDriverTest(@TempDir tmp: Path) {
+    private val rig = WsHeadRig(tmp)
 
     @AfterAll
-    fun tearDown() {
-        client.close()
-        mock.stop()
-    }
+    fun close() = rig.close()
 
-    /** Heads built so far: each one's store files are keyed by it, since the port it binds (0, so
-     *  the OS assigns one with no lease-then-bind window) is not known until it starts. */
-    private var built = 0
-
-    private fun provider(runner: WsRoundRunner): Provider = WsDriverFixture(tmp, mock.baseUrl).provider(runner)
-
-    private fun head(
-        runner: WsRoundRunner,
-        bridge: CodexCodeModeBridge? = null,
-        log: (String) -> Unit = {},
-    ): HeadServer = HeadServer(
-        provider = WsDriverFixture(tmp, mock.baseUrl).provider(runner, bridge),
-        listenPort = 0,
-        deps = headDeps(
-            tmp = tmp,
-            upstream = UpstreamClient(totalTimeoutMs = 30_000),
-            log = log,
-            seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
-        ).copy(stores = headStores(tmp, suffix = "-${++built}")),
-    )
+    private fun provider(runner: WsRoundRunner): Provider = rig.fixture.provider(runner)
 
     private suspend fun coldFlowInputs(
         emitter: TurnTerminal,
         scope: CoroutineScope,
         budget: WatchdogBudget = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
         sink: WireSink = RecordingSink2(),
-    ): WsRoundInputs = WsDriverFixture(tmp, mock.baseUrl).inputs(emitter, scope, budget, sink)
+    ): WsRoundInputs = rig.fixture.inputs(emitter, scope, budget, sink)
 
-    private fun turn(port: Int, content: String = "hi"): String = runBlocking {
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                    "messages":[{"role":"user","content":"$content"}]}""",
-            )
-        }.bodyAsText()
+    /** Drives [inputs] through [runner], whose turn [cancellation] ends: the driver gives back that very one. */
+    private suspend fun assertCancelled(
+        runner: WsRoundRunner,
+        inputs: WsRoundInputs,
+        cancellation: CancellationException,
+    ) {
+        val driver = WsRoundDriver(
+            provider(runner),
+            log = {},
+        )
+        var thrown: CancellationException? = null
+        try {
+            driver.run(inputs)
+        } catch (failure: CancellationException) {
+            thrown = failure
+        } finally {
+            inputs.turnJob.cancel()
+            inputs.drive.slot.release()
+        }
+        assertSame(cancellation, thrown, "the genuine cancellation must propagate unchanged")
     }
 
     /** A websocket round sends text and never encodes bytes, so its row's upstream_req_bytes is the UTF-8 length of
@@ -1337,21 +1225,21 @@ class WsRoundDriverTest {
         val completed = """{"type":"response.completed","response":{"status":"completed",""" +
             """"usage":{"input_tokens":10,"output_tokens":3}}}"""
         val runner = ScriptedRunner(TEXT_ROUND + completed)
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            val answer = turn(h.port, "wide é — 漢字 🐉")
+            val before = rig.mock.upstreamBodies.size
+            val answer = rig.turn(h.port, "wide é — 漢字 🐉")
             assertTrue(answer.contains("event: message_stop"), "the round completed")
             // An SSE fallback would stamp the same number and hide a missing websocket count, so the round must be the
             // websocket's: the client read its text, and the SSE upstream received nothing.
             assertTrue(answer.contains("late text"), "the client read the websocket round's text: $answer")
-            assertEquals(emptyList<Pair<String, String>>(), mock.upstreamBodies.drop(before), "no SSE request")
+            assertEquals(emptyList<Pair<String, String>>(), rig.mock.upstreamBodies.drop(before), "no SSE request")
             val sent = runner.bodies.last()
             val bytes = sent.toByteArray(Charsets.UTF_8).size.toLong()
             assertTrue(bytes > sent.length, "wide characters make bytes outnumber characters")
             assertTrue(AsyncFileIo.drain(), "the count reached its perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals(bytes.toString(), row[PerfKeys.UPSTREAM_REQ_BYTES]?.toString())
         } finally {
             runBlocking { h.stop() }
@@ -1363,16 +1251,16 @@ class WsRoundDriverTest {
      *  width. */
     @Test
     fun `a round the websocket declines is counted by the SSE post that serves it`() {
-        val h = head(DecliningRunner())
+        val h = rig.head(DecliningRunner())
         runBlocking { h.start() }
         try {
-            val answer = turn(h.port, "wide é — 漢字 🐉")
+            val answer = rig.turn(h.port, "wide é — 漢字 🐉")
             assertTrue(answer.contains("ok after auth"), "SSE served the round: $answer")
-            val posted = mock.upstreamBodies.last().second
+            val posted = rig.mock.upstreamBodies.last().second
             val bytes = posted.toByteArray(Charsets.UTF_8).size.toLong()
             assertTrue(bytes > posted.length, "wide characters make bytes outnumber characters")
             assertTrue(AsyncFileIo.drain(), "the count reached its perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals(bytes.toString(), row[PerfKeys.UPSTREAM_REQ_BYTES]?.toString())
         } finally {
             runBlocking { h.stop() }
@@ -1385,25 +1273,9 @@ class WsRoundDriverTest {
     fun `a websocket send cut by a cancellation still counts the body it carried`() = runTest {
         val cancel = CancellationException("cancelled mid-send")
         val runner = CancellingAttemptRunner(cancel)
-        val cold = coldFlowInputs(RecordingTerminal(), this)
+        val cold = coldFlowInputs(NoopTerminal(), this)
         val inputs = cold.copy(body = RoundBody.Text("""{"input":"wide é — 漢字 🐉"}"""))
-        val driver = WsRoundDriver(
-            provider(runner),
-            log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
-        )
-        var thrown: CancellationException? = null
-
-        try {
-            driver.run(inputs)
-        } catch (failure: CancellationException) {
-            thrown = failure
-        } finally {
-            inputs.turnJob.cancel()
-            inputs.drive.slot.release()
-        }
-
-        assertSame(cancel, thrown, "the genuine cancellation must propagate unchanged")
+        assertCancelled(runner, inputs, cancel)
         val sent = runner.bodies.last()
         val bytes = sent.toByteArray(Charsets.UTF_8).size.toLong()
         assertTrue(bytes > sent.length, "wide characters make bytes outnumber characters")
@@ -1416,7 +1288,7 @@ class WsRoundDriverTest {
     fun `WebSocket gaps exclude client opening and measure blocked delivery`(attemptWaitMs: Long) = runTest {
         val perf = TurnPerf { testScheduler.currentTime }
         var opened = false
-        val terminal = object : TurnTerminal by RecordingTerminal() {
+        val terminal = object : TurnTerminal by NoopTerminal() {
             override suspend fun ensureStarted() {
                 if (!opened) {
                     opened = true
@@ -1454,7 +1326,6 @@ class WsRoundDriverTest {
             val result = WsRoundDriver(
                 provider(runner),
                 log = {},
-                classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
                 answerObserver = StreamAnswerObserver { accepted, at, _, _ -> answers += accepted to at },
                 clock = { testScheduler.currentTime },
             ).run(inputs)
@@ -1477,7 +1348,7 @@ class WsRoundDriverTest {
         val runner = ScriptedRunner(
             listOf("""{"type":"error","code":"permission_denied","message":"synthetic refusal"}"""),
         )
-        val inputs = coldFlowInputs(RecordingTerminal(), this).let {
+        val inputs = coldFlowInputs(NoopTerminal(), this).let {
             val override = mapOf("Authorization" to "Bearer synthetic override")
             val inputs = it.drive.inputs
             it.copy(
@@ -1488,7 +1359,6 @@ class WsRoundDriverTest {
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
             answerObserver = selectedAnswers(inputs, answers),
             clock = { 999L },
         )
@@ -1520,11 +1390,10 @@ class WsRoundDriverTest {
         )
         val client = RecordingSink2()
         val buffer = BufferingWireSink(client)
-        val inputs = coldFlowInputs(RecordingTerminal(), this, sink = buffer)
+        val inputs = coldFlowInputs(NoopTerminal(), this, sink = buffer)
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
         try {
             assertNull(driver.run(inputs), "the round is re-served over SSE")
@@ -1541,23 +1410,7 @@ class WsRoundDriverTest {
         val runner = ScriptedRunner(listOf("""{"type":"response.created","response":{"id":"r1"}}"""))
         val cancellation = CancellationException("cancel while starting the client stream")
         val inputs = coldFlowInputs(ThrowingStartTerminal(cancellation), this)
-        val driver = WsRoundDriver(
-            provider(runner),
-            log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
-        )
-        var thrown: CancellationException? = null
-
-        try {
-            driver.run(inputs)
-        } catch (failure: CancellationException) {
-            thrown = failure
-        } finally {
-            inputs.turnJob.cancel()
-            inputs.drive.slot.release()
-        }
-
-        assertSame(cancellation, thrown, "the genuine cancellation must propagate unchanged")
+        assertCancelled(runner, inputs, cancellation)
         assertEquals(1, runner.flowCompletions, "the acquired flow must unwind through its cleanup")
         assertEquals(1, runner.endedNotOk, "the abandoned round must clear its chaining state")
         assertEquals(0, runner.endedOk)
@@ -1575,11 +1428,11 @@ class WsRoundDriverTest {
             listOf("""{"type":"response.created","response":{"id":"r1"}}"""),
             throwAfter = 1,
         )
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         val port = h.port
         try {
-            val sse = turn(port)
+            val sse = rig.turn(port)
             // What the client reads is the property: a round that threw ends its message as an error, never
             // as a clean end_turn. Whether the chain was cleared is the runner's own contract, pinned at the
             // seam, not by counting calls on a fake.
@@ -1599,31 +1452,10 @@ class WsRoundDriverTest {
         val cancel = CancellationException("cancelled mid-send")
         val runner = CancellingAttemptRunner(cancel)
         val inputs = coldFlowInputs(ThrowingStartTerminal(CancellationException("unused")), this)
-        val driver = WsRoundDriver(
-            provider(runner),
-            log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
-        )
-        var thrown: CancellationException? = null
-
-        try {
-            driver.run(inputs)
-        } catch (failure: CancellationException) {
-            thrown = failure
-        } finally {
-            inputs.turnJob.cancel()
-            inputs.drive.slot.release()
-        }
-
-        assertSame(cancel, thrown, "the genuine cancellation must propagate unchanged")
+        assertCancelled(runner, inputs, cancel)
         assertEquals(1, runner.endedNotOk, "the aborted acquisition must clear the chaining state")
         assertEquals(0, runner.bypassed, "an aborted acquisition is not a bypass")
     }
-
-    /** The fallback line names the failure in EVERY shape the dialect's reducer reads — an error
-     *  object under `response`, the flat event, and a plain-string `error` (DR-109) — because the
-     *  refusal it exists to attribute ("No tool output found for function call …") arrives in
-     *  whichever the backend picks, and a multi-line message must stay one log line. */
 
     /** DR-7, THE WS HALF. The idle watchdog used to target the TURN job on this path, so a stalled
      *  WebSocket round killed the translator along with the round and the salvage died with it —
@@ -1636,11 +1468,10 @@ class WsRoundDriverTest {
     @Test
     fun `a stalled ws round is reaped and the turn survives it`() = runTest {
         val runner = StallingRunner(listOf("""{"type":"response.created","response":{"id":"r1"}}"""))
-        val inputs = coldFlowInputs(RecordingTerminal(), this, WatchdogBudget(0.seconds, 0.seconds, 30.seconds))
+        val inputs = coldFlowInputs(NoopTerminal(), this, WatchdogBudget(0.seconds, 0.seconds, 30.seconds))
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
 
         val outcome = try {
@@ -1671,11 +1502,10 @@ class WsRoundDriverTest {
             listOf("""{"type":"response.created","response":{"id":"r1"}}"""),
             pingAgoMs = 8_000,
         )
-        val inputs = coldFlowInputs(RecordingTerminal(), this, WatchdogBudget(0.seconds, 0.seconds, 30.seconds))
+        val inputs = coldFlowInputs(NoopTerminal(), this, WatchdogBudget(0.seconds, 0.seconds, 30.seconds))
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
 
         val round = launch { driver.run(inputs) }
@@ -1711,12 +1541,11 @@ class WsRoundDriverTest {
                 null
             },
         )
-        val inputs = coldFlowInputs(RecordingTerminal(), this)
+        val inputs = coldFlowInputs(NoopTerminal(), this)
         val lines = mutableListOf<String>()
         val driver = WsRoundDriver(
             provider(runner),
             log = { lines += it },
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
         val round = launch { driver.run(inputs) }
         runCurrent()
@@ -1735,17 +1564,17 @@ class WsRoundDriverTest {
      *  healthy connection in the pool. */
     @Test
     fun `an ordinary ws round never aborts its own connection`() = runTest {
-        val runner = ScriptedRunner(listOf("""{"type":"response.created","response":{"id":"r1"}}"""))
-        val inputs = coldFlowInputs(RecordingTerminal(), this)
+        val runner = ScriptedRunner(WS_ANSWER)
+        val inputs = coldFlowInputs(NoopTerminal(), this)
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         )
 
-        driver.run(inputs)
+        val outcome = driver.run(inputs)
         inputs.drive.slot.release()
 
+        assertTrue(outcome is TurnOutcome.Success, "the premise: the round ran to its answer: $outcome")
         assertEquals(0, runner.aborts, "a round that ended on its own must not have its source torn")
         assertEquals(1L, inputs.drive.perf.snapshot().counters[PerfKeys.ATTEMPTS], "accepted untraced WS send")
     }
@@ -1753,62 +1582,34 @@ class WsRoundDriverTest {
     /** DR-7, THE SECOND DEFECT ON THIS PATH and one nothing pointed at: WsRoundDrive reported
      *  `roundEnded(ok = true)` for ANY return, a FAILURE outcome included. `ok` means "a clean,
      *  fully-consumed terminal" in the seam's own words, and anything else must CLEAR the chaining
-     *  state — so a round that ended in a failure terminal, or that the zero-event classifier
-     *  reclassified into one, still committed its chain and the next turn anchored onto a response
-     *  the server never finished building. The one caller of that flag always said yes. */
+     *  state — so a round that ended in a failure terminal still committed its chain and the next
+     *  turn anchored onto a response the server never finished building. The one caller of that flag
+     *  always said yes. */
     @Test
-    fun `a ws round reclassified as failed ends as a failure`() = runTest {
-        val runner = ScriptedRunner(listOf("""{"type":"response.created","response":{"id":"r1"}}"""))
-        val inputs = coldFlowInputs(RecordingTerminal(), this)
+    fun `a ws round that fails after the client saw text ends as a failure`() = runTest {
+        val runner = ScriptedRunner(TEXT_ROUND + """{"type":"response.failed","response":{"id":"r1"}}""")
+        val inputs = coldFlowInputs(NoopTerminal(), this)
+            .copy(frameEmittedThisRound = ClientFrameEmitted { true })
         val driver = WsRoundDriver(
             provider(runner),
             log = {},
-            classifyZeroEvent = ZeroEventClassifier { _, _, _, _ ->
-                TurnOutcome.Failure(
-                    cause = FailureCause.Provider.Unrecognized(clientError = false),
-                    at = Position(Moment.MID_CONTENT, streamBegan = true),
-                    evidence = FailureEvidence("the classifier reclassified this round as failed"),
-                )
-            },
         )
 
         val result = driver.run(inputs)
         inputs.drive.slot.release()
 
-        assertTrue(result is TurnOutcome.Failure, "a round reclassified as failed must end as a failure: $result")
+        assertTrue(result is TurnOutcome.Failure, "a round that failed must end as a failure: $result")
+        assertEquals(0, runner.endedOk, "a failed round must not commit its chain")
+        assertEquals(1, runner.endedNotOk, "and says so once")
     }
 }
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class TransportAttemptStartsTest(@param:TempDir private val tmp: Path) {
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private var built = 0
+class TransportAttemptStartsTest(@TempDir tmp: Path) {
+    private val rig = WsHeadRig(tmp)
 
     @AfterAll
-    fun close() {
-        client.close()
-        mock.stop()
-    }
-
-    private fun head(runner: WsRoundRunner): HeadServer = HeadServer(
-        provider = WsDriverFixture(tmp, mock.baseUrl).provider(runner),
-        listenPort = 0,
-        deps = headDeps(
-            tmp = tmp,
-            upstream = UpstreamClient(totalTimeoutMs = 30_000),
-            seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
-        ).copy(stores = headStores(tmp, suffix = "-${++built}")),
-    )
-
-    private fun turn(port: Int): String = runBlocking {
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                    "messages":[{"role":"user","content":"hi"}]}""",
-            )
-        }.bodyAsText()
-    }
+    fun close() = rig.close()
 
     @Test
     fun `a websocket first-event timeout followed by SSE success retains two transport starts`() {
@@ -1826,14 +1627,14 @@ class TransportAttemptStartsTest(@param:TempDir private val tmp: Path) {
                 return null
             }
         }
-        val h = head(runner)
+        val h = rig.head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            assertTrue(turn(h.port).contains("event: message_stop"), "SSE completed the client turn")
-            assertEquals(before + 1, mock.upstreamBodies.size, "one HTTP fallback was sent")
+            val before = rig.mock.upstreamBodies.size
+            assertTrue(rig.turn(h.port).contains("event: message_stop"), "SSE completed the client turn")
+            assertEquals(before + 1, rig.mock.upstreamBodies.size, "one HTTP fallback was sent")
             assertTrue(AsyncFileIo.drain(), "the count reached its retained perf row")
-            val row = ev(Files.readString(tmp.resolve("perf-$built.jsonl")).trim())
+            val row = rig.perfRow()
             assertEquals("2", row["transport_attempt_starts"]?.toString())
             assertEquals("1", row.getValue("attempts").toString(), "only SSE was accepted")
             assertFalse(PerfKeys.WS_REFUSED_TOO_LARGE in row, "this was not a 1009 refusal")
@@ -1852,37 +1653,13 @@ class TransportAttemptStartsTest(@param:TempDir private val tmp: Path) {
  *  ANY failure after a frame of the round stays on the websocket, because the client already holds that
  *  frame, and the turn ends on it as an error the client reads, never as a clean end over the partial. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class WsRoundFailureTest(@param:TempDir private val tmp: Path) {
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
+class WsRoundFailureTest(@TempDir tmp: Path) {
+    private val rig = WsHeadRig(tmp)
 
     @AfterAll
-    fun close() {
-        client.close()
-        mock.stop()
-    }
+    fun close() = rig.close()
 
-    private fun fixture(): WsDriverFixture = WsDriverFixture(tmp, mock.baseUrl)
-
-    private fun head(runner: ScriptedRunner): HeadServer = HeadServer(
-        provider = fixture().provider(runner),
-        listenPort = 0,
-        deps = headDeps(
-            tmp = tmp,
-            upstream = UpstreamClient(totalTimeoutMs = 30_000),
-            log = {},
-            seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
-        ).copy(stores = headStores(tmp, suffix = "-refusal")),
-    )
-
-    private fun turn(port: Int): String = runBlocking {
-        client.post("http://127.0.0.1:$port/v1/messages") {
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                    "messages":[{"role":"user","content":"hi"}]}""",
-            )
-        }.bodyAsText()
-    }
+    private fun head(runner: ScriptedRunner): HeadServer = rig.head(runner, suffix = "-refusal")
 
     /** The same refusal end to end: one WebSocket attempt, no SSE request, and the client reads the
      *  bad-request class, which it does not re-send, in the head's line quoting the vendor's sentence. */
@@ -1892,10 +1669,10 @@ class WsRoundFailureTest(@param:TempDir private val tmp: Path) {
         val h = head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            val sse = turn(h.port)
+            val before = rig.mock.upstreamBodies.size
+            val sse = rig.turn(h.port)
             assertEquals(0, runner.bypassed, "the refusal was re-served over SSE")
-            assertEquals(before, mock.upstreamBodies.size, "an SSE request re-sent the refused context")
+            assertEquals(before, rig.mock.upstreamBodies.size, "an SSE request re-sent the refused context")
             assertEquals(1, runner.attempts, "the refused context was re-sent over the websocket")
             assertTrue(sse.contains("\"type\":\"invalid_request_error\""), "not the bad-request class: $sse")
             // Failure-handling slice 2 (final-design.md section 10, Refused(POLICY)): the line quotes the vendor's
@@ -1916,10 +1693,10 @@ class WsRoundFailureTest(@param:TempDir private val tmp: Path) {
         val h = head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            val sse = turn(h.port)
+            val before = rig.mock.upstreamBodies.size
+            val sse = rig.turn(h.port)
             assertEquals(0, runner.bypassed, "the stop was re-served over SSE")
-            assertEquals(before, mock.upstreamBodies.size, "an SSE request re-sent the stopped conversation")
+            assertEquals(before, rig.mock.upstreamBodies.size, "an SSE request re-sent the stopped conversation")
             assertEquals(1, runner.attempts, "the stopped conversation was re-sent over the websocket")
             assertTrue(sse.contains("\"type\":\"invalid_request_error\""), "not the bad-request class: $sse")
             assertTrue(sse.contains(MONITOR_STOP_LINE), "what stopped it and where to go on: $sse")
@@ -1938,10 +1715,10 @@ class WsRoundFailureTest(@param:TempDir private val tmp: Path) {
         val h = head(runner)
         runBlocking { h.start() }
         try {
-            val before = mock.upstreamBodies.size
-            val sse = turn(h.port)
+            val before = rig.mock.upstreamBodies.size
+            val sse = rig.turn(h.port)
             assertEquals(0, runner.bypassed, "the client held this round's text, and the round was re-served")
-            assertEquals(before, mock.upstreamBodies.size, "an SSE request re-sent the context")
+            assertEquals(before, rig.mock.upstreamBodies.size, "an SSE request re-sent the context")
             assertTrue(sse.contains("late text"), "the text the client already read: $sse")
             assertTrue(sse.contains("event: error"), "the failed turn ended without an error frame: $sse")
             // The head's line for a rejected request quotes the vendor's sentence, and never its advice to try
@@ -1961,15 +1738,11 @@ class WsRoundFailureTest(@param:TempDir private val tmp: Path) {
  *  account's own quota read 1% of the week, yet `splice status` still said "out of quota until Oct 30": claudex's turns
  *  are answered over the websocket, and only an HTTP answer ended the hold. A plain HTTP request ended it. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class WsPlanHoldTest(@param:TempDir private val tmp: Path) {
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
+class WsPlanHoldTest(@TempDir tmp: Path) {
+    private val rig = WsHeadRig(tmp)
 
     @AfterAll
-    fun close() {
-        client.close()
-        mock.stop()
-    }
+    fun close() = rig.close()
 
     @Test
     fun `a turn the upstream answers over the websocket ends its login's plan hold`() {
@@ -1977,30 +1750,14 @@ class WsPlanHoldTest(@param:TempDir private val tmp: Path) {
         val login = requireNotNull(upstream.credentialCooldown(mapOf("Authorization" to "Bearer tok-ws")))
         login.planHold.hold(spentWeek(), RetryNotice { })
         assertNotNull(upstream.planHold, "the premise: the head holds the login's spent week")
-        val h = HeadServer(
-            provider = WsDriverFixture(tmp, mock.baseUrl).provider(ScriptedRunner(TEXT_ROUND + COMPLETED)),
-            listenPort = 0,
-            deps = headDeps(
-                tmp = tmp,
-                upstream = upstream,
-                log = {},
-                seams = HeadDeps.HeadSeams(requestMaterializationGate = RequestMaterializationGate()),
-            ).copy(stores = headStores(tmp, suffix = "-plan-hold")),
-        )
+        val h = rig.head(ScriptedRunner(TEXT_ROUND + COMPLETED), suffix = "-plan-hold", upstream = upstream)
         runBlocking { h.start() }
         try {
             assertTrue(h.providerResetForMs() > 0L, "the premise: /health names the week's reset for the head")
-            val before = mock.upstreamBodies.size
-            val sse = runBlocking {
-                client.post("http://127.0.0.1:${h.port}/v1/messages") {
-                    setBody(
-                        """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":100,
-                            "messages":[{"role":"user","content":"hi"}]}""",
-                    )
-                }.bodyAsText()
-            }
+            val before = rig.mock.upstreamBodies.size
+            val sse = rig.turn(h.port)
             assertTrue(sse.contains("event: message_stop"), "the turn was answered: $sse")
-            assertEquals(before, mock.upstreamBodies.size, "the premise: the websocket answered it, not HTTP")
+            assertEquals(before, rig.mock.upstreamBodies.size, "the premise: the websocket answered it, not HTTP")
             assertEquals(0L, h.providerResetForMs(), "the upstream answered the login: /health names no reset for it")
         } finally {
             runBlocking { h.stop() }
@@ -2061,7 +1818,7 @@ class WsPlanHoldTest(@param:TempDir private val tmp: Path) {
     }
 
     private suspend fun pooledInputs(scope: CoroutineScope): Pair<WsRoundInputs, PoolAccount> {
-        val inputs = WsDriverFixture(tmp, mock.baseUrl).inputs(RecordingTerminal(), scope)
+        val inputs = rig.fixture.inputs(NoopTerminal(), scope)
         val account = PoolAccount(
             "synthetic",
             true,
@@ -2077,9 +1834,8 @@ class WsPlanHoldTest(@param:TempDir private val tmp: Path) {
     }
 
     private fun driver(runner: WsRoundRunner): WsRoundDriver = WsRoundDriver(
-        WsDriverFixture(tmp, mock.baseUrl).provider(runner),
+        rig.fixture.provider(runner),
         log = {},
-        classifyZeroEvent = ZeroEventClassifier { _, outcome, _, _ -> outcome },
         clock = { 999L },
     )
 

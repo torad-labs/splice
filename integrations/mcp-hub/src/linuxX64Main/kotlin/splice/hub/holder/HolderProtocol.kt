@@ -40,12 +40,7 @@ object HolderProtocol {
 
     fun controlSocket(socket: String): String = "$socket.control"
 
-    fun forward(line: String): String? = wire.forward(line)
-
-    /** The forwarded request a cancellation names. */
-    fun cancelled(line: String): String? = wire.cancelled(line)
-
-    fun initialized(line: String): Boolean = wire.initialized(line)
+    internal fun message(line: String): HolderMessage = wire.message(line)
 
     fun response(line: String): String? = wire.response(line)
 
@@ -55,6 +50,17 @@ object HolderProtocol {
 
     fun rejected(line: String): Boolean = wire.rejected(line)
 }
+
+/** What one line from the front asks of the holder, read from a single parse of it. */
+internal data class HolderMessage(
+    /** Whether it answers a request the server made. */
+    val response: Boolean,
+    /** The wire id of the request it forwards. */
+    val forward: String?,
+    /** The wire id of the forwarded request it cancels. */
+    val cancelled: String?,
+    val initialized: Boolean,
+)
 
 /** Writes holder-only frames for the private control socket. */
 object HolderControlWire {
@@ -141,16 +147,17 @@ private class HolderControlFrames(private val prefix: String) {
 }
 
 private class HolderWireIds {
-    fun forward(line: String): String? = request(line)?.takeIf(::forwardKey)
-
-    fun cancelled(line: String): String? = objectOrNull(line)
-        ?.takeIf { method(it) == CANCELLED }
-        ?.let { it[PARAMS] as? JsonObject }
-        ?.get(REQUEST_ID)
-        ?.let(::scalar)
-        ?.takeIf(::forwardKey)
-
-    fun initialized(line: String): Boolean = objectOrNull(line)?.let(::method) == INITIALIZED
+    fun message(line: String): HolderMessage {
+        val value = objectOrNull(line) ?: JsonObject(emptyMap())
+        val method = method(value)
+        val requestId = (value[PARAMS] as? JsonObject)?.get(REQUEST_ID)
+        return HolderMessage(
+            response = response(value) && ID in value,
+            forward = value[ID]?.takeIf { method != null }?.let(::scalar)?.takeIf(::forwardKey),
+            cancelled = requestId?.takeIf { method == CANCELLED }?.let(::scalar)?.takeIf(::forwardKey),
+            initialized = method == INITIALIZED,
+        )
+    }
 
     fun response(line: String): String? = responseId(line)?.let(::scalar)?.takeIf(::forwardKey)
 
@@ -165,11 +172,6 @@ private class HolderWireIds {
     fun identity(id: JsonElement): String = Json.encodeToString(JsonElement.serializer(), id)
         .encodeToByteArray()
         .joinToString("") { byte -> byte.toUByte().toString(HEX).padStart(HEX_DIGITS, '0') }
-
-    private fun request(line: String): String? = objectOrNull(line)
-        ?.takeIf { method(it) != null }
-        ?.get(ID)
-        ?.let(::scalar)
 
     private fun responseId(line: String): JsonElement? = objectOrNull(line)
         ?.takeIf(::response)

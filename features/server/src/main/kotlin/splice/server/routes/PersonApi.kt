@@ -48,7 +48,7 @@ public class PersonApi(
             cap(asked[RPM_FIELD]),
             cap(asked[TPM_FIELD])?.takeIf { it > 0 },
             name(asked[UPSTREAM_FIELD]),
-            name(asked[TEAM_FIELD]),
+            name(asked[TEAM_FIELD])?.let { TeamName(it).read() },
             (grant as? GrantReading.Granted)?.grant,
         )
         val why = (grant as? GrantReading.Refused)?.why ?: whyNot(asked, read)

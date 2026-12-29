@@ -188,7 +188,9 @@ class UseNowPinRestartTest {
     fun `Unpin outlives a daemon restart`() = testApplication {
         val before = Daemon()
         with(before) { routes() }
-        client.post("/api/auth/$HEAD/switch") { setBody("""{"label":"three"}""") }
+        val pinned = client.post("/api/auth/$HEAD/switch") { setBody("""{"label":"three"}""") }
+        assertEquals(HttpStatusCode.OK, pinned.status)
+        assertEquals("three", Daemon().accountPool().text("pinned_label"), "the pin was saved before it is removed")
         assertEquals(HttpStatusCode.OK, client.delete("/api/auth/$HEAD/switch").status)
 
         val after = Daemon()

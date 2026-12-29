@@ -152,9 +152,63 @@ internal class ServerHandoverTest {
         soTimeout = 10_000
         getOutputStream().write("GET /health HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray())
         getOutputStream().flush()
-        val buf = ByteArray(512)
-        val n = getInputStream().read(buf)
-        assertTrue(String(buf, 0, n).startsWith("HTTP/1.1 200"))
+        // The whole answer is read, headers and body: a byte of it left unread would be read later as the connection
+        // still being open.
+        val answer = getInputStream()
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) {
+            val next = answer.read()
+            check(next >= 0) { "the health answer ended inside its headers: $head" }
+            head.append(next.toChar())
+        }
+        assertTrue(head.startsWith("HTTP/1.1 200"), head.toString())
+        val length = checkNotNull(Regex("(?i)\r\ncontent-length: (\\d+)\r\n").find(head)) { "no Content-Length: $head" }
+        val body = length.groupValues[1].toInt()
+        assertEquals(body, answer.readNBytes(body).size, "the health answer ended inside its body")
+    }
+
+    /** A key for ada, minted by [mode]. */
+    private fun adaKey(mode: ServerMode): String {
+        val created = runBlocking { mode.keyApi.create(buildJsonObject { put("person", "ada@team.example") }) }
+        return assertInstanceOf(ServerAnswer.Done::class.java, created).body.getValue("key").jsonPrimitive.content
+    }
+
+    /** A streamed turn with [key] that the stand-in head holds: it reached the head, and its client has a 200 and the
+     *  event that starts the message. The open reader comes back, for the rest once the head is let go on. */
+    private fun heldTurn(port: Int, key: String): BufferedReader {
+        val inFlight = HttpClient.newHttpClient()
+            .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofInputStream())
+        assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "in-flight turn never reached stand-in head")
+        val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
+        assertEquals(200, oldAnswer.statusCode())
+        val stream = oldAnswer.body().bufferedReader()
+        assertEquals("event: message_start", stream.readLine())
+        return stream
+    }
+
+    /** [oldMode] finishes while the head is let go on, and the held turn ends on it whole: the rest of [stream]. */
+    private fun finishedOnOld(oldMode: ServerMode, stream: BufferedReader): String {
+        val finishing = CompletableFuture.runAsync({ runBlocking { oldMode.finish(30_000L) } }, workers)
+        release.countDown()
+        val oldTail = stream.use { it.readText() }
+        assertTrue("finished-on-old" in oldTail, oldTail)
+        finishing.get(10, TimeUnit.SECONDS)
+        return oldTail
+    }
+
+    /** Closes the successor when there is one, then the old mode, then the manager's socket and its loops. */
+    private fun closeAll(
+        newMode: ServerMode?,
+        oldMode: ServerMode,
+        channel: EpollServerSocketChannel,
+        loops: MultiThreadIoEventLoopGroup,
+    ) {
+        runBlocking {
+            newMode?.close(drain = false)
+            oldMode.close(drain = false)
+        }
+        channel.close().sync()
+        loops.shutdownGracefully()
     }
 
     private fun assertFeedDisconnects(port: Int, key: String, retire: () -> Unit) {
@@ -230,16 +284,8 @@ internal class ServerHandoverTest {
         val oldMode = openMode(config, port, adopted)
         var newMode: ServerMode? = null
         try {
-            val created = runBlocking { oldMode.keyApi.create(buildJsonObject { put("person", "ada@team.example") }) }
-            val createdBody = assertInstanceOf(ServerAnswer.Done::class.java, created).body
-            val key = createdBody.getValue("key").jsonPrimitive.content
-            val inFlight = HttpClient.newHttpClient()
-                .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofInputStream())
-            assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "in-flight turn never reached stand-in head")
-            val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
-            assertEquals(200, oldAnswer.statusCode())
-            val stream = oldAnswer.body().bufferedReader()
-            assertEquals("event: message_start", stream.readLine())
+            val key = adaKey(oldMode)
+            val stream = heldTurn(port, key)
 
             assertTrue(runBlocking { oldMode.retire() })
             newMode = openMode(config, port, adopted)
@@ -253,22 +299,13 @@ internal class ServerHandoverTest {
             )
             assertTrue("inflight_total = 1" in overCap.body(), overCap.body())
 
-            val finishing = CompletableFuture.runAsync({ runBlocking { oldMode.finish(30_000L) } }, workers)
-            release.countDown()
-            val oldTail = stream.use { it.readText() }
-            assertTrue("finished-on-old" in oldTail, oldTail)
-            finishing.get(10, TimeUnit.SECONDS)
+            finishedOnOld(oldMode, stream)
 
             val afterDrain = HttpClient.newHttpClient()
                 .send(turnRequest(port, key, "after-drain"), HttpResponse.BodyHandlers.ofString())
             assertEquals(200, afterDrain.statusCode(), afterDrain.body())
         } finally {
-            runBlocking {
-                newMode?.close(drain = false)
-                oldMode.close(drain = false)
-            }
-            channel.close().sync()
-            loops.shutdownGracefully()
+            closeAll(newMode, oldMode, channel, loops)
         }
     }
 
@@ -289,17 +326,9 @@ internal class ServerHandoverTest {
         val oldMode = openMode(config, port, retiring)
         var newMode: ServerMode? = null
         try {
-            val created = runBlocking { oldMode.keyApi.create(buildJsonObject { put("person", "ada@team.example") }) }
-            val createdBody = assertInstanceOf(ServerAnswer.Done::class.java, created).body
-            val key = createdBody.getValue("key").jsonPrimitive.content
+            val key = adaKey(oldMode)
             val idle = openIdleKeepAlive(port)
-            val inFlight = HttpClient.newHttpClient()
-                .sendAsync(turnRequest(port, key, "hold-me"), HttpResponse.BodyHandlers.ofInputStream())
-            assertTrue(held.tryAcquire(1, 10, TimeUnit.SECONDS), "in-flight turn never reached stand-in head")
-            val oldAnswer = inFlight.get(10, TimeUnit.SECONDS)
-            assertEquals(200, oldAnswer.statusCode())
-            val stream = oldAnswer.body().bufferedReader()
-            assertEquals("event: message_start", stream.readLine())
+            val stream = heldTurn(port, key)
 
             assertFeedDisconnects(port, key) {
                 if (checked) retireChecked(oldMode, retiring) else assertTrue(runBlocking { oldMode.retire() })
@@ -313,24 +342,15 @@ internal class ServerHandoverTest {
                 assertTrue("answered-on-new" in fresh, fresh)
             }
 
-            val finishing = CompletableFuture.runAsync({ runBlocking { oldMode.finish(30_000L) } }, workers)
-            release.countDown()
-            val oldTail = stream.use { it.readText() }
-            assertTrue("finished-on-old" in oldTail, oldTail)
+            val oldTail = finishedOnOld(oldMode, stream)
             assertTrue(oldTail.endsWith("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"), oldTail)
-            finishing.get(10, TimeUnit.SECONDS)
 
             assertTrue(channel.isActive, "manager's server socket must survive old daemon finish")
             val afterFinish = HttpClient.newHttpClient()
                 .send(turnRequest(port, key, "after"), HttpResponse.BodyHandlers.ofString())
             assertEquals(200, afterFinish.statusCode(), afterFinish.body())
         } finally {
-            runBlocking {
-                newMode?.close(drain = false)
-                oldMode.close(drain = false)
-            }
-            channel.close().sync()
-            loops.shutdownGracefully()
+            closeAll(newMode, oldMode, channel, loops)
         }
     }
 }

@@ -10,26 +10,19 @@ public class PerfProfilesCommand(private val profiles: PerfProfiles) : PerfProfi
     override fun execute(args: List<String>): JsonObject {
         val action = args.firstOrNull() ?: "status"
         val values = PerfCliArguments.read(args.drop(1)) ?: return invalid()
-        return if (valid(action, values)) dispatch(action, values) else invalid()
-    }
-
-    private fun valid(action: String, values: Map<String, String>): Boolean = when (action) {
-        "capabilities" -> values.isEmpty()
-        "status" -> values.keys.all { it == "id" }
-        "stop" -> values.keys == setOf("id")
-        "start" -> values.keys.all { it in setOf("profiler", "mode", "duration") }
-        else -> false
+        return dispatch(action, values)
     }
 
     private fun dispatch(action: String, values: Map<String, String>): JsonObject = when (action) {
-        "capabilities" -> profiles.capabilities()
-        "status" -> profiles.status(values["id"])
-        "stop" -> profiles.stop(values.getValue("id"))
+        "capabilities" -> if (values.isEmpty()) profiles.capabilities() else invalid()
+        "status" -> if (values.keys.all { it == "id" }) profiles.status(values["id"]) else invalid()
+        "stop" -> if (values.keys == setOf("id")) profiles.stop(values.getValue("id")) else invalid()
         "start" -> start(values)
         else -> invalid()
     }
 
     private fun start(values: Map<String, String>): JsonObject {
+        if (values.keys.any { it !in setOf("profiler", "mode", "duration") }) return invalid()
         val duration = if ("duration" in values) {
             values["duration"]?.toIntOrNull()
         } else {

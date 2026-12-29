@@ -45,13 +45,20 @@ internal class CodeModeOwnership(private val codec: CodexCodeModeHistoryCodec) {
         candidateMedia: Map<String, List<JsonElement>> = emptyMap(),
     ): Set<Int> {
         val owned = mutableSetOf<Int>()
-        items.forEachIndexed { index, element ->
-            val expected = expectedAfter(element, record, candidateMedia)
-            val end = index + 1 + expected.size
-            val present = expected.isNotEmpty() && end <= items.size
-            if (present && items.subList(index + 1, end) == expected) owned += (index + 1 until end)
-        }
+        items.indices.forEach { owned += followUps(items, it, record, candidateMedia) }
         return owned
+    }
+
+    /** The follow-ups the record owns right after the item [at]: all it expects there, or none. */
+    fun followUps(
+        items: List<JsonElement>,
+        at: Int,
+        record: CodeModeRecord,
+        candidateMedia: Map<String, List<JsonElement>> = emptyMap(),
+    ): IntRange {
+        val expected = expectedAfter(items[at], record, candidateMedia)
+        val end = at + 1 + expected.size
+        return if (end <= items.size && items.subList(at + 1, end) == expected) at + 1 until end else IntRange.EMPTY
     }
 
     fun isCallback(element: JsonElement, owned: Set<String>): Boolean {

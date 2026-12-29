@@ -162,6 +162,22 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a client that brings its own tool of a kept call's name gets the model's calls of it`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        model()
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        rig.messages = { stream(call("toolu_own")) }
+
+        val copy = """{"role":"assistant","content":[${text(ASKING).block},${text(ANSWER).block}]}"""
+        val held = opening("Fix the bug").dropLast(1) + ",$copy,$GO_ON]"
+        val stream = rig.send(head, Turn("s1", held, toolNames = listOf("Read", TOOL)))
+
+        assertTrue("toolu_own" in stream, stream)
+        assertEquals(listOf("s1"), rig.asked.map { it.session }, "the worker answered the client's own tool")
+        assertTrue(CALL_ID in rig.provider.last(), "the answered call goes back: ${rig.provider.last()}")
+    }
+
+    @Test
     fun `a worker that fails gives the model a result saying so, and the turn goes on`() = runBlocking {
         val head = rig.head(listOf(advisor()))
         model()

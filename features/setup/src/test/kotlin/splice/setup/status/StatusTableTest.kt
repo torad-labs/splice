@@ -52,6 +52,8 @@ class StatusTableTest {
             GatewayProvider("boreal-second-runtime", "OpenAI-compatible", servedModels = 1),
         )
         val (header, short, long) = lines
+        assertTrue("models" in header && "12" in short, lines.joinToString("\n"))
+        assertTrue(listOf(short, long).all { "ready" in it }, lines.joinToString("\n"))
         assertEquals(short.indexOf("ready"), long.indexOf("ready"), lines.joinToString("\n"))
         // ...and the labels sit over their data, not one gutter to the left of it.
         assertEquals(header.indexOf("models"), short.indexOf("12"), lines.joinToString("\n"))

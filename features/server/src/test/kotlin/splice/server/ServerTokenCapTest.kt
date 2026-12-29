@@ -79,15 +79,18 @@ internal class ServerTokenCapTest {
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    /** [response] is the 429 `rate_limit_error` Claude Code waits out, with a Retry-After of a minute at most, and the
-     *  turn never reached the head. */
-    private fun assertHeld(response: HttpResponse<String>, before: Int) {
+    /** A turn with [key] is answered the 429 `rate_limit_error` Claude Code waits out, with a Retry-After of a minute
+     *  at most, and never reaches the head. The answer comes back for what a test reads from it. */
+    private fun assertHeld(key: String): HttpResponse<String> {
+        val before = reached.get()
+        val response = turn(key)
         assertEquals(429, response.statusCode(), response.body())
         val error = Json.parseToJsonElement(response.body()).jsonObject.getValue("error").jsonObject
         assertEquals("rate_limit_error", error.getValue("type").jsonPrimitive.content)
         val after = response.headers().firstValue("retry-after").map(String::toLong).orElse(0)
         assertTrue(after in 1..60, "Retry-After was $after")
         assertEquals(before, reached.get(), "a held turn reached the head")
+        return response
     }
 
     private fun setPerson(mode: ServerMode, person: String, body: JsonObject): ServerAnswer = runBlocking {
@@ -100,7 +103,7 @@ internal class ServerTokenCapTest {
         val ada = rig.keyFor("ada@team.example")
         assertEquals(200, turn(ada).statusCode())
         assertEquals(200, turn(ada).statusCode())
-        assertHeld(turn(ada), reached.get())
+        assertHeld(ada)
         assertEquals(200, turn(rig.keyFor("bob@team.example")).statusCode())
     }
 
@@ -109,8 +112,7 @@ internal class ServerTokenCapTest {
         serve()
         val ada = rig.keyFor("ada@team.example")
         repeat(2) { assertEquals(200, turn(ada).statusCode()) }
-        val held = turn(ada)
-        assertHeld(held, reached.get())
+        val held = assertHeld(ada)
         clock.pass(held.headers().firstValue("retry-after").get().toLong())
         assertEquals(200, turn(ada).statusCode())
     }
@@ -122,7 +124,7 @@ internal class ServerTokenCapTest {
         repeat(2) { assertEquals(200, turn(ada).statusCode()) }
         rig.close()
         serve()
-        assertHeld(turn(ada), reached.get())
+        assertHeld(ada)
     }
 
     @Test
@@ -131,7 +133,7 @@ internal class ServerTokenCapTest {
         assertInstanceOf(ServerAnswer.Done::class.java, setPerson(mode, "cy@team.example", tpm(1_000)))
         val cy = rig.keyFor("cy@team.example")
         assertEquals(200, turn(cy).statusCode())
-        assertHeld(turn(cy), reached.get())
+        assertHeld(cy)
         setPerson(mode, "dee@team.example", tpm(100_000))
         val dee = rig.keyFor("dee@team.example")
         repeat(3) { assertEquals(200, turn(dee).statusCode()) }
@@ -152,7 +154,7 @@ internal class ServerTokenCapTest {
 
         val hal = rig.keyFor("hal@team.example")
         repeat(2) { assertEquals(200, turn(hal).statusCode()) }
-        assertHeld(turn(hal), reached.get())
+        assertHeld(hal)
     }
 
     @Test

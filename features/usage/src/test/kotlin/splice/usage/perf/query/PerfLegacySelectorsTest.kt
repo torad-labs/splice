@@ -66,4 +66,29 @@ class PerfLegacySelectorsTest {
             assertTrue("heads" !in value)
         }
     }
+
+    @Test
+    fun `a question beside the request is refused when it sets a selector its answer would not follow`() =
+        testApplication {
+            val turns = PerfRoutes(UsageHeadLookup { listOf(head) }, WallClock { 100_000_000 })
+            application { routing { get("/turns") { turns.turns(call) } } }
+            val reasons = listOf(
+                "n%3D1%26n%3D2",
+                "head%3Dother",
+                "since%3D0",
+                "time_zone%3DAsia%2FTokyo",
+            ).map { ask ->
+                val response = client.get("/turns?head=h&ask=n%3D1&ask=$ask")
+                assertEquals(HttpStatusCode.UnprocessableEntity, response.status, ask)
+                val error = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error")
+                JsonScalars.str(error.jsonObject, "reason")
+            }
+            assertEquals(
+                listOf("duplicate_parameter") + List(3) { "ask_shares_head_since_and_time_zone_of_the_request" },
+                reasons,
+            )
+
+            val both = client.get("/turns?head=h&since=0&time_zone=UTC&ask=n%3D1&ask=n%3D1%26order%3Dprice")
+            assertEquals(HttpStatusCode.OK, both.status)
+        }
 }

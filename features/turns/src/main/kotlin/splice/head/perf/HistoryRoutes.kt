@@ -181,8 +181,6 @@ public class HistoryRoutes(
         }
     }
 
-    /** The window and moment a save carries, or null when the body does not name a window. */
-
     /** What a save body asked for. [Asked.window] is null when the body named no window splice
      *  understands, and [Asked.word] is then what it did name, for the refusal to quote. */
     private fun asked(request: String): Asked {

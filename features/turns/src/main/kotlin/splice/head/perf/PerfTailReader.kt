@@ -7,11 +7,8 @@ import splice.core.perf.PerfRowWire
 import splice.core.perf.PerfRowWire.Text
 import splice.core.perf.PerfSessionTail
 import splice.core.perf.PerfSessionTurn
-import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
-import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** The status line and boot-time session restore both read only committed rows from the same bounded tail. */
 internal class PerfTailReader(private val file: Path, private val log: LogSink, private val byteLimit: Int) {
-    private val unreadableLogged = AtomicBoolean(false)
+    private val tail = StatsTail(file, byteLimit, "perf", log)
     private val skippedRows = AtomicLong()
     private val skippedLogged = AtomicBoolean(false)
 
@@ -57,32 +54,11 @@ internal class PerfTailReader(private val file: Path, private val log: LogSink, 
     }
 
     // read is best-effort by design: a missing/corrupt file yields empty; a bad line is skipped.
-    fun rows(): List<JsonObject> {
-        // Polled readers use only committed rows; the writer reports failures without a read barrier.
-        // DR-60 (class law): only PROVEN absence — NoSuch with no NOFOLLOW entry — is the quiet
-        // empty; an inaccessible perf log degrades the same but leaves a trace instead of a
-        // silently-blank instrument.
-        val rows = Cancellables.runCatchingCancellable {
-            JsonlSink.readTail(file, byteLimit).mapNotNull { line ->
-                val row = JsonScalars.objectOrNull(Json, line)
-                if (row == null) noteSkippedRow()
-                row?.takeUnless(LivenessProbe::legacyRow)
-            }
-        }.onSuccess {
-            // ANY healthy read — an empty or all-skipped tail included — closes the unreadable
-            // episode so the next one logs again; guarded on isNotEmpty, a recovered-but-empty
-            // file kept the latch armed and the second episode silent (sweep 2026-08-31).
-            unreadableLogged.set(false)
-        }.getOrElse { failure ->
-            val genuinelyAbsent = failure is java.nio.file.NoSuchFileException &&
-                !Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-            if (!genuinelyAbsent && unreadableLogged.compareAndSet(false, true)) {
-                log("[perf] $file unreadable (${SafeFailureText.render(failure)}); stats rendered empty\n")
-            }
-            if (genuinelyAbsent) unreadableLogged.set(false)
-            emptyList()
-        }
-        return rows
+    // Polled readers use only committed rows; the writer reports failures without a read barrier.
+    fun rows(): List<JsonObject> = tail.lines().mapNotNull { line ->
+        val row = JsonScalars.objectOrNull(Json, line)
+        if (row == null) noteSkippedRow()
+        row?.takeUnless(LivenessProbe::legacyRow)
     }
 
     /** Count a dropped row, and say so ONCE per episode. Once rather than per row because a badly

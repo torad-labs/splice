@@ -33,8 +33,10 @@ internal data class RetiredRow(
     val ts: Long,
     val model: String?,
     val outcome: String,
-    /** The session's tag, the first 8 characters of its id, which the running totals are kept under. */
+    /** The session's tag, the first 8 characters of its id: what its running total is kept under when the row has no
+     *  [sessionId]. */
     val session: String?,
+    /** The session's full id, which its running total is kept under. */
     val sessionId: String?,
     val account: String?,
     /** Every whole number on the row: its token counts among its timings, read by name. */

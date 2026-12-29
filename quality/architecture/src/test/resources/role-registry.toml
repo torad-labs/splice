@@ -186,6 +186,7 @@ names = [
     "RequestEvidenceAdmission",
     "NextDaemon",
     "ClaudeHeadHere",
+    "HeadBound",
     "DesktopSeatdPresence",
     "ProvidersConfiguredProbe",
     "CodeModeServed",
@@ -238,6 +239,9 @@ shared BooleanSupplier would make every one of those substitutions compile. Conf
 fix session for a splice.toml boot refuses and answers whether every finding was fixed: its true lets `splice \
 restart` read the file again and go on to stop and start a daemon, so wired where a probe is wanted it would \
 restart on a read, and a probe wired here would restart on a file still broken. \
+HeadBound (TurnPathProbeLoop.kt, 2026-12-29) asks, at every tick of the turn-path probe, whether this head's own \
+server runs, so another program behind its port is never probed as the head. DaemonDraining beside it asks whether the \
+whole daemon is stopping: swapped, the probe would run only while the daemon stops. \
 ProgressLineOn (2026-10-10) asks, at every heartbeat of a quiet turn, whether splice may write its own status line \
 to the client; it says nothing about the client being gone or the transcript being viewable, and swapped with either it \
 would write the line to a hung-up socket or hide the wait from a user who left it on. McpShareChoice (integrations/claude-code McpSharing.kt, 2026-10-13) \

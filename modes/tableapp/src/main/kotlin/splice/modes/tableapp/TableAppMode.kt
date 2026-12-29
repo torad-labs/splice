@@ -41,9 +41,9 @@ internal class TableAppMode : Mode {
 
     private fun parseTable(markdown: String): ParsedTable? {
         val pipeLines = markdown.lines().map { it.trim() }.filter { '|' in it }
-        if (pipeLines.size < 2 || !isSeparator(pipeLines[1])) return null
+        if (pipeLines.size < 2) return null
         val headers = splitCells(pipeLines[0])
-        if (headers.isEmpty()) return null
+        if (!isSeparator(pipeLines[1], headers.size)) return null
         val rows = pipeLines.drop(2).map { line ->
             val cells = splitCells(line)
             List(headers.size) { idx -> cells.getOrElse(idx) { "" } }
@@ -56,8 +56,11 @@ internal class TableAppMode : Mode {
         line.removePrefix("|").replace(CLOSING_PIPE, "").split(COLUMN_BREAK)
             .map { it.trim().replace(ESCAPED_PIPE, "|") }
 
-    private fun isSeparator(line: String): Boolean =
-        '-' in line && line.all { it == '|' || it == '-' || it == ':' || it.isWhitespace() }
+    /** Whether [line] marks each of the header's [width] columns, as `---` with an optional `:` on either side. */
+    private fun isSeparator(line: String, width: Int): Boolean {
+        val markers = splitCells(line)
+        return markers.size == width && markers.all(COLUMN_MARKER::matches)
+    }
 
     private fun string(input: JsonObject, key: String): String? =
         (input[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -67,6 +70,7 @@ internal class TableAppMode : Mode {
 
 private const val ESCAPED_PIPE = "\\|"
 private val COLUMN_BREAK = Regex("""(?<!\\)\|""")
+private val COLUMN_MARKER = Regex(":?-+:?")
 private val CLOSING_PIPE = Regex("""(?<!\\)\|$""")
 
 // why: minimum dash count in the fallback Markdown separator row so short column headers stay valid GFM.

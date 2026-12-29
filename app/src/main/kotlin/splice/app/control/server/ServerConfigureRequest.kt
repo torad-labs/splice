@@ -55,8 +55,8 @@ internal object ServerConfigureReader {
         val drain = optionalInt(body, FIELD_DRAIN_SECONDS)
         val start = optionalBoolean(body, FIELD_START)
         return when {
-            commands == null -> ServerConfigureParse.Invalid("commands must be a JSON array of command names")
-            admins == null -> ServerConfigureParse.Invalid("admins must be a JSON array of emails")
+            commands == null -> ServerConfigureParse.Invalid("commands must be a JSON array of names, each a string")
+            admins == null -> ServerConfigureParse.Invalid("admins must be a JSON array of emails, each a string")
             tlsCert == null -> ServerConfigureParse.Invalid("tls_cert must be a string path or null")
             tlsKey == null -> ServerConfigureParse.Invalid("tls_key must be a string path or null")
             drain == null -> ServerConfigureParse.Invalid("drain_seconds must be a whole number of seconds")
@@ -78,7 +78,7 @@ internal object ServerConfigureReader {
         val array = element as? JsonArray ?: return null
         val out = mutableListOf<String>()
         for (item in array) {
-            val text = JsonScalars.str(item)?.trim() ?: return null
+            val text = (item as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: return null
             if (text.isNotEmpty()) out += text
         }
         return out

@@ -89,6 +89,27 @@ private class Harness {
         }
     }
 
+    /** The runners of a direct turn that this harness finishes, on steps of its own. */
+    fun runners() = RoundRunners(
+        steps = testRoundSteps(),
+        key = "t",
+        log = { },
+        signals = signals(),
+        finish = { finish(it) },
+    )
+
+    /** [rounds] in order through a re-anchor runner under [reanchor]. */
+    suspend fun drive(rounds: ArrayDeque<suspend () -> TurnOutcome>, reanchor: ReanchorPolicy) {
+        ReanchorRunner(
+            steps = testRoundSteps(),
+            key = "t",
+            log = { },
+            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
+            finish = { finish(it) },
+            signals = signals(),
+        ).run(continuationBody(), reanchor)
+    }
+
     fun count(event: String) = frames.count { it.startsWith("event: $event\n") }
 }
 
@@ -131,14 +152,7 @@ class ReanchorRunnerTest {
             h.emitter.closeBlock(i)
             TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage(outputTokens = 5))
         }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(continuationBody(), ReanchorPolicy { continuationBody() })
+        h.drive(rounds, ReanchorPolicy { continuationBody() })
 
         assertEquals(1, h.count("message_start"), "exactly one message_start across rounds")
         assertEquals(1, h.count("message_stop"), "exactly one clean terminal")
@@ -160,14 +174,7 @@ class ReanchorRunnerTest {
             // lost-terminal recovery: the model correctly adds nothing on the continuation
             TurnOutcome.Success(hasToolUse = false, incomplete = false, usage = Usage(outputTokens = 1))
         }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(continuationBody(), ReanchorPolicy { continuationBody() })
+        h.drive(rounds, ReanchorPolicy { continuationBody() })
 
         val success = h.finished as TurnOutcome.Success
         assertTrue(success.text.emittedText, "round-1's forwarded text must count for the honesty gate")
@@ -243,14 +250,7 @@ class ReanchorRunnerTest {
             h.emitter.closeBlock(i) // the block CLOSED: content_block_stop already reached the client
             retryableFailure(outputTokens = 9, hasToolUse = true)
         }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(continuationBody(), ReanchorPolicy { null }) // NO continuation is available
+        h.drive(rounds, ReanchorPolicy { null }) // NO continuation is available
 
         val success = h.finished as TurnOutcome.Success
         assertTrue(success.hasToolUse, "the salvaged turn carries the completed tool call")
@@ -382,14 +382,7 @@ class FoldRunnerReanchorTest {
         val rounds = ArrayDeque<suspend () -> TurnOutcome>()
         rounds.add { retryableFailure(outputTokens = 8) }
         rounds.add { TurnOutcome.ClientAbandoned() }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(rounds.removeFirst().invoke()) },
-            finish = { h.finish(it) },
-            signals = h.signals(),
-        ).run(continuationBody(), ReanchorPolicy { continuationBody() })
+        h.drive(rounds, ReanchorPolicy { continuationBody() })
         assertEquals(1, h.absorbed.size, "the absorbed round failure must reach the health hook")
         val abandoned = h.finished as TurnOutcome.ClientAbandoned
         assertEquals(8, abandoned.salvagedUsage.outputTokens, "absorbed burn must ride the abandonment")
@@ -415,7 +408,10 @@ class FoldRunnerReanchorTest {
             ),
         ).run(continuationBody()) { null }
         assertEquals(0, asks)
-        assertNull(h.finished as? TurnOutcome.Success)
+        val failure = h.finished as TurnOutcome.Failure
+        assertEquals(FailureCause.Path.Stalled(Stall.IDLE), failure.cause, "the turn ends on the round's own failure")
+        assertEquals(1, h.count("error"), "the turn still finishes with the honest error")
+        assertEquals(0, h.count("message_stop"), "never a fabricated clean stop")
     }
 
     // DR-89 (runtime sweep): trigger-A — the truncated-reasoning fold on a SUCCESS — was the only
@@ -509,6 +505,24 @@ class ReanchorRunnerSearchTest {
         assertEquals(1, h.count("message_stop"))
     }
 
+    /** One search round under [signals], finished by [h]: how often the controller was asked for more work. */
+    private suspend fun searchAsks(h: Harness, signals: RunnerSignals): Int {
+        var asks = 0
+        ReanchorRunner(
+            steps = testRoundSteps(),
+            key = "t",
+            log = { },
+            postRound = { RoundResult.Outcome(searchSuccess()) },
+            finish = { h.finish(it) },
+            signals = signals,
+            toolSearch = ToolSearchPolicy {
+                asks++
+                continuationBody()
+            },
+        ).run(continuationBody(), reanchor = null)
+        return asks
+    }
+
     // The veto itself survived DR-7; its REASON did not. This name used to end "its cancellation
     // owns the turn", which described a watchdog that killed the whole turn — an Idle fire now
     // reaps one round and the turn continues. What still holds is narrower: a search asks the model
@@ -517,20 +531,7 @@ class ReanchorRunnerSearchTest {
     @Test
     fun `a watchdog fire never continues a search - more work on a spent budget`() = runTest {
         val h = Harness()
-        var asks = 0
-        val search = ToolSearchPolicy {
-            asks++
-            continuationBody()
-        }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(searchSuccess()) },
-            finish = { h.finish(it) },
-            signals = h.signals(watchdog = true),
-            toolSearch = search,
-        ).run(continuationBody(), reanchor = null)
+        val asks = searchAsks(h, h.signals(watchdog = true))
         assertEquals(0, asks, "the controller is never consulted after a watchdog fire")
         assertEquals(1, h.count("message_stop"))
     }
@@ -538,21 +539,8 @@ class ReanchorRunnerSearchTest {
     @Test
     fun `a gone client never continues a search`() = runTest {
         val h = Harness()
-        var asks = 0
-        val search = ToolSearchPolicy {
-            asks++
-            continuationBody()
-        }
-        ReanchorRunner(
-            steps = testRoundSteps(),
-            key = "t",
-            log = { },
-            postRound = { RoundResult.Outcome(searchSuccess()) },
-            finish = { h.finish(it) },
-            signals = h.signals(gone = true),
-            toolSearch = search,
-        ).run(continuationBody(), reanchor = null)
-        assertEquals(0, asks)
+        val asks = searchAsks(h, h.signals(gone = true))
+        assertEquals(0, asks, "the controller is never consulted for a gone client")
         assertEquals(1, h.count("message_stop"))
     }
 
@@ -636,7 +624,10 @@ class FoldRunnerSearchTest {
                 outputTokens = 2,
             )
         }
-        rounds.add { _ ->
+        rounds.add { sink ->
+            val i = sink.openText()
+            sink.textDelta(i, "final")
+            sink.closeBlock(i)
             TurnOutcome.Success(
                 hasToolUse = false,
                 incomplete = false,
@@ -663,6 +654,9 @@ class FoldRunnerSearchTest {
         val success = h.finished as TurnOutcome.Success
         assertEquals("final", success.text.bodyText, "the buffered never-sent prose must not leak into the merge")
         assertEquals("live reasoning", success.text.thinkingText, "live-streamed thinking belongs in the mirror merge")
+        val shown = h.frames.filter { it.contains("text_delta") }
+        assertEquals(1, shown.size, "only the answer's own text reaches the client: $shown")
+        assertTrue(shown.single().contains("\"text\":\"final\""), "the discarded round's prose was sent: $shown")
         assertEquals(1, h.count("message_stop"))
     }
 
@@ -707,6 +701,8 @@ class FoldRunnerSearchTest {
             consultedForSearchingRound,
             "fold continuation wins on round 1; the search gate never sees that round's outcome",
         )
+        val success = h.finished as TurnOutcome.Success
+        assertEquals(1, success.usage.outputTokens, "the fold continued: only round 2 reports output")
         assertEquals(1, h.count("message_stop"))
     }
 }
@@ -722,14 +718,7 @@ class RoundStrategySingleRoundTest {
         val h = Harness()
         RoundStrategy(
             emitter = h.emitter,
-            runners = RoundRunners(
-                steps = testRoundSteps(),
-                key = "t",
-                log = { },
-                signals = h.signals(),
-                finish = { h.finish(it) },
-                toolSearch = null,
-            ),
+            runners = h.runners(),
             postRoundToSink = { _, _ -> error("the single-round path must not buffer") },
             postRound = { RoundResult.Outcome(retryableFailure(outputTokens = 11)) },
         ).run(continuationBody(), fold = null, reanchor = null)
@@ -761,13 +750,7 @@ class RoundStrategyUsageObservationTest {
         val thrown = try {
             RoundStrategy(
                 emitter = h.emitter,
-                runners = RoundRunners(
-                    steps = testRoundSteps(),
-                    key = "t",
-                    log = { },
-                    signals = h.signals(),
-                    finish = { h.finish(it) },
-                ),
+                runners = h.runners(),
                 postRoundToSink = { _, _ -> error("the direct code-mode path must not buffer") },
                 postRound = {
                     when (++posts) {
@@ -805,13 +788,7 @@ class RoundStrategyUsageObservationTest {
         var seen: TurnPerf? = null
         RoundStrategy(
             emitter = h.emitter,
-            runners = RoundRunners(
-                steps = testRoundSteps(),
-                key = "t",
-                log = { },
-                signals = h.signals(),
-                finish = { h.finish(it) },
-            ),
+            runners = h.runners(),
             postRoundToSink = { _, _ -> error("the direct code-mode path must not buffer") },
             postRound = { rawRound(toolUse = false, Usage()) },
             interception = RoundInterception(
@@ -831,13 +808,7 @@ class RoundStrategyUsageObservationTest {
         val observed = mutableListOf<TurnOutcome>()
         RoundStrategy(
             emitter = h.emitter,
-            runners = RoundRunners(
-                steps = testRoundSteps(),
-                key = "t",
-                log = { },
-                signals = h.signals(),
-                finish = { h.finish(it) },
-            ),
+            runners = h.runners(),
             postRoundToSink = { _, _ -> error("the direct path must not buffer") },
             postRound = {
                 RoundResult.Outcome(
@@ -865,13 +836,7 @@ class RoundStrategyUsageObservationTest {
             val seen = runCatching {
                 RoundStrategy(
                     emitter = h.emitter,
-                    runners = RoundRunners(
-                        steps = testRoundSteps(),
-                        key = "t",
-                        log = { },
-                        signals = h.signals(),
-                        finish = { h.finish(it) },
-                    ),
+                    runners = h.runners(),
                     postRoundToSink = { _, _ -> error("the direct path must not buffer") },
                     postRound = {
                         if (++posts == 1) RoundResult.Outcome(retryableFailure(outputTokens = 7)) else throw thrown
@@ -900,13 +865,7 @@ class RoundStrategyUsageObservationTest {
             var posts = 0
             RoundStrategy(
                 emitter = h.emitter,
-                runners = RoundRunners(
-                    steps = testRoundSteps(),
-                    key = "t",
-                    log = { },
-                    signals = h.signals(),
-                    finish = { h.finish(it) },
-                ),
+                runners = h.runners(),
                 postRoundToSink = { _, _ -> error("the direct path must not buffer") },
                 postRound = {
                     if (++posts == 1) {
@@ -952,42 +911,30 @@ class RoundRoutingEquivalenceTest {
             consulted++
             continuationBody()
         }
+        // A first round that answered: the direct path asks an empty one again, which is not this comparison.
         val success = TurnOutcome.Success(
             hasToolUse = false,
             incomplete = false,
             usage = Usage(outputTokens = 5),
+            text = RoundText(bodyText = "answer", emittedText = true),
         )
 
-        val plain = Harness()
-        RoundStrategy(
-            emitter = plain.emitter,
-            runners = RoundRunners(
-                steps = testRoundSteps(),
-                key = "t",
-                log = { },
-                signals = plain.signals(),
-                finish = { plain.finish(it) },
-                toolSearch = null,
-            ),
-            postRoundToSink = { _, _ -> error("neither branch may buffer on this path") },
-            postRound = { RoundResult.Outcome(success) },
-        ).run(continuationBody(), fold = null, reanchor = null)
+        suspend fun exercise(reanchor: ReanchorPolicy?): Harness {
+            val h = Harness()
+            RoundStrategy(
+                emitter = h.emitter,
+                runners = h.runners(),
+                postRoundToSink = { _, _ -> error("neither branch may buffer on this path") },
+                postRound = { RoundResult.Outcome(success) },
+            ).run(continuationBody(), fold = null, reanchor = reanchor)
+            return h
+        }
 
-        val wired = Harness()
-        RoundStrategy(
-            emitter = wired.emitter,
-            runners = RoundRunners(
-                steps = testRoundSteps(),
-                key = "t",
-                log = { },
-                signals = wired.signals(),
-                finish = { wired.finish(it) },
-                toolSearch = null,
-            ),
-            postRoundToSink = { _, _ -> error("neither branch may buffer on this path") },
-            postRound = { RoundResult.Outcome(success) },
-        ).run(continuationBody(), fold = null, reanchor = controller)
+        val plain = exercise(reanchor = null)
+        val wired = exercise(controller)
 
+        assertEquals(5, (plain.finished as TurnOutcome.Success).usage.outputTokens, "the plain turn finished whole")
+        assertEquals(1, plain.count("message_stop"), "and its client was told so")
         assertEquals(plain.frames, wired.frames, "the client must see identical SSE bytes on a first-round Success")
         assertEquals(plain.finished, wired.finished, "finishTurn must be handed the same outcome")
         assertEquals(0, consulted, "a first-round Success must never consult the controller at all")

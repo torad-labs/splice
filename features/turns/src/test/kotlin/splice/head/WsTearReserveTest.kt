@@ -31,7 +31,6 @@ import splice.dialect.responses.ReasoningSettings
 import splice.head.transport.WsRoundDrive
 import splice.head.transport.WsRoundInputs
 import splice.head.transport.WsRoundResult
-import splice.head.turn.ZeroEventClassifier
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -81,7 +80,7 @@ class WsTearReserveTest(@param:TempDir private val tmp: Path) {
         reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
     )
 
-    private val drive = WsRoundDrive(provider, ZeroEventClassifier { _, outcome, _, _ -> outcome })
+    private val drive = WsRoundDrive(provider)
 
     /** The round a peer tore after one event: the transport's shape, a bare tear over the close. */
     private fun tornRound(
@@ -105,7 +104,6 @@ class WsTearReserveTest(@param:TempDir private val tmp: Path) {
             scope = scope,
             turnJob = turnJob,
             frameEmittedThisRound = ClientFrameEmitted { frameEmitted },
-            eventsBase = 0,
         )
     }
 

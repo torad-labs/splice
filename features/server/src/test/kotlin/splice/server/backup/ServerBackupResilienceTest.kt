@@ -83,8 +83,25 @@ internal class ServerBackupResilienceTest {
         assertRefusesBoot(ServerBackup(to = "file://$emptyBackupDir", every = "1h"), stateDir)
     }
 
+    // The unreadable directory comes last: where the filesystem does not enforce permissions the test stops there,
+    // after the two cases that need none.
     @Test
     fun `folder snapshot target fails closed on unreadable directory, non-directory parent, and dangling symlink`() {
+        val badParentDir = Files.createDirectories(work.resolve("file-as-dir-backups"))
+        Files.writeString(badParentDir.resolve("splice-state"), "not-a-directory")
+        assertInstanceOf(
+            SnapshotRead.Failed::class.java,
+            FolderSnapshotTarget(badParentDir, Dispatchers.IO).get(LATEST_SNAPSHOT_KEY),
+        )
+
+        val symlinkDir = Files.createDirectories(work.resolve("symlink-backups"))
+        val symlinkSub = Files.createDirectories(symlinkDir.resolve("splice-state"))
+        Files.createSymbolicLink(symlinkSub.resolve("latest.json"), work.resolve("nowhere.json"))
+        assertInstanceOf(
+            SnapshotRead.Failed::class.java,
+            FolderSnapshotTarget(symlinkDir, Dispatchers.IO).get(LATEST_SNAPSHOT_KEY),
+        )
+
         val backupDir = Files.createDirectories(work.resolve("perm-backups"))
         val subDir = Files.createDirectories(backupDir.resolve("splice-state"))
         val latest = subDir.resolve("latest.json")
@@ -101,21 +118,6 @@ internal class ServerBackupResilienceTest {
         } finally {
             Files.setPosixFilePermissions(subDir, fullPerms)
         }
-
-        val badParentDir = Files.createDirectories(work.resolve("file-as-dir-backups"))
-        Files.writeString(badParentDir.resolve("splice-state"), "not-a-directory")
-        assertInstanceOf(
-            SnapshotRead.Failed::class.java,
-            FolderSnapshotTarget(badParentDir, Dispatchers.IO).get(LATEST_SNAPSHOT_KEY),
-        )
-
-        val symlinkDir = Files.createDirectories(work.resolve("symlink-backups"))
-        val symlinkSub = Files.createDirectories(symlinkDir.resolve("splice-state"))
-        Files.createSymbolicLink(symlinkSub.resolve("latest.json"), work.resolve("nowhere.json"))
-        assertInstanceOf(
-            SnapshotRead.Failed::class.java,
-            FolderSnapshotTarget(symlinkDir, Dispatchers.IO).get(LATEST_SNAPSHOT_KEY),
-        )
     }
 
     @Test

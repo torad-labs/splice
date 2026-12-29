@@ -4,7 +4,6 @@
 package splice.setup.mcp
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -36,11 +35,12 @@ class McpServiceEndpointInstallTest {
         val launch = Files.writeString(tmp.resolve("launch.json"), """{"command":"bun","args":["server.ts"]}""")
 
         install("--launch-file", launch.toString())
-        val launched = json("""{"command":"bun","args":["server.ts"],"env":{}}""")
+        val launched = Json.parseToJsonElement("""{"command":"bun","args":["server.ts"],"env":{}}""")
         assertEquals(launched, services.inputs().single().entry)
 
         install("--endpoint", ENDPOINT)
-        assertEquals(json("""{"type":"http","url":"$ENDPOINT"}"""), services.inputs().single().entry)
+        val served = Json.parseToJsonElement("""{"type":"http","url":"$ENDPOINT"}""")
+        assertEquals(served, services.inputs().single().entry)
 
         install("--launch-file", launch.toString())
         assertEquals(launched, services.inputs().single().entry, "a launch keeps nothing of the endpoint it replaces")
@@ -95,7 +95,7 @@ class McpServiceEndpointInstallTest {
         val saved = services.file("notes-api")
         val previous = Files.readString(saved)
         val entry = services.read().single { it.server.name == "notes-api" }
-        assertEquals(json(Files.readString(launch)), entry.server.entry)
+        assertEquals(Json.parseToJsonElement(Files.readString(launch)), entry.server.entry)
         assertEquals(tmp.resolve("codex-home").toString(), entry.codexHome)
         val endpoint = listOf("install", "notes-api", "--endpoint", "https://example.invalid/mcp")
         registration.persist(services, checkNotNull(parser.parse(endpoint).request))
@@ -125,6 +125,4 @@ class McpServiceEndpointInstallTest {
         val request = checkNotNull(asked(*flags)) { "the install was refused" }
         McpServiceRegistration(nothingSet).persist(services, request)
     }
-
-    private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
 }

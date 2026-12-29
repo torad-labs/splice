@@ -4,15 +4,10 @@
 // writes nothing, since an absent auto_update already reads as off.
 package splice.setup.wizard
 
-import splice.core.topology.TopologyWriteResult
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
-import splice.topology.TopologyParse
-import splice.topology.TopologyStatePaths
-import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -30,15 +25,7 @@ internal class SetupAutoUpdate(private val prompts: SetupPrompts, private val en
     /** Writes `auto_update = true` under `[daemon]` when [on], changing nothing else in [path]. False on refusal. */
     fun save(path: Path, on: Boolean): Boolean {
         if (!on) return true
-        val result = Cancellables.runCatchingBestEffort {
-            val current = TopologyLoader.read(path)
-            val backups = TopologyStatePaths(env).of(current).configBackupsDir
-            val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
-            writer.write(current.copy(daemon = current.daemon.copy(autoUpdate = true)), writer.tree(current))
-        }.onFailure { HandledFailures.record("setup.auto_update.save", it) }
-        val refused = result.getOrNull() as? TopologyWriteResult.Refused
-        val why = refused?.findings?.joinToString("; ") { it.text() }
-            ?: result.exceptionOrNull()?.let(SafeFailureText::render)
+        val why = SetupDaemonOption(env).save(path, "setup.auto_update.save") { it.copy(autoUpdate = true) }
         why?.let {
             prompts.err.line("splice: automatic updates were not turned on ($it); set [daemon] auto_update = true")
         }

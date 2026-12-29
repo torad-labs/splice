@@ -12,10 +12,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.mcp.harness.CodexRpcSync
-import splice.mcp.harness.CodexRpcSyncResult
-import splice.mcp.harness.McpFrontCheck
-import splice.mcp.harness.McpHarnessSyncSeams
 import splice.setup.TestHost
 import splice.setup.mcp.McpHarnessCli
 import splice.setup.wizard.SetupMcpSync
@@ -41,12 +37,7 @@ class McpMoveAllTest(@param:TempDir private val tmp: Path) {
             else -> null
         }
     }
-    private val seams = McpHarnessSyncSeams(
-        osName = "Linux",
-        frontLive = McpFrontCheck { _, _ -> false },
-        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
-        bearerOverride = { "TEST-BEARER" },
-    )
+    private val seams = OfflineMcp.seams()
     private val said = StringBuilder()
 
     @BeforeEach

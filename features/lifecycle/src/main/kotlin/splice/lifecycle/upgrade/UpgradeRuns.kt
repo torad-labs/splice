@@ -26,6 +26,7 @@ import splice.core.json.SpliceJson
 import splice.core.terminal.ANSWER_NEEDED_EXIT
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.lifecycle.LogTail
 import splice.lifecycle.release.ReleaseDirectories
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,6 +43,9 @@ internal const val RUN_EXIT = "exit"
 // why: a run the shell has not yet written its pid for is still starting; the launcher waits a few
 // seconds for that pid, and a shell that has not written it in this long never started.
 private const val START_GRACE_MS = 30_000L
+
+// why: the system reports a process's start to the second at worst, so the shell may read as started just after its pid file.
+private const val START_CLOCK_SLACK_MS = 2_000L
 
 // why: the console shows the run's progress, not its archive: the upgrade prints a few dozen lines, and
 // this bounds a run that printed far more (a doctor report) without cutting a normal one.
@@ -113,6 +117,7 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
     private val layout = UpgradeLayout(env)
     private val root: Path = layout.share.resolve("upgrade-runs")
     private val json = SpliceJson.ignoreUnknown
+    private val log = LogTail(OUTPUT_LINES)
 
     // Serialize only creation. Once the launcher returns the on-disk run is authoritative across daemon restarts.
     private val starting = ReentrantLock()
@@ -152,11 +157,13 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
     }
 
     /** The newest run, or null when the console never started one. */
-    public fun latest(): UpgradeRunView? {
-        if (!Files.isDirectory(root)) return null
-        val newest = Files.list(root).use { dirs -> dirs.filter { Files.isRegularFile(it.resolve(RUN_FILE)) }.toList() }
-            .maxByOrNull { it.fileName.toString() } ?: return null
-        return view(newest)
+    public fun latest(): UpgradeRunView? = recorded().firstOrNull()?.let(::view)
+
+    /** The runs that have their record, newest first: a start that died before writing one left only a folder. */
+    private fun recorded(): List<Path> {
+        if (!Files.isDirectory(root)) return emptyList()
+        return Files.list(root).use { dirs -> dirs.filter { Files.isRegularFile(it.resolve(RUN_FILE)) }.toList() }
+            .sortedByDescending { it.fileName.toString() }
     }
 
     /** A version is one normalized SemVer segment, `v` optional (UpgradeLayout.versionDir's own check,
@@ -190,11 +197,15 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
     private fun finished(dir: Path): UpgradeRunState? =
         exitCode(dir)?.let { if (it == 0) UpgradeRunState.SUCCEEDED else UpgradeRunState.FAILED }
 
-    /** The shell's pid is alive, or it has not written one yet and the run is still young. */
+    /** The shell is alive, or it has not written its pid yet and the run is still young. The shell started before it wrote
+     *  its pid, so a process under that pid that started later is another one that took the number over. */
     private fun alive(dir: Path, started: Long): Boolean {
-        val pid = read(dir.resolve(RUN_PID))?.toLongOrNull()
-            ?: return System.currentTimeMillis() - started < START_GRACE_MS
-        return ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+        val file = dir.resolve(RUN_PID)
+        val pid = read(file)?.toLongOrNull() ?: return System.currentTimeMillis() - started < START_GRACE_MS
+        val written = Files.getLastModifiedTime(file).toInstant().plusMillis(START_CLOCK_SLACK_MS)
+        return ProcessHandle.of(pid).filter { it.isAlive }
+            .map { shell -> shell.info().startInstant().map { it <= written }.orElse(true) }
+            .orElse(false)
     }
 
     private fun exitCode(dir: Path): Int? = read(dir.resolve(RUN_EXIT))?.toIntOrNull()
@@ -202,7 +213,7 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
     private fun output(dir: Path): List<String> {
         val file = dir.resolve(RUN_OUTPUT)
         if (!Files.isRegularFile(file)) return emptyList()
-        return Files.readAllLines(file).takeLast(OUTPUT_LINES).map { it.replace(ANSI, "") }
+        return log.read(file).map { it.replace(ANSI, "") }
     }
 
     /** The file's trimmed text, or null while the run's shell has not written it (or wrote nothing yet). */
@@ -217,9 +228,7 @@ public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLaunche
 
     /** The newest [KEPT_RUNS] stay; a run still going is never removed. */
     private fun prune() {
-        val runs = Files.list(root).use { dirs -> dirs.filter(Files::isDirectory).toList() }
-            .sortedByDescending { it.fileName.toString() }
-        runs.drop(KEPT_RUNS).filter { view(it).state != UpgradeRunState.RUNNING }.forEach(layout::discard)
+        recorded().drop(KEPT_RUNS).filter { view(it).state != UpgradeRunState.RUNNING }.forEach(layout::discard)
     }
 }
 

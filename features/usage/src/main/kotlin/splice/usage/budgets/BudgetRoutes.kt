@@ -2,7 +2,7 @@
 // warn and block", one of the table-stakes items the operator kept in.
 //
 //   GET /api/budgets   {budgets: Budget[], unreadable: string|null, day_resets_at_epoch_ms: number|null, day_started_at_epoch_ms: number|null} —
-//                       unreadable names why the list is empty when budgets.json does not parse (V4-296);
+//                       unreadable names why the list is empty when budgets.json can't be used (V4-296);
 //                       every head runs unbudgeted then. day_resets_at_epoch_ms is when the budget day next
 //                       rolls over, as admission draws it, so a console on another clock draws the same day
 //   PUT /api/budgets   body {budgets: Budget[]} -> the set as SAVED (console/src/entities/budget/api:

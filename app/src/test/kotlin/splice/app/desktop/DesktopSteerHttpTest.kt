@@ -432,12 +432,12 @@ internal class DesktopSteerHttpTest {
             )
         }
 
-        fun delivery() = DesktopPeerDirectDelivery(
+        fun delivery(mailbox: PeerMailbox = peer.mailbox) = DesktopPeerDirectDelivery(
             steer = { null },
-            mail = { peer.mailbox },
+            mail = { mailbox },
             log = LogSink {},
             store = store,
-            timing = DesktopDeliveryTiming(steerStatusPollMs = 20L, unknownAuditWaitMs = 250L),
+            timing = DesktopDeliveryTiming(receiptWaitMs = 50L, steerStatusPollMs = 20L, unknownAuditWaitMs = 250L),
         )
 
         fun input(text: String, from: String = main) = buildJsonObject {
@@ -537,6 +537,49 @@ internal class DesktopSteerHttpTest {
                     val next = Json.parseToJsonElement(request("later").bodyAsText()).jsonObject
                     assertEquals(first["text"], next["text"])
                     assertTrue(first["id"] != next["id"])
+                }
+            }
+        }
+
+    @Test
+    fun `restart before the first audit row never reissues a lost handoff and still sees the late start`() =
+        UserHome.within(tempDir.resolve("thread-in-flight")) {
+            val fx = threadFixture()
+            lateinit var text: String
+            fx.delivery().use { first ->
+                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = first.threads)
+                testApplication {
+                    routing { rig.routes.register(this) }
+                    first.startRecovery()
+                    val sent = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"old","timeout_ms":750}""")
+                    }
+                    assertEquals(HttpStatusCode.OK, sent.status)
+                    text = Json.parseToJsonElement(sent.bodyAsText()).jsonObject.getValue("text").jsonPrimitive.content
+                    assertTrue(text.contains("mail msg-busy"))
+                    // The main chat got its ticket. Neither its callback nor Desktop's audit reached Splice.
+                }
+            }
+            val reopened = PeerMailbox(fx.store, fx.peer.stateDir, LogSink {})
+            fx.delivery(reopened).use { restarted ->
+                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = restarted.threads)
+                testApplication {
+                    routing { rig.routes.register(this) }
+                    suspend fun request() = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"after","timeout_ms":750}""")
+                    }
+                    restarted.startRecovery()
+                    assertEquals(HttpStatusCode.NoContent, request().status)
+                    assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                    val start = """{"type":"command_lifecycle","command_uuid":"in-thread","state":"started"}"""
+                    Files.writeString(fx.audit, fx.input(text) + start + "\n")
+                    val next = Json.parseToJsonElement(request().bodyAsText()).jsonObject
+                    assertTrue(next.getValue("text").jsonPrimitive.content.contains("mail msg-idle"))
+                    assertEquals(1L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
                 }
             }
         }

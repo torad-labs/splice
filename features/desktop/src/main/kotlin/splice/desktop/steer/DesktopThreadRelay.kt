@@ -1,6 +1,5 @@
 package splice.desktop.steer
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -10,13 +9,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peerhost.owner.DesktopProjectChatLiveness
 import splice.upstream.codemode.ProcessWaiter
 import java.util.UUID
 
 internal fun interface ThreadObservation {
-    suspend operator fun invoke(): MailCommand
+    suspend operator fun invoke(ticket: PeerThreadTicket): MailCommand
 }
 
 /** An instruction for the main chat's mod, never a prompt for the main chat. */
@@ -34,14 +34,9 @@ public class DesktopThreadRelay internal constructor(
     private val timing: DesktopDeliveryTiming,
     private val waiter: ProcessWaiter,
 ) {
-    private data class Claim(val session: String, val turn: String) {
-        val id = UUID.randomUUID().toString()
-        val refused = CompletableDeferred<Boolean>()
-    }
-
-    private class Pending(val message: DesktopProjectMail, val observe: ThreadObservation) {
-        var claim: Claim? = null
-        var refusedTurn: String? = null
+    private class Pending(val message: DesktopProjectMail, val observe: ThreadObservation, prior: PeerThreadTicket?) {
+        var claim = prior?.takeUnless { it.refused == true }
+        var refusedTurn = prior?.takeIf { it.refused == true }?.turn
 
         fun available(turn: String): Boolean = claim == null && refusedTurn != turn
     }
@@ -53,17 +48,20 @@ public class DesktopThreadRelay internal constructor(
     private val journal = DesktopJournalMail()
     private val messages = setOf("message")
 
-    internal fun offer(message: DesktopProjectMail, observe: ThreadObservation) {
+    internal fun prior(message: DesktopProjectMail): PeerThreadTicket? =
+        mail()?.threadTicket(message.peer)?.takeIf { it.message == message.steerId }
+
+    internal fun offer(message: DesktopProjectMail, prior: PeerThreadTicket?, observe: ThreadObservation) {
+        val item = Pending(message, observe, prior)
         synchronized(lock) {
-            pending.putIfAbsent(message.steerId, Pending(message, observe))
-            changes.update { it + 1 }
+            if (pending.putIfAbsent(message.steerId, item) != null) return
+            if (item.claim == null) changes.update { it + 1 } else follow(item)
         }
     }
 
     internal fun remove(message: DesktopProjectMail) {
         synchronized(lock) {
-            val removed = pending.remove(message.steerId) ?: return
-            removed.claim?.refused?.cancel()
+            pending.remove(message.steerId) ?: return
             changes.update { it + 1 }
         }
     }
@@ -76,10 +74,13 @@ public class DesktopThreadRelay internal constructor(
 
     /** A refusal can be tried on a later main-chat turn. Even a positive response is not a receipt. */
     public fun report(session: String, id: String, refused: Boolean): Boolean = synchronized(lock) {
-        val claim = pending.values.firstNotNullOfOrNull { item ->
-            item.claim?.takeIf { it.id == id && it.session == session }
-        }
-        claim?.refused?.complete(refused) == true
+        val item = pending.values.firstOrNull { it.claim?.id == id } ?: return false
+        val claim = checkNotNull(item.claim)
+        if (claim.session != session || claim.refused != null) return false
+        val result = claim.copy(refused = refused)
+        checkNotNull(mail()).recordThreadTicket(item.message.peer, result)
+        item.claim = result
+        true
     }
 
     internal fun destination(message: DesktopProjectMail) =
@@ -98,17 +99,23 @@ public class DesktopThreadRelay internal constructor(
     private fun claim(item: Pending, session: String, turn: String, thread: String): ThreadDispatch? {
         val message = item.message
         val verified = head(message.peer)?.takeIf { it.formatted == message.formatted } ?: return null
-        val claim = Claim(session, turn)
+        val claim = PeerThreadTicket(message.steerId, session, turn, UUID.randomUUID().toString())
         synchronized(lock) {
             if (pending[message.steerId] !== item || !item.available(turn)) return null
+            // From this write onwards a lost HTTP response is ambiguous, even across a daemon handover.
+            checkNotNull(mail()).recordThreadTicket(message.peer, claim)
             item.claim = claim
         }
+        follow(item)
+        return ThreadDispatch(claim.id, thread, verified.formatted)
+    }
+
+    private fun follow(item: Pending) {
         scope.launch {
             Cancellables.runCatchingCancellable {
-                watch(item, claim)
+                watch(item)
             }.onFailure { HandledFailures.record("desktop.thread_relay.audit", it) }
         }
-        return ThreadDispatch(claim.id, thread, verified.formatted)
     }
 
     private fun head(peer: String): DesktopProjectMail? {
@@ -117,32 +124,28 @@ public class DesktopThreadRelay internal constructor(
         return journal.read(peer, row)
     }
 
-    private suspend fun watch(item: Pending, claim: Claim) {
-        var refused = withTimeoutOrNull(timing.unknownAuditWaitMs) { claim.refused.await() }
-        var command = item.observe()
-        if (refused == null && command == MailCommand.ABSENT) {
-            // A cold host may still be starting. Keep the ticket, not an active retry loop.
-            refused = claim.refused.await()
-            command = item.observe()
-        }
-        if (refused == true && command == MailCommand.ABSENT) {
-            synchronized(lock) {
-                item.refusedTurn = claim.turn
-                item.claim = null
-                changes.update { it + 1 }
-            }
-            return
-        }
-        // The native reply and the audit append can arrive in either order.
+    private fun currentClaim(item: Pending): PeerThreadTicket? = synchronized(lock) {
+        if (pending[item.message.steerId] === item) item.claim else null
+    }
+
+    private suspend fun watch(item: Pending) {
+        // Observe the recipient even when the main chat never reports back. Never repeat the send on silence.
         var grace = timing.unknownAuditWaitMs
-        while (command == MailCommand.ABSENT && grace > 0L) {
-            waiter.wait(timing.steerStatusPollMs)
+        while (true) {
+            val claim = currentClaim(item) ?: return
+            val command = item.observe(claim)
+            if (command == MailCommand.STARTED || command == MailCommand.REJECTED) return
+            if (claim.refused == true && command == MailCommand.ABSENT) {
+                synchronized(lock) {
+                    item.refusedTurn = claim.turn
+                    item.claim = null
+                    changes.update { it + 1 }
+                }
+                return
+            }
+            val slow = grace <= 0L && command == MailCommand.ABSENT
+            waiter.wait(if (slow) timing.receiptWaitMs else timing.steerStatusPollMs)
             grace -= timing.steerStatusPollMs
-            command = item.observe()
-        }
-        while (command == MailCommand.SUBMITTED && synchronized(lock) { pending[item.message.steerId] === item }) {
-            waiter.wait(timing.steerStatusPollMs)
-            command = item.observe()
         }
     }
 }

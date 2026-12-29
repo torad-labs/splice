@@ -17,8 +17,10 @@ import splice.core.util.WallClock
 import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.journal.PROGRESS_LOG
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.journal.PeerJournalFiles
 import splice.sessions.peer.journal.PeerOutboxLog
 import splice.sessions.peer.journal.PeerProgressLog
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
@@ -85,6 +87,12 @@ public class PeerMailbox(
     override fun counts(name: String): InboxCounts = journal(name).counts().let { InboxCounts(it.total, it.unread) }
 
     override fun ack(name: String, through: Long): Long = journal(name).ackThrough(through)
+
+    override fun threadTicket(name: String): PeerThreadTicket? = PeerJournalFiles(dir(name)).threadTicket()
+
+    override fun recordThreadTicket(name: String, ticket: PeerThreadTicket) {
+        PeerJournalFiles(dir(name)).recordThreadTicket(ticket)
+    }
 
     override fun readCursor(name: String): Long = journal(name).readCursor()
 

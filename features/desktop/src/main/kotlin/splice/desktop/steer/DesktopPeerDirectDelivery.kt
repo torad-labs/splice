@@ -13,6 +13,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
@@ -28,6 +29,7 @@ private const val JOURNAL_WAIT_ATTEMPTS: Int = 20
 private const val JOURNAL_WAIT_STEP_MS: Long = 25L
 private const val QUEUED_REASON = "Desktop queued the message; waiting for the command to start"
 private const val THREAD_REASON = "Queued in the Project inbox until its main chat can send to this thread"
+private const val THREAD_PENDING_REASON = "Waiting for the Project thread to confirm the handoff; not sending it again"
 private const val NEXT_TURN_REASON = "Waiting in the Project inbox for the chat’s next turn"
 private const val DEFAULT_RECEIPT_WAIT_MS: Long = 5_000L
 private const val DEFAULT_STEER_STATUS_POLL_MS: Long = 1_000L
@@ -88,6 +90,15 @@ public class DesktopPeerDirectDelivery(
 
         fun entered(active: ActiveDesktopSteer): Boolean =
             handoff != null && active()?.status(message.steerId)?.delivery == SteerDelivery.ENTERED
+
+        suspend fun waitingForThread(ticket: PeerThreadTicket?) {
+            val reason = when {
+                command == MailCommand.SUBMITTED -> QUEUED_REASON
+                ticket == null || ticket.refused == true -> THREAD_REASON
+                else -> THREAD_PENDING_REASON
+            }
+            waiting(reason)
+        }
 
         suspend fun waiting(reason: String) {
             if (reason != lastReason) {
@@ -270,10 +281,11 @@ public class DesktopPeerDirectDelivery(
         when {
             task.command == MailCommand.SUBMITTED -> task.waiting(QUEUED_REASON)
             canRelay && threads.destination(task.message) != null -> {
-                task.waiting(THREAD_REASON)
-                threads.offer(task.message) {
+                val ticket = threads.prior(task.message)
+                task.waitingForThread(ticket)
+                threads.offer(task.message, ticket) { dispatch ->
                     if (settled(task)) return@offer MailCommand.STARTED
-                    if (task.command == MailCommand.SUBMITTED) task.waiting(QUEUED_REASON)
+                    task.waitingForThread(dispatch)
                     task.command
                 }
             }

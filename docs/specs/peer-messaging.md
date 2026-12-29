@@ -369,8 +369,11 @@ There is one JSON object per line, appended and flushed with `force(true)` befor
   Desktop records the main chat as the transporting peer; the body names the original authenticated
   sender and mail ID. The main model never receives a prompt to forward. A dispatch is not a receipt:
   the target's peer input and command start must match. Until a main chat is available, mail stays
-  queued. Recovery checks existing evidence before offering unread thread mail. No window or input
-  device is used. The relay never handles signed human input, tool approvals, or decision answers.
+  queued. Splice records the ticket before returning the message to the main chat. After a restart
+  the same unread head waits for its command start or inbox acknowledgement, even when both the
+  callback and the first audit row were missing at shutdown. Only an explicit refusal without a
+  command allows a new ticket on a later turn. No window or input device is used. The relay never
+  handles signed human input, tool approvals, or decision answers.
 - **`replyTo`.** A message's `from` carries `replyTo` only when the envelope named another address than the
   frame (1.3), as a Claude Code peer's sends do. Receipts go to `address`; a reply goes to `replyTo` when it
   is there.

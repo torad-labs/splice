@@ -12,6 +12,7 @@ import splice.core.harness.HarnessCatalog
 import splice.core.topology.ShareConfig
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Path
@@ -79,6 +80,12 @@ public interface PeerMail {
 
     /** Moves the read cursor to [through]; the cursor as it then stands. */
     public fun ack(name: String, through: Long): Long
+
+    /** Latest Project thread dispatch, independent of the read cursor and any eventual receipt. */
+    public fun threadTicket(name: String): PeerThreadTicket?
+
+    /** Persist the handoff before exposing its payload to the main chat. */
+    public fun recordThreadTicket(name: String, ticket: PeerThreadTicket)
 
     /** The last seq acknowledged for [name], or 0. */
     public fun readCursor(name: String): Long = 0L

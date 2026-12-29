@@ -35,9 +35,9 @@ internal class ManifestKeys(
             ?: null.also { fault.report("$prefix$key is not true or false") }
     }
 
-    /** A list of strings; null when absent (a finding when [required]) or not a list of strings. */
-    fun strings(key: String, required: Boolean = true): List<String>? {
-        val value = table[key] ?: return null.also { if (required) fault.report("$prefix$key is missing") }
+    /** A list of strings; null when absent, or (and a finding) when it is not a list of strings. */
+    fun strings(key: String): List<String>? {
+        val value = table[key] ?: return null
         val list = (value as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
         if (list == null || null in list) return null.also { fault.report("$prefix$key is not a list of strings") }
         return list.filterNotNull()

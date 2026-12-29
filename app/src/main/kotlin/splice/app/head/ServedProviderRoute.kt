@@ -92,7 +92,7 @@ internal class ServedProviderRoute(
     override suspend fun login(): ProviderLogin = logins.of(
         liveLoginAuth(),
         forwardsClientAuth,
-        route.wired.liveAccounts.map { it.label },
+        route.wired.liveAccounts.filter { it.credential.present }.map { it.label },
         ctx.faultPlan.loginCommand,
     )
 

@@ -109,8 +109,12 @@ public class DaemonRoutes(
             }
             is RestartTaken.Accepted -> {
                 val body = phaseJson(taken.phase, handsOver).toString()
-                call.respondText(body, ContentType.Application.Json, HttpStatusCode.Accepted)
-                if (taken.phase is RestartPhase.Draining) shutdown()
+                // The restart is agreed by now, so a caller that has gone does not take it along.
+                try {
+                    call.respondText(body, ContentType.Application.Json, HttpStatusCode.Accepted)
+                } finally {
+                    if (taken.phase is RestartPhase.Draining) shutdown()
+                }
             }
         }
     }

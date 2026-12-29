@@ -29,6 +29,8 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.codex.RefreshedTokens
 import splice.storage.auth.InvalidGrantLatch
+import splice.upstream.credentials.CredentialText
+import splice.upstream.credentials.RefreshExchange
 import splice.upstream.credentials.RenewalStage
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Files
@@ -172,6 +174,26 @@ class CodexAuthTest {
             assertEquals("acct-1", served.accountId)
             assertEquals(0, calls.get())
             assertEquals(beforeContent, path.readText()) // no extra write
+
+            // The peer rotates once more between the read that found token-B and whatever follows the read.
+            val authJson = CodexAuthJson(
+                nowIso = { "iso-now" },
+                authPath = path,
+                clock = { 1_000L },
+                synthesizeExpiry = { mtime -> mtime },
+                log = {},
+                text = CredentialText {
+                    path.readText().also { if ("token-B" in it) path.writeText("""{"tokens":{"access_token":"C"}}""") }
+                },
+            )
+            val exchange = RefreshExchange<RefreshedTokens>(
+                call = { error("a peer's pair is adopted, not renewed") },
+                grantedAccess = { it.accessToken },
+                read = { authJson.renewalPair { _, _, _, _ -> error("nothing was granted") } },
+            )
+            val adopted = (exchange.renew("token-A") as RefreshOutcome.Refreshed).credentials
+            assertEquals(Credentials.Bearer("token-B", "acct-1"), adopted)
+            assertEquals("C", authJson.readSnapshot(60_000)?.access, "the pair on file, not the one it replaced")
         }
 
     // G1: a file whose refresh token changed but whose access token is still the one splice tried holds no

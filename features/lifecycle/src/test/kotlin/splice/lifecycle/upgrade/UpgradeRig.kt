@@ -74,7 +74,8 @@ internal abstract class UpgradeRig {
     }
 
     private fun diff(from: Path, to: Path): UpgradeExit {
-        val (gone, added) = Files.readAllLines(from) to Files.readAllLines(to)
+        // As diff itself does, whatever the bytes: a launcher someone edited need not be UTF-8.
+        val (gone, added) = listOf(from, to).map { String(Files.readAllBytes(it)).lines() }
         val body = (gone - added.toSet()).map { "-$it" } + (added - gone.toSet()).map { "+$it" }
         return UpgradeExit(if (body.isEmpty()) 0 else 1, (listOf("--- $from", "+++ $to") + body).joinToString("\n"))
     }

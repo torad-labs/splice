@@ -5,44 +5,8 @@ package splice.topology
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.io.TempDir
-import splice.core.topology.TopologyFinding
-import java.nio.file.Path
 
-class ServerAvailabilityFindingsTest {
-    @TempDir lateinit var directory: Path
-
-    /** A head served as `claude-team`, on an API-key provider. */
-    private fun head(): String =
-        """
-        [providers.box]
-        dialect = "openai-chat"
-        base_url = "http://127.0.0.1:8080/v1"
-        auth = $API_KEY
-
-        [[providers.box.models]]
-        id = "team-model"
-        label = "team-model"
-        context_window = 131072
-
-        [heads.box]
-        provider = "box"
-        port = 3190
-        discovery_prefix = "claude-box--"
-        pinned_model = "team-model"
-        [heads.box.claude]
-        command = "claude-team"
-        """.trimIndent() + "\n"
-
-    private fun server(lines: String = ""): String =
-        "[server]\nlisten = \"0.0.0.0:3443\"\ncommands = [\"claude-team\"]\n$lines\n"
-
-    /** The findings under `server`, as `check-config` lists them. */
-    private fun refused(toml: String): List<TopologyFinding> {
-        val read = ConfigFindings.read(toml, directory, configDir = directory)
-        return assertInstanceOf(ConfigRead.Refused::class.java, read).findings.filter { it.path.startsWith("server") }
-    }
-
+class ServerAvailabilityFindingsTest : TeamServerConfigFixture() {
     @Test
     fun `a state source and a completion probe boot with the words, cadence and gate the operator set`() {
         val lines = """
@@ -174,7 +138,7 @@ class ServerAvailabilityFindingsTest {
         val headlessBox = """
             [providers.box]
             dialect = "openai-chat"
-            auth = $API_KEY
+            auth = $TEAM_API_KEY
             [[providers.box.models]]
             id = "team-model"
             label = "team-model"
@@ -202,8 +166,8 @@ class ServerAvailabilityFindingsTest {
             assertEquals(setOf("box"), ready.topology.server.upstreams.keys)
         }
         val seeded = headlessBox.replace(
-            "auth = $API_KEY",
-            "auth = $API_KEY\n[[providers.box.upstreams]]\nname = \"gpu-1\"\nurl = \"http://10.0.0.21:8080/v1\"",
+            "auth = $TEAM_API_KEY",
+            "auth = $TEAM_API_KEY\n[[providers.box.upstreams]]\nname = \"gpu-1\"\nurl = \"http://10.0.0.21:8080/v1\"",
         )
         val seededRead = ConfigFindings.read(
             server("[server.upstreams.box]\nfile = \"upstreams.json\"") + seeded,
@@ -219,7 +183,7 @@ class ServerAvailabilityFindingsTest {
             [providers.claude]
             dialect = "anthropic-passthrough"
             base_url = "https://api.example/v1"
-            auth = $API_KEY
+            auth = $TEAM_API_KEY
         """.trimIndent() + "\n"
         val cases = listOf(
             "[server.upstreams.missing]\nfile = \"u.json\"" to listOf("server.upstreams.missing"),
@@ -241,5 +205,3 @@ class ServerAvailabilityFindingsTest {
         }
     }
 }
-
-private const val API_KEY = """{ kind = "api-key", env = "BOX_KEY" }"""

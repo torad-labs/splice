@@ -78,24 +78,34 @@ class LoginCommandsReconcileTest {
         assertEquals(0, debris, "a successful replacement leaves no staged debris")
     }
 
-    // The preservation half of the staged idiom: an injected collision (a non-empty directory at
-    // the staged name) fails the replacement BEFORE dst is touched. Under delete-then-create the
-    // stale entry would already be gone.
+    // The preservation half of the staged idiom: a stage that cannot be made fails the replacement BEFORE dst is
+    // touched. Under delete-then-create the stale entry would already be gone. What an interrupted attempt left
+    // behind blocks no later one.
     @Test
-    fun `a staged-name collision leaves the stale entry in place, never missing`(@TempDir tmp: Path) {
+    fun `a replacement that cannot be staged leaves the stale entry in place, and the next one lands`(
+        @TempDir tmp: Path,
+    ) {
         val global = globalWith(tmp, "global.md")
         val commands = Files.createDirectories(tmp.resolve("commands"))
         val stale = commands.resolve("global.md")
         Files.writeString(stale, "stale local copy")
-        val staged = commands.resolve(".global.md.staged-${ProcessHandle.current().pid()}")
-        Files.createDirectories(staged.resolve("junk"))
+        Files.createDirectories(commands.resolve(".global.md.staged-${ProcessHandle.current().pid()}/junk"))
         val log = mutableListOf<String>()
 
-        wire(tmp, "openrouter login", global, log)
-
+        Files.setPosixFilePermissions(commands, PosixFilePermissions.fromString("r-x------"))
+        try {
+            wire(tmp, "openrouter login", global, log)
+        } finally {
+            Files.setPosixFilePermissions(commands, PosixFilePermissions.fromString("rwx------"))
+        }
         assertFalse(Files.isSymbolicLink(stale), "the failed replacement must not have swapped dst")
         assertEquals("stale local copy", Files.readString(stale), "a failed replacement preserves dst")
         assertTrue(log.any { it.contains("NOT installed") }, "the failed leg must log: $log")
+
+        log.clear()
+        wire(tmp, "openrouter login", global, log)
+        assertEquals(global.resolve("global.md"), Files.readSymbolicLink(stale))
+        assertEquals(emptyList<String>(), log)
     }
 
     @Test
@@ -117,22 +127,35 @@ class LoginCommandsReconcileTest {
     }
 
     // codex's ENOSPC-after-delete class, made deterministic: the conversion must stage the real dir
-    // COMPLETE before unlinking. A collision at the stage (a regular file) fails first — under the
-    // old delete-then-createDirectories the working symlink was already gone.
+    // COMPLETE before the link goes. A fill that fails partway — under the old delete-then-createDirectories the
+    // working symlink was already gone — leaves the link, and no half-filled stage for the next one to publish.
     @Test
-    fun `a commands-dir stage collision leaves the working symlink untouched`(@TempDir tmp: Path) {
-        val global = globalWith(tmp, "global.md")
+    fun `a commands dir that cannot be filled leaves the working symlink, and the next one is whole`(
+        @TempDir tmp: Path,
+    ) {
+        val shared = Files.createDirectories(tmp.resolve("shared"))
+        val global = globalWith(shared, "global.md")
         val elsewhere = Files.createDirectories(tmp.resolve("elsewhere"))
         val commands = tmp.resolve("commands")
         Files.createSymbolicLink(commands, elsewhere)
-        Files.writeString(tmp.resolve(".commands.staged-${ProcessHandle.current().pid()}"), "collide")
+        val stage = tmp.resolve(".commands.staged-${ProcessHandle.current().pid()}")
+        Files.writeString(Files.createDirectories(stage).resolve("stale.md"), "an interrupted attempt")
         val log = mutableListOf<String>()
 
-        wire(tmp, "openrouter login", global, log)
-
-        assertTrue(Files.isSymbolicLink(commands), "a failed conversion must leave the working link")
-        assertEquals(elsewhere, Files.readSymbolicLink(commands))
+        Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("---------"))
+        try {
+            wire(tmp, "openrouter login", global, log)
+        } finally {
+            Files.setPosixFilePermissions(shared, PosixFilePermissions.fromString("rwx------"))
+        }
+        assertEquals(elsewhere, Files.readSymbolicLink(commands), "a failed conversion must leave the working link")
         assertTrue(log.any { it.contains("NOT installed") }, "the failed leg must log: $log")
+        val left = Files.newDirectoryStream(tmp, ".commands.*").use { it.toList() }
+        assertEquals(listOf(stage), left, "the failed stage is gone")
+
+        wire(tmp, "openrouter login", global, log)
+        val entries = Files.newDirectoryStream(commands).use { all -> all.map { it.fileName.toString() }.toSet() }
+        assertEquals(setOf("global.md", "login.md"), entries)
     }
 
     // DR-39 redo 2 (codex repro): linkGlobalCommandsInto opened with `if (!isDirectory) return`,

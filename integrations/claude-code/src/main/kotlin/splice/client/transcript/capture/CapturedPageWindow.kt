@@ -24,7 +24,7 @@ internal class CapturedPageWindow(private val source: CapturedMessageSpans) {
             if (!boundary) boundary = span.start == position
             when {
                 !boundary -> true
-                kept.isNotEmpty() && full(kept.size, bytes + span.bytes, limit) -> {
+                kept.isNotEmpty() && overBudget(kept.size + 1, bytes + span.bytes, limit) -> {
                     next = span.start
                     false
                 }
@@ -61,8 +61,6 @@ internal class CapturedPageWindow(private val source: CapturedMessageSpans) {
     }
 
     private fun terminal(position: Int?): Boolean = position == null || position == source.array?.end?.minus(1)
-
-    private fun full(count: Int, bytes: Long, limit: Int): Boolean = count >= limit || bytes > MAX_CAPTURE_PAGE_BYTES
 
     private fun overBudget(count: Int, bytes: Long, limit: Int): Boolean =
         count > limit || bytes > MAX_CAPTURE_PAGE_BYTES

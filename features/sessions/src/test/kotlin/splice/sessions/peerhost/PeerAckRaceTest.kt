@@ -1,0 +1,97 @@
+// Inbox acknowledgments that arrive together, from two mailboxes of one daemon and from two daemons while one hands
+// over to the next: the read cursor only ever goes up, so mail once read never comes back as unread.
+package splice.sessions.peerhost
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.core.util.LogSink
+import splice.sessions.peer.helper.PeerStateFiles
+import splice.sessions.peer.store.PeerStore
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+private const val PEER = "harbor"
+
+// why: each acknowledgment overlaps the other's with a fair chance; this many leave an unguarded cursor none to pass.
+private const val ACKS = 400L
+
+class PeerAckRaceTest {
+    @TempDir
+    lateinit var dir: Path
+
+    @Test
+    fun `two mailboxes of one daemon never move the read cursor back`() = race(processes = 1, mailboxes = 2)
+
+    @Test
+    fun `two daemons never move the read cursor back`() = race(processes = 2, mailboxes = 1)
+
+    /** Every racer acknowledges its own share of the seqs, in order, all of them from the same moment. */
+    private fun race(processes: Int, mailboxes: Int) {
+        val racers = processes * mailboxes
+        val last = ACKS * racers
+        val state = Files.createDirectories(PeerStateFiles(dir, PEER).dir)
+        val newest = """{"v":1,"seq":$last,"at":1,"kind":"message","id":"m"}"""
+        Files.writeString(state.resolve("journal.jsonl"), newest + "\n")
+        val daemons = (0 until processes).map { n ->
+            val first = n * mailboxes + 1
+            ProcessBuilder(
+                ProcessHandle.current().info().command().orElse("java"),
+                "-cp",
+                System.getProperty("java.class.path"),
+                AckingDaemon::class.java.name,
+                dir.toString(),
+                "$first",
+                "$mailboxes",
+                "$racers",
+            ).redirectErrorStream(true).start()
+        }
+        try {
+            val answers = daemons.map { it.inputStream.bufferedReader() }
+            answers.forEach { assertEquals("ready", it.readLine()) }
+            daemons.forEach { it.outputStream.close() }
+            assertEquals(List(processes) { "" }, answers.map { it.readText().trim() })
+            daemons.forEach { assertTrue(it.waitFor(EXIT_S, TimeUnit.SECONDS), "a daemon did not exit") }
+        } finally {
+            daemons.forEach { it.destroyForcibly() }
+        }
+        assertEquals("$last", Files.readString(state.resolve("read.cursor")))
+    }
+}
+
+/** One daemon's mailboxes, each acknowledging every [racers]th seq from its own first one. It prints each time a
+ *  mailbox sees the cursor lower than it saw it before, and nothing else. */
+object AckingDaemon {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val state = Path.of(args[0])
+        val first = args[1].toInt()
+        val racers = args[3].toInt()
+        val mailboxes = List(args[2].toInt()) { PeerMailbox(PeerStore(state.resolve("settings")), state, LogSink { }) }
+        println("ready")
+        System.out.flush()
+        System.`in`.read()
+        mailboxes.mapIndexed { n, mail -> thread { acknowledge(mail, first + n, racers) } }.forEach { it.join() }
+    }
+
+    private fun acknowledge(mail: PeerMailbox, first: Int, racers: Int) {
+        var seen = 0L
+        for (n in 0 until ACKS) {
+            seen = look(mail, seen)
+            seen = maxOf(seen, mail.ack(PEER, first + n * racers))
+            seen = look(mail, seen)
+        }
+    }
+
+    private fun look(mail: PeerMailbox, seen: Long): Long {
+        val cursor = mail.readCursor(PEER)
+        if (cursor < seen) println("the read cursor went back from $seen to $cursor")
+        return maxOf(seen, cursor)
+    }
+}
+
+// why: a deadline for a process whose work is already done, not a duration.
+private const val EXIT_S = 30L

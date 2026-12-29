@@ -9,9 +9,9 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
+import platform.posix.EAGAIN
 import platform.posix.EEXIST
-import platform.posix.EINTR
-import platform.posix.F_SETLKW
+import platform.posix.F_SETLK
 import platform.posix.F_WRLCK
 import platform.posix.O_CREAT
 import platform.posix.O_DIRECTORY
@@ -31,10 +31,13 @@ import platform.posix.open
 import platform.posix.opendir
 import platform.posix.readdir
 import platform.posix.stat
+import platform.posix.usleep
+import splice.hub.io.Clock
 
 /** Transactions share the JVM store's POSIX record lock, retention order and complete-entry budget. */
 internal class McpResultDirectory(private val directory: String) {
     private val files = McpResultFileIo(directory)
+    private val clock = Clock()
 
     fun <T> locked(action: () -> T): T {
         ensurePrivate()
@@ -51,6 +54,9 @@ internal class McpResultDirectory(private val directory: String) {
     fun read(name: String): String? = files.read(name)
 
     fun write(name: String, text: String) = files.write(name, text)
+
+    /** Makes the names written so far survive a crash. */
+    fun sync() = files.syncDirectory()
 
     fun prune(nowMs: Long) {
         val kept = names().mapNotNull { name ->
@@ -110,15 +116,19 @@ internal class McpResultDirectory(private val directory: String) {
         }
     }
 
+    /** The daemon may hold this lock while it stores a result of its own. The front's one thread waits for it here, so
+     *  it waits only so long that every keepalive still goes out in time. */
     private fun lock(fd: Int) = memScoped {
         val record = alloc<flock>()
         record.l_type = F_WRLCK.convert()
         record.l_whence = SEEK_SET.convert()
         record.l_start = 0
         record.l_len = 0
-        var result = fcntl(fd, F_SETLKW, record.ptr)
-        while (result < 0 && errno == EINTR) result = fcntl(fd, F_SETLKW, record.ptr)
-        check(result == 0) { "cannot lock raw MCP receipts" }
+        val until = clock.now() + MCP_RESULT_LOCK_MS
+        while (fcntl(fd, F_SETLK, record.ptr) != 0) {
+            check(errno == EAGAIN && clock.now() < until) { "cannot lock raw MCP receipts" }
+            usleep(MCP_RESULT_LOCK_RETRY_MICROS)
+        }
     }
 }
 
@@ -126,3 +136,5 @@ private const val MCP_RESULT_DIRECTORY_MODE = 0x1C0u // 0700
 private const val MCP_RESULT_AGE_MS = 24L * 60 * 60 * 1_000
 private const val MCP_RESULT_TOTAL_BYTES = 256L * 1024 * 1024
 private const val MCP_RESULT_ITEMS = 2_000
+private const val MCP_RESULT_LOCK_MS = 3_000L
+private const val MCP_RESULT_LOCK_RETRY_MICROS = 5_000u

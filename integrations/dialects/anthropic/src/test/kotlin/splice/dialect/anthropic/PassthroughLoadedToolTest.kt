@@ -19,20 +19,10 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
-import splice.core.turn.WatchdogBudget
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.ToolNameShortener
 import java.util.function.Supplier
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.seconds
 
 private const val RUNS = 1_000
 private const val DEFER = "defer_loading"
@@ -201,29 +191,6 @@ private fun liveTurn(searched: Boolean): String {
             "input_schema":{"type":"object","properties":{}}}]}"""
 }
 
-/** Kimi's head as the daemon builds it: the one passthrough provider, given Kimi's quirks. */
-private fun kimiHead(): PassthroughProvider = PassthroughProvider(
-    tuning = ProviderTuning(
-        name = ProviderName(key = "kimi", label = "kimi"),
-        catalog = ModelCatalog(
-            discoveryPrefix = "claude-kimi--",
-            models = listOf(ModelEntry("k3[1m]", "Kimi K3", contextWindow = 1_048_576)),
-            defaultContextWindow = 262_144,
-        ),
-        pinnedModel = "k3[1m]",
-        auth = KeylessAuth,
-        locations = ProviderLocations(baseUrl = "https://api.kimi.com/coding"),
-        watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-    ),
-    quirks = KimiProfileFixture().kimi("claude-kimi"),
-)
-
-private object KeylessAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("k", header = "x-api-key", prefix = "")
-    override suspend fun describe(): AuthDescription = AuthDescription(present = true, kind = "test")
-    override suspend fun refresh(): Credentials = credentials()
-}
-
 class PassthroughLoadedToolTest {
 
     private val kimi = KimiProfileFixture().kimi("claude-kimi")
@@ -288,7 +255,7 @@ class PassthroughLoadedToolTest {
 
     @Test
     fun `kimi loads SendMessage through its native reference without invalidating the tool prefix`() {
-        val head = kimiHead()
+        val head = passthroughHead(kimi)
         val turn = { searched: Boolean ->
             head.buildTurn(AnthropicParse.parseAnthropicBody(liveTurn(searched)), compact = false, sessionId = null)
                 .requestBody

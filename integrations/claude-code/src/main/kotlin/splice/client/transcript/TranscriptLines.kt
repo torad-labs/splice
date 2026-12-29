@@ -47,19 +47,7 @@ internal class TranscriptRow {
 
     /** Where [pattern]'s bytes first occur in the row at or after [from], or -1. A match on bytes is a match on text
      *  for an ASCII pattern: UTF-8 never puts an ASCII byte inside a multi-byte character. */
-    fun indexOf(pattern: ByteArray, from: Int = 0): Int {
-        for (at in from..length - pattern.size) {
-            if (matchesAt(pattern, at)) return at
-        }
-        return -1
-    }
-
-    private fun matchesAt(pattern: ByteArray, at: Int): Boolean {
-        for (k in pattern.indices) {
-            if (bytes[at + k] != pattern[k]) return false
-        }
-        return true
-    }
+    fun indexOf(pattern: ByteArray, from: Int = 0): Int = TranscriptLines.indexOf(bytes, pattern, from, length)
 }
 
 /** Where a pass over a transcript hands each row, in order. The row is valid only inside the call. No index comes
@@ -100,6 +88,21 @@ internal object TranscriptLines {
         val digest = MessageDigest.getInstance("SHA-256")
         Files.newInputStream(file).use { input -> chunks(input) { chunk, count -> digest.update(chunk, 0, count) } }
         return digest.digest()
+    }
+
+    /** Where [pattern] first occurs in [bytes] wholly between [from] and [until], or -1. */
+    fun indexOf(bytes: ByteArray, pattern: ByteArray, from: Int, until: Int): Int {
+        for (at in from..until - pattern.size) {
+            if (matchesAt(bytes, pattern, at)) return at
+        }
+        return -1
+    }
+
+    private fun matchesAt(bytes: ByteArray, pattern: ByteArray, at: Int): Boolean {
+        for (k in pattern.indices) {
+            if (bytes[at + k] != pattern[k]) return false
+        }
+        return true
     }
 
     private inline fun chunks(input: InputStream, onChunk: (ByteArray, Int) -> Unit) {

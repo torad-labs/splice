@@ -37,10 +37,13 @@ class HeadFolderLayoutTest {
             .materialize(MaterializeSpec(folder, policy, "statusline", signIn))
         folder.resolve("my-notes.md").writeText("mine")
         Files.createDirectories(folder.resolve("projects/-work"))
+        // The person's own name for another skill of theirs: a link into ~/.claude that no launch made.
+        val alias = Files.createDirectories(folder.resolve("skills")).resolve("short")
+        Files.createSymbolicLink(alias, global.resolve("skills/a-long-name"))
 
         val contents = HeadFolderLayout.contents(folder, home)
 
-        assertEquals(listOf(folder.resolve("my-notes.md")), contents.others)
+        assertEquals(listOf(folder.resolve("my-notes.md"), alias), contents.others)
         val laid = contents.laid.map { folder.relativize(it.path).toString() }.toSet()
         for (name in listOf("settings.json", "commands/login.md", "commands/team.md", "commands", "agents")) {
             assertTrue(name in laid, "$name is splice's, got $laid")

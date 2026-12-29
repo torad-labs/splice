@@ -12,6 +12,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
 import splice.core.topology.Topology
+import splice.share.client.ShareAddress
 
 /** What a refresh wrote: the file as it now is, the commands it [linked] and [unlinked], and whether every command the
  *  server started offering was linked ([complete]); one that was not is said already. */
@@ -22,25 +23,22 @@ internal data class RemoteRefreshed(
     val complete: Boolean,
 )
 
-/** Takes a command's link out, while splice.toml still names the command. */
-internal fun interface Unlinks {
-    operator fun invoke(command: String)
-}
-
 internal class RemoteRefresh(
     private val out: TerminalOutput,
     private val file: ShareTopologyFile,
     private val asks: RemoteAsks,
     private val names: RemoteNames,
 ) {
+    private val addresses = ShareAddress()
+
     /** [text], a server, followed; null, said, when it could not be. */
-    suspend fun refresh(text: String, unlink: Unlinks): RemoteRefreshed? {
-        val server = names.serverOnly(names.address(text))
+    suspend fun refresh(text: String): RemoteRefreshed? {
+        val server = addresses.serverOnly(addresses.address(text))
             ?: return names.refused(
                 "$text names more than a server; refresh takes the server alone, as in $EXAMPLE_SERVER",
             )
         val topology = file.loaded() ?: return null
-        return offered(server)?.let { followed(server, topology, it, unlink) }
+        return offered(server)?.let { followed(server, topology, it) }
     }
 
     /** What [server]'s profile offers, asked with the key this laptop holds there; null, said, when it holds none or
@@ -51,9 +49,8 @@ internal class RemoteRefresh(
         return names.profiled(server, held)
     }
 
-    /** [topology] following [server], whose profile makes [offer] now; each command it drops loses its link through
-     *  [unlink] first. */
-    private fun followed(server: String, topology: Topology, offer: ServerOffer, unlink: Unlinks): RemoteRefreshed? {
+    /** [topology] following [server], whose profile makes [offer] now. */
+    private fun followed(server: String, topology: Topology, offer: ServerOffer): RemoteRefreshed? {
         val offered = offer.commands
         val linked = linkedFrom(topology, server)
         val before = asks.logins.offered(server) ?: linked.values.distinct()
@@ -65,7 +62,6 @@ internal class RemoteRefresh(
         if (unchanged && !relayed) {
             out.line("nothing changed: $server offers ${offered.joinToString(", ").ifEmpty { "nothing" }}, as before")
         }
-        unlinked.forEach { unlink(it) }
         if (!unchanged && !file.saved(wanted, topology)) return null
         asks.logins.keepOffered(server, offered, offer.telemetry)
         if (relayed) out.line(offer.relayLine(server))

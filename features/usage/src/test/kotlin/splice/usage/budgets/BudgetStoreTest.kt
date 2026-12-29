@@ -26,17 +26,19 @@ class BudgetStoreTest {
         val store = BudgetStore(file)
         assertEquals(emptyList<Budget>(), store.budgets())
 
-        val saved = store.replace(listOf(Budget(head = "claude", dailyUsd = 5.0, action = KnobWords.BUDGET_WARN)))
+        val saved = listOf(Budget(head = "claude", dailyUsd = 5.0, action = KnobWords.BUDGET_WARN))
+        assertEquals(saved, store.replace(saved))
         assertEquals(saved, store.budgets())
+        assertEquals(saved, BudgetStore(file).budgets(), "a store opened on the file reads what was saved")
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
     }
 
     @Test
     fun `a null daily_usd is unbudgeted, not zero, and survives a round trip`(@TempDir tmp: Path) {
-        val store = BudgetStore(tmp.resolve("budgets.json"))
-        val saved = store.replace(listOf(Budget(head = "codex", dailyUsd = null, action = KnobWords.BUDGET_BLOCK)))
-        assertEquals(null, saved.single().dailyUsd)
-        assertEquals(null, store.budgets().single().dailyUsd)
+        val file = tmp.resolve("budgets.json")
+        val unbudgeted = listOf(Budget(head = "codex", dailyUsd = null, action = KnobWords.BUDGET_BLOCK))
+        assertEquals(unbudgeted, BudgetStore(file).replace(unbudgeted))
+        assertEquals(unbudgeted, BudgetStore(file).budgets(), "a store opened on the file reads no cap, not zero")
     }
 
     // The console prints each reason under the row it refused, so it reads as UI words and never
@@ -70,8 +72,10 @@ class BudgetStoreTest {
         val store = BudgetStore(file)
         assertEquals(emptyList<Budget>(), store.budgets(), "GET must always answer something")
 
-        val recovered = store.replace(listOf(Budget(head = "grok", action = KnobWords.BUDGET_WARN)))
-        assertEquals(recovered, store.budgets())
+        val replacement = listOf(Budget(head = "grok", action = KnobWords.BUDGET_WARN))
+        assertEquals(replacement, store.replace(replacement))
+        assertEquals(replacement, store.budgets())
+        assertEquals(replacement, BudgetStore(file).budgets(), "the file itself is whole again")
     }
 
     // V4-296: a budgets.json that does not parse turned every budget off, block and warn alike, and nothing

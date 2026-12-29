@@ -50,7 +50,6 @@ abstract class NativeCodeModeHost @Inject constructor(private val archives: Arch
                 "Missing pinned native code-mode host for $platform; add its host.properties before packaging"
             }
             val target = output.resolve("splice/codemode/native/$platform")
-            target.mkdirs()
             pack(platform, pin(platform, manifest), target.resolve("codex-code-mode-host.gz"))
             manifest.copyTo(target.resolve(manifest.name))
         }
@@ -86,6 +85,7 @@ abstract class NativeCodeModeHost @Inject constructor(private val archives: Arch
             "Native host SHA-256 mismatch for $platform: ${executable.name} in $archive from $origin is $actual, " +
                 "host.properties pins ${pin.getProperty("sha256")}"
         }
+        payload.parentFile.mkdirs()
         GZIPOutputStream(payload.outputStream()).use { output -> executable.inputStream().use { it.copyTo(output) } }
     }
 

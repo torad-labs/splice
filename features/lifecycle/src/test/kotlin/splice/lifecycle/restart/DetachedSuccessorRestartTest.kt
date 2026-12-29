@@ -125,11 +125,8 @@ class DetachedSuccessorRestartTest {
         assertTrue("the java on PATH" !in said, said)
     }
 
-    @Test
-    fun `a malformed config without a running daemon says it cannot start`(@TempDir home: Path) {
-        val config = home.resolve("splice.toml")
-        Files.writeString(config, "[heads\n")
-        val lines = mutableListOf<String>()
+    /** A restart on [config] and a port nothing listens on, which says its lines into [lines]. */
+    private fun restartOn(config: Path, lines: MutableList<String>): RestartCommand {
         val output = TerminalOutput { lines += it }
         val port = TestPorts.reserve()
         val env = EnvReader { key ->
@@ -139,8 +136,15 @@ class DetachedSuccessorRestartTest {
                 else -> null
             }
         }
-        val command = RestartCommand(output, output, env, RunningJar { null })
-        assertEquals(false, command.restart(waitForCompactions = false) == RestartResult.DONE)
+        return RestartCommand(output, output, env, RunningJar { null })
+    }
+
+    @Test
+    fun `a malformed config without a running daemon says it cannot start`(@TempDir home: Path) {
+        val config = home.resolve("splice.toml")
+        Files.writeString(config, "[heads\n")
+        val lines = mutableListOf<String>()
+        assertEquals(false, restartOn(config, lines).restart(waitForCompactions = false) == RestartResult.DONE)
         assertTrue(lines.any { it.contains("splice.toml has") && it.contains("problem(s)") }, lines.toString())
         assertTrue(lines.any { it.contains("nothing was stopped") }, lines.toString())
         assertTrue(lines.none { it.contains("falling back to the running daemon") }, lines.toString())
@@ -150,17 +154,7 @@ class DetachedSuccessorRestartTest {
     fun `a config that exists but cannot be read stops nothing and names the file`(@TempDir home: Path) {
         val config = Files.createSymbolicLink(home.resolve("splice.toml"), home.resolve("moved-away.toml"))
         val lines = mutableListOf<String>()
-        val output = TerminalOutput { lines += it }
-        val port = TestPorts.reserve()
-        val env = EnvReader { key ->
-            when (key) {
-                "SPLICE_CONFIG" -> config.toString()
-                "SPLICE_CONTROL_PORT" -> port.toString()
-                else -> null
-            }
-        }
-        val command = RestartCommand(output, output, env, RunningJar { null })
-        assertEquals(false, command.restart(waitForCompactions = false) == RestartResult.DONE)
+        assertEquals(false, restartOn(config, lines).restart(waitForCompactions = false) == RestartResult.DONE)
         assertTrue(lines.any { it.contains("nothing was stopped") && it.contains(config.toString()) }, lines.toString())
         assertTrue(lines.none { it.contains("falling back to the running daemon") }, lines.toString())
         assertTrue(Files.isSymbolicLink(config) && !Files.exists(config), "the starter must not be written through")

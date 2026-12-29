@@ -14,7 +14,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -33,9 +32,9 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
+import splice.app.control.awaitPort
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.lifecycle.upgrade.UpgradeRunLauncher
 import splice.lifecycle.upgrade.UpgradeRuns
@@ -47,7 +46,6 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 25L
 private const val BUSY =
     "A different release change is underway. Follow it at /api/upgrade/run before changing its target."
 private const val BAD_VERSION = "The version must be a release number like v0.4.1."
@@ -229,7 +227,7 @@ class UpgradeRunRouteTest {
     private fun error(response: HttpResponse): String = body(response)["error"]!!.jsonPrimitive.content
 
     private suspend fun post(path: String, body: String): HttpResponse = withTimeout(TIMEOUT_MS) {
-        awaitPort()
+        control.awaitPort()
         client.post("$url$path") {
             header("Authorization", "Bearer $key")
             setBody(body)
@@ -237,16 +235,7 @@ class UpgradeRunRouteTest {
     }
 
     private suspend fun get(path: String): HttpResponse = withTimeout(TIMEOUT_MS) {
-        awaitPort()
+        control.awaitPort()
         client.get("$url$path") { header("Authorization", "Bearer $key") }
-    }
-
-    private suspend fun awaitPort() {
-        val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (TestPorts.listening(control.listeningPort)) return
-            delay(POLL_MS)
-        }
-        error("the control server never bound :${control.listeningPort}")
     }
 }

@@ -58,7 +58,7 @@ A mode packages tools, guidance and the code that answers those tools. Built-in 
 | `door` (default) | splice, inside the turn | Nothing: the client never sees a door mode's call. Works on Anthropic, Chat Completions and Responses providers |
 | `mcp` | The daemon itself, as an MCP server at `/mcp/<server>` on the control port (no process) | The mode's tools as ordinary MCP tools, and its pages in clients that draw MCP Apps |
 
-The model sees each tool as `mcp__<server>__<tool>`. A door mode's `prompt.md` is placed once per session, the same bytes on every request, alongside its tools; a door mode with no tools offers none, so its `prompt.md` is not placed (for an mcp mode it is the server's `instructions`). A broken mode refuses boot with every finding listed at once, and `splice check-config` reads the same catalog. Two modes may not share a name, a server name or an offered tool name, whether they are built in or come from JARs.
+The model sees each tool as `mcp__<server>__<tool>`. A door mode's `prompt.md` is placed once per session, the same bytes on every request, alongside its tools; a door mode with no tools offers none, so its `prompt.md` is not placed (for an mcp mode it is the server's `instructions`). A broken mode is left out and said, with every finding listed at once, while the rest run; `splice check-config` reads the same catalog. Two modes may not share a name, a server name or an offered tool name, whether they are built in or come from JARs: of two built-in modes that share one, the later in name order is left out.
 
 ```text
 modes/<name>/

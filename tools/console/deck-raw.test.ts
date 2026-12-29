@@ -48,10 +48,10 @@ test("an escaped quote, a :root block and an icon hide no raw value beside them"
   ].join("\n"));
   const r = run(css, js);
   expect(r.status).toBe(1);
-  expect(r.stdout.trim().split("\n").map((line) => line.split(" | ")[0])).toEqual([
-    `${css}:1: raw value 7px`,
-    `${css}:3: raw value 9px`,
-    `${js}:2: inline style with a literal .style.width = "7px"`,
+  expect(r.stdout.trim().split("\n")).toEqual([
+    `${css}:1: raw value 7px | margin: 7px`,
+    `${css}:3: raw value 9px | margin: 9px`,
+    expect.stringContaining(`${js}:2: inline style with a literal .style.width = "7px" | `),
   ]);
 });
 

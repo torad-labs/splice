@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -49,8 +48,6 @@ import splice.core.perf.UpstreamGapEnd
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
@@ -61,23 +58,13 @@ import splice.head.MockChatGptUpstream
 import splice.head.RecordingSink2
 import splice.head.TestResponsesProvider
 import splice.head.admission.TurnQuota
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
 import splice.head.solCatalog
-import splice.head.testVoice
+import splice.head.solDrive
 import splice.head.turn.TurnDrive
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
 import splice.head.turn.TurnTelemetry
-import splice.head.usage.OutputClamp
 import splice.head.usage.UsageStore
-import splice.head.wire.ClientChannel
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
-import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
@@ -89,8 +76,6 @@ import splice.upstream.RoundResult
 import splice.upstream.StreamRead
 import splice.upstream.StreamTranslator
 import splice.upstream.TurnSignals
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BodyChannelSource
@@ -105,7 +90,6 @@ import java.net.SocketException
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
@@ -161,47 +145,11 @@ class SseRoundConsumeTest {
         budget: WatchdogBudget = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
         perf: TurnPerf = TurnPerf(),
         emitter: TurnTerminal = NoopTerminal(),
-    ): TurnDrive = TurnDrive(
-        inputs = TurnInputs(
-            built = BuiltTurn(
-                requestBody = buildJsonObject { },
-                meta = TurnMeta(
-                    compact = false,
-                    reasoning = TurnReasoning(
-                        showReasoning = ReasoningDisplay.TEXT,
-                        effort = "high",
-                        summary = "detailed",
-                        budgetTokens = null,
-                    ),
-                    route = TurnRoute(
-                        stream = true,
-                        originalModel = "claude-codex--gpt-5.6-sol",
-                        upstreamModel = "gpt-5.6-sol",
-                        clientMaxTokens = 100,
-                    ),
-                ),
-                extraHeaders = emptyMap(),
-                toolSearch = null,
-            ),
-            slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-            t0 = 0,
-            perf = perf,
-            trace = null,
-            voice = testVoice,
-        ),
-        emitter = emitter,
+    ): TurnDrive = solDrive(
+        emitter,
+        tmp.resolve("compact-dr90.jsonl"),
+        perf = perf,
         watchdog = TurnWatchdog(budget),
-        pipeline = TurnPipeline(
-            CompactStats(tmp.resolve("compact-dr90.jsonl")),
-            log = {},
-            clampOutput = OutputClamp { it },
-        ),
-        signals = RunnerSignals(),
-        channel = ClientChannel(
-            ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-            Mutex(),
-            AtomicBoolean(false),
-        ),
     )
 
     /** One consume's outcome: these arms read the round's answer, so an early ending fails them loudly. */

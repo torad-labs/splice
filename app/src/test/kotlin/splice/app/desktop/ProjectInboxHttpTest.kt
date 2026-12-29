@@ -22,7 +22,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.config.UserHome
 import splice.core.util.WallClock
@@ -69,7 +68,12 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
 
     private fun message(id: String, action: String = "send", text: String = EXACT, space: String = SPACE) =
         ProjectMessage(
-            action, space, target, session, id, text,
+            action,
+            space,
+            target,
+            session,
+            id,
+            text,
             sign(listOf("splice-project/v1", action, space, target, session, id, text)),
         )
 
@@ -115,8 +119,12 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
                 assertEquals(HttpStatusCode.Unauthorized, phone.send(item, daemon.turnToken).status)
                 val wrongPurpose = sign(listOf("splice-cowork/v1", target, item.id, EXACT))
                 listOf(
-                    item.copy(signature = wrongPurpose), item.copy(action = "cancel"), item.copy(text = EXACT.trim()),
-                    item.copy(space = "another"), item.copy(session = "wrong"), item.copy(id = "another"),
+                    item.copy(signature = wrongPurpose),
+                    item.copy(action = "cancel"),
+                    item.copy(text = EXACT.trim()),
+                    item.copy(space = "another"),
+                    item.copy(session = "wrong"),
+                    item.copy(id = "another"),
                     item.copy(target = "local_${UUID.randomUUID()}"),
                 ).forEach { assertEquals(HttpStatusCode.Forbidden, phone.send(it).status) }
                 assertEquals(HttpStatusCode.BadRequest, phone.send(message("other", "allow")).status)

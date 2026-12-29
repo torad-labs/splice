@@ -48,7 +48,8 @@ internal class ProjectJournal(private val directory: Path) {
 
     fun stamp(id: String): ProjectStamp? {
         val file = receiptFile(id)
-        return if (Files.notExists(file, NOFOLLOW_LINKS)) null else read<ProjectStamp>(file).also {
+        if (Files.notExists(file, NOFOLLOW_LINKS)) return null
+        return read<ProjectStamp>(file).also {
             if (it.receipt.id != id) throw IOException("Project inbox receipt does not match its ID")
         }
     }

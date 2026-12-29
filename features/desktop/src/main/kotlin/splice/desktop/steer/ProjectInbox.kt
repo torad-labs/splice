@@ -37,13 +37,17 @@ public class ProjectInbox internal constructor(
             when {
                 stamp != null -> if (stamp.digest == message.digest()) stamp.receipt else ProjectResult.Conflict
                 row != null -> update(message, row, rows)
-                message.action == CANCEL -> journal.finish(PendingMessage(message), "cancelled")
-                message.action == HURRY || !matches(message) -> ProjectResult.Absent
-                else -> PendingMessage(message).also(rows::add).receipt(clock())
+                else -> enqueue(message, rows)
             }
         }
         if (result is ProjectReceipt) ready(message.session)
         return result
+    }
+
+    private fun enqueue(message: ProjectMessage, rows: MutableList<PendingMessage>): ProjectResult = when {
+        message.action == CANCEL -> journal.finish(PendingMessage(message), "cancelled")
+        message.action == HURRY || !matches(message) -> ProjectResult.Absent
+        else -> PendingMessage(message).also(rows::add).receipt(clock())
     }
 
     /** Read a receipt even when Desktop has since archived or removed the chat. */
@@ -89,7 +93,8 @@ public class ProjectInbox internal constructor(
             val row = sessionRows.firstOrNull { it.ticket == null } ?: return@edit null
             val message = row.message
             if (message.action != SEND && message.action != HURRY) return@edit null
-            if (!verified(message) || !matches(message) || !claim()) return@edit null
+            if (!verified(message) || !matches(message)) return@edit null
+            if (!claim()) return@edit null
             val ticket = "$PROJECT_TICKET${message.id}:${UUID.randomUUID()}"
             rows[rows.indexOf(row)] = row.copy(ticket = ticket, takenAt = now)
             DeliveredSteer(ticket, message.text)

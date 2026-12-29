@@ -128,7 +128,14 @@ internal class PerfAggregateStore(directory: Path, private val identity: PerfIde
             accepted = AsyncFileIo.submitFor(files.checkpoint, sink) {
                 transferred.use {
                     lease.use {
-                        persist(frozen, minutePage).also(onSettled::settle)
+                        var durable = false
+                        try {
+                            durable = persist(frozen, minutePage)
+                            durable
+                        } finally {
+                            // The producer holds the page until it is told, whatever ended the write.
+                            onSettled.settle(durable)
+                        }
                     }
                 }
             }

@@ -6,6 +6,7 @@ package splice.head.compact
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -74,12 +75,14 @@ class ReplayHashRoutingTest {
         assertEquals(first.requestBody.getValue("id_slot"), rebuilt.requestBody.getValue("id_slot"))
     }
 
-    private fun hashesOfTwoTries(tmp: Path, provider: Provider): List<String?> {
+    private fun hashesOfTwoTries(tmp: Path, provider: Provider): List<String> {
         val build = ProviderTurnBuild(provider, headDeps(tmp), CompactionReplay())
         val parsed = AnthropicBodyParse().parse(REQUEST).getOrThrow()
         return List(2) {
             val turn = build.Turn(parsed, compact = true, sessionId = "session-v4166", TurnPerf(), client = null)
-            turn.initial(build.admit(parsed).build).meta.compaction.requestHash
+            val hash = turn.initial(build.admit(parsed).build).meta.compaction.requestHash
+            assertFalse(hash.isNullOrBlank(), "a compaction always has a key to be retried under")
+            checkNotNull(hash)
         }
     }
 

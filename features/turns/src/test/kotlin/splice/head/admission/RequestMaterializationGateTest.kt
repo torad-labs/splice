@@ -123,19 +123,20 @@ class RequestMaterializationGateTest {
     }
 
     @Test
-    fun `odd byte weights round upward and oversized fast-fail leases never wait`() =
+    fun `odd byte weights round upward and fast-fail leases never wait for a busy gate`() =
         runTest(UnconfinedTestDispatcher()) {
             val gate = RequestMaterializationGate(heap = HeapBudget(JvmHeap.limitBytes, 13))
             val release = CompletableDeferred<Unit>()
             val first = async { gate.withLease(1) { release.await() } }
             try {
                 assertNull(gate.tryWithLease(1) { "two odd bodies exceed thirteen bytes" })
-                assertNull(gate.tryWithLease(3) { "larger bodies cannot enter a busy gate" })
+                assertNull(gate.tryWithLease(2) { "a body that fits an idle gate cannot enter this busy one" })
                 assertNull(gate.tryWithLease(Long.MAX_VALUE) { "overflow cannot enter a busy gate" })
             } finally {
                 release.complete(Unit)
                 first.await()
             }
+            assertEquals("fits", gate.tryWithLease(2) { "fits" }, "the same body enters once the first is gone")
         }
 
     @Test

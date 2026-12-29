@@ -48,6 +48,7 @@ class FileCompactionRecordingsTest(@TempDir tempDir: Path) {
         )
         kept(CompactionReplay(parked), key)
         assertTrue(!Files.exists(dir) || Files.list(dir).use { it.toList().isEmpty() }, "off keeps nothing new")
+        assertNull(CompactionReplay(parked).lookup(key), "off: the retry finds no answer")
         on = true
         kept(CompactionReplay(parked), key)
         assertEquals(1, Files.list(dir).use { it.toList().size }, "switched back on, the next answer is kept")

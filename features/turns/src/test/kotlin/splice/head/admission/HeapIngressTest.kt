@@ -10,6 +10,7 @@ import io.ktor.server.routing.routing
 import io.netty.channel.Channel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -27,6 +28,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
 
 class HeapIngressTest {
     private val testServer = HeapIngressTestServer()
@@ -349,7 +351,7 @@ class HeapIngressTest {
                 socket.soTimeout = 5000
                 val output = socket.getOutputStream()
                 output.write("GET /held HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
-                streaming.await()
+                withTimeout(5.seconds) { streaming.await() }
                 val hold = requireNotNull(heap.reserve(heap.available.value))
                 try {
                     output.write(

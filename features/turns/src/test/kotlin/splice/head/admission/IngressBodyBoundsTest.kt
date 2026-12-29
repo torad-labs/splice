@@ -2,13 +2,16 @@
 // chunked body that is charged as it grows. Real HTTP/1 over a socket, the ingress charge read from the heap ledger.
 package splice.head.admission
 
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.io.readString
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -17,6 +20,8 @@ import splice.core.memory.HeapBudget
 import splice.core.memory.HeapWeights
 import splice.http.ingress.HeapIngress
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val CLOSE_WAIT_SECONDS = 15L
 
@@ -28,11 +33,18 @@ class IngressBodyBoundsTest {
     @Test
     fun `several small chunked bodies at once are each charged near their real size`() = runBlocking {
         val heap = HeapBudget(Long.MAX_VALUE, budgetBytes = 8L * 1024 * 1024)
+        val reading = CountDownLatch(8)
         val server =
             testServer(
                 HeapIngress(heap, { 4 * 1024 * 1024 }, AdmissionErrorBody(HeadVoice("splice", loginCommand = null))),
             ) {
-                routing { post("/") { call.respondText(call.receiveText()) } }
+                routing {
+                    post("/") {
+                        val body = call.receiveChannel()
+                        if (body.awaitContent()) reading.countDown()
+                        call.respondText(body.readRemaining().readString())
+                    }
+                }
             }
         server.start(false)
         val sockets = mutableListOf<Socket>()
@@ -48,11 +60,11 @@ class IngressBodyBoundsTest {
                 socket.getOutputStream().flush()
             }
             val allHeld = 8L * (HeapWeights.CONNECTION_BYTES + HeapWeights.ingress(128 * 1024L))
-            withTimeout(CLOSE_WAIT_SECONDS * 1000) {
-                while (heap.limitBytes - heap.available.value < 8L * HeapWeights.CONNECTION_BYTES) yield()
-            }
+            assertTrue(reading.await(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS), "every route is reading its first chunk")
             val charged = heap.limitBytes - heap.available.value
             // Eight cap-sized charges would be about 208 MB each against an 8 MiB budget: none would be admitted.
+            val realSize = 8L * (HeapWeights.CONNECTION_BYTES + HeapWeights.ingress(100))
+            assertTrue(charged >= realSize, "eight bodies held in part charged $charged bytes, less than arrived")
             assertTrue(charged <= allHeld, "eight small chunked bodies charged $charged bytes, not near their size")
         } finally {
             sockets.forEach { it.close() }

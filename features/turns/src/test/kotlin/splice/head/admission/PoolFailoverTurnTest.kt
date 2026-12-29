@@ -324,12 +324,12 @@ class PoolFailoverTurnTest {
                 val early = random.nextBoolean()
                 if (early) rig.join()
                 val before = rig.requests.size
-                val rows = rig.perfRows()
-                val status = rig.postSplit(mapOf(carrier) + proof) { if (!early) rig.join() }
+                val session = "race-$case"
+                val status = rig.postSplit(session, mapOf(carrier) + proof) { if (!early) rig.join() }
                 val reached = rig.requests.drop(before)
                 // a caller refused after its body was read is refused by admission, which records the refusal's row;
                 // the door, at the headers, records none
-                val byAdmission = rig.perfRows() > rows
+                val byAdmission = rig.perfRows(session) > 0
                 "case $case $carrier proven=$proven early=$early -> $status, vendor $reached, admission $byAdmission"
                     .takeUnless { raceHeld(proven, early, status, reached, byAdmission) }
             }
@@ -407,10 +407,15 @@ private fun generatedCredential(random: Random): String {
     return drawn.takeUnless { it in setOf("one", "two", "three", "test-inference-token") } ?: "$drawn-x"
 }
 
-/** What the race test expects of one case: a proven caller is served; any other is answered 401 with nothing at the
- *  vendor, by admission when its login joined after the door. */
+/** What the race test expects of one case: a proven caller is served on the pool's first login, never on the credential
+ *  it brought; any other is answered 401 with nothing at the vendor, by the door when the login was there before its
+ *  headers and by admission when it joined after them. */
 private fun raceHeld(proven: Boolean, early: Boolean, status: Int, reached: List<String>, byAdmission: Boolean) =
-    if (proven) status == 200 else status == 401 && reached.isEmpty() && (early || byAdmission)
+    if (proven) {
+        status == 200 && reached == listOf("one")
+    } else {
+        status == 401 && reached.isEmpty() && byAdmission != early
+    }
 
 /** A credential no login holds, in either carrier a caller can put it in. */
 private fun generatedCarrier(random: Random): Pair<String, String> {
@@ -602,18 +607,22 @@ private class FailoverRig(
         pool.order = labels
     }
 
-    /** One streamed turn carrying exactly [headers], sent by hand: the headers and half the body, then, once the
-     *  head's door has read its pool, the rest of the body, with [between] run at the head's next read of its pool
-     *  ([atNextRead]). Answers the response's status, after reading the answer to the close, so that no read of this
-     *  turn's reaches the next one. */
-    suspend fun postSplit(headers: Map<String, String>, between: () -> Unit): Int = withContext(Dispatchers.IO) {
+    /** One streamed turn of [session] carrying exactly [headers], sent by hand: the headers and half the body, then,
+     *  once the head's door has read its pool, the rest of the body, with [between] run at the head's next read of its
+     *  pool ([atNextRead]). Answers the response's status, after reading the answer to the close, so that no read of
+     *  this turn's reaches the next one. */
+    suspend fun postSplit(
+        session: String,
+        headers: Map<String, String>,
+        between: () -> Unit,
+    ): Int = withContext(Dispatchers.IO) {
         val body = turnBody(stream = true).toByteArray(Charsets.UTF_8)
         val lines = mapOf(
             "Host" to "127.0.0.1:${head.port}",
             "Content-Type" to "application/json",
             "Content-Length" to body.size.toString(),
             "Connection" to "close",
-            "x-claude-code-session-id" to SESSION,
+            "x-claude-code-session-id" to session,
         ) + headers
         val fields = lines.entries.joinToString("") { "${it.key}: ${it.value}\r\n" }
         val start = "POST /v1/messages HTTP/1.1\r\n$fields\r\n"
@@ -657,10 +666,13 @@ private class FailoverRig(
 
     fun answer(account: String): splice.core.head.ProviderAnswer? = head.providerAnswer(account)
 
-    /** How many perf rows the head has written so far. */
-    fun perfRows(): Int {
+    /** How many perf rows the head has written of [session]'s turns. */
+    fun perfRows(session: String): Int {
         check(AsyncFileIo.drain())
-        return if (Files.exists(perfFile)) Files.readAllLines(perfFile).size else 0
+        if (!Files.exists(perfFile)) return 0
+        return Files.readAllLines(perfFile).count {
+            Json.parseToJsonElement(it).jsonObject["session_id"]?.jsonPrimitive?.content == session
+        }
     }
 
     fun lastAccount(): String? {

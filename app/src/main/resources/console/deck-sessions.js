@@ -449,22 +449,59 @@
   }
   /** the team's body as PUT /api/teams/{id} takes it */
   const teamBody = (t, over = {}) => Object.assign({ id: t.row.id, name: t.row.name, goal: t.row.goal || '', repo: t.row.repo || '', slots: t.row.slots || [] }, over);
+  const bind = (teamId, bindings) => API.put('/api/teams/' + enc(teamId) + '/sessions', { bindings });
+  /** Unbinds [id] from every team splice keeps that holds it. left names each slot it gave up, so it can be put back.
+   *  The groups the board draws itself bind nobody. */
   async function leaveTeam(id) {
-    for (const t of teams) {
-      const slot = (t.row.slots || []).find(sl => sl.session === id);
-      if (slot) { const r = await API.put('/api/teams/' + enc(t.id) + '/sessions', { bindings: { [slot.id]: null } }); if (!r.ok) return r; }
+    const left = [];
+    for (const team of teamRows) {
+      const slot = (team.slots || []).find(sl => sl.session === id);
+      if (!slot) continue;
+      const r = await bind(team.id, { [slot.id]: null });
+      if (!r.ok) return { ...r, left };
+      left.push({ team, slot });
     }
-    return { ok: true };
+    return { ok: true, left };
   }
-  async function joinTeam(t, id) {
-    const s = S.get(id);
-    let slot = (t.row.slots || []).find(sl => !sl.session);
-    if (!slot) {
-      slot = { id: 'member-' + id.slice(0, 8), role: 'Member', ...SPLICE.slotTarget(s.row), lead: false };
-      const put = await API.put('/api/teams/' + enc(t.id), teamBody(t, { slots: [...(t.row.slots || []), slot] }));
-      if (!put.ok) return put;
+  /** a free slot for [id] on [row], a team as splice keeps it, added when every slot is taken */
+  async function slotOn(row, id) {
+    const open = (row.slots || []).find(sl => !sl.session);
+    if (open) return { ok: true, slot: open.id };
+    const slot = { id: 'member-' + id.slice(0, 8), role: 'Member', ...SPLICE.slotTarget(S.get(id).row), lead: false };
+    const r = await API.put('/api/teams/' + enc(row.id), teamBody({ row }, { slots: [...(row.slots || []), slot] }));
+    return r.ok ? { ok: true, slot: slot.id } : r;
+  }
+  /** Moves [id] onto [row], a team as splice keeps it. The slot there is found or made before the old team is left, so
+   *  a team that takes nobody is found out while the session still has its place. A move that stops part way says where
+   *  the session stands, after [before], and offers the ways on from there. */
+  async function seat(id, row, done, before = '') {
+    const name = S.get(id).name, place = await slotOn(row, id);
+    const gone = place.ok ? await leaveTeam(id) : { ...place, left: [] };
+    const res = gone.ok ? await bind(row.id, { [place.slot]: id }) : gone;
+    if (res.ok) said(res, done);
+    await read();
+    if (res.ok || !S.has(id)) return res.ok;
+    const again = ['Try again', 'Move it to ' + row.name, () => moveSession(id, row.id)];
+    if (!gone.left.length) {
+      offer(id, before + name + ' is not on ' + row.name + ': ' + why(res), [again, ['Leave it where it is', '', () => {}]]);
+      return false;
     }
-    return API.put('/api/teams/' + enc(t.id) + '/sessions', { bindings: { [slot.id]: id } });
+    const { team, slot } = gone.left[0];
+    offer(id, before + name + ' left ' + team.name + ' but is not on ' + row.name + ': ' + why(res), [again,
+      ['Put it back', 'On ' + team.name, async () => { said(await bind(team.id, { [slot.id]: id }), 'Back on ' + team.name, 'Not put back'); await read(); }],
+      ['Leave it out', 'Not in a team', () => {}],
+    ]);
+    return false;
+  }
+  /** what a question about [id]'s team opens beside: the steering row while a session is open, else its column */
+  const teamAnchor = id => (openId ? $('#stMsg') : rowEl.get(id).closest('.team'));
+  /** says [text] about [id]'s move in the glass, over [choices], each [label, sub, run] */
+  function offer(id, text, choices) {
+    ins.openBeside(teamAnchor(id), el => {
+      const list = h('div', 'pick-list');
+      list.append(...choices.map(([label, sub, run]) => pickRow(label, sub, () => { ins.close(); run(); }, false)));
+      el.append(h('div', 'eyebrow', 'Move to team'), h('p', 'small', text), list);
+    }, document.body);
   }
   /** makes a group a splice team named [name], with [extra] joining it, and answers the team splice saved */
   async function makeTeam(g, name, extra) {
@@ -486,9 +523,10 @@
     if (lane === 'new') return createTeam(id, true);
     const cur = (teamOf(id) || { id: 'loose' }).id;
     if (cur === lane) return;
-    let res = await leaveTeam(id);
-    if (res.ok && lane !== 'loose') { const t = teams.find(x => x.id === lane); if (t) res = await joinTeam(t, id); }
-    said(res, lane === 'loose' ? 'Moved out of its team' : 'Moved to ' + ((teams.find(x => x.id === lane) || {}).name || 'the team'), 'Not moved');
+    if (g) return seat(id, g.row, 'Moved to ' + g.name);
+    // the team was there when it was picked, and a read since took it away
+    if (lane !== 'loose') return pickTeam(teamAnchor(id), id, 'That team is gone. ' + S.get(id).name + ' has not moved. Pick another.');
+    said(await leaveTeam(id), 'Moved out of its team', 'Not moved');
     await read();
   }
   async function createTeam(sid, inline) {
@@ -496,10 +534,11 @@
     const repo = s ? (s.row.repo && s.row.repo.root) || s.place : '';
     const body = { name: 'New team', goal: '', repo, slots: s ? [{ id: 'lead', role: 'Lead', ...SPLICE.slotTarget(s.row), lead: true }] : [] };
     const r = await API.put('/api/teams', body, { 'Idempotency-Key': 'console-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
-    if (!said(r, 'Team made', 'No team made')) return;
-    if (sid) { await leaveTeam(sid); await API.put('/api/teams/' + enc(r.body.id) + '/sessions', { bindings: { lead: sid } }); }
-    await read();
-    if (inline && r.body && r.body.id) nameInline(r.body.id);
+    if (!sid || !r.ok) said(r, 'Team made', 'No team made');
+    if (!r.ok) return;
+    if (!sid) await read();
+    else if (!await seat(sid, r.body, 'Team made', 'The new team is made. ')) return;
+    if (inline) nameInline(r.body.id);
   }
   async function disband(id) {
     const r = await API.post('/api/teams/' + enc(id) + '/archive');
@@ -942,8 +981,8 @@
   function fixOf(s) {
     if (!s.stall) return null;
     if (s.stall.kind === 'signout') {
-      const a = accountList(s).find(x => x.label !== s.account);
-      return a ? { label: 'Switch to ' + (a.display_name || a.label), sub: 'Its login is signed out', run: () => setAccountOf(s.id, a.label) } : null;
+      const now = loginOf(s), a = accountList(s).find(x => x.row !== now);
+      return a ? { label: 'Switch to ' + a.name, sub: 'Its login is signed out', run: () => setAccountOf(s.id, a) } : null;
     }
     if (s.stall.kind !== 'limit' && s.stall.kind !== 'gaveup') return null;
     return { label: 'Continue on…', sub: s.stall.kind === 'limit' ? 'Its model is at a limit' : 'Its provider keeps failing',
@@ -1395,7 +1434,7 @@
     if (!s.ended) acts.append(
       rowBtn('Stop', 'Ends the current request', () => stopSession(openId)),
       rowBtn('Continue on…', 'Another model, same session', e => pickModel(e.currentTarget, (p, m) => setModelOf(s.id, p, m), s)),
-      rowBtn('Switch account…', 'Another login of its provider', e => pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account)),
+      rowBtn('Switch account…', 'Another login of its provider', e => pickAccount(e.currentTarget, s)),
       rowBtn('Move to team…', 'A team, or a new one', e => pickTeam(e.currentTarget, openId)),
       rowBtn('Copy SendMessage line', 'Lets another session message it', () => copyLine(openId)),
       F.endBtn,
@@ -1621,28 +1660,46 @@
     }, document.body);
     showProviders();
   }
-  /** a session's login by the name /api/accounts gives it, as Accounts names it; its label where splice names no login */
+  /** The login [s] last ran on, of those /api/accounts lists. A door session's was read on the provider that served
+   *  it, which a move since can have changed. A native login is recorded by its place, not by its selector. */
+  function loginOf(s) {
+    const p = SPLICE.providerOf(s.row.account_provider) || providerOf(s);
+    return accounts.find(r => {
+      const label = SPLICE.loginLabel(r, s.head, p);
+      return label && (r.login_place ? r.label : label) === s.account;
+    });
+  }
+  /** a session's login by the name Accounts gives it; its label where splice names no login */
   function loginNameOf(s) {
     if (!s.account) return null;
-    const r = accountList(s).find(a => ((a.account_labels && a.account_labels[s.head]) || (a.gateway_labels && a.gateway_labels[s.row.account_provider]) || a.label) === s.account);
-    return r ? r.display_name || r.email || r.label : s.account;
+    const r = loginOf(s);
+    return r ? r.display_name || r.email || r.label || s.account : s.account;
   }
-  // a session on the gateway's door names no head, so its provider's logins are the ones it can switch between
-  function accountList(s) { const p = providerOf(s); return accounts.filter(a => ((a.heads || []).includes(s.head) || (!!p && a.provider === p.key)) && a.credential_present !== false); }
-  function pickAccount(anchor, cb, current) {
-    const s = S.get(openId); if (!s) return;
+  /** the key the auth routes know [s]'s logins by: its provider's, which they answer for a provider with no head */
+  const authKey = s => providerOf(s)?.route || s.head;
+  /** the logins [s] can switch between, each by the label its provider's pool takes */
+  function accountList(s) {
+    const p = providerOf(s), key = authKey(s);
+    return accounts.filter(r => r.credential_present !== false).flatMap(row => {
+      const label = SPLICE.loginLabel(row, key, p) || SPLICE.loginLabel(row, 'door', p);
+      return label ? [{ row, label, name: row.display_name || row.email || label }] : [];
+    });
+  }
+  function pickAccount(anchor, s) {
     ins.openBeside(anchor, el => {
       el.append(h('div', 'eyebrow', 'Switch account'));
       const list = h('div', 'pick-list');
-      const mine = accountList(s);
+      const mine = accountList(s), now = loginOf(s);
       if (!mine.length) list.append(h('p', 'faint small', 'Its command has no other login.'));
-      mine.forEach(a => list.append(pickRow(a.display_name || a.label, a.label, () => { ins.close(); cb(a.label); }, a.label === current)));
+      mine.forEach(a => list.append(pickRow(a.name, a.label, () => { ins.close(); setAccountOf(s.id, a); }, a.row === now)));
       el.append(list);
     }, document.body);
   }
-  function pickTeam(anchor, id) {
+  /** [text] says why he is asked, where he did not press for it himself */
+  function pickTeam(anchor, id, text) {
     ins.openBeside(anchor, el => {
       el.append(h('div', 'eyebrow', 'Move to team'));
+      if (text) el.append(h('p', 'small', text));
       const list = h('div', 'pick-list');
       const cur = (teamOf(id) || { id: 'loose' }).id;
       list.append(pickRow('Not in a team', 'Loose', () => { ins.close(); moveSession(id, 'loose'); }, cur === 'loose'));
@@ -1674,6 +1731,7 @@
     if (r.ok) r = await API.post('/api/sessions/' + enc(id) + '/say', { text });
     said(r, 'Redirected', 'Not redirected');
     await read();
+    return r.ok;
   }
   // The tab keeps the destination. Only an explicit Wait retries, on the owner the service saw.
   // Stop and Clear are single-use choices. Never put draft text into persistent browser storage.
@@ -1759,12 +1817,10 @@
     pendingMoves.set(id, request);
     return sendMove(request, previous?.detail.owner === 'ended' ? { owner: 'ended' } : {});
   }
-  async function setAccountOf(id, label) {
+  async function setAccountOf(id, { label, name }) {
     const s = S.get(id); if (!s) return;
-    // by the key of the provider the session runs on, which the auth routes answer for a provider with no head
-    const p = providerOf(s), key = (p && p.route) || s.head;
-    const r = await API.post('/api/auth/' + enc(key) + '/switch', { label, session: id });
-    said(r, 'Switched to ' + label, 'Not switched');
+    const r = await API.post('/api/auth/' + enc(authKey(s)) + '/switch', { label, session: id });
+    said(r, 'Switched to ' + name, 'Not switched');
     await read();
   }
   /** End acts on its one press: ending a session is the owner's act (Nov 19, 2026) */
@@ -1809,6 +1865,7 @@
     openReader(id, !!held);
     suggestedTasks = []; sessionChapters = [];
     readTasks().then(paint);
+    showRedir();
     paintPeers(s);
     buildFacts();
     paint();
@@ -1833,6 +1890,7 @@
   function contextLine() {
     if (openId && S.has(openId)) {
       const s = S.get(openId);
+      if (s.ended) return { state: 'ended', text: s.name + ' has ended. Name a session with @ to write to it' };
       return { state: s.state, text: 'To ' + s.name + ' · ' + (modelLabel(s) || 'direct') + ' · ' + (loginNameOf(s) || 'no account') };
     }
     const c = counts();
@@ -1852,16 +1910,17 @@
   // what a mention may not run on into: @chart is no mention in @chart-lead, @chart/a.ts or @chart.ts
   const RUNS_ON = /^(?:[\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/u;
   /** The sessions [text] goes to: at each @, the mention he picked there by its own id, else the longest name typed
-   *  there, spaces and all; and the open session where the text names none. refused says why it can go to nobody: a
-   *  picked mention that has ended since, a name several sessions share, or a message that opens on an unknown name. */
+   *  there, spaces and all; and the open session where the text names none. refused says why it can go to nobody yet: a
+   *  picked mention that has ended since, a message that opens on an unknown name, or a name that several teams and
+   *  sessions share, which among lists for him to pick from. */
   function targetsOf(text, picked) {
     const ids = new Set(), longest = (a, b) => b.at.length - a.at.length;
     const live = list => list.filter(id => S.has(id) && !S.get(id).ended);
     const picks = picked.map(p => ({ at: p.text.toLowerCase(), to: p.target })).reverse().sort(longest);
+    const reach = to => live(to.team ? (teams.find(t => t.id === to.team) || { members: [] }).members : to.sessions || [to.session]);
     const named = new Map();
-    for (const s of liveList()) { const at = '@' + s.name.toLowerCase(); named.set(at, [...(named.get(at) || []), s.id]); }
-    const typed = [...teams.map(t => ({ at: '@' + slug(t), to: live(t.members) })), ...[...named].map(([at, to]) => ({ at, to, shared: to.length > 1 }))]
-      .filter(x => x.to.length).sort(longest);
+    for (const x of mentionList().filter(m => reach(m.target).length)) { const at = x.insert.trim().toLowerCase(); named.set(at, [...(named.get(at) || []), x]); }
+    const typed = [...named].map(([at, among]) => ({ at, among })).sort(longest);
     // past: where the last mention ended, since a name can hold an @ of its own, which addresses nobody
     let refused = null, past = 0;
     const nobody = at => 'no running session or team is ' + at;
@@ -1871,16 +1930,19 @@
       const fits = x => low.startsWith(x.at) && !RUNS_ON.test(low.slice(x.at.length));
       const i = picks.findIndex(fits);
       if (i >= 0) {
-        const [{ at, to }] = picks.splice(i, 1), team = teams.find(t => t.id === to.team);
+        const [{ at, to }] = picks.splice(i, 1);
         past = start + at.length;
-        const reached = live(team ? team.members : [to.session]);
+        const reached = reach(to);
         if (reached.length) reached.forEach(id => ids.add(id)); else refused = nobody(said.slice(0, at.length));
         continue;
       }
       const hit = typed.find(fits);
-      if (hit && hit.shared) refused = hit.to.length + ' sessions are named ' + said.slice(1, hit.at.length) + '. Pick one from the @ list';
-      else if (hit) hit.to.forEach(id => ids.add(id));
-      if (hit) { past = start + hit.at.length; continue; }
+      if (hit && hit.among.length > 1) {
+        const at = said.slice(0, hit.at.length), n = hit.among.length, teamed = hit.among.filter(x => x.target.team).length;
+        const what = !teamed ? n + ' sessions are named ' : teamed === n ? n + ' teams are named ' : 'a team and a session are both named ';
+        return { refused: what + at.slice(1) + '. Pick who gets it', at, among: hit.among, all: [...new Set(hit.among.flatMap(x => reach(x.target)))] };
+      }
+      if (hit) { reach(hit.among[0].target).forEach(id => ids.add(id)); past = start + hit.at.length; continue; }
       const word = /^@[\p{L}\p{N}_-]+/u.exec(said);
       if (word && !m.index && !m[1] && !RUNS_ON.test(said.slice(word[0].length))) refused = nobody(word[0]);
     }
@@ -1916,8 +1978,19 @@
   }
   function onSend({ text, picked }) {
     if (text.charAt(0) === '/') return runCommand(text);
-    const { ids, refused } = targetsOf(text, picked);
-    return refused ? { state: 'stalled', said: 'Not sent: ' + refused } : sendTo(ids, text);
+    const { ids, refused, at, among, all } = targetsOf(text, picked);
+    if (among) {
+      const to = (label, sub, target) => ({ label, sub, retry: () => onSend({ text, picked: [...picked, { text: at, target }] }) });
+      return { state: 'stalled', said: 'Not sent: ' + refused, choices: [
+        ...among.map(x => to(x.label, x.sub + (x.target.session ? ' · ' + x.target.session.slice(0, 8) : ''), x.target)),
+        to('All of them', Deck.count(all.length, 'session'), { sessions: all }),
+      ] };
+    }
+    if (refused) return { state: 'stalled', said: 'Not sent: ' + refused };
+    // an ended conversation is only read: words with no name on them went to the manager, which nothing here said
+    if (!ids.length && openId) return { state: 'stalled', said: 'Not sent: ' + S.get(openId).name + ' has ended',
+      choices: [{ label: 'Send to the manager', retry: () => sendTo([], text) }] };
+    return sendTo(ids, text);
   }
   const compWrap = $('#compWrap');
   const compBar = h('div', 'cv-comp-bar');
@@ -1962,23 +2035,35 @@
 
   /* ---------- the steering row: message, redirect, continue on another model, switch account, stop ---------- */
   $('#stMsg').addEventListener('click', () => composer.focus());
+  // what he typed to redirect each session, kept until that session took it, and the ones on their way now
+  const redirDrafts = new Map(), redirecting = new Set();
+  const redirGo = redir.querySelector('button');
+  function toggleRedir(open) { redir.hidden = !open; stRedir.setAttribute('aria-expanded', String(open)); }
+  /** the redirect line as the open session has it: its own unsent words, or shut */
+  function showRedir() {
+    redirIn.value = redirDrafts.get(openId) || '';
+    redirGo.disabled = redirecting.has(openId);
+    toggleRedir(!!redirIn.value);
+  }
+  redirIn.addEventListener('input', () => redirDrafts.set(openId, redirIn.value));
   stRedir.addEventListener('click', () => {
-    const open = redir.hidden;
-    redir.hidden = !open;
-    stRedir.setAttribute('aria-expanded', String(open));
-    if (open) redirIn.focus();
+    toggleRedir(redir.hidden);
+    if (!redir.hidden) redirIn.focus();
   });
-  redir.addEventListener('submit', e => {
+  redir.addEventListener('submit', async e => {
     e.preventDefault();
-    const text = redirIn.value.trim();
-    if (!text || !openId) return;
-    redirectSession(openId, text);
-    redirIn.value = '';
-    redir.hidden = true;
-    stRedir.setAttribute('aria-expanded', 'false');
+    const id = openId, text = redirIn.value.trim();
+    if (!text) return;
+    redirecting.add(id);
+    redirGo.disabled = true;
+    const sent = await redirectSession(id, text);
+    redirecting.delete(id);
+    // words typed while these were on their way are the next message, not this one
+    if (sent && redirDrafts.get(id).trim() === text) redirDrafts.delete(id);
+    if (openId === id) showRedir();
   });
   $('#stModel').addEventListener('click', e => { const s = S.get(openId); if (s) pickModel(e.currentTarget, (p, m) => setModelOf(s.id, p, m), s); });
-  $('#stAcct').addEventListener('click', e => { const s = S.get(openId); if (s) pickAccount(e.currentTarget, a => setAccountOf(openId, a), s.account); });
+  $('#stAcct').addEventListener('click', e => { const s = S.get(openId); if (s) pickAccount(e.currentTarget, s); });
   $('#stStop').addEventListener('click', () => { if (openId) stopSession(openId); });
 
   /* ---------- drag: a session between teams, a team along the header ---------- */

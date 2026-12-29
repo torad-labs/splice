@@ -92,8 +92,8 @@ internal fun interface CredentialChanged {
     suspend fun changed(head: String)
 }
 
-/** What runs on the credential recheck's beat once every head's credential has been reread. It says its own failures:
- *  one it throws ends the recheck. */
+/** What runs on the credential recheck's beat once every head's credential has been reread. A failure it throws
+ *  is recorded, and the recheck goes on. */
 internal fun interface CredentialBeat {
     suspend fun beat()
 }

@@ -76,10 +76,10 @@ internal class ActiveCallFenceTest {
                 }
                 routing {
                     get("/stream") {
-                        entered.countDown()
                         call.respondTextWriter {
                             write("open\n")
                             flush()
+                            entered.countDown()
                             delay(HOLD_MS)
                         }
                     }

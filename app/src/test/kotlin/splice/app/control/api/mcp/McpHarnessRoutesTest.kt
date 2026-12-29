@@ -166,6 +166,18 @@ class McpHarnessRoutesTest {
     }
 
     @Test
+    fun `a list of blank names imports nothing, and a named server imports alone`() = runBlocking {
+        val blank = postAuthed("/api/mcp/harnesses/import", """{"servers":[" ",""]}""")
+        assertEquals(HttpStatusCode.BadRequest, blank.status, blank.bodyAsText())
+        assertFalse(Files.exists(McpUserRegistry(statePaths).file), "nothing was imported")
+
+        val named = postAuthed("/api/mcp/harnesses/import", """{"servers":[" codex-only "]}""")
+        assertEquals(HttpStatusCode.OK, named.status)
+        val names = json.parseToJsonElement(named.bodyAsText()).jsonObject.getValue("names").jsonArray
+        assertEquals(listOf("codex-only"), names.map { it.jsonPrimitive.content })
+    }
+
+    @Test
     fun `a sync names the server an app keeps for itself because Splice has another by its name`() = runBlocking {
         val agy = homeDir.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         Files.writeString(agy, """{"mcpServers":{"ast-grep":{"command":"node","args":["own.js"]}}}""")

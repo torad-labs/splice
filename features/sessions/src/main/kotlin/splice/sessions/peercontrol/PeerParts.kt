@@ -122,14 +122,7 @@ public data class PeerParts(
         val box = outbox ?: return null
         val supervisor = helpers ?: return null
         return DesktopPeerReceipt { status, detail ->
-            // A frame alone cannot redirect receipts. A native sender may have an unlisted return helper;
-            // rebind it only if the sender's own outbox links this ID to this Project.
-            val local = store.get(sender) != null && store.inboxRouting.runsHelper(sender)
-            val to = if (local && mail?.prior(sender, id)?.name == peer) {
-                receiptHelper(supervisor, sender)?.address
-            } else {
-                address
-            }
+            val to = if (rebound(peer, id, sender)) receiptHelper(supervisor, sender)?.address else address
             val outcome = if (to?.startsWith(ADDRESS_SCHEME) == true) {
                 val source = receiptHelper(supervisor, peer)
                 val sent = source != null && box.receipt(to, id, status, detail, source)
@@ -142,6 +135,13 @@ public data class PeerParts(
             }
             outcome
         }
+    }
+
+    /** A frame alone cannot redirect receipts. A native sender may have an unlisted return helper; its receipt goes there
+     *  only if the sender's own outbox links [id] to this Project. */
+    private fun rebound(peer: String, id: String, sender: String): Boolean {
+        val local = store.get(sender) != null && store.inboxRouting.runsHelper(sender)
+        return local && mail?.prior(sender, id)?.name == peer
     }
 
     private suspend fun receiptHelper(supervisor: PeerHelpers, name: String): PeerSender? {

@@ -57,9 +57,8 @@ internal data class TurnsAttribution(
     val model: String? = null,
     val account: String? = null,
     val session: String? = null,
-    /** Every session tag of the project a request asked for: a row outside them is left out. Read when first asked,
-     *  so a request that reads no row never asks the session registry. */
-    val sessions: Lazy<Set<String>>? = null,
+    /** The sessions of the project a request asked for: a row outside them is left out. */
+    val sessions: ProjectSessions? = null,
     /** Set when a request asks for a group no session tag names: the requests no project holds, or the Compare sends. */
     val group: ProjectGroup? = null,
     val unattributed: Unattributed? = null,
@@ -71,7 +70,7 @@ internal data class TurnsAttribution(
         model == null || row.facts.model == model,
         account == null || reading.matches(row.facts.account, account),
         session == null || row.facts.session == session,
-        sessions == null || row.facts.session in sessions.value,
+        sessions == null || row.facts.session in sessions,
         group != ProjectGroup.CompareSends || row.fields[PerfKeys.COMPARE] == 1L,
     ).all { it }
 }
@@ -111,7 +110,7 @@ internal data class TurnsFilter(
         null -> this
         NO_PROJECT -> copy(attribution = attribution.copy(group = ProjectGroup.NoProject(tags)))
         COMPARE_SENDS -> copy(attribution = attribution.copy(group = ProjectGroup.CompareSends))
-        else -> copy(attribution = attribution.copy(sessions = lazy { tags.tagsOf(id) }))
+        else -> copy(attribution = attribution.copy(sessions = ProjectSessions(id, tags)))
     }
 
     // A Compare send has no session and is no project's work: it is never "no project" (its own group names it).
@@ -232,4 +231,17 @@ internal sealed class ProjectGroup {
 
     /** Keeps only the Compare models sends, which belong to no project and have their own group. */
     data object CompareSends : ProjectGroup()
+}
+
+/** Every session tag of the project [id], asked of [tags] the first time a row needs them: a request that reads no
+ *  row never asks the session registry. */
+internal class ProjectSessions(id: String, tags: ProjectTags) {
+    private val held by lazy { tags.tagsOf(id) }
+
+    /** Reads the tags now, so no row lock is held while they are read. */
+    fun take() {
+        held
+    }
+
+    operator fun contains(session: String?): Boolean = session in held
 }

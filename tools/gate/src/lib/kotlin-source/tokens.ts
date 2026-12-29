@@ -6,7 +6,7 @@ import {
   isLetter,
   type ImportInfo,
 } from "./core.ts";
-import type { LexicalString } from "./strings.ts";
+import { commentOrCharEnd, type LexicalString } from "./strings.ts";
 
 export const RAW_SKIP_SUBTREE = new Set([
   "line_comment", "block_comment", "multiline_comment", "string_literal", "character_literal",
@@ -86,6 +86,14 @@ export function tokenTracker(text: string, lexicalRecords: readonly LexicalStrin
     const push = (k: RawToken["k"], t: string, q: boolean, start: number, end: number): void => {
       out.push({ k, t, q, d: depth, p: parens, start, end });
     };
+    /** A bracket is at the depth outside it, whichever side it is. */
+    const pushSymbol = (t: string, start: number, end: number): void => {
+      if (t === "}") depth = Math.max(0, depth - 1);
+      else if (t === ")" || t === "]") parens = Math.max(0, parens - 1);
+      push("sym", t, false, start, end);
+      if (t === "{") depth++;
+      else if (t === "(" || t === "[") parens++;
+    };
     const emitGap = (until: number): void => {
       if (until <= lastEnd) return;
       const from = lastEnd;
@@ -98,30 +106,9 @@ export function tokenTracker(text: string, lexicalRecords: readonly LexicalStrin
           i++;
           continue;
         }
-        if (ch === "/" && gap[i + 1] === "/") {
-          const nl = gap.indexOf("\n", i + 2);
-          i = nl < 0 ? gap.length : nl;
-          continue;
-        }
-        if (ch === "/" && gap[i + 1] === "*") {
-          let nest = 1;
-          i += 2;
-          while (i < gap.length && nest > 0) {
-            if (gap[i] === "*" && gap[i + 1] === "/") {
-              i += 2;
-              nest--;
-            } else if (!java && gap[i] === "/" && gap[i + 1] === "*") {
-              i += 2;
-              nest++;
-            } else i++;
-          }
-          continue;
-        }
-        if (ch === "'") {
-          let j = i + 1;
-          if (gap[j] === "\\") j += gap[j + 1] === "u" ? 6 : 2;
-          else j += 1;
-          i = gap[j] === "'" ? j + 1 : i + 1;
+        const skipped = commentOrCharEnd(gap, i, java);
+        if (skipped !== undefined) {
+          i = skipped;
           continue;
         }
         if (!java && ch === "`") {
@@ -151,21 +138,6 @@ export function tokenTracker(text: string, lexicalRecords: readonly LexicalStrin
           i = j;
           continue;
         }
-        if (ch === "{" || ch === "(" || ch === "[") {
-          push("sym", ch, false, from + i, from + i + 1);
-          if (ch === "{") depth++;
-          else parens++;
-          i++;
-          continue;
-        }
-        if (ch === "}" || ch === ")" || ch === "]") {
-          if (ch === "}") {
-            if (depth > 0) depth--;
-          } else if (parens > 0) parens--;
-          push("sym", ch, false, from + i, from + i + 1);
-          i++;
-          continue;
-        }
         if (ch === ":" && gap[i + 1] === ":") {
           push("sym", "::", false, from + i, from + i + 2);
           i += 2;
@@ -176,7 +148,7 @@ export function tokenTracker(text: string, lexicalRecords: readonly LexicalStrin
           i += 2;
           continue;
         }
-        push("sym", ch, false, from + i, from + i + 1);
+        pushSymbol(ch, from + i, from + i + 1);
         i++;
       }
     };
@@ -199,20 +171,8 @@ export function tokenTracker(text: string, lexicalRecords: readonly LexicalStrin
           push("id", raw.slice(1, -1), true, ev.start, ev.end);
         } else if (isRawIdentifier(raw, java)) {
           push("id", raw, false, ev.start, ev.end);
-        } else if (raw === "{") {
-          push("sym", raw, false, ev.start, ev.end);
-          depth++;
-        } else if (raw === "}") {
-          if (depth > 0) depth--;
-          push("sym", raw, false, ev.start, ev.end);
-        } else if (raw === "(" || raw === "[") {
-          push("sym", raw, false, ev.start, ev.end);
-          parens++;
-        } else if (raw === ")" || raw === "]") {
-          if (parens > 0) parens--;
-          push("sym", raw, false, ev.start, ev.end);
         } else {
-          push("sym", raw, false, ev.start, ev.end);
+          pushSymbol(raw, ev.start, ev.end);
         }
       }
       lastEnd = ev.end;

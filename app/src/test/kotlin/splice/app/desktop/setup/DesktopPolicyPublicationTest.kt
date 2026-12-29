@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.ReadOnlyFolder
 import splice.app.desktop.DaemonDesktop
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
@@ -145,6 +146,7 @@ private class PolicyDesktop(tmp: Path) {
     suspend fun readOnly(block: suspend () -> Unit) {
         Files.setPosixFilePermissions(library, PosixFilePermissions.fromString("r-xr-xr-x"))
         try {
+            ReadOnlyFolder.assumeRefuses(library)
             block()
         } finally {
             Files.setPosixFilePermissions(library, PosixFilePermissions.fromString("rwxr-xr-x"))

@@ -20,6 +20,7 @@ import splice.upstream.Provider
 import splice.upstream.transport.NoPlaceLeft
 import splice.upstream.transport.SseFrameTooLarge
 import splice.upstream.transport.StreamTornBeforeClient
+import splice.upstream.transport.TransportFaultLine
 import splice.upstream.transport.TransportFaults
 import java.io.IOException
 import java.net.URI
@@ -32,7 +33,6 @@ internal class TurnConnEnd(
     private val provider: Provider,
     private val log: LogSink,
     private val telemetry: TurnTelemetry,
-    private val failures: TurnFailures,
     private val health: HeadHealthCounters,
 ) {
     /** True when [e] is a raw connection-class failure this surface owns: a socket failure past the handoff.
@@ -78,7 +78,9 @@ internal class TurnConnEnd(
         if (cause.why == Unreach.REFUSED) {
             runtimePort()?.let { drive.perf.setCount(PerfKeys.REFUSED_RUNTIME_PORT, it.toLong()) }
         }
-        emitConnReset(drive, cause, failures.connectionResetMessage(e))
+        // V4-164: the socket's own account, never Throwable.message — the JDK client's refused connect carries a null
+        // one. It goes to the log; the client reads the line for the connection's cause.
+        emitConnReset(drive, cause, TransportFaultLine.of(e, provider.upstreamUrl))
     }
 
     /** The upstream sent a frame over our own size limit, before or after content reached the client. */
@@ -123,7 +125,7 @@ internal class TurnConnEnd(
         // The transport's own detail stays in the log; the client and the trace read the line for its cause.
         log(telemetry.errTurn(CONN_RESET_KIND, drive, ": $detail"))
         // DR-128: account BEFORE the emit — see the frame-too-large arm above.
-        val refused = drive.perfCounter(PerfKeys.REFUSED_RUNTIME_PORT) > 0
+        val refused = drive.perf.count(PerfKeys.REFUSED_RUNTIME_PORT) > 0
         // The row names a cause only for a refused runtime port, as it always has.
         telemetry.recordPerf(
             drive,

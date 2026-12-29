@@ -57,7 +57,6 @@ internal object CodeModeFrames {
             (element as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
                 ?: throw IllegalArgumentException("Code-mode tool must be a string")
         }.toSet()
-        require(tools.size <= CodeModeWire.maxToolCatalog) { TOO_MANY_TOOLS }
         tools.forEach(::requireToolName)
         val rawDescriptions = CodeModeFields.requiredObject(
             frame[FIELD_DESCRIPTIONS],
@@ -118,8 +117,8 @@ internal object CodeModeFrames {
         val expectedIds = expected.map(CodeModeCall::id).toSet()
         val resultIds = results.map(CodeModeResult::id)
         require(
-            expected.isNotEmpty() && resultIds.isNotEmpty() &&
-                resultIds.size == resultIds.toSet().size && resultIds.all { it in expectedIds },
+            resultIds.isNotEmpty() && resultIds.size == resultIds.toSet().size &&
+                resultIds.all { it in expectedIds },
         ) { "Code-mode results do not match pending calls" }
         results.forEach { result -> requireText(result.output, DESCRIPTION_RESULT_OUTPUT) }
     }

@@ -18,19 +18,18 @@ internal data class WsRoundInputs(
     val scope: CoroutineScope,
     val turnJob: Job,
     val frameEmittedThisRound: ClientFrameEmitted,
-    val eventsBase: Long,
 ) {
     // The turn's count when this round's inputs are made, before its WebSocket attempt. Never copied: a copy
     // would take the count again, after the attempt.
-    private val sizeRefusalsBefore = drive.perfCounter(PerfKeys.WS_REFUSED_TOO_LARGE)
-    private val attemptsBefore = drive.perfCounter(PerfKeys.TRANSPORT_ATTEMPT_STARTS)
+    private val sizeRefusalsBefore = drive.perf.count(PerfKeys.WS_REFUSED_TOO_LARGE)
+    private val attemptsBefore = drive.perf.count(PerfKeys.TRANSPORT_ATTEMPT_STARTS)
 
     /** A WebSocket or HTTP attempt actually began for this round, not merely an earlier continuation. */
-    fun requestStartedThisRound(): Boolean = drive.perfCounter(PerfKeys.TRANSPORT_ATTEMPT_STARTS) > attemptsBefore
+    fun requestStartedThisRound(): Boolean = drive.perf.count(PerfKeys.TRANSPORT_ATTEMPT_STARTS) > attemptsBefore
 
     /** This round's WebSocket peer refused its body as too large (a 1009 before any event), so the same body's
      *  HTTP 4xx is that refusal again (WsSizeRefusal). */
-    fun refusedAsTooLarge(): Boolean = drive.perfCounter(PerfKeys.WS_REFUSED_TOO_LARGE) > sizeRefusalsBefore
+    fun refusedAsTooLarge(): Boolean = drive.perf.count(PerfKeys.WS_REFUSED_TOO_LARGE) > sizeRefusalsBefore
 
     /** The source reader has no first-client dependency. Real cancellation still aborts its job/body. A detached
      *  compaction still has a reader, its recording, so an upstream tear there is a failure, not the client's doing. */

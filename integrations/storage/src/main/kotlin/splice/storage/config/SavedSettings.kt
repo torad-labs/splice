@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,16 +20,14 @@ public class SavedSettings(private val file: Path) {
     public fun keys(): Set<String> = text()?.let(::parse)?.keys.orEmpty()
 
     /** [key] removed from the file, the rest kept as saved, and the file written whole and owner-only as ConfigService
-     *  writes it. False when the file does not hold [key], or changed between the read and the write, since a running
-     *  daemon can save a setting meanwhile and its save must not be lost; nothing is written then. */
-    public fun clear(key: String): Boolean {
+     *  writes it, under the lock ConfigService saves under, so neither loses the other's change. False when the file
+     *  does not hold [key], or a program that takes no lock changed it meanwhile; nothing is written then. */
+    public fun clear(key: String): Boolean = TopologyFileLock.held(file) {
         val before = text()
-        val saved = before?.let(::parse)
-        if (saved == null || key !in saved) return false
-        val after = Json.encodeToString(JsonObject.serializer(), JsonObject(saved - key)) + "\n"
-        if (text() != before) return false
-        SecureFile.writeAtomic0600(file, after)
-        return true
+        val rest = before?.let(::parse)?.takeIf { key in it }?.minus(key)
+        if (rest == null || text() != before) return@held false
+        SecureFile.writeAtomic0600(file, Json.encodeToString(JsonObject.serializer(), JsonObject(rest)) + "\n")
+        true
     }
 
     private fun text(): String? {

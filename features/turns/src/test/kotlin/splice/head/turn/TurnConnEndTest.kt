@@ -115,7 +115,7 @@ class TurnConnEndTest {
         val connEnd: TurnConnEnd
         init {
             val p = claudexProvider()
-            connEnd = TurnConnEnd(p, log, telemetry, TurnFailures(p), health)
+            connEnd = TurnConnEnd(p, log, telemetry, health)
         }
 
         /** The real emitter for a turn whose content counter is [perf]'s, as the streaming path builds it. */

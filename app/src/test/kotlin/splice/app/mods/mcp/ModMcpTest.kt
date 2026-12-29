@@ -26,6 +26,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.engine.ControlRouteClaims
 import splice.app.modes.PersonMcpNames
 import splice.app.modes.modJar
+import splice.app.mods.writeTrusts
 import splice.client.mcp.OwnMcpLaunch
 import splice.core.client.FOREGROUND_OWNER_ENV
 import splice.core.mode.ModeSetting
@@ -244,7 +245,7 @@ class ModMcpTest {
             val settled = launch { servers.publishChanges(refresh, initial = listOf("harbor")) }
             try {
                 rig.disable(client, "harbor")
-                assertEquals(emptyList<String>(), rig.eventually { bridge.recorded().takeIf { it.isEmpty() } })
+                rig.eventually { bridge.recorded().takeIf { it.isEmpty() } }
             } finally {
                 settled.cancelAndJoin()
             }
@@ -280,10 +281,7 @@ class ModMcpTest {
         Files.writeString(wtA.resolve(".git"), "gitdir: ${wtGit.toAbsolutePath()}\n")
         val repoB = Files.createDirectories(scopedHome.resolve("repo-b")).toRealPath()
         Files.createDirectories(repoB.resolve(".git"))
-        val trusts = listOf(repoA, wtA, repoB).joinToString(",") { "\"$it\":{\"hasTrustDialogAccepted\":true}" }
-        val claudeJson = scopedHome.resolve(".claude.json")
-        Files.writeString(claudeJson, """{"projects":{$trusts}}""")
-        Files.setPosixFilePermissions(claudeJson, PosixFilePermissions.fromString("rw-------"))
+        writeTrusts(scopedHome, listOf(repoA, wtA, repoB))
         val rig = splice.app.mods.RunnerTestRig(scopedHome)
         val registration = splice.desktop.ProjectRegistration(scopedHome)
         assertTrue(registration.granted(wtA), "the isolated trust file must authorize the worktree")
@@ -323,10 +321,11 @@ class ModMcpTest {
             fun launched(owner: String, cwd: String?): List<String> {
                 launches.launched(LaunchNotice(owner, null, cwd, LaunchModSettings()))
                 val out = launch.added(LaunchRecipe(mapOf(FOREGROUND_OWNER_ENV to owner), emptyList(), argv))
-                val cfg = out.argv.singleOrNull { it.startsWith("--mcp-config=") }?.substringAfter('=')
-                    ?: return emptyList()
-                val listed = Json.parseToJsonElement(Files.readString(Path.of(cfg))).jsonObject
-                return listed.getValue("mcpServers").jsonObject.keys.sorted()
+                // Every file a launch is given, so a second one cannot hide what the first names.
+                return out.argv.filter { it.startsWith("--mcp-config=") }.flatMap { word ->
+                    val listed = Json.parseToJsonElement(Files.readString(Path.of(word.substringAfter('='))))
+                    listed.jsonObject.getValue("mcpServers").jsonObject.keys
+                }.sorted()
             }
             assertEquals(listOf("toolkit"), launched("in-wt-a", wtA.toString()))
             assertEquals(listOf("toolkit"), launched("in-repo-a", repoA.toString()))
@@ -348,9 +347,7 @@ class ModMcpTest {
         Files.write(folder.resolve("demo.jar"), modJar(kind = "mcp"))
         val offHeads = "[callers]\noff = [\"head\"]"
         Files.write(folder.resolve("quay.jar"), modJar(name = "quay", kind = "mcp", offer = offHeads))
-        val trusts = listOf(repoA, repoB).joinToString(",") { "\"$it\":{\"hasTrustDialogAccepted\":true}" }
-        val claudeJson = Files.writeString(ownHome.resolve(".claude.json"), """{"projects":{$trusts}}""")
-        Files.setPosixFilePermissions(claudeJson, PosixFilePermissions.fromString("rw-------"))
+        writeTrusts(ownHome, listOf(repoA, repoB))
         val fixture = ModMcpRig(ownHome)
         val paths = fixture.rig.paths
         val projects = ModProjects(paths, {}, ProjectRegistration(ownHome), ownHome)

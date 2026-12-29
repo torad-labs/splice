@@ -18,7 +18,6 @@ import splice.core.auth.AccountRef
 import splice.core.auth.RefreshAttempt
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.Base64
 import kotlin.io.path.writeText
 
 class CodexAuthClaimsTest {
@@ -26,12 +25,6 @@ class CodexAuthClaimsTest {
 
     @AfterEach
     fun stop() = scope.cancel()
-
-    private fun jwt(payloadJson: String): String {
-        val enc = Base64.getUrlEncoder().withoutPadding()
-        return "${enc.encodeToString("""{"alg":"none"}""".toByteArray())}." +
-            "${enc.encodeToString(payloadJson.toByteArray())}.sig"
-    }
 
     private fun provider(tmp: Path, json: String): CodexAuthProvider {
         val authPath = tmp.resolve(".codex/auth.json")

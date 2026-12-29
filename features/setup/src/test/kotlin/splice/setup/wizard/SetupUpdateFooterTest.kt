@@ -54,22 +54,7 @@ class SetupUpdateFooterTest {
                 synced = setOf(McpHarness.AGY),
             )
             val caps = Capabilities(complete, harness, HubFacts(linux = true, on = false, systemd = true), false)
-            val env = EnvReader { null }
-            val prompts = SetupPrompts(
-                TestHost.err,
-                frame = WizardFrame(out = said),
-                spinner = Spinner(tty = false),
-                hasConsole = { false },
-            )
-            val runner = SetupUpdate(
-                prompts,
-                env,
-                SetupEffects(TestHost.host, env, add = noOpAdd(), seatd = installedSeatd(env)),
-                detect = { SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps) },
-                desktopOn = { error("unattended never asks") },
-                modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
-            )
-            runBlocking { runner.run() }
+            runUnattended(said, caps)
         }
         assertTrue("Laid the Antigravity shim" in said, said.toString())
         assertFalse("Antigravity shim Claude Desktop runs for agy's models is missing" in said, said.toString())
@@ -93,22 +78,7 @@ class SetupUpdateFooterTest {
                 HubFacts(linux = true, on = false, systemd = true),
                 autoUpdate = false,
             )
-            val env = EnvReader { null }
-            val prompts = SetupPrompts(
-                TestHost.err,
-                frame = WizardFrame(out = said),
-                spinner = Spinner(tty = false),
-                hasConsole = { false },
-            )
-            val runner = SetupUpdate(
-                prompts,
-                env,
-                SetupEffects(TestHost.host, env, add = noOpAdd(), seatd = installedSeatd(env)),
-                detect = { SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps) },
-                desktopOn = { error("unattended never asks") },
-                modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
-            )
-            runBlocking { runner.run() }
+            runUnattended(said, caps)
         }
         assertTrue("Could not lay the Antigravity shim" in said, said.toString())
         assertFalse("Nothing new to set up" in said, said.toString())
@@ -344,10 +314,26 @@ class SetupUpdateFooterTest {
         assertTrue(it.install() is SeatdInstaller.Result.Installed)
     }
 
-    private fun noOpAdd(): ProfileAdd = object : ProfileAdd {
-        override suspend fun invoke(name: String): Boolean = error("an update adds no plan")
+    private fun noOpAdd() = ProfileAdd { error("an update adds no plan") }
 
-        override fun checkup(env: EnvReader) = Unit
+    /** `splice setup --update` with no terminal, on a machine where it finds [caps]. */
+    private fun runUnattended(said: StringBuilder, caps: Capabilities) {
+        val env = EnvReader { null }
+        val prompts = SetupPrompts(
+            TestHost.err,
+            frame = WizardFrame(out = said),
+            spinner = Spinner(tty = false),
+            hasConsole = { false },
+        )
+        val runner = SetupUpdate(
+            prompts,
+            env,
+            SetupEffects(TestHost.host, env, add = noOpAdd(), seatd = installedSeatd(env)),
+            detect = { SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps) },
+            desktopOn = { error("unattended never asks") },
+            modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
+        )
+        val _ = runBlocking { runner.run() }
     }
 
     private fun seedToml(home: Path) {

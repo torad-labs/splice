@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -377,6 +378,7 @@ class DesktopDoorAntigravityTest {
                     harness.refresh()
                     val refreshed = listing()
                     assertTrue("claude-antigravity--gem-4-flash" in refreshed, refreshed)
+                    assertFalse("claude-antigravity--gem-4-neon" in refreshed, "the model agy dropped: $refreshed")
                 }
             }
         }

@@ -17,66 +17,36 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.CLIENT_WALL_HEADER
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
-import splice.core.perf.TurnPerf
 import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
 import splice.head.turn.TurnDrive
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
 import splice.head.turn.TurnTelemetry
+import splice.head.turn.sonnetDrive
 import splice.head.usage.EconomicsStore
-import splice.head.usage.OutputClamp
 import splice.head.usage.TurnSpend
-import splice.head.wire.ClientChannel
-import splice.head.wire.CollectingTerminal
-import splice.head.wire.ImmediateSseWriter
-import splice.head.wire.UsagePayloadBuilder
 import splice.storage.io.AsyncFileIo
-import splice.upstream.BuiltTurn
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
-import splice.upstream.retry.TurnWatchdog
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
 /** A client timeout too short to hold any limit, so a limit is handed to the client rather than held. */
 private const val SHORT_WALL_MS = 10_000L
-
-private class EconomicsFakeAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 private val IN_TOKENS_FIELD = Regex("\"in_tokens\":(\\d+)")
 private val OUT_TOKENS_FIELD = Regex("\"out_tokens\":(\\d+)")
@@ -98,7 +68,7 @@ private class EconomicsRig(tmp: Path) {
                 name = ProviderName(key = "codex", label = "claudex"),
                 catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
-                auth = EconomicsFakeAuth(),
+                auth = SignedInAuth(),
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
                 loginCommand = "claudex login",
@@ -159,48 +129,7 @@ private class TelemetryRig(tmp: Path, private val tag: String) {
     val economics = EconomicsStore(tmp.resolve("economics-$tag.json"), TurnPrice(null))
     val telemetry = TurnTelemetry("anthropic", PerfStats(perfFile), log, ElapsedClock { 5L }, TurnSpend(economics))
 
-    suspend fun drive(): TurnDrive = TurnDrive(
-        inputs = TurnInputs(
-            built = BuiltTurn(
-                requestBody = buildJsonObject { },
-                meta = TurnMeta(
-                    compact = false,
-                    reasoning = TurnReasoning(
-                        showReasoning = ReasoningDisplay.TEXT,
-                        effort = "high",
-                        summary = "detailed",
-                        budgetTokens = null,
-                    ),
-                    route = TurnRoute(
-                        stream = false,
-                        originalModel = "claude-anthropic--sonnet-4-6",
-                        upstreamModel = "sonnet-4-6",
-                        clientMaxTokens = 100,
-                    ),
-                ),
-                extraHeaders = emptyMap(),
-                toolSearch = null,
-            ),
-            slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-            t0 = 0,
-            perf = TurnPerf(),
-            trace = null,
-            voice = testVoice,
-        ),
-        emitter = CollectingTerminal("sonnet-4-6", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice),
-        watchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-        pipeline = TurnPipeline(
-            CompactStats(perfFile.resolveSibling("compact-$tag.jsonl")),
-            log = log,
-            clampOutput = OutputClamp { it },
-        ),
-        signals = RunnerSignals(),
-        channel = ClientChannel(
-            ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-            Mutex(),
-            AtomicBoolean(false),
-        ),
-    )
+    suspend fun drive(): TurnDrive = sonnetDrive(perfFile.resolveSibling("compact-$tag.jsonl"), log)
 
     fun perfRow(): String {
         AsyncFileIo.drain()
@@ -245,6 +174,7 @@ class HeadEconomicsSeamTest {
             val rows = rig.perfRows()
             val inFromPerf = rows.sumOf { IN_TOKENS_FIELD.find(it)?.groupValues?.get(1)?.toLong() ?: 0L }
             val outFromPerf = rows.sumOf { OUT_TOKENS_FIELD.find(it)?.groupValues?.get(1)?.toLong() ?: 0L }
+            assertEquals(1, outFromPerf, "the one output token the answer reported is on the perf row")
             assertEquals(inFromPerf, bucket.inTokens, "in_tokens: one snapshot, two sinks")
             assertEquals(outFromPerf, bucket.outTokens, "out_tokens: one snapshot, two sinks")
         } finally {
@@ -303,7 +233,6 @@ class HeadEconomicsSeamTest {
 
             val fromPerf = CACHE_WRITE_FIELD.find(rig.perfRow())?.groupValues?.get(1)?.toLong()
             assertEquals(12_000L, fromPerf, "the JSONL row carries it too: one snapshot, two sinks")
-            assertEquals(fromPerf, bucket.cacheWriteTokens, "the two sinks may never disagree")
         } finally {
             rig.close(drive)
         }

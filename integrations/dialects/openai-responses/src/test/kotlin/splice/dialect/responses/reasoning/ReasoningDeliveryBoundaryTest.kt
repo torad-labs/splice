@@ -33,6 +33,7 @@ import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRoundTripQuirks
+import splice.upstream.BuiltTurn
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
@@ -170,6 +171,12 @@ internal object DeliveryFrames {
         put("item", item)
     }
 
+    fun added(item: JsonObject, index: Int): JsonObject = buildJsonObject {
+        put("type", "response.output_item.added")
+        put("output_index", index)
+        put("item", item)
+    }
+
     fun delta(text: String, index: Int = 0): JsonObject = buildJsonObject {
         put("type", "response.output_text.delta")
         put("output_index", index)
@@ -193,6 +200,12 @@ internal object DeliveryFrames {
         put("name", "splice_exec")
         put("input", "return 1;")
     }
+
+    /** The client's next request once [text] answered the opening every delivery test sends. */
+    fun followup(text: String): AnthropicTurnBody = AnthropicParse.parseAnthropicBody(
+        """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
+            """{"role":"assistant","content":${JsonPrimitive(text)}},{"role":"user","content":"Continue."}]}""",
+    )
 }
 
 class ReasoningDeliveryBoundaryTest(@param:TempDir private val state: Path) {
@@ -218,12 +231,7 @@ class ReasoningDeliveryBoundaryTest(@param:TempDir private val state: Path) {
         val failure = checkNotNull(torn as? TurnOutcome.Failure)
         assertEquals("Hello world", sink.text.toString())
         assertEquals(listOf(complete), checkNotNull(failure.partial).nativePrefix)
-        val next = checkNotNull(provider.reanchorPolicy(built.meta))
-            .continuationForFailure(ReanchorRound(built.requestBody, failure, 0))
-        val added = checkNotNull(
-            next,
-        ).getValue("input").jsonArray.drop(built.requestBody.getValue("input").jsonArray.size)
-        assertEquals(listOf("Hello world"), projection(added.dropLast(1).map { it.jsonObject }))
+        assertEquals(listOf("Hello world"), continued(provider, built, failure))
 
         val tail = DeliveryFrames.message("msg_tail", "!")
         val reason = DeliveryFrames.reasoning("rs_after_answer")
@@ -267,11 +275,7 @@ class ReasoningDeliveryBoundaryTest(@param:TempDir private val state: Path) {
         val suffixAt = sink.ordered.indexOf("text: world")
         val reasoningAt = sink.ordered.indexOfFirst { it.startsWith("thinking:") }
         assertTrue(suffixAt >= 0 && reasoningAt > suffixAt)
-        val next = checkNotNull(provider.reanchorPolicy(built.meta))
-            .continuationForFailure(ReanchorRound(built.requestBody, failure, 0))
-        val added = checkNotNull(next).getValue("input").jsonArray
-            .drop(built.requestBody.getValue("input").jsonArray.size)
-        assertEquals(listOf("Hello world", "rs_after_complete"), projection(added.dropLast(1).map { it.jsonObject }))
+        assertEquals(listOf("Hello world", "rs_after_complete"), continued(provider, built, failure))
         for (view in heads.thenRestarted(provider)) {
             assertEquals(
                 listOf("developer", "user", "Hello world", "rs_after_complete", "user"),
@@ -308,11 +312,7 @@ class ReasoningDeliveryBoundaryTest(@param:TempDir private val state: Path) {
                 ReasoningReplay.encodeReasoningEnvelope(reason),
             ),
         )
-        val next = checkNotNull(provider.reanchorPolicy(built.meta))
-            .continuationForFailure(ReanchorRound(built.requestBody, failure.copy(partial = retained), 0))
-        val added = checkNotNull(next).getValue("input").jsonArray
-            .drop(built.requestBody.getValue("input").jsonArray.size)
-        assertEquals(listOf("Hello"), projection(added.dropLast(1).map { it.jsonObject }))
+        assertEquals(listOf("Hello"), continued(provider, built, failure.copy(partial = retained)))
         assertEquals(listOf(complete, reason), retained.nativePrefix)
         assertEquals(listOf("developer", "user", "Hello", "user"), projection(input(provider, sink)))
         assertEquals(0, sink.opaqueBlocks)
@@ -388,12 +388,7 @@ class ReasoningDeliveryBoundaryTest(@param:TempDir private val state: Path) {
         )
         val failure = checkNotNull(torn as? TurnOutcome.Failure)
         assertEquals("Before", sink.text.toString())
-        val next = checkNotNull(provider.reanchorPolicy(built.meta))
-            .continuationForFailure(ReanchorRound(built.requestBody, failure, 0))
-        val added = checkNotNull(
-            next,
-        ).getValue("input").jsonArray.drop(built.requestBody.getValue("input").jsonArray.size)
-        assertEquals(listOf("Before", "rs_reused"), projection(added.dropLast(1).map { it.jsonObject }))
+        assertEquals(listOf("Before", "rs_reused"), continued(provider, built, failure))
         assertEquals(0, sink.opaqueBlocks)
     }
 
@@ -418,13 +413,17 @@ class ReasoningDeliveryBoundaryTest(@param:TempDir private val state: Path) {
     }
 
     private fun input(provider: DeliveryProvider, sink: DeliverySink): List<JsonObject> =
-        provider.buildTurn(followup(sink.text.toString()), false, "session").requestBody.getValue("input")
-            .jsonArray.map { it.jsonObject }
+        provider.buildTurn(DeliveryFrames.followup(sink.text.toString()), false, "session").requestBody
+            .getValue("input").jsonArray.map { it.jsonObject }
 
-    private fun followup(text: String): AnthropicTurnBody = AnthropicParse.parseAnthropicBody(
-        """{"model":"gpt-5.6-sol","messages":[{"role":"user","content":"Check the answer."},""" +
-            """{"role":"assistant","content":${JsonPrimitive(text)}},{"role":"user","content":"Continue."}]}""",
-    )
+    /** What [failure]'s continuation of [built] adds to its input, before the closing marker. */
+    private fun continued(provider: DeliveryProvider, built: BuiltTurn, failure: TurnOutcome.Failure): List<String> {
+        val next = checkNotNull(provider.reanchorPolicy(built.meta))
+            .continuationForFailure(ReanchorRound(built.requestBody, failure, 0))
+        val added = checkNotNull(next).getValue("input").jsonArray
+            .drop(built.requestBody.getValue("input").jsonArray.size)
+        return projection(added.dropLast(1).map { it.jsonObject })
+    }
 
     private fun projection(items: List<JsonObject>): List<String> = items.map { item ->
         when {

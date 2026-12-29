@@ -67,6 +67,10 @@ public class DesktopLibraryFiles {
     public fun unwritable(path: Path): String? {
         var at = path.toAbsolutePath()
         while (!Files.exists(at)) at = at.parent ?: break
-        return "$at can't be written".takeUnless { Files.isWritable(at) }
+        return when {
+            !Files.isDirectory(at) -> "$at is not a folder"
+            !Files.isWritable(at) -> "$at can't be written"
+            else -> null
+        }
     }
 }

@@ -1,5 +1,5 @@
 // Server mode (docs/specs/server-mode.md): the listener that makes this machine a team's front door, the per-person
-// keys it answers, and what each person may hold at once. app wires it; nothing else depends on this module.
+// keys it answers, and what each person may hold at once. app wires it.
 plugins {
     id("splice.kotlin-common")
     id("splice.module-law")

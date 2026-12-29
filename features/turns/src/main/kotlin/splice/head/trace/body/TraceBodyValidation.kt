@@ -20,7 +20,8 @@ private const val TRACE_CERTIFICATE_MAX_BYTES = 4L * 1024 * 1024
 // why: a key, digest, map node and eight bounded lexer-state snapshots, conservatively including object headers.
 private const val TRACE_CERTIFICATE_STATE_BYTES = 2048L
 
-// why: the prune snapshot's array, path references and missing-path set per retained certificate.
+// why: the prune snapshot's set of pack paths and the set of missing ones, bounded as if every certificate had its
+// own pack.
 private const val TRACE_CERTIFICATE_PRUNE_BYTES = 256L
 
 // Every existing string-lexer state: before opening, plain, escape, four remaining hex counts, and ended.
@@ -93,7 +94,7 @@ internal class TraceBodyValidation(
     fun prune() {
         val snapshot = synchronized(certificates) {
             val scratch = heap.reserve(certificates.size * TRACE_CERTIFICATE_PRUNE_BYTES) ?: return
-            scratch to certificates.keys.map { it.file }
+            scratch to certificates.keys.mapTo(HashSet()) { it.file }
         }
         snapshot.first.use {
             val missing = snapshot.second.filterTo(HashSet()) { !Files.isRegularFile(it, NOFOLLOW_LINKS) }

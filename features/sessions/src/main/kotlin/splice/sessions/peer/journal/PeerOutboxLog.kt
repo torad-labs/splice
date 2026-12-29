@@ -42,7 +42,6 @@ public class PeerOutboxLog(dir: Path) {
     private val rolled: Path = dir.resolve("$PEER_OUTBOX_FILE.1")
 
     public fun append(record: Record) {
-        files.prepare()
         val line = JournalRecords.codec.encodeToString(Record.serializer(), record)
         files.append(file, line, JsonlSink.DEFAULT_MAX_BYTES)
     }

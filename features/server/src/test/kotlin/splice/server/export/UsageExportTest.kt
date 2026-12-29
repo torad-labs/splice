@@ -17,15 +17,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerExport
 import splice.server.ledger.LedgerRow
-import splice.server.ledger.ROUTE_MESSAGES
 import splice.server.ledger.UsageLedger
+import splice.server.ledger.sampleRow
 import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.HexFormat
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.io.path.readText
 import kotlin.io.path.relativeTo
 
@@ -38,18 +43,6 @@ internal class UsageExportTest {
     fun stop() {
         bucket?.stop(0)
     }
-
-    private fun row(at: String, person: String) = LedgerRow(
-        at = at,
-        person = person,
-        device = "spk_test",
-        command = "claude-team",
-        route = ROUTE_MESSAGES,
-        status = 200,
-        outcome = "ok",
-        promptTokens = 1200,
-        durationMs = 40,
-    )
 
     private fun ledger(vararg rows: LedgerRow): UsageLedger = runBlocking {
         UsageLedger(home.resolve("ledger.jsonl"), Dispatchers.IO).also { l -> rows.forEach { l.add(it) } }
@@ -72,9 +65,9 @@ internal class UsageExportTest {
     fun `each row lands once in its UTC hour's file, and exporting again changes nothing`() = runBlocking {
         val out = home.resolve("out")
         val ledger = ledger(
-            row("2026-11-16T13:59:59Z", "ann@example.com"),
-            row("2026-11-16T14:00:00Z", "bob@example.com"),
-            row("2026-11-16T14:30:00Z", "ann@example.com"),
+            sampleRow("ann@example.com", at = "2026-11-16T13:59:59Z"),
+            sampleRow("bob@example.com", at = "2026-11-16T14:00:00Z"),
+            sampleRow("ann@example.com", at = "2026-11-16T14:30:00Z"),
         )
         val export = export(ServerExport(to = "file://$out"), ledger)
 
@@ -95,11 +88,11 @@ internal class UsageExportTest {
     @Test
     fun `a later row joins its hour whole, and a file taken from the folder comes back`() = runBlocking {
         val out = home.resolve("out")
-        val ledger = ledger(row("2026-11-16T14:05:00Z", "ann@example.com"))
+        val ledger = ledger(sampleRow("ann@example.com", at = "2026-11-16T14:05:00Z"))
         val export = export(ServerExport(to = "file://$out"), ledger)
         export.now()
 
-        ledger.add(row("2026-11-16T14:50:00Z", "cy@example.com"))
+        ledger.add(sampleRow("cy@example.com", at = "2026-11-16T14:50:00Z"))
         export.now()
         val hour = out.resolve("splice-usage/2026/11/16/14.jsonl")
         assertEquals(listOf("ann@example.com", "cy@example.com"), people(hour.readText()))
@@ -113,9 +106,9 @@ internal class UsageExportTest {
     fun `an hour from months ago is exported beside today's, each with its own rows`() = runBlocking {
         val out = home.resolve("out")
         val ledger = ledger(
-            row("2026-03-02T10:05:00Z", "ann@example.com"),
-            row("2026-11-16T14:05:00Z", "bob@example.com"),
-            row("2026-03-02T10:40:00Z", "cy@example.com"),
+            sampleRow("ann@example.com", at = "2026-03-02T10:05:00Z"),
+            sampleRow("bob@example.com", at = "2026-11-16T14:05:00Z"),
+            sampleRow("cy@example.com", at = "2026-03-02T10:40:00Z"),
         )
 
         val answer = export(ServerExport(to = "file://$out"), ledger).now()
@@ -129,12 +122,11 @@ internal class UsageExportTest {
 
     @Test
     fun `a bucket gets one signed PUT per hour under its prefix`() = runBlocking {
-        val puts = mutableMapOf<String, String>()
-        val signed = mutableListOf<String>()
+        val puts = CopyOnWriteArrayList<Put>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).also { bucket = it }
         server.createContext("/") { ex ->
-            puts[ex.requestURI.rawPath] = ex.requestBody.readBytes().decodeToString()
-            signed += ex.requestHeaders.getFirst("Authorization").orEmpty()
+            val headers = ex.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.single() }
+            puts += Put(ex.requestMethod, ex.requestURI.rawPath, headers, ex.requestBody.readBytes().decodeToString())
             ex.sendResponseHeaders(200, -1)
             ex.close()
         }
@@ -148,20 +140,48 @@ internal class UsageExportTest {
             secretKeyEnv = "SECRET",
         )
         val ledger = ledger(
-            row("2026-11-16T14:05:00Z", "dee@example.com"),
-            row("2026-11-16T14:06:00Z", "dee@example.com"),
+            sampleRow("dee@example.com", at = "2026-11-16T14:05:00Z"),
+            sampleRow("dee@example.com", at = "2026-11-16T14:06:00Z"),
         )
 
         val answer = export(config, ledger, mapOf("KEY" to "AKIDTEST", "SECRET" to "s3-secret")).now()
 
         assertTrue(answer is ServerAnswer.Done, "$answer")
-        assertEquals(setOf("/team-usage/gateway/splice-usage/2026/11/16/14.jsonl"), puts.keys)
-        assertEquals(listOf("dee@example.com", "dee@example.com"), people(puts.values.single()))
-        assertTrue(
-            signed.single().startsWith("AWS4-HMAC-SHA256 Credential=AKIDTEST/20261116/us-east-1/s3/aws4_request, "),
-            signed.single(),
-        )
+        val put = puts.single()
+        assertEquals("PUT", put.method)
+        assertEquals("/team-usage/gateway/splice-usage/2026/11/16/14.jsonl", put.path)
+        assertEquals(listOf("dee@example.com", "dee@example.com"), people(put.body))
+        assertEquals("20261116T150000Z", put.headers["x-amz-date"])
+        assertEquals(authorization(put), put.headers["authorization"])
     }
+
+    /** One request the bucket was sent, its header names in lower case. */
+    private data class Put(
+        val method: String,
+        val path: String,
+        val headers: Map<String, String>,
+        val body: String,
+    )
+
+    /** The Authorization a bucket expects on [put], worked out here from AWS's published Signature Version 4 steps with
+     *  the test's own key pair, region and clock. */
+    private fun authorization(put: Put): String {
+        val payload = sha256(put.body)
+        val names = "host;x-amz-content-sha256;x-amz-date"
+        val canonical = "${put.method}\n${put.path}\n\nhost:${put.headers["host"]}\n" +
+            "x-amz-content-sha256:$payload\nx-amz-date:20261116T150000Z\n\n$names\n$payload"
+        val scope = "20261116/us-east-1/s3/aws4_request"
+        val toSign = "AWS4-HMAC-SHA256\n20261116T150000Z\n$scope\n${sha256(canonical)}"
+        val key = scope.split('/').fold("AWS4s3-secret".encodeToByteArray(), ::hmac)
+        val signature = HexFormat.of().formatHex(hmac(key, toSign))
+        return "AWS4-HMAC-SHA256 Credential=AKIDTEST/$scope, SignedHeaders=$names, Signature=$signature"
+    }
+
+    private fun sha256(text: String): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()))
+
+    private fun hmac(key: ByteArray, text: String): ByteArray =
+        Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(text.encodeToByteArray())
 
     @Test
     fun `a bucket that refuses is reported in its own words, never with the secret`() = runBlocking {
@@ -180,7 +200,7 @@ internal class UsageExportTest {
             accessKeyEnv = "KEY",
             secretKeyEnv = "SECRET",
         )
-        val ledger = ledger(row("2026-11-16T14:05:00Z", "dee@example.com"))
+        val ledger = ledger(sampleRow("dee@example.com", at = "2026-11-16T14:05:00Z"))
 
         val answer = export(config, ledger, mapOf("KEY" to "AKIDTEST", "SECRET" to "s3-secret")).now()
 
@@ -194,7 +214,7 @@ internal class UsageExportTest {
     fun `a bucket whose key is not in the environment names the variables to set`() = runBlocking {
         val config =
             ServerExport(to = "s3://team-usage", accessKeyEnv = "USAGE_S3_KEY", secretKeyEnv = "USAGE_S3_SECRET")
-        val ledger = ledger(row("2026-11-16T14:05:00Z", "dee@example.com"))
+        val ledger = ledger(sampleRow("dee@example.com", at = "2026-11-16T14:05:00Z"))
 
         val refused = export(config, ledger).now() as ServerAnswer.Refused
 

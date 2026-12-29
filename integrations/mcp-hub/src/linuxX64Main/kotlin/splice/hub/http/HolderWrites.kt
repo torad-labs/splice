@@ -17,15 +17,21 @@ class HolderWrites(private val sys: Sys) {
     private var written = 0L
     val pending: Boolean get() = outbox.size > 0
 
-    fun accepts(line: String): Boolean =
-        outbox.size.toLong() + line.encodeToByteArray().size + LINE_END_BYTES <= MAX_QUEUED_OUTPUT_BYTES
+    fun accepts(line: String): Boolean = fits(framed(line))
 
-    fun append(line: String, delivered: HolderWritten?) {
-        val bytes = (line + "\n").encodeToByteArray()
+    /** Queues [line] whole, or takes none of it and says so when the queue has no room for it. */
+    fun append(line: String, delivered: HolderWritten?): Boolean {
+        val bytes = framed(line)
+        if (!fits(bytes)) return false
         outbox.append(bytes, bytes.size)
         queued += bytes.size
         delivered?.let { receipts.addLast(Receipt(queued, it)) }
+        return true
     }
+
+    private fun framed(line: String): ByteArray = (line + "\n").encodeToByteArray()
+
+    private fun fits(framed: ByteArray): Boolean = outbox.size.toLong() + framed.size <= MAX_QUEUED_OUTPUT_BYTES
 
     fun flush(fd: Int): Boolean {
         val before = outbox.size

@@ -6,6 +6,8 @@
 package splice.server.signin
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +21,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.http.HttpClients
+import java.io.InputStream
 import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
@@ -64,6 +67,8 @@ internal class SigninIssuer(
     @Volatile
     private var keysReadAt = 0L
 
+    private val reading = Mutex()
+
     /** The provider's discovery document, read once and kept; asked again only after a read that failed. */
     suspend fun doc(): RemoteAnswer<IssuerDoc> {
         doc?.let { return RemoteAnswer.Had(it) }
@@ -98,20 +103,24 @@ internal class SigninIssuer(
     }
 
     /** The provider's signing key [kid] names. A key not yet seen reads the published keys again, at most once a
-     *  minute, so a provider that rotated its keys is followed and a caller naming made-up keys costs it nothing. */
-    suspend fun key(kid: String?): PublicKey? {
-        val known = keyNamed(kid)
-        val fresh = clock.millis() - keysReadAt < JWKS_REREAD_MS && keys.isNotEmpty()
-        if (known != null || fresh) return known
-        val read = doc().then { get(it.jwksUri) }
-        if (read is RemoteAnswer.Had) {
-            keysReadAt = clock.millis()
-            keys = published(read.value)
+     *  minute, so a provider that rotated its keys is followed and a caller naming made-up keys costs it nothing. A
+     *  key already seen is believed for an hour, then the published keys are read again, so one the provider replaced
+     *  or withdrew is not believed for good. One read at a time: callers that find the keys old together wait for the
+     *  first one's read and use what it found. A read that fails leaves the keys as they were. */
+    suspend fun key(kid: String?): PublicKey? = reading.withLock {
+        val age = clock.millis() - keysReadAt
+        val keep = if (keyNamed(kid) == null) JWKS_REREAD_MS else JWKS_KEEP_MS
+        if (keys.isEmpty() || age >= keep) {
+            val read = doc().then { get(it.jwksUri) }
+            if (read is RemoteAnswer.Had) {
+                keysReadAt = clock.millis()
+                keys = published(read.value)
+            }
         }
-        return keyNamed(kid)
+        keyNamed(kid)
     }
 
-    private suspend fun posted(endpoint: String, form: String): RemoteAnswer<HttpResponse<String>> {
+    private suspend fun posted(endpoint: String, form: String): RemoteAnswer<IssuerAnswer> {
         val request = request(endpoint) ?: return unaskable()
         return send(
             request.header("content-type", "application/x-www-form-urlencoded")
@@ -122,12 +131,12 @@ internal class SigninIssuer(
     }
 
     /** The provider's error body is not trusted to keep the code or client secret out of a refusal. */
-    private fun idToken(answered: HttpResponse<String>): RemoteAnswer<String> {
-        val body = JsonScalars.objectOrNull(json, answered.body())
+    private fun idToken(answered: IssuerAnswer): RemoteAnswer<String> {
+        val body = JsonScalars.objectOrNull(json, answered.body)
         val token = JsonScalars.str(body, "id_token")
         return when {
-            answered.statusCode() != HttpStatus.OK -> RemoteAnswer.Refused(
-                "the identity provider refused the code (HTTP ${answered.statusCode()})",
+            answered.status != HttpStatus.OK -> RemoteAnswer.Refused(
+                "the identity provider refused the code (HTTP ${answered.status})",
             )
             token == null -> RemoteAnswer.Refused("the identity provider sent no ID token")
             else -> RemoteAnswer.Had(token)
@@ -166,10 +175,10 @@ internal class SigninIssuer(
         val request = request(uri) ?: return unaskable()
         return when (val sent = send(request.GET().build())) {
             is RemoteAnswer.Refused -> sent
-            is RemoteAnswer.Had -> if (sent.value.statusCode() == HttpStatus.OK) {
-                RemoteAnswer.Had(sent.value.body())
+            is RemoteAnswer.Had -> if (sent.value.status == HttpStatus.OK) {
+                RemoteAnswer.Had(sent.value.body)
             } else {
-                RemoteAnswer.Refused("the identity provider answered HTTP ${sent.value.statusCode()}")
+                RemoteAnswer.Refused("the identity provider answered HTTP ${sent.value.status}")
             }
         }
     }
@@ -185,12 +194,28 @@ internal class SigninIssuer(
     private fun unaskable(): RemoteAnswer.Refused =
         RemoteAnswer.Refused("the identity provider did not supply an address the server can ask")
 
-    private suspend fun send(request: HttpRequest): RemoteAnswer<HttpResponse<String>> {
+    /** Only a 200's body is read, and no further than an answer may be long: a refusal's body may be of any size and
+     *  may echo what the provider was sent. */
+    private fun answered(response: HttpResponse<InputStream>): RemoteAnswer<IssuerAnswer> {
+        val status = response.statusCode()
+        val bytes = response.body().use { body ->
+            if (status == HttpStatus.OK) body.readNBytes(ISSUER_ANSWER_MAX_BYTES + 1) else ByteArray(0)
+        }
+        return if (bytes.size > ISSUER_ANSWER_MAX_BYTES) {
+            RemoteAnswer.Refused("the identity provider's answer is larger than $ISSUER_ANSWER_MAX_BYTES bytes")
+        } else {
+            RemoteAnswer.Had(IssuerAnswer(status, bytes.toString(Charsets.UTF_8)))
+        }
+    }
+
+    private suspend fun send(request: HttpRequest): RemoteAnswer<IssuerAnswer> {
         val sent = withContext(io) {
-            Cancellables.runCatchingCancellable { http.send(request, HttpResponse.BodyHandlers.ofString()) }
+            Cancellables.runCatchingCancellable {
+                answered(http.send(request, HttpResponse.BodyHandlers.ofInputStream()))
+            }
         }
         return sent.fold(
-            onSuccess = { RemoteAnswer.Had(it) },
+            onSuccess = { it },
             onFailure = {
                 val where = "${request.uri().scheme}://${request.uri().authority}"
                 RemoteAnswer.Refused("the identity provider at $where can't be reached: ${SafeFailureText.render(it)}")
@@ -198,6 +223,9 @@ internal class SigninIssuer(
         )
     }
 }
+
+/** What the provider answered: its [status], and its [body] when that is 200, else nothing. */
+private data class IssuerAnswer(val status: Int, val body: String)
 
 private const val DISCOVERY_PATH = "/.well-known/openid-configuration"
 
@@ -212,3 +240,11 @@ private const val ISSUER_ANSWER_MS = 15_000L
 // why: providers rotate signing keys over days, publishing the next one ahead; reading the keys again at most once a
 // minute follows a rotation at once and caps what a token naming made-up keys can make the server ask.
 private const val JWKS_REREAD_MS = 60_000L
+
+// why: a key the provider withdrew or replaced under the same id must stop being believed; an hour is the life of an
+// ID token at the providers teams use, and one read of the keys an hour costs nothing.
+private const val JWKS_KEEP_MS = 3_600_000L
+
+// why: a discovery document and a token answer are a few kilobytes, and a JWKS that carries certificates tens of them;
+// 1 MiB holds any provider's answer and bounds what a wrong one makes the server hold.
+private const val ISSUER_ANSWER_MAX_BYTES = 1024 * 1024

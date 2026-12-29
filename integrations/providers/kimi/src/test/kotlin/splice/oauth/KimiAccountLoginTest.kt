@@ -21,10 +21,7 @@ class KimiAccountLoginTest {
     @TempDir
     lateinit var dir: Path
 
-    private fun persist(path: Path, authJson: String, account: OAuthLoginAccount): Boolean =
-        SignInPersistence().persist(path, authJson, account)
-
-    private fun release(account: OAuthLoginAccount?) = SignInPersistence().release(account)
+    private val signIn = SignInPersistence()
 
     @Test
     fun `dangling quota reserves the next ordinal and preserves the kimi device identity`() {
@@ -40,7 +37,7 @@ class KimiAccountLoginTest {
         assertEquals("kimi-5", account.resolvedLabel())
         assertFalse(account.tokenDerivedLabel)
         assertEquals("kimi-2", explicit.resolvedLabel())
-        assertTrue(persist(primary, """{"access_token":"synthetic"}""", explicit))
+        assertTrue(signIn.persist(primary, """{"access_token":"synthetic"}""", explicit))
         val archived = requireNotNull(explicit.setAsideQuota())
         assertTrue(Files.isSymbolicLink(archived))
         assertEquals(dir.resolve("kimi-gone"), Files.readSymbolicLink(archived))
@@ -49,7 +46,7 @@ class KimiAccountLoginTest {
 
         val spec = LoginKimi().spec("kimi", primary, "auto")
         val specAccount = requireNotNull(spec.account)
-        assertTrue(persist(primary, """{"access_token":"kimi-secret"}""", specAccount))
+        assertTrue(signIn.persist(primary, """{"access_token":"kimi-secret"}""", specAccount))
         val persistedIdentity = KimiDeviceIdentity()
         assertEquals(persistedIdentity.headers(), spec.client.headers)
         assertTrue(Files.exists(pool.resolve("kimi-5.json")))
@@ -70,10 +67,10 @@ class KimiAccountLoginTest {
                 assertEquals("kimi-2", requireNotNull(explicit.account).resolvedLabel())
                 assertEquals("kimi-3", requireNotNull(automatic.account).resolvedLabel())
             } finally {
-                release(automatic.account)
+                signIn.release(automatic.account)
             }
         } finally {
-            release(explicit.account)
+            signIn.release(explicit.account)
         }
     }
 
@@ -98,7 +95,7 @@ class KimiAccountLoginTest {
             val refused = assertThrows<IllegalStateException> { account.withReservedLabel("elsewhere") }
             assertEquals("re-plan an OAuth login account BEFORE it holds a reservation", refused.message)
         } finally {
-            release(spec.account)
+            signIn.release(spec.account)
         }
     }
 
@@ -125,8 +122,8 @@ class KimiAccountLoginTest {
         val secondAccount = requireNotNull(second.account)
 
         assertEquals(listOf("kimi-2", "kimi-3"), listOf(firstAccount.resolvedLabel(), secondAccount.resolvedLabel()))
-        assertTrue(persist(primary, """{"access_token":"first-secret"}""", firstAccount))
-        assertTrue(persist(primary, """{"access_token":"second-secret"}""", secondAccount))
+        assertTrue(signIn.persist(primary, """{"access_token":"first-secret"}""", firstAccount))
+        assertTrue(signIn.persist(primary, """{"access_token":"second-secret"}""", secondAccount))
 
         val pool = OAuthAccountFiles().poolDir(AuthKind.KimiOAuth, primary)
         val firstSaved = Json.parseToJsonElement(Files.readString(pool.resolve("kimi-2.json"))).jsonObject

@@ -4,6 +4,8 @@
 // work, and the spec's table says which. (docs/specs/harness.md, decisions 6 and 9.)
 
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { type Launched, launch } from "../speed/lib/session.ts";
 import { KEYS, type Sent, blocks, opening, send } from "./lib/capability.ts";
@@ -106,8 +108,11 @@ describe("getter-limits", () => {
 
   test("when the head stops, the gatherer is ended, the turn goes on as today, and the reason is recorded", async () => {
     // a launched session reaches splice on its door, which stops only with the daemon: the turns a head's own stop
-    // touches are the ones on the head's own port
-    const own = { ...at.draco!, sets: { ...at.draco!.sets, ANTHROPIC_BASE_URL: `http://127.0.0.1:${ports.draco}` } };
+    // touches are the ones on the head's own port, from a session an earlier splice launched, which sends the key
+    // the helper in its head's folder hands out
+    const settings = JSON.parse(readFileSync(join(at.draco!.dir, "settings.json"), "utf8")) as Record<string, unknown>;
+    const { ANTHROPIC_AUTH_TOKEN: _, ...sets } = at.draco!.sets;
+    const own = { ...at.draco!, settings, sets: { ...sets, ANTHROPIC_BASE_URL: `http://127.0.0.1:${ports.draco}` } };
     const h = await held("draco", "Rename the --tail flag of the logs command to --last.", undefined, own);
     await Bun.sleep(1000);
     const stopped = await s.api("/api/heads/draco/stop", { method: "POST" });

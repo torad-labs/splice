@@ -54,7 +54,10 @@ test("a stranger on the control port is refused and the daemon the sandbox spawn
 });
 
 function sandbox(root: string, controlPort: number, daemonPid: number): SandboxState {
-  return { root, display: ":0", displayPid: 0, controlPort, headPort: 0, daemonPid, desktopPid: null, jar: "", watch: false };
+  return {
+    root, display: ":0", displayPid: 0, displayStart: undefined, controlPort, headPort: 0, daemonPid, daemonStart: undefined,
+    desktopPid: null, desktopStart: undefined, jar: "", watch: false,
+  };
 }
 
 test("desktop on withholds the management key from a stranger and sends it to the sandbox's own daemon", async () => {

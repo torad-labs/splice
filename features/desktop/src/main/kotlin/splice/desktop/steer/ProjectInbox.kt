@@ -113,7 +113,7 @@ public class ProjectInbox internal constructor(
                 SteerDelivery.ENTERED -> journal.finish(rows.removeAt(index), delivery.wire)
                 SteerDelivery.MISSED -> if (!row.uncertain) rows[index] = PendingMessage(row.message)
                 SteerDelivery.UNKNOWN -> rows[index] = row.copy(uncertain = true)
-                else -> return@edit false
+                SteerDelivery.HANDED, SteerDelivery.NOT_ACTIVE -> return@edit false
             }
             wake = row.message.session
             true

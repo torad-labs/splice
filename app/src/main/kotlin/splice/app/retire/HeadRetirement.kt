@@ -6,8 +6,9 @@
 // `claude`'s list under the same selectors. A head a live session runs on is refused, the sessions named, and nothing
 // is stopped. The head `claude` runs on has no link or folder of its own: retiring it puts `claude` on the Splice
 // gateway the way `splice claude door` does. Restoring puts back every entry exactly as it was, and refuses a head
-// where a path changed since, naming it; it moves no lane, as `claude` has the gateway alone to run on. Not
-// HeadRemoval, which drops a head from splice.toml.
+// where a path changed since, naming it. Asked `--anyway`, retiring goes ahead under a live session, and restoring
+// keeps what changed in the backup's folder first. Restoring moves no lane, as `claude` has the gateway alone to run
+// on. Not HeadRemoval, which drops a head from splice.toml.
 package splice.app.retire
 
 import kotlinx.coroutines.sync.Mutex
@@ -44,29 +45,32 @@ internal class HeadRetirement(
     private val records = CommandRetirements(statePaths.stateDir)
     private val backup = HeadBackup(statePaths.headBackupsDir)
 
-    /** `splice claude retire <command|key>...`, or every head the install still has with [all]. */
-    suspend fun retire(names: List<String>, all: Boolean): JsonObject = lock.withLock {
+    /** `splice claude retire <command|key>...`, or every head the install still has with `--all`. */
+    suspend fun retire(ask: RetirementAsk): JsonObject = lock.withLock {
         val known = heads()
-        val chosen = if (all) {
+        val chosen = if (ask.all) {
             known.filter { records.of(it.key) == null }.map { it.key to it }
         } else {
-            names.map { it to find(known, it) }
+            ask.names.map { it to find(known, it) }
         }
         val said = mutableListOf<String>()
         if (chosen.isEmpty()) said.add("no old command is left to retire: `claude` on the Splice gateway is the way")
-        val ok = chosen.map { (name, head) -> retireOne(name, head, said) }.all { it }
+        val ok = chosen.map { (name, head) ->
+            if (head == null) said.add("no old command named `$name`")
+            head != null && retireOne(head, ask.anyway, said)
+        }.all { it }
         answer(ok, said)
     }
 
-    /** `splice claude restore <command|key>...`, or every retired head with [all]. */
-    suspend fun restore(names: List<String>, all: Boolean): JsonObject = lock.withLock {
+    /** `splice claude restore <command|key>...`, or every retired head with `--all`. */
+    suspend fun restore(ask: RetirementAsk): JsonObject = lock.withLock {
         val known = heads()
-        val chosen = if (all) records.all().map { it.command to it } else names.map { it to records.of(it) }
+        val chosen = if (ask.all) records.all().map { it.command to it } else ask.names.map { it to records.of(it) }
         val said = mutableListOf<String>()
         if (chosen.isEmpty()) said.add("no old command is retired")
         val ok = chosen.map { (name, record) ->
             when {
-                record != null -> restoreOne(record, said)
+                record != null -> restoreOne(record, ask.anyway, said)
                 find(known, name) != null -> true.also { said.add("`$name` is not retired: nothing to restore") }
                 else -> false.also { said.add("no old command named `$name`") }
             }
@@ -91,18 +95,17 @@ internal class HeadRetirement(
         }
     }
 
-    private suspend fun retireOne(name: String, head: RetiringHead?, said: MutableList<String>): Boolean {
-        val live = head?.let { facts.runningOn(it.key) }.orEmpty()
+    private suspend fun retireOne(head: RetiringHead, anyway: Boolean, said: MutableList<String>): Boolean {
+        val live = facts.runningOn(head.key)
         return when {
-            head == null -> false.also { said.add("no old command named `$name`") }
             records.of(head.key) != null -> true.also { said.add("`${head.command}` is already retired") }
-            live.isNotEmpty() -> false.also { said.add(liveRefusal(head, live)) }
-            else -> retired(head, said)
+            live.isNotEmpty() && !anyway -> false.also { said.add(liveRefusal(head, live)) }
+            else -> retired(head, live, said)
         }
     }
 
     /** [head] backed up, removed and recorded; false once why it could not be is said, with nothing changed. */
-    private suspend fun retired(head: RetiringHead, said: MutableList<String>): Boolean {
+    private suspend fun retired(head: RetiringHead, live: List<SessionRecord>, said: MutableList<String>): Boolean {
         val onLane = lane.lane().takeIf { head.command == CLAUDE_COMMAND }
         val contents = head.folder?.let { HeadFolderLayout.contents(it, home) }
         val plan = RetirePlan(
@@ -112,24 +115,27 @@ internal class HeadRetirement(
             contents?.state,
         )
         val done = try {
-            backup.retire(head.key, head.command, plan, onLane)
+            backup.retire(head.key, head.command, plan, onLane) { dir ->
+                val at = LocalDateTime.now().toString()
+                records.retire(CommandRetirement(head.key, head.command, head.selector, dir.toString(), at))
+            }
         } catch (failure: IOException) {
             val why = SafeFailureText.render(failure)
-            said.add("`${head.command}` is not retired: its backup could not be written ($why); nothing of it changed")
+            said.add("`${head.command}` is not retired: its backup could not be kept ($why); nothing of it changed")
             return false
         }
-        val at = LocalDateTime.now().toString()
-        records.retire(CommandRetirement(head.key, head.command, head.selector, done.backup.toString(), at))
         said.add("retired `${head.command}`: its command and splice's settings are in the backup at ${done.backup}")
         if (onLane == HEAD_LANE) said.add(lane.toGateway())
         contents?.others?.forEach { said.add("left as it is, not splice's: $it") }
+        done.changed.forEach { said.add("left as it is, written to while it was being retired: $it") }
+        if (live.isNotEmpty()) said.add("still running, without splice's settings: ${named(live)}")
         done.stuck.forEach { said.add("$it could not be removed; the backup holds it too") }
         if (head.command != CLAUDE_COMMAND) said.add(modelsStay(head))
         return true
     }
 
     private suspend fun modelsStay(head: RetiringHead): String {
-        val selectors = lane.selectors(head.key)
+        val selectors = lane.selectors(head.provider)
         val pick = head.selector?.let { "/model $it" } ?: "/model"
         return if (selectors.isEmpty()) {
             "`${head.command}`'s models stay on the Splice gateway: run `claude` and type `$pick`"
@@ -140,21 +146,31 @@ internal class HeadRetirement(
     }
 
     private fun liveRefusal(head: RetiringHead, live: List<SessionRecord>): String {
-        val sessions = live.joinToString(", ") { listOfNotNull(it.sessionId, it.name).joinToString(" ") }
-        return "`${head.command}` is not retired: a live session still runs on it ($sessions). Nothing of it " +
-            "changed and no session was stopped; retire it once they end"
+        return "`${head.command}` is not retired yet: a live session still runs on it (${named(live)}). Retiring it " +
+            "takes splice's settings and hooks from under that session, which keeps running: " +
+            "`splice claude retire ${head.command} --anyway` does it now"
     }
 
-    private suspend fun restoreOne(record: CommandRetirement, said: MutableList<String>): Boolean {
+    private fun named(live: List<SessionRecord>): String =
+        live.joinToString(", ") { listOfNotNull(it.sessionId, it.name).joinToString(" ") }
+
+    private suspend fun restoreOne(record: CommandRetirement, anyway: Boolean, said: MutableList<String>): Boolean {
         val dir = Path.of(record.backup)
         val manifest = backup.manifest(dir)
-        val refusals = if (manifest == null) {
-            listOf("its backup at $dir cannot be read")
-        } else {
-            backup.conflicts(manifest).map { "$it changed since it was retired, so restore leaves it" }
-        }
+        val changed = manifest?.let(backup::conflicts).orEmpty()
+        val refusals = mutableListOf<String>()
+        if (manifest == null) refusals.add("its backup at $dir cannot be read")
+        if (!anyway) changed.mapTo(refusals) { "$it changed since it was retired" }
+        manifest?.let { backup.damaged(dir, it) }.orEmpty()
+            .mapTo(refusals) { "the backup's copy at $it is not what was retired" }
         refusals.forEach { said.add("`${record.command}` stays retired: $it") }
-        return manifest != null && refusals.isEmpty() && restored(record, dir, manifest, said)
+        if (changed.isNotEmpty() && !anyway) {
+            said.add(
+                "`splice claude restore ${record.command} --anyway` keeps what changed in the backup's folder and " +
+                    "puts the retired files back; without --anyway your changes stay where they are",
+            )
+        }
+        return manifest != null && refusals.isEmpty() && restored(record, dir, manifest, changed, said)
     }
 
     /** [record] put back from the backup at [dir]; false once why it could not be is said. */
@@ -162,9 +178,14 @@ internal class HeadRetirement(
         record: CommandRetirement,
         dir: Path,
         manifest: BackupManifest,
+        changed: List<String>,
         said: MutableList<String>,
     ): Boolean {
         try {
+            if (changed.isNotEmpty()) {
+                val aside = backup.setAside(dir, manifest, changed)
+                said.add("what changed since is kept in $aside: ${changed.joinToString(", ")}")
+            }
             backup.restore(dir, manifest)
         } catch (failure: IOException) {
             val why = SafeFailureText.render(failure)

@@ -311,7 +311,7 @@ splice desktop wrapper --install
 `--install` merges the two keys into the managed settings and keeps every other key there:
 
 - If the files already give both keys as wanted, it prints `splice: managed settings at <file> already hold both Splice keys.` and exits 0.
-- If the main file can be read, it adds or replaces only `processWrapper` and `parentSettingsBehavior`, first copying the old file to `<file>.splice-backup-<yyyyMMdd-HHmmss>` (UTC) beside it.
+- If the main file can be read, it adds or replaces only `processWrapper` and `parentSettingsBehavior`, first copying the old file to `<file>.splice-backup-<yyyyMMdd-HHmmss>-<id>` (UTC, and an id of its own) beside it.
 - If nothing is at the main path, it creates the file with the two keys.
 - If the main file can't be read, or a drop-in sets one of the keys to another value, it writes the keys into the drop-in `managed-settings.d/99-splice.json` instead, merging with that file if it is already there. This needs the `managed-settings.d` folder to exist; without it, `--install` prints what to do by hand and exits 1.
 - The settings file it writes has mode 0644, so Desktop and Claude Code can read it.
@@ -378,7 +378,7 @@ When there is a choice, Desktop offers a numbered menu on a terminal. Type a num
 | `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
 | `splice desktop on`: no provider is in the door | The command exits without enabling Desktop. For a missing provider, run `splice setup`; for a provider without models, check `splice status`. To use another machine's door instead, run `splice desktop on --door <address>` ([Claude (Splice) on another machine's door](door-and-launchers.md#claude-splice-on-another-machines-door)). |
 | `splice launch claude-desktop` when the runtime is missing | Opens directly and says what is off |
-| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
+| `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (runs `splice launch claude`), **Cancel** |
 | `splice launch claude-desktop`: Claude Desktop not found | **Retry / inspect doctor**, **Launch terminal claude instead**, **Cancel** |
 | `splice setup` if the runtime download fails | **Try again**, **Go on without seatd** or **Stop** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |

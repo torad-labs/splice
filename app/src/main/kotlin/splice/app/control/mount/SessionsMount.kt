@@ -38,7 +38,7 @@ import splice.upstream.codemode.ProcessWaiter
 private const val KEPT_EDGES_PATH = "/api/kept/edges"
 private const val KEPT_LABELS_PATH = "/api/kept/labels"
 
-/** Every route here is registered only when a session registry is wired, as /api/sessions always was. The team and
+/** The routes over the session registry, registered when one is wired, and a session's live reply. The team and
  *  project routes over the same registry are [TeamsMount] and [ProjectsMount]. */
 internal class SessionsMount(
     sessions: SessionSource?,

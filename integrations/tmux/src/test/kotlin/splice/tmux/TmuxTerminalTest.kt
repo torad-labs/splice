@@ -122,7 +122,8 @@ class TmuxTerminalTest {
     fun `a clear empties what the prompt held, so the message after it arrives alone`() {
         val pane = open("sh", "-c", "while IFS= read -r line; do echo \"got:\$line\"; done")
         val typed = listOf("send-keys", "-t", number(pane), "-l", "leftover")
-        TmuxCommand("tmux", socket, DEADLINE_MS).run(typed)
+        tmux().must(typed)
+        assertTrue("leftover" in screenUntil(pane) { "leftover" in it }, "the prompt holds something to clear")
 
         terminal.press(pane, SessionKey.CLEAR)
         terminal.send(pane, "hello")
@@ -188,8 +189,9 @@ class TmuxTerminalTest {
             )
             assertTrue(mine.id != theirs.id, "and the pane splice holds is still the two of them apart")
 
-            elsewhere.close(theirs)
+            terminal.close(theirs)
 
+            assertFalse(elsewhere.isOpen(theirs), "the pane closed is the one on the other server")
             assertTrue(terminal.isOpen(mine), "closing the other server's pane of the same number left mine alone")
         } finally {
             killServer(other)
@@ -239,6 +241,7 @@ class TmuxTerminalTest {
         assertFalse(terminal.isOpen(pane), "the pane splice opened is gone, whatever holds its number now")
         terminal.send(pane, "hello")
         terminal.press(pane, SessionKey.ACCEPT)
+        assertThrows<IOException>("a stranger's screen is never read as the session's") { terminal.screen(pane) }
 
         // A line typed to the shell directly, after the acts above: the shell answers in order, so once it has
         // answered this one, anything those acts had typed would be on the screen before it.
@@ -305,6 +308,12 @@ class TmuxTerminalTest {
 
         val own = tmux().must(listOf("show-options", "-p", "-v", "-t", number(pane), "remain-on-exit")).trim()
         assertEquals("on", own, "the setting it had is the setting it keeps")
+
+        // A value tmux will not take back is not lost: the release says so, and what the pane had stays written down.
+        tmux().must(listOf("set-option", "-p", "-t", number(pane), "@splice-held", "refused"))
+        assertThrows<IOException>("a pane that stays held says so") { terminal.release(pane) }
+        val left = tmux().must(listOf("show-options", "-p", "-v", "-t", number(pane), "@splice-held")).trim()
+        assertEquals("refused", left)
     }
 
     @Test

@@ -1,5 +1,6 @@
 import { Agent, request } from "node:http";
 import { performance } from "node:perf_hooks";
+import { recordHandledError } from "../gate/src/lib/handled-error";
 
 export interface CounterReading {
   count: number;
@@ -30,6 +31,11 @@ export function failureCode(error: unknown): string {
   return typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : "PROBE_FAILED";
 }
 
+/** The data of one event-stream frame, empty for a comment such as the front's keepalive. */
+function frameData(frame: string): string {
+  return frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
+}
+
 // Only counter results and transport error codes leave this module. Authorization,
 // URLs and arbitrary response bodies never enter the receipt or event log.
 export class Probe {
@@ -42,6 +48,7 @@ export class Probe {
   private streamRequest: ReturnType<typeof request> | undefined;
   private readonly streamAgent = new Agent({ keepAlive: true, maxSockets: 1 });
   streamFaults = 0;
+  /** The counter's own notifications/message, complete: a keepalive or any other frame is not one. */
   streamEvents = 0;
 
   get sessionId(): string | undefined { return this.session; }
@@ -89,6 +96,10 @@ export class Probe {
         response.once("aborted", () => reject(Object.assign(new Error("aborted response"), { code: "ECONNRESET" })));
         response.once("end", () => {
           const session = response.headers["mcp-session-id"];
+          if (this.session !== undefined && session !== undefined && session !== this.session) {
+            reject(Object.assign(new Error("server session changed"), { code: "SESSION_CHANGED" }));
+            return;
+          }
           resolve({ status: response.statusCode ?? 0, session: typeof session === "string" ? session : undefined, body: Buffer.concat(chunks).toString("utf8") });
         });
       });
@@ -101,9 +112,7 @@ export class Probe {
 
   private result(reply: HttpReply, id: number): Record<string, unknown> {
     if (reply.status < 200 || reply.status >= 300) throw Object.assign(new Error("HTTP refusal"), { code: `HTTP_${reply.status}`, status: reply.status });
-    const frames = reply.body.trim().startsWith("{") ? [reply.body] : reply.body.split(/\r?\n\r?\n/)
-      .map((frame) => frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n"))
-      .filter(Boolean);
+    const frames = reply.body.trim().startsWith("{") ? [reply.body] : reply.body.split(/\r?\n\r?\n/).map(frameData).filter(Boolean);
     const envelope = frames.map((frame) => JSON.parse(frame) as Record<string, unknown>).find((frame) => frame.id === id);
     if (!envelope || envelope.error || !envelope.result || typeof envelope.result !== "object") {
       throw Object.assign(new Error("stand-in RPC refused"), { code: "RPC_REFUSED" });
@@ -178,7 +187,20 @@ export class Probe {
           reject(new Error("The stand-in stream was refused"));
           return;
         }
-        response.on("data", () => { this.streamEvents++; });
+        let partial = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          const frames = (partial + chunk).split(/\r?\n\r?\n/);
+          partial = frames.pop()!;
+          for (const data of frames.map(frameData).filter(Boolean)) {
+            try {
+              if ((JSON.parse(data) as { method?: unknown }).method === "notifications/message") this.streamEvents++;
+            } catch (error) {
+              recordHandledError("hub-standin.probe.stream-frame", error);
+              this.streamFaults++;
+            }
+          }
+        });
         response.once("end", () => { if (this.streamExpected) this.streamFaults++; });
         response.once("error", () => { if (this.streamExpected) this.streamFaults++; });
         response.once("aborted", () => { if (this.streamExpected) this.streamFaults++; });

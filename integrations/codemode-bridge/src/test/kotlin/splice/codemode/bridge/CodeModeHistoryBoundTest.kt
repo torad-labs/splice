@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.codemode.bridge.history.CodeModeLedgerEntry
 import splice.codemode.bridge.history.CodeModeUpstreamLedger
+import splice.codemode.bridge.history.durable.CodeModeHistoryCheckpoint
+import splice.codemode.bridge.history.durable.CodeModeHistoryState
 import splice.codemode.bridge.history.durable.CodeModeHistoryStorage
 import splice.core.perf.InputDigest
 import java.nio.file.Files
@@ -81,6 +83,16 @@ class CodeModeHistoryBoundTest : CodeModeBridgeTestSupport() {
             ledger.record("busy", CodeModeLedgerEntry(other, other, emptyList()))
         }
         assertEquals(kept, ledger().entries("quiet").first().sent)
+
+        // The setting comes on right after a post was kept in memory: that post is still written before it can go.
+        var reads = 0
+        val changing = stateLocation().copy(journaling = CodeModeJournaling { reads++ > 0 })
+        val storage = CodeModeHistoryStorage(changing, json, BOUND_BYTES)
+        val turning = CodeModeUpstreamLedger(capacity = 1, storage = storage)
+        turning.record("turning", CodeModeLedgerEntry(kept, kept, emptyList()))
+        val other = listOf(user("another"))
+        turning.record("busy", CodeModeLedgerEntry(other, other, emptyList()))
+        assertEquals(kept, ledger().entries("turning").first().sent)
     }
 
     @Test
@@ -98,6 +110,17 @@ class CodeModeHistoryBoundTest : CodeModeBridgeTestSupport() {
         val posts = ledger.entries("memory")
         assertEquals(last, posts.first().sent)
         assertTrue(posts.size < TURNS, "every post of a memory-only conversation was kept")
+
+        // An old post that is still written to stays, without the ones between it and the newest.
+        val sizes = mapOf(3L to 1, 2L to POST_CHARS, 1L to 1)
+        val branches = sizes.map { (id, chars) ->
+            val sent = listOf(user("branch-$id-" + "b".repeat(chars)))
+            CodeModeLedgerEntry(sent, sent, emptyList(), id = id)
+        }
+        val state = CodeModeHistoryState("branches", branches, nextId = 4L)
+        val selected = CodeModeHistoryCheckpoint.select(state, keep = 1L, budget = POST_CHARS.toLong())
+        assertEquals(listOf(3L, 1L), selected.posts.map { it.id })
+        assertTrue(selected.weight <= POST_CHARS, "the kept posts weigh ${selected.weight}")
     }
 
     @Test
@@ -108,9 +131,13 @@ class CodeModeHistoryBoundTest : CodeModeBridgeTestSupport() {
         val old = FileTime.fromMillis(OLD_MS)
         Files.setLastModifiedTime(journal("cold"), old)
         Files.setLastModifiedTime(journal("hot"), old)
+        val foreign = journal("cold").resolveSibling(InputDigest.hex("cold") + ".backup")
+        Files.writeString(foreign, "not a file Splice wrote")
+        Files.setLastModifiedTime(foreign, old)
         val swept = CodeModeHistoryStorage(stateLocation(), json, BOUND_BYTES).sweep(CUT_MS, setOf("hot"))
         assertEquals(1, swept.journals)
         assertFalse(Files.exists(journal("cold")))
+        assertTrue(Files.exists(foreign), "the sweep removed a file that is not a conversation's")
         assertFalse(Files.exists(journal("cold").resolveSibling("${journal("cold").fileName}.lock")))
         assertEquals(listOf(user("hot")), ledger().entries("hot").first().sent)
         assertTrue(ledger().entries("cold").isEmpty())

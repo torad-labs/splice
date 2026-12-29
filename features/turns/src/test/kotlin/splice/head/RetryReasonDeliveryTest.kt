@@ -16,6 +16,8 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,8 +28,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.testing.TestPorts
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
@@ -143,13 +143,19 @@ class RetryReasonDeliveryTest {
     }
 
     /** Every line the person read is one of splice's plain lines, holding none of [providerWords] or [INTERNAL_WORDS],
-     *  and none of them reached the model's text. */
+     *  and none of them reached the model's text. The same words are in no other delta either, signed as splice's or not:
+     *  a client shows those as the model's thinking or answer. */
     private fun assertNothingInternal(wire: String, providerWords: String) {
         (notices(wire) + listOfNotNull(errorLine(wire))).forEach { line ->
             assertTrue(line.startsWith("[splice] "), "not one of splice's lines: $line")
             (INTERNAL_WORDS + providerWords).forEach { word ->
                 assertFalse(line.contains(word, ignoreCase = true), "'$word' reached the person: $line")
             }
+        }
+        val shown = events(wire).mapNotNull { it["delta"] as? JsonObject }.flatMap { it.values }
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        (INTERNAL_WORDS + providerWords).forEach { word ->
+            assertTrue(shown.none { it.contains(word, ignoreCase = true) }, "'$word' reached a delta: $shown")
         }
         assertFalse(modelText(wire).contains("[splice]"), wire)
     }
@@ -170,7 +176,6 @@ class RetryReasonDeliveryTest {
 
     private suspend fun messages(
         scenario: String,
-        upstream: UpstreamClient = UpstreamClient(totalTimeoutMs = 30_000),
         baseUrl: String? = null,
         expectedStatus: Int? = null,
         laterTurn: Boolean = false,
@@ -179,11 +184,7 @@ class RetryReasonDeliveryTest {
         val provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
                 auth = RefreshingAuth(),
                 locations = ProviderLocations(baseUrl = baseUrl ?: mock.baseUrl),
@@ -195,7 +196,7 @@ class RetryReasonDeliveryTest {
         val head = HeadServer(
             provider = provider,
             listenPort = 0,
-            deps = headDeps(tmp, upstream = upstream),
+            deps = headDeps(tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000)),
         )
         val client = HttpClient(CIO) { engine { requestTimeout = 0 } }
         try {

@@ -293,7 +293,7 @@ private class StoreAppendCharge(snapshot: PerfAggregateSnapshot, writerAvailable
             bytes = null
             rejection = "writer_unavailable"
         } else {
-            val charge = PerfHistoryFormat.estimate(snapshot)
+            val charge = PerfHistorySize.snapshot(snapshot)
             if (charge > MAX_PENDING_BYTES) {
                 bytes = null
                 rejection = "serialization_size"

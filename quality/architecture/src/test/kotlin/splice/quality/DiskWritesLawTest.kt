@@ -88,9 +88,10 @@ internal object DiskWrites {
             ),
             Helper(
                 "integrations/storage/src/main/kotlin/splice/storage/io/JsonlLocks.kt",
-                Regex("""\bJsonlWhole\s*\.\s*replace\s*\("""),
-                "a JSONL file replaced whole under the lock its appends hold (#525: two daemons keep records in " +
-                    "one file while one retires); the lock is the same `.lock` JsonlSink keeps beside the file",
+                Regex("""\bJsonlWhole\s*\.\s*(?:replace|mend)\s*\("""),
+                "a JSONL file replaced whole, or mended after a write that was cut short, under the lock its appends " +
+                    "hold (#525: two daemons keep records in one file while one retires); the lock is " +
+                    "the same `.lock` JsonlSink keeps beside the file",
             ),
             Helper(
                 "integrations/storage/src/main/kotlin/splice/storage/ActivityDays.kt",
@@ -324,6 +325,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
         "Files.copy(" to 3,
+        "Files.move(" to 2,
         "Files.createSymbolicLink(" to 2,
         "writeAtomic0600(" to 2,
     ),
@@ -343,6 +345,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 1,
     ),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeCredentialProfiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/auth/src/main/kotlin/splice/auth/claude/UnconfirmedSpends.kt" to mapOf("writeAtomic0600(" to 1),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeRemovedOwnLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // A console Claude sign-in's BROWSER script, and the links it appends, in the splice-claude-signin disk page row.
     "features/auth/src/main/kotlin/splice/auth/claude/NativeClaudeAuth.kt" to
@@ -365,7 +368,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteer.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/DesktopSteerMod.kt" to mapOf("writeAtomic0600(" to 2),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
-    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
+    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsWrite.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
         "writeAtomic0600(" to 1,
     ),
@@ -552,14 +555,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     // The Antigravity shim install.sh lays, laid again by `splice install --all` and an upgrade's aftercare (Nov 23).
     "features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt" to mapOf("writeAtomic(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/install/CommandLinks.kt" to mapOf("Files.move(" to 2),
     "features/launch/src/main/kotlin/splice/launch/install/InstallLinker.kt" to mapOf("Files.createSymbolicLink(" to 1),
-    "features/launch/src/main/kotlin/splice/launch/install/UninstallCommand.kt" to mapOf(
+    "features/launch/src/main/kotlin/splice/launch/install/OwnedLinkRemoval.kt" to mapOf(
         "Files.createLink(" to 1,
         "Files.createSymbolicLink(" to 1,
         "Files.move(" to 1,
     ),
-    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/launch/src/main/kotlin/splice/launch/recipe/DoorSettingsFiles.kt" to mapOf("writeAtomic0600(" to 3),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonLaunch.kt" to mapOf("a shell redirect" to 2),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonSuccessor.kt" to mapOf(
         "Redirect.appendTo(" to 1,
@@ -573,7 +576,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/ConfigForTarget.kt" to mapOf("writeAtomic0600(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeActivation.kt" to mapOf("Files.copy(" to 1),
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeCommand.kt" to mapOf("Files.move(" to 1),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeHub.kt" to mapOf(
+    // The launcher's and the hub programs' one replace, by a temp sibling and a rename.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/LiveFile.kt" to mapOf(
         "Files.copy(" to 1,
         "Files.move(" to 1,
     ),
@@ -595,7 +599,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdStage.kt" to mapOf(
         "Files.createFile(" to 1,
         "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 2,
+        "Files.move(" to 3,
         "Files.writeString(" to 1,
     ),
     // A release asset streamed into its `.part` sibling in the stage and renamed onto its own name once its sha256
@@ -613,11 +617,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.write(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf("Files.writeString(" to 1),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf(
-        "Files.copy(" to 2,
+    // A run's record, written beside its name and renamed in, so a reader never meets half of it.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt" to mapOf(
         "Files.move(" to 1,
+        "Files.writeString(" to 1,
     ),
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeWrapper.kt" to mapOf("Files.copy(" to 1),
     "features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt" to mapOf("writeAtomic0600(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/activity/ActivityStores.kt" to mapOf("ActivityDays(" to 2),
     "features/sessions/src/main/kotlin/splice/sessions/teams/TeamStore.kt" to mapOf("writeAtomic0600(" to 2),
@@ -629,7 +634,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // PeerHelper.kt's; helper.json went to HelperFiles.kt and helper.log to HelperLog.kt on Oct 27, 2026, unchanged.
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperFiles.kt" to mapOf("writeAtomic0600(" to 1),
     // Oct 28, 2026: the one peer host's host.lock, host.json and start requests, in the peer-host disk page row.
-    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf("writeAtomic0600(" to 2),
+    // A request is claimed by a move, and put back by a create that never replaces a newer one.
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf(
+        "Files.move(" to 1,
+        "createNew0600(" to 1,
+        "writeAtomic0600(" to 2,
+    ),
     "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostRun.kt" to mapOf("FileChannel.open(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperLog.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
@@ -758,7 +768,12 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("writeAtomic0600(" to 1),
     "integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt" to mapOf(
         "Files.copy(" to 3,
-        "Files.move(" to 3,
+        "Files.move(" to 1,
+    ),
+    // A copy made whole in its stage: its subdir and transcript take their names, a held subdir is kept beside them,
+    // and both are put back when the transcript cannot be placed.
+    "integrations/claude-code/src/main/kotlin/splice/client/resume/StagedCopy.kt" to mapOf(
+        "Files.move(" to 5,
     ),
     // The retagged copy of a resumed session, in the same disk page row as ResumeAcrossHeads.
     "integrations/claude-code/src/main/kotlin/splice/client/resume/SessionIdRetag.kt" to
@@ -821,6 +836,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
             "JsonlSink.appendLine(" to 1,
             "createNew0600(" to 1,
             "JsonlWhole.replace(" to 1,
+            "JsonlWhole.mend(" to 1,
         ),
     "integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 1),

@@ -13,6 +13,9 @@ class MultiSelectPromptTest {
         assertEquals(MultiSelectOutcome.Chosen(listOf("a")), on.outcome)
         val off = capture(keys = byteArrayOf(32, 13), initial = setOf("a"), minimum = 0)
         assertEquals(MultiSelectOutcome.Chosen(emptyList<String>()), off.outcome)
+        val none = capture(keys = byteArrayOf(32, 13), initial = setOf("a"), minimum = 0, options = emptyList())
+        assertEquals(MultiSelectOutcome.Chosen(emptyList<String>()), none.outcome)
+        assertEquals("", none.buf, "with no row to tick, nothing is asked")
     }
 
     @Test
@@ -20,6 +23,8 @@ class MultiSelectPromptTest {
         val run = capture(keys = byteArrayOf(13, 27), initial = emptySet(), minimum = 1)
         assertEquals(MultiSelectOutcome.Cancelled, run.outcome)
         assertTrue("select at least 1" in run.buf)
+        val offMenu = capture(keys = byteArrayOf(13, 27), initial = setOf("gone"), minimum = 1)
+        assertEquals(MultiSelectOutcome.Cancelled, offMenu.outcome, "a choice that is not offered counts for nothing")
     }
 
     @Test
@@ -42,6 +47,7 @@ class MultiSelectPromptTest {
         initial: Set<String>,
         minimum: Int,
         tty: Boolean = true,
+        options: List<SelectOption<String>> = OPTIONS,
     ): Run {
         val buf = StringBuilder()
         val stty = object : SttyCommand {
@@ -59,7 +65,7 @@ class MultiSelectPromptTest {
             out = buf,
             hasConsole = { tty },
         )
-        val outcome = prompt.ask("pick", OPTIONS, initiallySelected = initial, minimum = minimum)
+        val outcome = prompt.ask("pick", options, initiallySelected = initial, minimum = minimum)
         return Run(outcome, buf.toString())
     }
 }

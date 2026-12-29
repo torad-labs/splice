@@ -116,9 +116,7 @@ public class ClaudeLoginFactsReader(
 
     /** When splice filed the folder [record] sits in, or null when there is no readable record: a folder from before
      *  the record existed, which sorts first for exactly that reason. */
-    public fun addedAt(record: Path): Long? =
-        // No record means filed before the record; it sorts first.
-        decoded<ClaudeAccountRecord>(record)?.addedAtEpochMillis
+    public fun addedAt(record: Path): Long? = decoded<ClaudeAccountRecord>(record)?.addedAtEpochMillis
 
     /** [file] decoded as [T]; null when it cannot be read or does not hold a [T]. */
     private inline fun <reified T> decoded(file: Path): T? {

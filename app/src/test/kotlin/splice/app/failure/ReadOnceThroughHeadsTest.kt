@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.failure.ClientLines.assertLine
+import splice.app.failure.ClientLines.lineOf
 import splice.app.provider.HeadReplies
 import splice.dialect.responses.ResponsesReplies
 import splice.head.scripted.ClientAnswer
@@ -31,9 +33,6 @@ import splice.head.scripted.withScriptedHeads
 import splice.provider.codex.failure.CodexReplies
 import splice.upstream.failure.Replies
 import java.nio.file.Path
-
-/** The prefix every line a person reads opens with. */
-private const val PREFIX = "[splice] "
 
 /** How a line says a provider closed its stream before any of its answer reached the person. */
 private const val CLOSED_UNSEEN = "closed the connection before answering"
@@ -149,8 +148,12 @@ class ReadOnceThroughHeadsTest {
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
+            val expired = reply {
+                status(403)
+                openAiErrorBody("invalid_request_error", XAI_DEAD_TOKEN, "unauthenticated")
+            }
             provider.script(
-                reply { status(403); openAiErrorBody("invalid_request_error", XAI_DEAD_TOKEN, "unauthenticated") },
+                expired,
                 reply { chatAnswer("the answer after the renewal") },
             )
             val grok = chat(replies = HeadReplies.grokChat)
@@ -165,7 +168,7 @@ class ReadOnceThroughHeadsTest {
                 "one renewal, then the same turn again on the renewed login",
             )
             // The same 403 on a head that declared no deviation is a permission the login cannot change.
-            provider.script(reply { status(403); openAiErrorBody("invalid_request_error", XAI_DEAD_TOKEN, "x") })
+            provider.script(expired)
             val sent = provider.requests.size
             assertLine(chat().client.send(), "account may not use this model")
             assertEquals(sent + 1, provider.requests.size, "a forbidden answer is asked once")
@@ -300,18 +303,6 @@ class ReadOnceThroughHeadsTest {
             assertFalse(MUSE_LOGIN in line, "a login the provider refused is not a login to renew: $line")
             assertEquals(0, provider.requests.size, "a login its own mint refused sends no request")
         }
-    }
-
-    /** The line the client was given: an in-band error event's message, or the error body of a status. */
-    private fun lineOf(answer: ClientAnswer): String {
-        val message = answer.error?.message ?: ""
-        assertTrue(message.startsWith(PREFIX), "a person reads one [splice] line: ${answer.describe()}")
-        return message
-    }
-
-    private fun assertLine(answer: ClientAnswer, fragment: String) {
-        val line = lineOf(answer)
-        assertTrue(fragment in line, "says \"$fragment\": $line")
     }
 
     private fun assertUnseenClose(answer: ClientAnswer) {

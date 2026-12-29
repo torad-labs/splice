@@ -1,10 +1,7 @@
 // The `client` arm of the accounts port every other provider already has (a head can hold many
 // subscriptions). The generic port serves a head whose accounts live in the OAuth account file.
 // A Claude head's added accounts live in folders splice owns ([ClaudeAccountFolders]), so for that kind this arm
-// answers two verbs: the add, through Claude Code's own `auth login` ([ClaudeAccountSignIn]), and the remove.
-//
-// An account that can be added and not removed is half a feature, which is why both verbs are here rather than only
-// the add.
+// answers: the add, through Claude Code's own `auth login` ([ClaudeAccountSignIn]), and every edit of what it added.
 //
 // It is a decorator rather than a branch inside the generic port, so neither ConsoleWiring nor ControlPlane grows a
 // method for it: both already carry more than their share. It intercepts exactly the refusal the generic port

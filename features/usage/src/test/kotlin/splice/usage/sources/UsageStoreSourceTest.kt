@@ -42,6 +42,8 @@ class UsageStoreSourceTest {
         val view = UsageStoreSource(store, tracker).snapshot()
 
         assertNull(view.ratelimit, "no rate-limit read at all")
-        assertNull(view.quota?.fiveHour?.observedAt, "updatedAt 0 is the legacy decode, not an instant")
+        val fiveHour = requireNotNull(view.quota?.fiveHour) { "the window itself is still shown" }
+        assertEquals(40, fiveHour.usedPct)
+        assertNull(fiveHour.observedAt, "updatedAt 0 is the legacy decode, not an instant")
     }
 }

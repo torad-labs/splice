@@ -49,8 +49,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.turn.ReasoningDisplay
@@ -79,8 +77,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 
-// why 6.5s: a drain this test sets itself, long enough that a request sent half a second into it still meets the
-// draining head.
+// why 6.5s: a drain this test sets itself, long enough that a request sent as it begins still meets the draining head.
 private const val DRAIN_HOLD_MS = 6_500L
 
 // why 10s: the cut's seal waits at most 2s and the engine stop about 2.5s; 10s leaves room for a loaded host and is
@@ -95,22 +92,15 @@ private const val SHORT_DRAIN_MS = 1_500L
 // bound (50 tries) from busy-spinning while still observing a slot promptly.
 private const val INFLIGHT_POLL_MS = 100L
 
-// why 10ms: the paced tail leaves the head within about a second of the slot releasing, so the stop must be
-// issued inside that window and a 100ms poll would spend a tenth of it.
+// why 10ms: the slot releases as soon as the upstream ends, so a short poll costs the run nothing.
 private const val RELEASE_POLL_MS = 10L
-
-// why 500ms: the stop closes admission before anything else, so half a second puts the request well inside a drain
-// the held turn keeps open for 6.5s.
-private const val DRAINING_SETTLE_MS = 500L
-
-// why 10s: a closed connection ends the read at once; this only bounds a head that answered nothing and kept it open.
-private const val RAW_READ_TIMEOUT_MS = 10_000
 
 // why 10s: the hold scenario streams its first delta the moment the upstream answers; this only bounds a head that
 // never delivers it, so a failure reads as one instead of hanging.
 private const val CONTENT_WAIT_MS = 10_000L
 
-// why 600: a burst this size is paced over the head's whole one-second window, not written in one go.
+// why 600: an answer this size outgrows both small socket buffers, so a client that reads nothing leaves the head
+// owing a write.
 private const val BURST_DELTAS = 600
 
 // Failure-handling slice 2: the head's line for a restart (final-design.md section 10).
@@ -186,6 +176,8 @@ private suspend fun Socket.readThroughStop(stop: suspend () -> Unit) = coroutine
     val stopping = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { stop() }
     val wire = getInputStream().bufferedReader().readText()
     stopping.await()
+    // Nothing was read before the stop, and the two sockets hold at most this much, so the head still owed the rest.
+    assertTrue(wire.length > 2 * receiveBufferSize, "all ${wire.length} bytes fit the socket buffers before the stop")
     assertTrue(wire.endsWith("\r\n0\r\n\r\n"), "missing final chunk after ${wire.length} bytes")
     assertTrue(wire.contains("message_stop"))
     assertTrue(!wire.contains("event: error"))
@@ -281,11 +273,7 @@ class HeadServerStopDrainTest {
             TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
-                    catalog = ModelCatalog(
-                        discoveryPrefix = "claude-codex--",
-                        models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                        defaultContextWindow = 272_000,
-                    ),
+                    catalog = solCatalog(),
                     pinnedModel = "gpt-5.6-sol",
                     auth = DrainFakeAuth(),
                     locations = ProviderLocations(baseUrl = baseUrl),
@@ -316,11 +304,7 @@ class HeadServerStopDrainTest {
             }
 
         /** [heldTurn] as the bytes of one HTTP/1.1 request, for a test that holds the connection itself. */
-        fun heldRequest(): String = heldBody(stream = true).let { body ->
-            "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
-                "Authorization: Bearer test-inference-token\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.toByteArray().size}\r\n\r\n$body"
-        }
+        fun heldRequest(): ByteArray = rawMessagesPost(port, heldBody(stream = true))
 
         private fun heldBody(stream: Boolean, scenario: String = "hold") =
             """{"model":"claude-codex--gpt-5.6-sol","stream":$stream,"max_tokens":64,
@@ -462,13 +446,16 @@ class HeadServerStopDrainTest {
     fun `a request that reaches a draining head meets a closed connection and no HTTP answer`(
         @TempDir tmp: Path,
     ): Unit = runBlocking {
-        val rig = Rig(tmp, WatchdogBudget(600.seconds, 600.seconds, 900.seconds), stopDrainMs = DRAIN_HOLD_MS)
+        val drain = DrainSignal()
+        val budget = WatchdogBudget(600.seconds, 600.seconds, 900.seconds)
+        val rig = Rig(tmp, budget, waiter = drain, stopDrainMs = DRAIN_HOLD_MS)
         rig.start()
         try {
             val held = async(Dispatchers.IO) { runCatching { rig.heldTurn().bodyAsText() } }
             assertTrue(rig.awaitInflight(), "precondition: a held turn keeps the head draining")
+            drain.arm()
             val stopping = async(Dispatchers.IO) { rig.head.stop() }
-            delay(DRAINING_SETTLE_MS)
+            drain.awaitDrain()
             val answer = rawRequest(rig.port)
             assertEquals("", answer, "a draining head must answer with no status at all, got: ${answer.take(200)}")
             rig.mock.releaseHold()
@@ -522,12 +509,12 @@ class HeadServerStopDrainTest {
             Socket("127.0.0.1", rig.port).use { socket ->
                 socket.soTimeout = RAW_READ_TIMEOUT_MS
                 socket.getOutputStream().apply {
-                    write(rig.heldRequest().toByteArray())
+                    write(rig.heldRequest())
                     flush()
                 }
                 val answer = socket.getInputStream().bufferedReader()
-                val began = generateSequence(answer::readLine).first { it.startsWith("event: content_block_delta") }
-                assertTrue(began.isNotEmpty(), "the answer is on its way before the head retires")
+                // The answer is on its way before the head retires: a stream with no delta fails here.
+                val _ = generateSequence(answer::readLine).first { it.startsWith("event: content_block_delta") }
 
                 assertEquals(1, rig.head.retire(), "the turn already answering is kept")
                 rig.mock.releaseHold()
@@ -591,20 +578,12 @@ class HeadServerStopDrainTest {
         }
     }
 
-    /** POST /v1/messages over a bare socket: every byte the head wrote back before it closed the connection. */
-    private fun rawRequest(port: Int): String = Socket("127.0.0.1", port).use { socket ->
-        socket.soTimeout = RAW_READ_TIMEOUT_MS
-        val body = """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":8,""" +
-            """"messages":[{"role":"user","content":"go"}]}"""
-        val request = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
-            "Authorization: Bearer test-inference-token\r\nContent-Type: application/json\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\n\r\n$body"
-        socket.getOutputStream().apply {
-            write(request.toByteArray())
-            flush()
-        }
-        socket.getInputStream().readAllBytes().toString(Charsets.UTF_8)
-    }
+    /** One small streamed turn over a bare socket: every byte the head wrote back before it closed the connection. */
+    private fun rawRequest(port: Int): String = rawMessagesAnswer(
+        port,
+        """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":8,""" +
+            """"messages":[{"role":"user","content":"go"}]}""",
+    )
 
     @Test
     fun `an empty shutdown never waits for a cancellation seal`(@TempDir tmp: Path) = runBlocking {
@@ -655,6 +634,10 @@ class HeadServerStopDrainTest {
         }
     }
 
+    // Regression for "a stop never cuts a response mid-write". The upstream has ended and the gate slot has released
+    // while the head still owes its client the tail. The drain used to wait on the gate alone, so the engine stopped
+    // here and cut the client's body.
+    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a slow reader receives the last HTTP chunk when it resumes reading at shutdown`(
         @TempDir tmp: Path,
@@ -679,7 +662,7 @@ class HeadServerStopDrainTest {
             rig.start()
             try {
                 slowReader(rig.port).use { client ->
-                    client.getOutputStream().write(rig.heldRequest().toByteArray())
+                    client.getOutputStream().write(rig.heldRequest())
                     assertTrue(rig.awaitUpstreamAsked(burst.asked))
                     assertTrue(rig.awaitReleased(), "the upstream finished before the stop")
 
@@ -688,35 +671,6 @@ class HeadServerStopDrainTest {
             } finally {
                 rig.close()
             }
-        }
-    }
-
-    // Regression for "a stop never cuts a response mid-write". The upstream answers with a burst the head
-    // paces out over up to a second, so the gate slot has released while the tail is still being written.
-    // The drain used to wait on the gate alone, so the engine stopped here and cut the client's body.
-    // Under a machine busy enough to delay this thread past the pacing window the tail is already written when the
-    // stop begins; the row then passes without exercising the window, and never fails falsely.
-    // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
-    @Test
-    fun `a stop waits for a response still being written after its turn released the gate`(
-        @TempDir tmp: Path,
-    ) = runBlocking {
-        val burst = BurstUpstream()
-        val rig = Rig(tmp, upstreamUrl = burst.baseUrl)
-        rig.start()
-        try {
-            val turn = async(Dispatchers.IO) { rig.heldTurn().bodyAsText() }
-            assertTrue(rig.awaitUpstreamAsked(burst.asked), "precondition: the turn reached the upstream")
-            assertTrue(rig.awaitReleased(), "precondition: the upstream ended and the gate slot released")
-
-            rig.head.stop()
-
-            val body = turn.await()
-            assertTrue(body.contains("message_stop"), "the client must get the whole body, tail included")
-            assertTrue(!body.contains("event: error"), "no error may replace the tail")
-        } finally {
-            rig.close()
-            burst.close()
         }
     }
 }

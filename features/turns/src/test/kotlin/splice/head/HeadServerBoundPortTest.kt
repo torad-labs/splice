@@ -13,6 +13,10 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -22,8 +26,6 @@ import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapWeights
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
@@ -51,11 +53,7 @@ class HeadServerBoundPortTest {
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
                 auth = BoundPortAuth(),
                 locations = ProviderLocations(baseUrl = UNUSED_UPSTREAM),
@@ -81,7 +79,8 @@ class HeadServerBoundPortTest {
             assertTrue(bound > 0, "a head built on port 0 must report the OS-assigned port, got $bound")
             Socket("127.0.0.1", bound).use { assertTrue(it.isConnected, "nothing accepts on :$bound") }
             val body = client.get("http://127.0.0.1:$bound/health").bodyAsText()
-            assertTrue(body.contains("\"port\":$bound"), "/health must report the bound port: $body")
+            val reported = Json.parseToJsonElement(body).jsonObject.getValue("port").jsonPrimitive.int
+            assertEquals(bound, reported, "/health must report the bound port: $body")
             assertEquals(bound, head.healthSnapshot().port, "the control plane's snapshot must report it too")
         } finally {
             head.stop()

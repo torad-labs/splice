@@ -13,8 +13,6 @@ import java.time.ZoneOffset
 private const val FIRST_MS = 1_789_725_600_000L
 private const val A_MINUTE_MS = 60_000L
 
-private fun request(ts: Long) = """{"ts":$ts,"model":"m","outcome":"ok","in_tokens":7}"""
-
 private fun localStep(ts: Long) = """{"ts":$ts,"outcome":"ok","local_step":1,"in_tokens":0}"""
 
 class HistoryLocalStepsTest {
@@ -23,10 +21,10 @@ class HistoryLocalStepsTest {
         val state = Files.createDirectories(tmp.resolve("state"))
         val archive = Files.createDirectories(tmp.resolve("archive"))
         val lines = listOf(
-            request(FIRST_MS),
+            requestRow(FIRST_MS),
             localStep(FIRST_MS + A_MINUTE_MS),
             localStep(FIRST_MS + 2 * A_MINUTE_MS),
-            request(FIRST_MS + 3 * A_MINUTE_MS),
+            requestRow(FIRST_MS + 3 * A_MINUTE_MS),
         )
         Files.writeString(state.resolve("h-perf.jsonl"), lines.joinToString("\n") + "\n")
 

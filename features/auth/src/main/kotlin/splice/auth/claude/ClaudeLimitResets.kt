@@ -9,7 +9,7 @@
 // This reads a login's resets the way Claude Code 2.1.325 reads them, beside its usage, and spends one the way it does,
 // on the same grant: the first of that kind that can be used now. It spends one only when a person asks for that kind
 // on that login, because a reset cannot be undone. A request whose answer did not confirm the spend is asked again with
-// the same request id, so asking twice never spends two.
+// the same request id, also after a restart (UnconfirmedSpends), so asking twice never spends two.
 package splice.auth.claude
 
 import io.ktor.client.plugins.timeout
@@ -46,7 +46,6 @@ import splice.oauth.AuthHttpClientFactory
 import splice.usage.quota.CLAUDE_OAUTH_BETA
 import splice.usage.quota.ClientUserAgent
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 // why: Claude Code reads a login's resets beside its usage, at the usage address with these two switches.
 private const val CLAUDE_RESETS_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1"
@@ -74,14 +73,12 @@ private const val ASK_AGAIN = "Asking again sends the same request, so it is nev
 // why: what a spend says when the login's profile names no organization to spend the reset under.
 private const val NO_ORGANIZATION = "Anthropic's profile of this login names no organization."
 
+// why: what a spend says when its request id cannot be kept: a reset sent without it could be spent twice.
+private const val CANNOT_KEEP =
+    "splice could not keep a record of this reset on this computer, so it asked for none. Run splice doctor."
+
 // why: the sentence for a login whose token Anthropic refused, said wherever a read or a spend meets it.
 private const val TOKEN_REFUSED = "Anthropic refused this login's token; sign it in again."
-
-/** Whose resets a token spends: its account, and the organization the spend is made under. */
-private data class ResetHolder(val account: String?, val org: String)
-
-/** A spend sent or about to be sent: its holder, grant and request id, kept until an answer confirms it. */
-private data class PendingSpend(val holder: ResetHolder, val grant: String, val requestId: String)
 
 /** One login's resets as Anthropic answered, or the sentence that says why they could not be read. */
 private sealed class ResetRead {
@@ -94,16 +91,15 @@ private sealed class ResetRead {
 public class ClaudeLimitResets(
     private val userAgent: ClientUserAgent,
     private val log: LogSink,
+    // The spend whose answer has not confirmed it, by login and kind, held from before its request is sent: the next
+    // ask for that login and kind sends the same grant and id, so Anthropic counts the two as one request (Claude Code
+    // keeps its id the same way), even when the usage read no longer lists that grant as usable because it was spent.
+    private val unconfirmed: UnconfirmedSpends,
     private val client: AuthClient = AuthClient(AuthHttpClientFactory()::create),
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
     private val json = Json
     private val answered = setOf("reset", "already_used", "not_limited", "cooldown", "ineligible", "unavailable")
-
-    // The spend whose answer has not confirmed it, by login and kind, held from before its request is sent: the next
-    // ask for that login and kind sends the same grant and id, so Anthropic counts the two as one request (Claude Code
-    // keeps its id the same way), even when the usage read no longer lists that grant as usable because it was spent.
-    private val unconfirmed = ConcurrentHashMap<String, PendingSpend>()
 
     // One spend at a time: two overlapping asks would each draw a request id, and Anthropic would count two resets.
     private val spending = Mutex()
@@ -116,9 +112,16 @@ public class ClaudeLimitResets(
 
     /** Spends one reset of [kind] on [token]'s login, when it has one it can use now. */
     public suspend fun spend(label: String, token: String, kind: String): LoginResetSpend = spending.withLock {
+        Cancellables.runCatchingCleanup { spendNow(label, token, kind) }.getOrElse { failure ->
+            HandledFailures.record("auth.claude_limit_resets.keep_spend", failure, log)
+            LoginResetSpend(label, kind, "failed", CANNOT_KEEP)
+        }
+    }
+
+    private suspend fun spendNow(label: String, token: String, kind: String): LoginResetSpend {
         val asked = LoginResetSpend(label, kind, RESET_UNCONFIRMED, "")
         val pending = pending("$label:$kind", token)
-        when {
+        return when {
             pending != null -> claim(asked, token, pending)
             else -> when (val read = fetch(token)) {
                 is ResetRead.Refused -> LoginResetSpend(label, kind, read.outcome, read.said)
@@ -134,7 +137,7 @@ public class ClaudeLimitResets(
         val sent = unconfirmed[key] ?: return null
         val holder = holder(token)
         if (holder == null || holder == sent.holder) return sent
-        unconfirmed.remove(key)
+        unconfirmed.settle(key)
         return null
     }
 
@@ -210,7 +213,8 @@ public class ClaudeLimitResets(
     /** Spends [pending] for the login and kind [asked] names, held as unconfirmed until an answer confirms it. */
     private suspend fun claim(asked: LoginResetSpend, token: String, pending: PendingSpend): LoginResetSpend {
         val key = "${asked.label}:${asked.kind}"
-        val askedBefore = unconfirmed.put(key, pending) != null
+        val askedBefore = unconfirmed[key] != null
+        unconfirmed.keep(key, pending)
         val body = buildJsonObject {
             put("program", CLAUDE_RESET_PROGRAM)
             put("grant_id", pending.grant)
@@ -235,20 +239,26 @@ public class ClaudeLimitResets(
         // A refusal to take this ask (401, 403, 429) settles nothing about an earlier send of it that got no answer:
         // that one may have been spent, so its id is kept until Anthropic says what became of it.
         val settled = spend.outcome in answered || (!askedBefore && spend.outcome != RESET_UNCONFIRMED)
-        if (settled) unconfirmed.remove(key)
+        if (settled) {
+            // One that cannot be cleared is asked under its old id next time, which spends nothing.
+            HandledFailures.recordResult(
+                Cancellables.runCatchingCleanup { unconfirmed.settle(key) },
+                "auth.claude_limit_resets.settle_spend",
+                log,
+            )
+        }
         return spend
     }
 
     private fun spent(asked: LoginResetSpend, claim: ResetClaim?): LoginResetSpend {
-        val status = claim?.status
-        return when {
-            claim == null || status == null -> asked.copy(said = "Anthropic's answer did not arrive. $ASK_AGAIN")
-            status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden ->
+        if (claim == null) return asked.copy(said = "Anthropic's answer did not arrive. $ASK_AGAIN")
+        return when (claim.status) {
+            HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden ->
                 asked.copy(outcome = "refused", said = TOKEN_REFUSED)
-            status == HttpStatusCode.TooManyRequests ->
+            HttpStatusCode.TooManyRequests ->
                 asked.copy(outcome = "rate_limited", said = "Anthropic asked to wait before another reset request.")
-            status != HttpStatusCode.OK -> asked.copy(said = "Anthropic answered HTTP ${status.value}. $ASK_AGAIN")
-            else -> answeredSpend(asked, claim.body)
+            HttpStatusCode.OK -> answeredSpend(asked, claim.body)
+            else -> asked.copy(said = "Anthropic answered HTTP ${claim.status.value}. $ASK_AGAIN")
         }
     }
 

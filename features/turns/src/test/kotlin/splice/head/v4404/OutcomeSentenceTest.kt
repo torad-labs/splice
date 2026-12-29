@@ -11,7 +11,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -24,93 +23,56 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.ClientWire
 import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.StoppedBy
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
-import splice.core.perf.TurnPerf
 import splice.core.turn.ErrorType
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
-import splice.core.util.WallClock
-import splice.dialect.responses.ReasoningSettings
+import splice.head.CODEX_DAY_FILE
 import splice.head.HeadDeps
 import splice.head.HeadHealthCounters
-import splice.head.TestResponsesProvider
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
+import splice.head.claudexProvider
+import splice.head.codexDayTrace
 import splice.head.headDeps
 import splice.head.perf.PerfStats
-import splice.head.pipeline.TurnPipeline
 import splice.head.pipeline.everyLeaf
-import splice.head.round.RunnerSignals
+import splice.head.solDrive
+import splice.head.solMeta
 import splice.head.testVoice
 import splice.head.turn.CancellationSeal
 import splice.head.turn.HeadRestart
 import splice.head.turn.TurnDrive
 import splice.head.turn.TurnFinish
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
 import splice.head.turn.TurnTelemetry
 import splice.head.turn.TurnUsageStamp
-import splice.head.usage.OutputClamp
-import splice.head.wire.ClientChannel
-import splice.head.wire.ClientInbound
 import splice.head.wire.CollectingTerminal
-import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.StreamWiring
 import splice.head.wire.TurnTerminal
-import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
-import splice.upstream.BuiltTurn
-import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.Ticker
 import splice.upstream.TurnSignals
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.TurnWatchdog
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-
-private const val TRACE_DAY_EPOCH_MS = 1_789_725_600_000L
-private const val TRACE_FILE = "codex-2026-09-18.jsonl"
 
 /** What a failure left for the log: a path, a class name and a count, none of which a client line may carry. */
 private const val EVIDENCE = "code-mode runtime failed: IllegalStateException at SyntheticCell.kt:83; results=0"
 
 /** After content: where the translators place every failure they build. */
 private val MID = Position(Moment.MID_CONTENT, streamBegan = true)
-
-/** Holds a credential so provider construction is honest; the surfaces under test never dial out. */
-private class FakeAuth : RefreshableAuthProvider {
-    override suspend fun credentials() = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh() = credentials()
-    override suspend fun describe() = AuthDescription(true, "fake")
-}
 
 /** The `error` object of the one error frame among [frames], or null when none was written. */
 private fun errorOf(frames: List<String>): JsonObject? =
@@ -127,33 +89,8 @@ class OutcomeSentenceTest {
         val perfFile: Path = tmp.resolve("perf-$tag.jsonl")
         val traceDir: Path = tmp.resolve("trace-$tag")
         val telemetry = TurnTelemetry("codex", PerfStats(perfFile), log, ElapsedClock { 5L })
-        val meta = TurnMeta(
-            compact = false,
-            reasoning = TurnReasoning(
-                showReasoning = ReasoningDisplay.TEXT,
-                effort = "high",
-                summary = "detailed",
-                budgetTokens = null,
-            ),
-            route = TurnRoute(
-                stream = stream,
-                originalModel = "claude-codex--gpt-5.6-sol",
-                upstreamModel = "gpt-5.6-sol",
-                clientMaxTokens = 100,
-            ),
-        )
-        val trace = splice.head.syntheticTraceStore(
-            ActivityDays(
-                traceDir,
-                "codex",
-                retentionDays = 7,
-                clock = WallClock { TRACE_DAY_EPOCH_MS },
-                ownerOnly = true,
-            ),
-            head = "codex",
-            maxBodyChars = 4096,
-            now = WallClock { TRACE_DAY_EPOCH_MS },
-        ).begin(meta, ClientInbound("POST", "/v1/messages", emptyMap(), "synthetic request"))
+        val meta = solMeta(stream)
+        val trace = codexDayTrace(traceDir, meta)
 
         /** Every frame the stream's client was written. Once [socketClosed] is set, a write fails as a closed
          *  socket's does. */
@@ -182,34 +119,8 @@ class OutcomeSentenceTest {
         /** The error the client read: the stream's error frame, or the collected body's. */
         fun clientError(): JsonObject? = if (stream) errorOf(frames) else collected.responseBody()["error"]?.jsonObject
 
-        suspend fun drive(): TurnDrive = TurnDrive(
-            inputs = TurnInputs(
-                built = BuiltTurn(
-                    requestBody = buildJsonObject { },
-                    meta = meta,
-                    extraHeaders = emptyMap(),
-                    toolSearch = null,
-                ),
-                slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-                t0 = 0,
-                perf = TurnPerf(),
-                trace = trace,
-                voice = testVoice,
-            ),
-            emitter = terminal,
-            watchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-            pipeline = TurnPipeline(
-                CompactStats(perfFile.resolveSibling("compact-$tag.jsonl")),
-                log = log,
-                clampOutput = OutputClamp { it },
-            ),
-            signals = RunnerSignals(),
-            channel = ClientChannel(
-                ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-                Mutex(),
-                AtomicBoolean(false),
-            ),
-        )
+        suspend fun drive(): TurnDrive =
+            solDrive(terminal, perfFile.resolveSibling("compact-$tag.jsonl"), log, meta, trace = trace)
 
         fun finish(deps: HeadDeps) = TurnFinish(
             ElapsedClock { 5L },
@@ -220,7 +131,7 @@ class OutcomeSentenceTest {
         )
 
         fun seal(deps: HeadDeps) = CancellationSeal(
-            provider(),
+            claudexProvider(),
             log,
             telemetry,
             HeadHealthCounters(),
@@ -230,26 +141,9 @@ class OutcomeSentenceTest {
         /** The turn record the trace wrote, once the async writer has drained. */
         fun turnRecord() = run {
             assertTrue(AsyncFileIo.drain())
-            Json.parseToJsonElement(Files.readAllLines(traceDir.resolve(TRACE_FILE)).last()).jsonObject
+            Json.parseToJsonElement(Files.readAllLines(traceDir.resolve(CODEX_DAY_FILE)).last()).jsonObject
         }
     }
-
-    private fun provider(): Provider = TestResponsesProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
-            pinnedModel = "gpt-5.6-sol",
-            auth = FakeAuth(),
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
-            watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-            loginCommand = "claudex login",
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-    )
 
     private fun sentenceOf(record: JsonObject): String? = record["failure_sentence"]?.jsonPrimitive?.content
 
@@ -280,7 +174,7 @@ class OutcomeSentenceTest {
             """{"type":"response.failed","response":{"error":{"code":"request_too_large",""" +
                 """"message":"prompt is too long"}}}""",
         ).jsonObject
-        val outcome = provider().streamTranslator(
+        val outcome = claudexProvider().streamTranslator(
             rig.meta,
             TurnSignals(watchdogFired = { null }, clientGone = { false }),
         ).driveTurn(flowOf(event), rig.terminal)

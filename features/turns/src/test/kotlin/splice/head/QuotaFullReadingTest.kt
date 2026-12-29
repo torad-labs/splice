@@ -11,9 +11,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
 import splice.core.auth.ClientAuthProvider
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
@@ -44,18 +42,13 @@ import kotlin.time.Duration.Companion.seconds
 
 private val NOW_MS = Instant.parse("2026-09-29T00:00:00Z").toEpochMilli()
 private const val SECOND_MS = 1_000L
+private const val TEN_MINUTES_S = 10L * 60
 private const val TWO_HOURS_S = 2L * 3_600
 private const val SIX_DAYS_S = 6L * 24 * 3_600
 private const val FIVE_HOUR_S = 5L * 3_600
 private const val SEVEN_DAY_S = 7L * 24 * 3_600
 private const val READ_THREE_MINUTES_AGO_S = 3L * 60
 private const val READ_SIXTEEN_MINUTES_AGO_S = 16L * 60
-
-private class QuotaReadingAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 class QuotaFullReadingTest {
     private val elapsed = AtomicLong(0L)
@@ -82,13 +75,9 @@ class QuotaFullReadingTest {
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
-                auth = QuotaReadingAuth(),
+                auth = FixedBearerAuth(),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
                 watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
             ),
@@ -106,7 +95,7 @@ class QuotaFullReadingTest {
         primary: Boolean,
         tracker: QuotaTracker,
         credentialPresent: Boolean = true,
-        auth: RefreshableAuthProvider = QuotaReadingAuth(),
+        auth: RefreshableAuthProvider = FixedBearerAuth(),
     ) = PoolAccount(
         label = label,
         primary = primary,
@@ -145,13 +134,14 @@ class QuotaFullReadingTest {
 
     @Test
     fun `the reading holds its reset as the clock moves, and drops out when the week resets`(@TempDir tmp: Path) {
-        val head = single(tmp, reading(seven = week(100.0, resetsInSeconds = TWO_HOURS_S)))
-        assertEquals(fullWeek(TWO_HOURS_S), head.quotaFull())
+        // At its reset the reading is 13 minutes old, still inside the 15 it may be shown: only the reset ends it.
+        val head = single(tmp, reading(seven = week(100.0, resetsInSeconds = TEN_MINUTES_S)))
+        assertEquals(fullWeek(TEN_MINUTES_S), head.quotaFull())
 
-        elapsed.set(SECOND_MS * 60)
-        assertEquals(fullWeek(TWO_HOURS_S), head.quotaFull())
+        elapsed.set((TEN_MINUTES_S - 1) * SECOND_MS)
+        assertEquals(fullWeek(TEN_MINUTES_S), head.quotaFull())
 
-        elapsed.set(TWO_HOURS_S * SECOND_MS)
+        elapsed.set(TEN_MINUTES_S * SECOND_MS)
         assertNull(head.quotaFull())
     }
 
@@ -234,7 +224,7 @@ class QuotaFullReadingTest {
                         defaultContextWindow = 200_000,
                     ),
                     pinnedModel = "test-model",
-                    auth = QuotaReadingAuth(),
+                    auth = FixedBearerAuth(),
                     locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
                     watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
                 ),

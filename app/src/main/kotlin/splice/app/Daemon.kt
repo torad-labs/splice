@@ -3,13 +3,6 @@
 // :3096 and each head port. suspend all the way (the runBlocking bridge lives in Main); version
 // handshake = /health version string equality (a daemon bump restarts all heads together — the
 // documented change).
-//
-// SHAPE (Kotlin style law, 2026-08-15, decomposed further 2026-08-17): what used to be file-level
-// helpers, then same-file collaborators, are now named collaborators in two owned sub-packages —
-// splice.app.head (boot, probes, shutdown, per-head assembly) and splice.app.provider (the
-// compatibility-checked auth-kind/dialect dispatch and provider-specific data selection) — plus
-// two sibling root files (DaemonBoundary, ControlPlane). Daemon keeps only its
-// constructor, fields, start(), and stop(); everything else delegates to those collaborators.
 package splice.app
 
 import kotlinx.coroutines.flow.dropWhile

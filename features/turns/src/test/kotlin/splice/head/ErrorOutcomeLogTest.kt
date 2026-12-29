@@ -1,7 +1,6 @@
 // NEW: the real head's error journal and perf row must name the same canonical outcome.
 package splice.head
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.bearerAuth
@@ -42,7 +41,6 @@ import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
 import splice.upstream.transport.RetryPacing
 import splice.upstream.transport.UpstreamClient
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -76,16 +74,7 @@ private object PlanBodyReader : ProviderDeviation {
 private class FailedHead(tmp: Path, status: Int, body: String) {
     private val logs = CopyOnWriteArrayList<String>()
     private val perfFile = tmp.resolve("perf.jsonl")
-    private val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/") { exchange ->
-            exchange.requestBody.readAllBytes()
-            val bytes = body.toByteArray()
-            exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        start()
-    }
+    private val upstream = jsonAnswerServer(status, body)
     private val client = HttpClient(CIO)
     private val head = HeadServer(
         provider = TestResponsesProvider(

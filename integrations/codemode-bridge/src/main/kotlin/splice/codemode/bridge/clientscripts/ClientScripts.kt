@@ -63,8 +63,7 @@ public class ClientScripts internal constructor(
 
     /** The answer to one message about run [id], or null when this process does not hold it. */
     public suspend fun step(id: String, request: ClientScriptRequest): ClientScriptStep? {
-        val run = runs[id] ?: return null
-        touch(run)
+        val run = runs.computeIfPresent(id) { _, held -> held.also(::touch) } ?: return null
         return when {
             request.stop -> driver.stop(run)
             request.results.isNotEmpty() -> driver.submit(run, request.results)
@@ -89,12 +88,15 @@ public class ClientScripts internal constructor(
     }
 
     private fun sweepRuns(unread: Long, unused: Long) {
-        for (run in runs.values) {
-            // A call waiting for the person's approval has not started, and may wait as long as they do.
-            val oldest = if (run.startedMs == 0L) unused else unread
-            if (run.touchedMs >= oldest || run.observing.isLocked) continue
-            runs.remove(run.id)
-            driver.abandon(run)
+        for (id in runs.keys) {
+            // Under the entry's lock, as [step] claims a run, so one just asked for is never let go.
+            runs.computeIfPresent(id) { _, run ->
+                // A call waiting for the person's approval has not started, and may wait as long as they do.
+                val oldest = if (run.startedMs == 0L) unused else unread
+                if (run.touchedMs >= oldest || run.observing.isLocked) return@computeIfPresent run
+                driver.abandon(run)
+                null
+            }
         }
     }
 
@@ -103,8 +105,12 @@ public class ClientScripts internal constructor(
         for ((owner, session) in sessions) {
             val oldest = if (ended(session)) unread else unused
             if (session.usedMs >= oldest) continue
-            sessions.remove(owner)
-            engine.closeSession(owner)
+            // Closed under the entry's lock, so a script registered meanwhile opens its session after this one ends.
+            sessions.computeIfPresent(owner) { _, current ->
+                if (current !== session) return@computeIfPresent current
+                engine.closeSession(owner)
+                null
+            }
         }
     }
 
@@ -130,7 +136,7 @@ public class ClientScripts internal constructor(
      *  process it ran in then has exited. */
     private data class Session(val clientId: String, val usedMs: Long, val exit: CodeModeOwnerExit?)
 
-    private fun trimOutputs() = outputs.trimBefore(config.clock.millis() - config.retention.ttl.inWholeMilliseconds)
+    private fun trimOutputs() = outputs.expireBefore(config.clock.millis() - config.retention.ttl.inWholeMilliseconds)
 }
 
 // why: a client that reads a script asks again every four minutes at most, so one silent this long has gone.

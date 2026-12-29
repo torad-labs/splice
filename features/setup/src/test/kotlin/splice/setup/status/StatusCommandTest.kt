@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.status.CredentialPresence
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.topology.AuthConfig
@@ -18,6 +19,7 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
+import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
@@ -39,13 +41,10 @@ class StatusCommandTest {
             baseUrl = "https://example.invalid",
             auth = AuthConfig("api-key", env = "VENDOR_KEY"),
         )
-        assertFalse(CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { "" })
-        assertFalse(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { null },
-        )
-        assertTrue(
-            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { "secret" },
-        )
+        val presence = CredentialPresence(TestHost.out)
+        assertFalse(presence.configured("vendor", provider) { "" })
+        assertFalse(presence.configured("vendor", provider) { null })
+        assertTrue(presence.configured("vendor", provider) { "secret" })
     }
 
     // A kimi-oauth login with default config read permanently not-signed-in until 2026-09-05, when the default became
@@ -60,9 +59,7 @@ class StatusCommandTest {
         val creds = Files.createDirectories(tmp.resolve(".config").resolve("splice").resolve("auth"))
         Files.writeString(creds.resolve("kimi.json"), """{"access_token":"k"}""")
         UserHome.within(tmp) {
-            assertTrue(
-                CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("kimi", provider) { null },
-            )
+            assertTrue(CredentialPresence(TestHost.out).configured("kimi", provider) { null })
         }
     }
 
@@ -219,6 +216,9 @@ class StatusCommandTest {
             base_url = "http://127.0.0.1:8999/work"
             auth = { kind = "api-key", env = "WORK_KEY" }
             ca_file = "missing.pem"
+
+            [capabilities.ledger]
+            worker = { kind = "http", url = "http://127.0.0.1:8998/apply" }
             """.trimIndent(),
         )
         val heads = HealthHeads(total = 0, ready = 0, failed = 0)
@@ -228,7 +228,7 @@ class StatusCommandTest {
             TestHost.err,
             TestHost.jar,
             healthProbe = { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = heads)) },
-            accountPools = AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed("""{"accounts":[]}""") },
+            accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Unread("the daemon did not answer", null) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, url, _ -> error("disabled endpoint: $url") }),
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },
         )
@@ -236,6 +236,9 @@ class StatusCommandTest {
         val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
 
         assertTrue(out.contains("missing.pem"), out)
+        assertTrue(out.contains("accounts  not readable: the daemon did not answer"), out)
+        assertTrue(out.contains("capability  ledger  off"), out)
+        assertFalse(out.contains("\u001B"), "no colour was asked for: $out")
     }
 
     /** Nov 30, 2026: heads are not something a person sees. A splice.toml that still declares one prints its

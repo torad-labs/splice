@@ -52,6 +52,8 @@ private const val ADD_ACCOUNT_HISTORY = 32
  *  first added account reads as the second login of the pool, which is what it is. */
 private const val MINTED_LABEL_PREFIX = "account-"
 
+private const val CANNOT_START = "Could not start Claude Code sign-in. Run splice doctor."
+
 private const val STOPPED_WITH_SPLICE = "splice stopped while the sign-in was open"
 
 public class ClaudeAccountSignIn(
@@ -61,12 +63,16 @@ public class ClaudeAccountSignIn(
     private val log: LogSink = LogSink { },
 ) {
     private val lock = Any()
-    private val active = mutableMapOf<String, Attempt>()
+
+    /** Every attempt that has not let go of what it held, oldest first: the open ones, and those an end is stopping. */
+    private val active = LinkedHashSet<Attempt>()
     private val history = LinkedHashMap<String, AtomicReference<LoginStatus>>()
 
     /** One sign-in in flight: the folder Claude Code writes, the status the console polls, the child a code pasted
      *  on the card goes to, and the job a cancel stops. */
     private class Attempt(val pending: ClaudePendingAccount, val status: AtomicReference<LoginStatus>) {
+        fun signsIn(head: String, label: String): Boolean = pending.head == head && pending.label == label
+
         @Volatile
         var child: NativeClaudeAuthRun? = null
 
@@ -130,7 +136,7 @@ public class ClaudeAccountSignIn(
      *  when it had already finished, and null for an id this daemon never started. */
     public suspend fun cancel(id: String): LoginStatus? {
         val stopped = synchronized(lock) {
-            active.values.firstOrNull { it.status.get().id == id }?.takeIf { it.end("the sign-in was cancelled") }
+            active.firstOrNull { it.status.get().id == id }?.takeIf { it.end("the sign-in was cancelled") }
         }
         stopped?.released?.await()
         return poll(id)
@@ -141,19 +147,19 @@ public class ClaudeAccountSignIn(
      *  the login again if its page was finished. */
     public suspend fun withdraw(head: String, label: String) {
         val stopped = synchronized(lock) {
-            active[key(head, label)]?.takeIf { it.end("'$label' was removed from $head") }
+            active.filter { it.signsIn(head, label) && it.end("'$label' was removed from $head") }
         }
-        stopped?.released?.await()
+        stopped.forEach { it.released.await() }
     }
 
     /** Every sign-in still starting or waiting on its browser page, oldest first. */
     public fun open(): List<LoginStatus> =
-        synchronized(lock) { active.values.map { it.status.get() }.filter(LoginStatus::open) }
+        synchronized(lock) { active.map { it.status.get() }.filter(LoginStatus::open) }
 
     /** The code Claude Code's sign-in page shows, pasted on the card, for the sign-in [id] that is waiting for it.
      *  False when no sign-in by that id is running, or it would not take the code. */
     public fun submit(id: String, code: String): Boolean {
-        val child = synchronized(lock) { active.values.firstOrNull { it.status.get().id == id }?.child } ?: return false
+        val child = synchronized(lock) { active.firstOrNull { it.status.get().id == id }?.child } ?: return false
         return Cancellables.runCatchingCancellable { child.submit(code) }.getOrElse { failure ->
             HandledFailures.record("auth.claude_sign_in.submit_code", failure, log)
             false
@@ -163,8 +169,9 @@ public class ClaudeAccountSignIn(
     /** The attempt, its pending folder and its job (not yet started), or null with the refusal already on [cell].
      *
      *  A sign-in to the same label that is still open ends here, replaced. Pressing Sign in again is the person asking
-     *  for a sign-in page now, and their own earlier press is never a reason to refuse them one. The new child is
-     *  given the pending folder only once the earlier one has let go of it. */
+     *  for a sign-in page now, and their own earlier press is never a reason to refuse them one. The new child has a
+     *  pending folder of its own, and starts once every earlier one has let go: of three pressed quickly, the second
+     *  may end while it still waits for the first. */
     private fun prepare(
         head: String,
         label: String?,
@@ -174,17 +181,18 @@ public class ClaudeAccountSignIn(
         val wanted = label?.takeIf { it.isNotBlank() } ?: mint(head)
         val pending = Cancellables.runCatchingCancellable { folders.pending(head, wanted) }
             .onFailure { why ->
-                cell.updateAndGet { it.failed(LoginFailure.CONFIG, why.message ?: "that account label cannot be used") }
+                HandledFailures.record("auth.claude_sign_in.pending", why, log)
+                val said = if (why is IOException) CANNOT_START else why.message ?: "that account label cannot be used"
+                cell.updateAndGet { it.failed(LoginFailure.CONFIG, said) }
             }
             .getOrNull() ?: return null
-        val earlier = active[key(head, wanted)]
-        earlier?.end("a newer sign-in for '$wanted' on $head took its place")
+        val earlier = active.filter { it.signsIn(head, wanted) }
+        earlier.forEach { it.end("a newer sign-in for '$wanted' on $head took its place") }
         val attempt = Attempt(pending, cell)
-        active[key(head, wanted)] = attempt
+        active += attempt
         cell.updateAndGet { it.copy(label = wanted) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            earlier?.released?.await()
-            if (earlier != null) folders.discard(pending.directory)
+            earlier.forEach { it.released.await() }
             run(attempt, restart)
         }
         job.invokeOnCompletion { release(attempt) }
@@ -196,11 +204,9 @@ public class ClaudeAccountSignIn(
      *  because the caller's own sign-in is the first login. A sign-in still open keeps its label until it ends, so a
      *  second add started beside it takes the following number. */
     private fun mint(head: String): String {
-        val running = active.values.filter { it.pending.head == head }.map { it.pending.label }
-        val taken = folders.accounts(head).map(ClaudeAccount::label).toSet() + running
-        var next = 2
-        while ("$MINTED_LABEL_PREFIX$next" in taken) next++
-        return "$MINTED_LABEL_PREFIX$next"
+        val running = active.filter { it.pending.head == head }.map { it.pending.label }
+        return generateSequence(2) { it + 1 }.map { "$MINTED_LABEL_PREFIX$it" }
+            .first { it !in running && !folders.occupied(head, it) }
     }
 
     private suspend fun run(attempt: Attempt, restart: HeadRestart?) {
@@ -237,7 +243,7 @@ public class ClaudeAccountSignIn(
             auth.begin(attempt.pending.directory)
         } catch (failure: IOException) {
             HandledFailures.record("auth.claude_sign_in.start", failure, log)
-            attempt.recordFailure(LoginFailure.CONFIG, "Could not start Claude Code sign-in. Run splice doctor.")
+            attempt.recordFailure(LoginFailure.CONFIG, CANNOT_START)
             return
         }
         val child = when (begun) {
@@ -315,7 +321,7 @@ public class ClaudeAccountSignIn(
 
     private fun remember(cell: AtomicReference<LoginStatus>) {
         while (history.size >= ADD_ACCOUNT_HISTORY) {
-            val removable = history.entries.firstOrNull { entry -> active.values.none { it.status === entry.value } }
+            val removable = history.entries.firstOrNull { entry -> active.none { it.status === entry.value } }
                 ?: break
             history.remove(removable.key)
         }
@@ -323,14 +329,12 @@ public class ClaudeAccountSignIn(
     }
 
     /** However the attempt ended (signed in, refused, failed, expired or cancelled), its pending folder goes with
-     *  whatever Claude Code wrote in it, so no credential outlives the sign-in that wrote it. A newer sign-in that
-     *  already took this label owns the folder now, and keeps it. The label is freed and the folder removed in one
-     *  step, so a sign-in that starts on this label next is never given a folder this one is about to remove. */
+     *  whatever Claude Code wrote in it, so no credential outlives the sign-in that wrote it. */
     private fun release(attempt: Attempt) {
-        val pending = attempt.pending
         try {
             synchronized(lock) {
-                if (active.remove(key(pending.head, pending.label), attempt)) folders.discard(pending.directory)
+                active -= attempt
+                folders.discard(attempt.pending.directory)
                 val (kind, reason) = attempt.ending.get() ?: (LoginFailure.CANCELLED to STOPPED_WITH_SPLICE)
                 attempt.close(kind, reason)
             }
@@ -341,6 +345,4 @@ public class ClaudeAccountSignIn(
             attempt.released.complete(Unit)
         }
     }
-
-    private fun key(head: String, label: String): String = "$head/$label"
 }

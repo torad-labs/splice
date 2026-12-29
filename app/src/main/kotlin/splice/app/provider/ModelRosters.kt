@@ -62,6 +62,7 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 // why: the whole wait a vendor can add to a daemon start. ModelsHttp bounds a RESPONSE at 10s but sets
 // no connect timeout, so a black-holed SYN would otherwise hold the start for the kernel's TCP retry
@@ -91,8 +92,8 @@ internal fun interface CredentialChanged {
     suspend fun changed(head: String)
 }
 
-/** What runs on the credential recheck's beat once every head's credential has been reread. It says its own failures:
- *  one it throws ends the recheck. */
+/** What runs on the credential recheck's beat once every head's credential has been reread. A failure it throws
+ *  is recorded, and the recheck goes on. */
 internal fun interface CredentialBeat {
     suspend fun beat()
 }
@@ -217,11 +218,12 @@ internal class ModelRosters(
     private suspend fun refresh(key: String, provider: ProviderConfig, always: Boolean, round: AskRound) {
         providers[key] = provider
         val changed = asking.computeIfAbsent(key) { Mutex() }.withLock {
+            val started = TimeSource.Monotonic.markNow()
             val now = credentialOf(key, provider)
             val before = askedWith[key]
             val previous = byHead[key]
             if (always || before != now) {
-                val observed = modelsFor(key, provider, round)
+                val observed = modelsFor(key, provider, round, deadline - started.elapsedNow())
                 if (previous != observed) byHead[key] = observed
                 askedWith[key] = now
             }
@@ -244,8 +246,14 @@ internal class ModelRosters(
             }
         } ?: CREDENTIAL_UNREADABLE
 
-    private suspend fun modelsFor(key: String, provider: ProviderConfig, round: AskRound): Observation {
-        val answer = withTimeoutOrNull(deadline) {
+    /** Asked within [left], what the credential's own read left of the [deadline]. */
+    private suspend fun modelsFor(
+        key: String,
+        provider: ProviderConfig,
+        round: AskRound,
+        left: Duration,
+    ): Observation {
+        val answer = withTimeoutOrNull(left) {
             runInterruptible(ProcessDispatchers().io()) { ask(key, provider, round) }
         } ?: Discovery.Unavailable(provider.rosterUrl, "no answer within $deadline", RosterMiss.ENDPOINT)
         return when (answer) {

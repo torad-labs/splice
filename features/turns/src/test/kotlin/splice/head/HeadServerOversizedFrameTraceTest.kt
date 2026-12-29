@@ -25,11 +25,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
@@ -47,12 +42,6 @@ import kotlin.time.Duration.Companion.seconds
 private const val MAX_EVENT_CHARS = 1024 * 1024
 private const val AWAIT_MS = 30_000L
 private const val POLL_MS = 50L
-
-private class OversizedFakeAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 class HeadServerOversizedFrameTraceTest {
 
@@ -74,7 +63,7 @@ class HeadServerOversizedFrameTraceTest {
         awaitListening(head.port)
         try {
             val answer = oversizedAnswer(head.port)
-            val said = checkNotNull(errorWords(answer)) { "the client read no error line: $answer" }
+            val said = checkNotNull(sseErrorWords(answer)) { "the client read no error line: $answer" }
 
             val turn = awaitTurnRecord(traceDir)
             val sentence = turn["failure_sentence"]?.jsonPrimitive?.content
@@ -91,24 +80,12 @@ class HeadServerOversizedFrameTraceTest {
         }
     }
 
-    /** The words of the error event in [sse], or null when it has none. */
-    private fun errorWords(sse: String): String? = sse.lineSequence()
-        .dropWhile { it != "event: error" }
-        .drop(1)
-        .firstOrNull()
-        ?.removePrefix("data: ")
-        ?.let { Json.parseToJsonElement(it).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content }
-
     private fun provider(mock: MockChatGptUpstream) = TestResponsesProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
+            catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
-            auth = OversizedFakeAuth(),
+            auth = FixedBearerAuth(),
             locations = ProviderLocations(baseUrl = mock.baseUrl),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
             loginCommand = "claudex login",

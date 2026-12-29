@@ -1,5 +1,7 @@
 package splice.app.control.wake
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.json.SpliceJson
@@ -12,8 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal const val SESSION_WAKES_FILE = "session-wakes.jsonl"
 
-// why: one line is about 300 bytes, so the tail read at start holds several thousand stops, months of them.
-private const val WAKES_READ_BYTES = 2 shl 20
+// why: JsonlSink's one older generation, which holds the newest line of a session quiet since before the roll.
+private const val ROLLED_SUFFIX = ".1"
 
 /** What became of one stop. */
 internal enum class WakeAction(val wire: String) {
@@ -39,13 +41,19 @@ internal data class WakeLine(
         action == WakeAction.SENDING && this.stoppedAtMs == stoppedAtMs
 }
 
-/** The stops already acted on, kept on disk so a daemon restart never wakes a session twice for one stop. Only the
- *  wake queue's one coroutine adds lines. */
+/** The stops already acted on, kept on disk so a daemon restart never wakes a session twice for one stop. All of it is
+ *  read at start: a session's newest line may be older than thousands of other sessions' lines. Only the wake queue's
+ *  one coroutine adds lines. */
 internal class WakeLedger(private val file: Path) {
     private val newest = ConcurrentHashMap<String, WakeLine>()
 
     init {
-        if (Files.isRegularFile(file)) JsonlSink.readTail(file, WAKES_READ_BYTES).forEach { read(it)?.let(::hold) }
+        listOf(file.resolveSibling("${file.fileName}$ROLLED_SUFFIX"), file).filter { Files.isRegularFile(it) }
+            .forEach { kept ->
+                Files.newInputStream(kept).bufferedReader().useLines { lines ->
+                    lines.forEach { read(it)?.let(::hold) }
+                }
+            }
     }
 
     fun last(session: String): WakeLine? = newest[session]
@@ -78,7 +86,7 @@ internal class WakeLedger(private val file: Path) {
             session = session,
             head = JsonScalars.str(row, "head").orEmpty(),
             stoppedAtMs = JsonScalars.long(row, "stopped_at") ?: 0L,
-            midWork = false,
+            midWork = (row?.get("mid_work") as? JsonPrimitive)?.booleanOrNull == true,
             atMs = JsonScalars.long(row, "at") ?: 0L,
             action = action,
             note = JsonScalars.str(row, "note").orEmpty(),

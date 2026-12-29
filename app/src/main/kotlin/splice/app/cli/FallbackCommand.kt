@@ -5,21 +5,16 @@
 // session is named by its id, or by its name while it runs.
 package splice.app.cli
 
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
 import splice.daemonclient.LocalDaemon
 import splice.daemonclient.PostReading
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 // why: a change is one small file written by the daemon; a reply this late is a daemon in trouble.
 private const val FALLBACK_TIMEOUT_MS = 10_000
@@ -30,38 +25,32 @@ private const val FALLBACK_OFF = "off"
 // why: a change names two words, the session and the model or `off`; none lists what is set.
 internal const val FALLBACK_SET_WORDS = 2
 
+private const val FALLBACK_UNCONFIRMED =
+    "the daemon did not confirm the change, so it may have been made; `splice fallback` lists what is set now"
+
 /** `splice fallback`: [output] takes what was listed or changed, [errors] the one line said when nothing was. */
 internal class FallbackCommand(private val output: TerminalOutput, private val errors: TerminalOutput) {
+    private val ask = DaemonAsk("fallback", errors)
 
     /** [args] is empty, or `<session> <model>`, or `<session> off`. True when the daemon listed or made the change. */
     fun run(args: List<String>, envReader: EnvReader): Boolean {
         val daemon = LocalDaemon(envReader, errors)
-        val key = daemon.key()
-        if (key == null) {
-            errors.line("splice: no management key to ask the daemon with; `splice status` says whether it is running")
-            return false
-        }
+        val key = ask.key(daemon) ?: return false
         val base = daemon.url("/api/sessions")
-        val url = args.firstOrNull()?.let { "$base/${encoded(it)}/fallback" }
+        val url = args.firstOrNull()?.let { "$base/${ask.encoded(it)}/fallback" }
         return when {
             url == null -> list(base, key)
-            args[1] == FALLBACK_OFF -> changed(ControlPlaneClient.send(url, "DELETE", key))
-            else -> changed(put(url, key, args[1]))
+            args[1] == FALLBACK_OFF -> changed(url, "DELETE", key, "{}")
+            else -> changed(url, "PUT", key, buildJsonObject { put("model", args[1]) }.toString())
         }
-    }
-
-    private fun put(url: String, key: String, model: String): ControlReply? {
-        val json = buildJsonObject { put("model", model) }.toString()
-        val reading = ControlPlaneClient.withBody(url, "PUT", key, json, FALLBACK_TIMEOUT_MS)
-        return (reading as? PostReading.Answered)?.reply
     }
 
     private fun list(base: String, key: String): Boolean {
         val reply = ControlPlaneClient.send("$base/fallbacks", "GET", key)
-        val sessions = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.let { parsed(it.body) }
+        val sessions = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.let { ask.parsed(it.body) }
             ?.get("sessions") as? JsonObject
         if (sessions == null) {
-            errors.line("splice: " + refusal(reply, "the daemon gave no session fallbacks to list"))
+            errors.line("splice: " + ask.refusal(reply?.body, "the daemon gave no session fallbacks to list"))
             return false
         }
         if (sessions.isEmpty()) output.line("No session has a fallback model.")
@@ -69,27 +58,23 @@ internal class FallbackCommand(private val output: TerminalOutput, private val e
         return true
     }
 
-    private fun changed(reply: ControlReply?): Boolean {
-        val said = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }
-            ?.let { JsonScalars.str(parsed(it.body), "said") }
-        if (said == null) {
-            errors.line("splice: " + refusal(reply, "the daemon is not running, so nothing changed"))
-            return false
+    private fun changed(url: String, method: String, key: String, json: String): Boolean =
+        when (val reading = ControlPlaneClient.withBody(url, method, key, json, FALLBACK_TIMEOUT_MS)) {
+            PostReading.NotConnected -> unsaid("the daemon is not running, so nothing changed")
+            PostReading.CutAfterSending -> unsaid(FALLBACK_UNCONFIRMED)
+            is PostReading.Answered -> answered(reading.reply)
         }
+
+    private fun answered(reply: ControlReply): Boolean {
+        val said = reply.takeIf { it.status in ControlPlaneClient.OK_RANGE }
+            ?.let { JsonScalars.str(ask.parsed(it.body), "said") }
+            ?: return unsaid(ask.refusal(reply.body, FALLBACK_UNCONFIRMED))
         output.line(said)
         return true
     }
 
-    private fun parsed(body: String): JsonObject? = try {
-        Json.parseToJsonElement(body) as? JsonObject
-    } catch (failure: SerializationException) {
-        HandledFailures.record("cli.fallback.parse_reply", failure)
-        null
+    private fun unsaid(why: String): Boolean {
+        errors.line("splice: $why")
+        return false
     }
-
-    /** The daemon's own sentence for a refusal, or [otherwise] when it gave none. */
-    private fun refusal(reply: ControlReply?, otherwise: String): String =
-        JsonScalars.str(reply?.body?.let(::parsed), "error") ?: otherwise
-
-    private fun encoded(part: String): String = URLEncoder.encode(part, StandardCharsets.UTF_8).replace("+", "%20")
 }

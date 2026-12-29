@@ -9,7 +9,6 @@
 // the assertion window CANNOT be the watchdog.
 package splice.head
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -25,8 +24,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.turn.ReasoningDisplay
@@ -65,11 +62,7 @@ class HeadServerCollectDisconnectTest {
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
-                    catalog = ModelCatalog(
-                        discoveryPrefix = "claude-codex--",
-                        models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                        defaultContextWindow = 272_000,
-                    ),
+                    catalog = solCatalog(),
                     pinnedModel = "gpt-5.6-sol",
                     auth = CollectDisconnectAuth(),
                     locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -125,18 +118,6 @@ class HeadServerCollectDisconnectTest {
         return socket
     }
 
-    // A deadline poll, the rule's sanctioned shape: gate and mock state change server-side after the
-    // client's hang-up, and neither offers a signal to await.
-    private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean {
-        val pollMs = 50L
-        val deadline = System.currentTimeMillis() + capMs
-        while (System.currentTimeMillis() < deadline) {
-            if (cond()) return true
-            delay(pollMs)
-        }
-        return cond()
-    }
-
     /** Drive one turn to the parked-upstream state and hang the client up there. Returns whether
      *  the gate slot came back within [observeMs] — the whole experiment in one number. */
     private suspend fun abandonMidTurnAndPoll(stream: Boolean, observeMs: Long, session: Boolean = true): Boolean {
@@ -146,18 +127,18 @@ class HeadServerCollectDisconnectTest {
         // Mid-turn means mid-turn: the slot is held AND the upstream leg is open and parked on the
         // hold latch. Asserting on the slot alone would also pass for a request that never reached
         // upstream at all.
-        assertTrue(waitFor(15_000) { gate.snapshot().inflight == 1 }, "the turn must hold a gate slot")
+        assertTrue(becomesTrue(15_000) { gate.snapshot().inflight == 1 }, "the turn must hold a gate slot")
         assertTrue(
-            waitFor(15_000) { mock.upstreamBodies.size > upstreamBefore },
+            becomesTrue(15_000) { mock.upstreamBodies.size > upstreamBefore },
             "the turn must have reached upstream before the client hangs up",
         )
         socket.close()
-        val freed = waitFor(observeMs) { gate.snapshot().inflight == 0 }
+        val freed = becomesTrue(observeMs) { gate.snapshot().inflight == 0 }
         // The hold latch is still armed, so nothing here can be a turn that simply FINISHED.
         assertEquals(1L, mock.holdRelease.count, "the upstream must still be parked for this to mean anything")
         mock.releaseHold()
         // Whatever the outcome, leave the gate empty for the next arm.
-        assertTrue(waitFor(30_000) { gate.snapshot().inflight == 0 }, "the released turn must drain")
+        assertTrue(becomesTrue(30_000) { gate.snapshot().inflight == 0 }, "the released turn must drain")
         assertTrue(AsyncFileIo.drain())
         val row = rowOf(if (session) "synthetic-collect-$stream-hold" else null)
         assertEquals(OutcomeTag.CLIENT_ABORT.wire, row["outcome"]?.jsonPrimitive?.content)
@@ -180,8 +161,8 @@ class HeadServerCollectDisconnectTest {
         val before = mock.upstreamBodies.size
         val socket = openTurn(stream = true, sessionId = "synthetic-once-stream-hold")
         try {
-            assertTrue(waitFor(15_000) { gate.snapshot().inflight == 1 }, "the turn must hold a gate slot")
-            assertTrue(waitFor(15_000) { mock.upstreamBodies.size > before }, "the turn must reach upstream")
+            assertTrue(becomesTrue(15_000) { gate.snapshot().inflight == 1 }, "the turn must hold a gate slot")
+            assertTrue(becomesTrue(15_000) { mock.upstreamBodies.size > before }, "the turn must reach upstream")
             // The delta is on the wire before the client goes, so the head has content it could salvage.
             socket.soTimeout = 15_000
             val reader = socket.getInputStream().bufferedReader()
@@ -193,11 +174,11 @@ class HeadServerCollectDisconnectTest {
             assertTrue(sawDelta, "the first delta must reach the client before it hangs up")
             socket.close()
             assertTrue(
-                waitFor(20_000) { gate.snapshot().inflight == 0 },
+                becomesTrue(20_000) { gate.snapshot().inflight == 0 },
                 "the hang-up must free the slot: ${gate.snapshot()}",
             )
             // A proof of absence: nothing signals "no second POST", so a bounded window is the instrument.
-            waitFor(3_000) { mock.upstreamBodies.size > before + 1 }
+            becomesTrue(3_000) { mock.upstreamBodies.size > before + 1 }
             assertEquals(
                 before + 1,
                 mock.upstreamBodies.size,
@@ -207,7 +188,7 @@ class HeadServerCollectDisconnectTest {
         } finally {
             socket.close()
             mock.releaseHold()
-            assertTrue(waitFor(30_000) { gate.snapshot().inflight == 0 }, "the released turn must drain")
+            assertTrue(becomesTrue(30_000) { gate.snapshot().inflight == 0 }, "the released turn must drain")
             assertTrue(AsyncFileIo.drain())
         }
     }
@@ -218,17 +199,17 @@ class HeadServerCollectDisconnectTest {
         val before = mock.upstreamBodies.size
         val socket = openTurn(stream = true, scenario = "holdstart")
         val freed = try {
-            assertTrue(waitFor(15_000) { gate.snapshot().inflight == 1 })
-            assertTrue(waitFor(15_000) { mock.upstreamBodies.size > before })
+            assertTrue(becomesTrue(15_000) { gate.snapshot().inflight == 1 })
+            assertTrue(becomesTrue(15_000) { mock.upstreamBodies.size > before })
             socket.close()
-            val released = waitFor(8_000) { gate.snapshot().inflight == 0 }
+            val released = becomesTrue(8_000) { gate.snapshot().inflight == 0 }
             assertEquals(1L, mock.startHoldRelease.count, "the backend must still be held before its first item")
             released
         } finally {
             socket.close()
             mock.startHoldRelease.countDown()
         }
-        assertTrue(waitFor(30_000) { gate.snapshot().inflight == 0 })
+        assertTrue(becomesTrue(30_000) { gate.snapshot().inflight == 0 })
         assertTrue(freed, "a pre-header hangup must not retain admission until the 120s status hold")
     }
 

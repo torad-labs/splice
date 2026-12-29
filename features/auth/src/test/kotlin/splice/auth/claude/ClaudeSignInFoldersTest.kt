@@ -107,7 +107,8 @@ class ClaudeSignInFoldersTest {
             LoginSessions(flow = LoginFlow { _, _ -> SignInResult.Failed(LoginFailure.NOT_COMPLETED) }),
             topologies = ConsoleAccountsTopology { topology },
         )
-        ClaudeAccountsArm(generic) { ClaudeAccountsPort(ClaudeAccountSignIn(folders, auth, scope), folders) }
+        val port = ClaudeAccountsPort(ClaudeAccountSignIn(folders, auth, scope), folders)
+        ClaudeAccountsArm(generic) { port }
     }
 
     private val head = AccountHead(

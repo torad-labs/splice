@@ -5,6 +5,7 @@ import { acquireRunSentinel, describeOpenRun } from "../../lib/sentinel.ts";
 import { APP_CHECK, PACKAGED_TEST, packagedTestReason } from "../../lib/packaged-worker.ts";
 import { readProfile } from "../../lib/prepush-timing.ts";
 import { hasConsoleJvm } from "../../lib/console-assets.ts";
+import { namesRunner } from "../../lib/elsewhere.ts";
 import { isoSeconds } from "../../lib/slot.ts";
 import { impactClause, impactLines, testArgs } from "../../lib/test-impact.ts";
 import { narrowBunTest } from "../../lib/test-select.ts";
@@ -21,6 +22,7 @@ import {
 import {
   type HookDeps, type Judged, judgedRun, redNote, failureLines, absentMachine, keptOffHere, slotRunner,
 } from "./gradle.ts";
+import { lintLeg } from "./lint-leg.ts";
 import { seconds, readLadder, runDirectLegs, runLegsElsewhere, errorText } from "./legs.ts";
 
 /** How often the branch is looked at while gradle runs: a push whose branch moved is refused at the end, so its run stops. */
@@ -104,14 +106,18 @@ export async function judgeIn(
     return RUN_ALREADY_OPEN_EXIT;
   }
 
+  // The commits of a machine that names a runner were not linted there (commitGate), so the push is.
+  const lint = namesRunner({ buildRoot: lay.repoRoot, env: Bun.env }) ? await lintLeg(root, changed) : undefined;
+
   // Publication needs the history and policy checks, not a local reconstruction of the CI build graph.
   if (featurePush(lay.repoRoot, refs[0])) {
     const checks = publicationLegs(legs, changed);
-    const failed = await runDirectLegs(root, checks);
+    const [failed, linted] = await Promise.all([runDirectLegs(root, checks), runLegsElsewhere(root, lint === undefined ? [] : [lint])]);
     const moved = movedRefs(lay.repoRoot, refs);
-    const errors = failed.map(leg => leg.task);
+    const errors = [...failed, ...linted.failed].map(leg => leg.task);
+    if (linted.broken !== undefined) errors.push(linted.broken);
     if (moved.length) errors.push("moved");
-    const scope = `publication: prTitle${checks.map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
+    const scope = `publication: prTitle${[...checks, ...(lint === undefined ? [] : [lint])].map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
     deps.timings?.({
       at: isoSeconds(new Date()), sha: head, scope, gradleS: null, cancelled: null, configS: null, tasks: [],
       verdict: errors.length ? `fail:${errors.join(",")}` : "sent:pr-ci",
@@ -235,7 +241,7 @@ export async function judgeIn(
   }
   // There, the legs that read the commit and need nothing of this machine go through its runner too, in one job before
   // gradle starts: the walls and the no-Python scan are ast-grep over the whole tree, and a few pushes at once took every core here.
-  const sentLegs = offHere ? directLegs.filter((leg) => !NEEDS_THIS_MACHINE.has(leg.task)) : [];
+  const sentLegs = [...(offHere ? directLegs.filter((leg) => !NEEDS_THIS_MACHINE.has(leg.task)) : []), ...(lint === undefined ? [] : [lint])];
   const noCodeLegs = directLegs.filter((leg) => NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
   const codeLegs = directLegs.filter((leg) => !NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
   // Every other direct leg runs alongside gradle, so a leg never waits for the slot. The verdict reads both.

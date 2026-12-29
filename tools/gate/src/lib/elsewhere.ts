@@ -133,6 +133,11 @@ export function keptOffThisMachine(run: Location): boolean {
   return runnersFor(run) !== undefined;
 }
 
+/** Whether this checkout names a runner at all, even for a run told to stay here. */
+export function namesRunner(run: Location): boolean {
+  return keptOffThisMachine({ ...run, env: { ...run.env, [BUILD_HERE]: undefined } });
+}
+
 /** Pure JVM and browser Gradle runs are portable across platforms; native modules, packaged host/OS E2E legs,
  *  and explicit single-platform jars require the matching host OS/arch. An empty arg list is treated as non-portable. */
 export function portableGradleRun(args: readonly string[]): boolean {

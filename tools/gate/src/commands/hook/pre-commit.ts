@@ -2,13 +2,13 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { astGrepBin, SCAN_THREADS } from "../../lib/astgrep.ts";
+import { astGrepBin, STAGED_SCAN_THREADS } from "../../lib/astgrep.ts";
 import { type Layout } from "../../lib/repo.ts";
 import { type LintVerdict, lintable, type StagedLint, stagedLinters } from "../../lib/lint-staged.ts";
 import { commitLegs, type Leg } from "../../lib/prepush-scope.ts";
 import { git, gitPaths } from "./refs.ts";
 import { KOTLIN, gradleModules, checksFor } from "./selection.ts";
-import { type HookDeps } from "./gradle.ts";
+import { type HookDeps, keptOffHere } from "./gradle.ts";
 import { seconds, readLadder, runDirectLegs, errorText } from "./legs.ts";
 
 export interface Finding {
@@ -79,7 +79,7 @@ export function parseScan(status: number, stdout: string, stderr: string): Findi
 
 /** The walls over the mirrored files, with the repository's sgconfig. */
 export function scanMirror(root: string, dir: string, targets: readonly string[]): Finding[] {
-  const proc = spawnSync(astGrepBin(root), ["scan", ...SCAN_THREADS, "--config", join(root, "sgconfig.yml"), "--json=compact", ...targets], {
+  const proc = spawnSync(astGrepBin(root), ["scan", ...STAGED_SCAN_THREADS, "--config", join(root, "sgconfig.yml"), "--json=compact", ...targets], {
     cwd: dir,
     encoding: "utf8",
     maxBuffer: 1 << 28,
@@ -116,7 +116,8 @@ export async function commitLegsLeg(lay: Layout, deps: HookDeps = {}): Promise<n
 export async function commitGate(lay: Layout, deps: HookDeps = {}): Promise<number> {
   const legs = await commitLegsLeg(lay, deps);
   if (legs !== 0) return legs;
-  return preCommit(lay, deps.lint ?? stagedLinters(lay.repoRoot));
+  // Where a runner is named, the push sends it both linters over what it changes (lint-leg.ts): a commit starts no JVM.
+  return preCommit(lay, deps.lint ?? (keptOffHere(lay.repoRoot) ? undefined : stagedLinters(lay.repoRoot)));
 }
 
 /** The pre-commit judgement of this commit. Returns the exit code. */
@@ -163,7 +164,7 @@ export async function preCommit(lay: Layout, lint?: StagedLint): Promise<number>
         return 1;
       }
       console.error("  ✓ ktlint, detekt");
-    }
+    } else if (kotlin.some(lintable)) console.error("  ktlint, detekt: they judge the push");
   }
 
   const modules = gradleModules(root);

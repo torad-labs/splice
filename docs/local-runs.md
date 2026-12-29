@@ -57,7 +57,10 @@ The hook checks that the ref still names that tip. It reports **SENT**, not a bu
 Open or update the PR: branch publication alone does not start required PR CI. The merge
 candidate gets the diff-selected source checks, compilers, tests and platform jobs there.
 
-Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks.
+Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks. In a checkout that names a
+runner it starts no JVM: ktlint and detekt judge the push's changed Kotlin files through the runner instead, and a finding
+stops the push. There the hooks of every worktree run one gate, checked out under `.git/splice-gate` by
+`bun tools/gate hook install`: run that again from an updated `main` when the hooks' own code changes.
 TypeScript's whole-project census runs in CI, not on each edit. For local feedback against
 main, use `bun tools/gate run --since origin/main` on the committed change. The unqualified
 `bun tools/gate run` is the full clean gate and release rehearsal.

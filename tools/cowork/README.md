@@ -48,10 +48,16 @@ open decision card even after its turn has ended.
   requested chat itself. For an option it opens the project's card view and
   follows the exact thread link if Desktop landed on the thread list. For own
   words it can borrow the keyboard and clipboard to paste into an empty box,
-  even if Desktop automatically focused it. It never replaces a draft.
+  even if Desktop automatically focused it. If a draft is open in that chat,
+  a signed card reply or peer message can use the thread's separate, empty
+  reply box. It never pastes into the project's main composer. After a pause
+  in typing, Desktop returns to the original chat by its exact link, without
+  copying or clearing the draft.
 * The original ID and audit offset are recorded before inserting or pressing.
   If a press or Enter may already have sent the message, the log settles that
-  request. Retrying the ID does not submit a second copy.
+  request. If a keyboard loan ends during Paste, the helper gives back the
+  keyboard and checks that the box holds exactly the expected text before
+  continuing. Retrying the ID does not submit a second copy.
 
 Read newline-delimited JSON on stdout. While something holds a request back, as
 a question in the chat, a draft with a file, a dialog in front of a press or, for

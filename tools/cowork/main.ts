@@ -662,6 +662,15 @@ async function main() {
     from = statSync(chat.audit).size;
   }
   const shared = { at, act, log: { path: chat.audit, from } };
+  const thread = (mail || (act?.kind === "reply" && act.card)) && chat.cards?.includes("?thread=") ? chat.cards : undefined;
+  let editing: string | undefined;
+  const openLink = (page: string) => {
+    // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
+    run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
+      "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
+      "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
+      desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, page.replace("app://localhost/", "claude://claude.ai/")]);
+  };
   // Never probe input devices for a working phone turn. A guarded peer wake can use
   // the same short pause as a guarded link instead of waiting for a minute of seat idle.
   let canHoldKeys = phone || !process.env.WAYLAND_DISPLAY ? undefined : keyHoldAvailable();
@@ -669,15 +678,14 @@ async function main() {
   let pause = windowMode;
   let idleSince = 0;
   /** Runs one step in the window, and says how it ended. */
-  const ui = (step: string, over?: string) => {
+  const ui = (step: string, over?: string, page = shared.at) => {
     const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-      input: JSON.stringify({ ...shared, text, over }), encoding: "utf8", // What it waits for here, for as long as it does, is said as it comes; a step that only looks says it once.
-      stdio: ["pipe", step === "ready" ? "pipe" : "inherit", "pipe"],
+      input: JSON.stringify({ ...shared, at: page, text, over, restoreDraft: step === "back" && !!editing }), encoding: "utf8",
+      stdio: ["pipe", step === "ready" || step === "look" ? "pipe" : "inherit", "pipe"],
     });
     if (result.error) throw result.error;
-    for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) {
-      says(JSON.parse(line).reason);
-    }
+    if (step === "look") editing = result.stdout ? JSON.parse(result.stdout).editing : undefined;
+    else for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) says(JSON.parse(line).reason);
     // The accessibility library writes notes of its own there.
     const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
     if (said) console.error(said);
@@ -688,9 +696,12 @@ async function main() {
   const uiAsync = (step: string, words: string, over?: string, signal?: AbortSignal): Promise<ReturnType<typeof ui>> => {
     if (signal?.aborted) return Promise.resolve("interrupted");
     return new Promise((resolve, reject) => {
+      const pasting = step === "paste-piece" || step === "wake-resume";
       const child = spawn("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-        stdio: ["pipe", "inherit", "pipe"],
+        stdio: ["pipe", pasting ? "pipe" : "inherit", "pipe"],
       });
+      let progress = "";
+      child.stdout?.on("data", chunk => { progress += chunk; });
       let stderr = "";
       let aborted = false;
       const onAbort = () => {
@@ -705,9 +716,9 @@ async function main() {
       child.stderr!.setEncoding("utf8");
       child.stderr!.on("data", (chunk: string) => { stderr += chunk; });
       child.once("error", err => { signal?.removeEventListener("abort", onAbort); reject(err); });
-      child.once("exit", code => {
+      child.once("close", code => {
         signal?.removeEventListener("abort", onAbort);
-        if (aborted) return resolve("interrupted");
+        if (aborted || code === 75) return resolve(progress.trim() === "paste" ? "pending" : "interrupted");
         const said = stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
         if (said) console.error(said);
         const ended = ({ 0: "done", 10: "here", 11: "edited", 13: "gone", 14: "not shown", 15: "waits", 17: "pending", 75: "interrupted" } as const)[code!];
@@ -716,6 +727,12 @@ async function main() {
       });
       child.stdin!.end(JSON.stringify({ ...shared, text: words, over }));
     });
+  };
+  const back = () => {
+    if (ui("back") === "here" && editing) {
+      openLink(editing);
+      ui("restored", undefined, editing);
+    }
   };
   const interruptedBy = () => says("Desktop activity or a prompt interrupted submission");
 
@@ -879,14 +896,7 @@ async function main() {
 
   const withdraw = () => withKeyboard(signal => uiAsync("withdraw", text, undefined, signal));
 
-  async function clearBox() {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const how = await withKeyboard(signal => uiAsync("clear", "", undefined, signal));
-      if (how === "done") break;
-    }
-  }
-
-  /** Pastes the words, piece by piece. "edited": the box held unexpected text and will be cleared and retried. */
+  /** Paste piece by piece. Unexpected text belongs to the person, not this command. */
   async function type(clipboard: Lent, replacing?: string) {
     let inBox = "";
     for (const piece of pieces(text)) {
@@ -897,7 +907,11 @@ async function main() {
         if (replacing !== undefined && !before) return uiAsync("wake-resume", inBox, replacing, signal);
         return uiAsync("paste-piece", inBox, before, signal);
       });
-      if (how !== "done") return how;
+      if (how === "pending") {
+        // Verify after returning the keyboard, still under the composer lock. Never
+        // assume that an interrupted paste failed, or paste a second copy on top.
+        if (ui("verify-paste", inBox) !== "done") return "pending";
+      } else if (how !== "done") return how;
     }
     return "done";
   }
@@ -955,6 +969,8 @@ async function main() {
       const resume = existsSync(record) ? interrupted() : undefined;
       if (existsSync(record) && !resume) break;
       if (mail?.entered()) return delivered({ status: "delivered" });
+      shared.at = at;
+      switched = false;
       const route = phone ? phoneRoute() : "window";
       if (route === "gone") return report({ status: "gone" });
       if (route === "waits") {
@@ -963,7 +979,13 @@ async function main() {
         continue;
       }
       const press = act && act.kind !== "reply";
-      const place = route === "window" ? ui("look") : "here";
+      let place = route === "window" ? ui("look") : "here";
+      // Desktop keeps the ordinary chat draft separate from this project's thread reply.
+      // Never repurpose an open prompt, a working turn or a previous pre-Send claim.
+      if (route === "window" && place === "here" && editing === at && thread && !resume) {
+        shared.at = thread;
+        place = "done";
+      }
       if (place === "waits") {
         if (phone) says("Waiting for a pause or a clear window in Desktop");
         release();
@@ -1013,11 +1035,7 @@ async function main() {
             focusGuard = startRemoteFocusGuard(focusRestore.origPid, pid);
             linkHold?.onExpiring(() => { void focusGuard?.stop(); });
           }
-          // A unit of its own: where Desktop closed just now, this start is the Desktop, and outlives whoever asked for it.
-          run(["systemd-run", "--user", "--quiet", "--collect", "-p", "ExitType=cgroup", "-p", "SuccessExitStatus=SIGKILL",
-            "--setenv=XDG_CONFIG_HOME=" + (isolated ? join(config, "claude-splice") : config), ...(isolated ? ["--setenv=CLAUDE_SPLICE_DESKTOP=1"] : []), "--",
-            "/bin/sh", join(import.meta.dir, "link.sh"), join(profile, "SingletonLock"), join(tmpdir(), "eli-desktop-link-" + userInfo().uid),
-            desktop, ...(isolated ? ["--class=ai.torad.claude-splice"] : []), "--user-data-dir=" + profile, at.replace("app://localhost/", "claude://claude.ai/")]);
+          openLink(shared.at);
           if (focusRestore?.mode === "lender") {
             await Bun.sleep(150);
             await restoreFocus();
@@ -1040,7 +1058,7 @@ async function main() {
         if (ready === "gone") return report({ status: "gone" });
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
-          if (switched) ui("back");
+          if (switched) back();
           switched = false;
           await restoreFocus();
           release();
@@ -1060,18 +1078,19 @@ async function main() {
         writeFileSync(typing, "", { mode: 0o600 });
         const typed = inPlace ? "done" : await type(clipboard!, ready === "here" ? resume : undefined).catch(async error => {
           // After an uncertain phone paste, keep the original claim. Never clear a concurrent edit.
-          if (!phone && await withdraw() === "edited") await clearBox();
+          if (!phone) await withdraw();
           if (existsSync(typing)) unlinkSync(typing);
           throw error;
         });
         if (typed === "pending") {
           unlinkSync(typing);
+          if (mail && !resume) writeFileSync(record, JSON.stringify({ hash, start: from, sent: true }), { mode: 0o600, flag: "wx" });
           break;
         }
         if (typed !== "done") {
           interruptedBy();
           if (phone) unlinkSync(record);
-          else if (await withdraw() === "edited") await clearBox();
+          else await withdraw();
           if (existsSync(typing)) unlinkSync(typing);
           continue;
         }
@@ -1115,11 +1134,8 @@ async function main() {
       }
       if (ended === "interrupted" || ended === "edited" || ended === "gone" || ended === "not shown") {
         if (!press) {
-          if (seen(start)()) {
-            await clearBox().catch(error => console.error((error as Error).message));
-            break;
-          }
-          if (await withdraw() === "edited") await clearBox();
+          if (seen(start)()) break;
+          await withdraw();
         }
         unlinkSync(record);
         if (ended === "gone") return report({ status: "gone" });
@@ -1131,7 +1147,7 @@ async function main() {
       break;
     } finally {
       await clipboard?.back();
-      if (switched && start !== undefined) try { ui("back"); } catch (error) { console.error((error as Error).message); }
+      if (switched && (start !== undefined || editing)) try { back(); } catch (error) { console.error((error as Error).message); }
       await restoreFocus();
       release();
     }

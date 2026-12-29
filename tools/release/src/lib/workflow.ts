@@ -9,7 +9,10 @@
 // stream of two is an array (tools/gate/src/lib/ruledocs.ts:14). A workflow file is one document by
 // definition (actions/runner parses it as one), so a non-object parse is a refusal here rather than
 // an `Array.isArray` dance that would silently check document 0 of a file nobody meant to write.
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { SHIM_RELATIVE } from "./shim.ts";
 
 export interface WorkflowStep {
   readonly id?: unknown;
@@ -18,6 +21,7 @@ export interface WorkflowStep {
   readonly run?: unknown;
   readonly env?: Record<string, unknown>;
   readonly with?: Record<string, unknown>;
+  readonly "working-directory"?: unknown;
 }
 export interface WorkflowJob {
   readonly with?: Record<string, unknown>;
@@ -57,6 +61,8 @@ export const BUILD_VERSION = "${{ needs.build.outputs.version }}";
 export const PREFLIGHT_SKIP_GUARD = "needs.preflight.outputs.skip != 'true'";
 const SEATD_FETCH_RUN = 'bun tools/release seatd fetch "$RUNNER_TEMP/seatd"';
 const ACCEPT_RUN = 'SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd';
+const CHECKSUM_RUN = "sha256sum -c sha256sums.txt";
+const TAG_REFS = "repos/${GITHUB_REPOSITORY}/git/refs";
 
 /**
  * The environment a TAG MUTANT runs under.
@@ -105,6 +111,56 @@ function everyStep(workflow: Workflow): readonly WorkflowStep[] {
   return Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
 }
 
+/** Whether a step runs whenever its job does: an `if` of its own can skip it in a run that still goes green. */
+function always(step: WorkflowStep): boolean {
+  return step.if === undefined;
+}
+
+/**
+ * What a step's shell does, found by running it: a comment inside a `run` block survives the YAML parse, so its text
+ * proves nothing. It runs in an empty folder holding [files], as the runner runs it (`bash -e`), and every command in
+ * [commands] is that shell body instead of the real one. The answer is its exit code, its output and what it wrote to
+ * GITHUB_OUTPUT.
+ */
+function runStep(
+  step: WorkflowStep, commands: Record<string, string>, env: Record<string, string>, files: Record<string, string> = {},
+): { code: number | null; said: string; outputs: string } {
+  const dir = mkdtempSync(join(tmpdir(), "release-step-"));
+  try {
+    const [bin, work, outputs] = [join(dir, "bin"), join(dir, "work"), join(dir, "outputs")];
+    mkdirSync(bin);
+    mkdirSync(work);
+    writeFileSync(outputs, "");
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(work, path)), { recursive: true });
+      writeFileSync(join(work, path), body);
+    }
+    for (const [name, body] of Object.entries(commands)) {
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bin, name), 0o755);
+    }
+    const ran = Bun.spawnSync(["bash", "-e", "-c", String(step.run)], {
+      cwd: work,
+      env: { PATH: `${bin}:${Bun.env.PATH ?? ""}`, GITHUB_OUTPUT: outputs, ...env },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: ran.exitCode, said: `${ran.stdout.toString()}${ran.stderr.toString()}`, outputs: readFileSync(outputs, "utf8") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Whether [step] creates the tag v<the built version> at the commit the workflow runs on, with one call of `gh api`. */
+function tagsReleasedCommit(step: WorkflowStep): boolean {
+  if (!always(step) || !String(step.run ?? "").includes(TAG_REFS)) return false;
+  if (step.env?.RESOLVED_VERSION !== BUILD_VERSION || step.env.COMMIT_SHA !== "${{ github.sha }}") return false;
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const ran = runStep(step, { git: "exit 0", gh: 'echo "gh $*" >&2' }, { RESOLVED_VERSION: "1.2.3", COMMIT_SHA: sha, GITHUB_REPOSITORY: "torad-labs/splice" });
+  return ran.code === 0 && ran.said.trim() === `gh api repos/torad-labs/splice/git/refs -f ref=refs/tags/v1.2.3 -f sha=${sha}`;
+}
+
 /**
  * The publish job deploys straight to Cloudflare R2 under the `prod`-only GitHub Environment (never via
  * GitHub Releases), verifies checksums before publishing, and threads the resolved version + R2 secrets.
@@ -127,7 +183,11 @@ export function publishJobProblem(workflow: Workflow): string | null {
     return `release verify: expected one Cloudflare R2 publish step (${PUBLISH_RUN}), found ${r2Steps.length}`;
   }
   const r2Step = r2Steps[0]!;
-  const checksumAt = publishSteps.findIndex((step) => String(step.run ?? "").includes("sha256sum -c sha256sums.txt"));
+  if (!always(r2Step)) {
+    return `release verify: the Cloudflare R2 publish step can be skipped, with if: ${JSON.stringify(r2Step.if)}`;
+  }
+  const checksumAt = publishSteps.findIndex((step) =>
+    always(step) && step["working-directory"] === "dist" && String(step.run ?? "").trim() === CHECKSUM_RUN);
   const publishAt = publishSteps.indexOf(r2Step);
   if (checksumAt < 0 || checksumAt >= publishAt) {
     return "release verify: publish job must verify sha256sums.txt before publishing to Cloudflare R2";
@@ -143,11 +203,18 @@ export function publishJobProblem(workflow: Workflow): string | null {
       return `release verify: publish step env.${key} is ${JSON.stringify(r2Step.env?.[key])}, expected ${JSON.stringify(expected)}`;
     }
   }
-  const tagAt = publishSteps.findIndex((step) => String(step.run ?? "").includes('repos/${GITHUB_REPOSITORY}/git/refs'));
-  if (tagAt <= publishAt) {
+  if (!publishSteps.slice(publishAt + 1).some(tagsReleasedCommit)) {
     return "release verify: publish job must tag the released commit after publishing to Cloudflare R2";
   }
   return null;
+}
+
+/** Where the build job accepts the bundle: the one step that runs the acceptance on the resolved version and hands its
+ *  hashes on as steps.accept.outputs. -1 when no step does both. */
+function acceptedAt(workflow: Workflow): number {
+  return steps(workflow, "build").findIndex((step) =>
+    always(step) && step.id === "accept" && step.run === ACCEPT_RUN &&
+    step.env?.SPLICE_RELEASE_EVIDENCE === "1" && step.env.RESOLVED_VERSION === RESOLVED_VERSION);
 }
 
 /**
@@ -171,11 +238,10 @@ export function stageStepProblem(workflow: Workflow): string | null {
   const build = steps(workflow, "build");
   const stageAt = build.indexOf(step);
   const fetchAt = build.findIndex((candidate) => candidate.run === SEATD_FETCH_RUN);
-  const acceptAt = build.findIndex((candidate) => candidate.run === ACCEPT_RUN);
   if (fetchAt < 0 || fetchAt >= stageAt || step.env?.SPLICE_SEATD_ASSETS !== "${{ runner.temp }}/seatd") {
     return "release verify: stage step must take reviewed seatd assets from an earlier fetch";
   }
-  if (acceptAt <= stageAt) return "release verify: the staged bundle must be accepted with the reviewed companion";
+  if (acceptedAt(workflow) <= stageAt) return "release verify: the staged bundle must be accepted with the reviewed companion";
   return null;
 }
 
@@ -187,7 +253,24 @@ function needsOf(workflow: Workflow, job: string): readonly string[] {
 }
 
 /**
- * Release gating runs through the sharded reusable CI workflow in parallel with bundle assembly — never a serial
+ * What the preflight's version step decides for version 1.2.3, by running it: the published list and the tag are the two
+ * things it asks the outside for, curl answering only for the list's own address.
+ */
+function preflightDecides(step: WorkflowStep, published: boolean): { code: number | null; outputs: string } {
+  const list = JSON.stringify(published ? [{ tag_name: "v1.2.3" }] : [{ tag_name: "v1.2.2" }]);
+  return runStep(
+    step,
+    {
+      curl: `for word in "$@"; do [ "$word" != "${RELEASES_LIST_URL}" ] || { echo '${list}'; exit 0; }; done\nexit 22`,
+      git: `exit ${published ? 0 : 2}`,
+    },
+    {},
+    { [SHIM_RELATIVE]: 'SPLICE_GATEWAY_VERSION="1.2.3"\n' },
+  );
+}
+
+/**
+ * Release gating runs through the sharded reusable CI workflow over the bundle `build` accepted — never a serial
  * single-runner `npm run gate` or duplicate `:app:shadowJar` cold build — and `publish` requires both `build` and `gate`.
  */
 export function releaseGateProblem(workflow: Workflow): string | null {
@@ -204,9 +287,14 @@ export function releaseGateProblem(workflow: Workflow): string | null {
     return "release verify: release.yml preflight job must export steps.version.outputs.skip so published versions skip cleanly";
   }
   const resolveStep = steps(workflow, "preflight").find((step) => step.id === "version");
-  const resolveRun = String(resolveStep?.run ?? "");
-  if (!resolveRun.includes(RELEASES_LIST_URL) || !resolveRun.includes('echo "skip=true" >> "$GITHUB_OUTPUT"')) {
-    return "release verify: preflight version step must skip cleanly when the release is already published";
+  if (!resolveStep || !always(resolveStep)) return "release verify: release.yml preflight job declares no version step that always runs";
+  const duplicate = preflightDecides(resolveStep, true);
+  if (duplicate.code !== 0 || duplicate.outputs !== "skip=true\n") {
+    return `release verify: preflight version step must skip cleanly when the release is already published, got ${JSON.stringify(duplicate)}`;
+  }
+  const fresh = preflightDecides(resolveStep, false);
+  if (fresh.code !== 0 || fresh.outputs !== "skip=false\nversion=1.2.3\n") {
+    return `release verify: preflight version step must hand on the version of a new release, got ${JSON.stringify(fresh)}`;
   }
   for (const job of ["gate", "build"]) {
     if (!needsOf(workflow, job).includes("preflight")) {
@@ -219,7 +307,7 @@ export function releaseGateProblem(workflow: Workflow): string | null {
   if (!needsOf(workflow, "gate").includes("build") ||
       gateJob.with?.staged !== "${{ needs.build.outputs.assets }}" ||
       workflow.jobs.build?.outputs?.assets !== "${{ steps.accept.outputs.assets }}" ||
-      !steps(workflow, "build").some(step => step.id === "accept" && step.env?.SPLICE_RELEASE_EVIDENCE === "1")) {
+      acceptedAt(workflow) < 0) {
     return "release verify: CI must exercise the accepted asset hashes";
   }
   const publishNeeds = needsOf(workflow, "publish");
@@ -252,10 +340,16 @@ export function releaseFilesProblem(workflow: Workflow): string | null {
   if (everyStep(workflow).some((step) => String(step.uses ?? "").startsWith(RELEASE_ACTION))) {
     return "release verify: release.yml must not use action-gh-release; downloads publish directly to splice.torad.ai";
   }
-  const kept = steps(workflow, "build").find((step) => String(step.uses ?? "").startsWith("actions/upload-artifact@") && step.with?.name === ACCEPTED_ARTIFACT);
+  const build = steps(workflow, "build");
+  const keptAt = build.findIndex((step) => String(step.uses ?? "").startsWith("actions/upload-artifact@") && step.with?.name === ACCEPTED_ARTIFACT);
+  const kept = build[keptAt];
   if (!kept) return `release verify: the build job does not keep the accepted bundle as the ${ACCEPTED_ARTIFACT} artifact`;
   if (String(kept.with?.path ?? "").trim() !== "dist/") {
     return `release verify: the ${ACCEPTED_ARTIFACT} artifact does not keep the whole accepted dist/: path is ${JSON.stringify(kept.with?.path)}`;
+  }
+  const accepted = acceptedAt(workflow);
+  if (!always(kept) || accepted < 0 || keptAt < accepted) {
+    return `release verify: the build job must always keep the ${ACCEPTED_ARTIFACT} artifact, and only after it accepted the bundle`;
   }
   return null;
 }

@@ -12,6 +12,8 @@ import splice.core.topology.TopologyFinding
 import splice.modes.api.FoundMode
 
 public class ModeClaims(private val own: RoutingNode) {
+    private val paths = ModeRoutePaths()
+
     /** The finding of each route of [modes] whose method and path is taken, by splice or by a mode before it. A mode
      *  with a finding holds none of its routes from the modes after it. */
     public fun findings(modes: List<FoundMode>): List<TopologyFinding> {
@@ -23,11 +25,11 @@ public class ModeClaims(private val own: RoutingNode) {
             val held = HashMap(claimed)
             val found = declared.mapNotNull { route ->
                 val method = route.method.uppercase()
-                val segments = route.segments()
+                val segments = segments(route.path)
                 val claim = "$method ${route.path}"
                 val said = when {
                     splice.any { it.answers(method, segments) } -> "$claim is splice's own"
-                    else -> held.putIfAbsent(route.key(method), mode.name)
+                    else -> held.putIfAbsent(key(method, segments), mode.name)
                         ?.let { first -> "$claim is also mode $first's" }
                 }
                 said?.let { TopologyFinding("mode ${mode.name}", it, origin = TopologyFinding.Origin.Mode(mode.name)) }
@@ -37,19 +39,16 @@ public class ModeClaims(private val own: RoutingNode) {
         }
     }
 
-    /** One declared route: its method, its path, and its segments, null where a segment is a `{parameter}`. */
-    private data class RouteClaim(val method: String, val path: String) {
-        fun segments(): List<String?> = path.split('/').filter(String::isNotEmpty).map { segment ->
-            if (parameter(segment)) null else segment
-        }
+    /** One declared route. */
+    private data class RouteClaim(val method: String, val path: String)
 
-        fun key(method: String): String = "$method " + segments().joinToString("/") { it ?: "*" }
-
-        private fun parameter(segment: String): Boolean {
-            if (segment.length <= 2) return false
-            return segment.startsWith('{') && segment.endsWith('}')
-        }
+    /** The segments of a declared [path], null where one is a `{parameter}`. */
+    private fun segments(path: String): List<String?> = path.split('/').filter(String::isNotEmpty).map { segment ->
+        segment.takeUnless(paths::parameter)
     }
+
+    private fun key(method: String, segments: List<String?>): String =
+        "$method " + segments.joinToString("/") { it ?: "*" }
 
     /** Every route the routing answers, each as its method and its path's segments, a parameter matching any. */
     private fun routes(): List<OwnRoute> = own.getAllRoutes().mapNotNull { leaf ->

@@ -9,22 +9,25 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class SplicePluginFiles(private val resources: SplicePluginResources) {
+    private val folders = SplicePluginFolders()
     private val retired = SplicePluginRetiredSkills(resources)
 
     public fun pluginOwnedForWrite(pluginDir: Path): Boolean = when {
         Files.isSymbolicLink(pluginDir) -> false
         !Files.exists(pluginDir, LinkOption.NOFOLLOW_LINKS) -> true
         !Files.isDirectory(pluginDir, LinkOption.NOFOLLOW_LINKS) -> false
+        !folders.stayInside(pluginDir, resources.pluginManagedPaths()) -> false
         Files.isRegularFile(pluginDir.resolve(SPLICE_PLUGIN_MARKER), LinkOption.NOFOLLOW_LINKS) -> true
         else -> existingDirOwned(pluginDir)
     }
 
-    public fun skillUserOwned(skillDir: Path): Boolean {
+    public fun skillUserOwned(skillDir: Path, name: String): Boolean {
         val skillFile = skillDir.resolve(PLUGIN_SKILL_MD)
         return when {
             Files.isSymbolicLink(skillDir) -> true
             Files.exists(skillDir, LinkOption.NOFOLLOW_LINKS) &&
                 !Files.isDirectory(skillDir, LinkOption.NOFOLLOW_LINKS) -> true
+            !folders.stayInside(skillDir, resources.skillRelativeFiles(name)) -> true
             !Files.exists(skillFile, LinkOption.NOFOLLOW_LINKS) -> false
             else -> !isManagedSkillFile(skillFile)
         }
@@ -47,7 +50,7 @@ internal class SplicePluginFiles(private val resources: SplicePluginResources) {
         when {
             Files.isSymbolicLink(skillDir) -> PluginTargetState.UserOwned
             !Files.exists(skillFile, LinkOption.NOFOLLOW_LINKS) -> PluginTargetState.NotInstalled
-            skillUserOwned(skillDir) -> PluginTargetState.UserOwned
+            skillUserOwned(skillDir, name) -> PluginTargetState.UserOwned
             allCurrent(skillDir, resources.skillFiles(name)) -> PluginTargetState.Installed
             else -> PluginTargetState.Outdated
         }
@@ -74,14 +77,15 @@ internal class SplicePluginFiles(private val resources: SplicePluginResources) {
             deleteIfEmpty(dir.resolve(PLUGIN_REFERENCES_DIR))
             deleteIfEmpty(dir)
         }
-        retired.removeAllUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR))
+        retired.dirsUnder(pluginDir.resolve(PLUGIN_SKILLS_DIR)).forEach(retired::remove)
         deleteIfEmpty(pluginDir.resolve(PLUGIN_SKILLS_DIR))
         deleteIfEmpty(pluginDir)
         return PluginRetireResult.Removed(pluginDir)
     }
 
     public fun removeManagedSkill(skillDir: Path, name: String): PluginRetireResult {
-        resources.skillRelativeFiles(name).forEach { rel ->
+        // SKILL.md, listed first, marks the folder as Splice's: it goes last, so a removal that fails is found again.
+        resources.skillRelativeFiles(name).asReversed().forEach { rel ->
             val file = skillDir.resolve(rel)
             if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(file)
         }

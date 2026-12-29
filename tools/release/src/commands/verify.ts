@@ -21,6 +21,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hubPins, sha256 } from "../lib/builds.ts";
 import { ALL_PLATFORMS, SUMS, enumerationProblem, readManifest } from "../lib/dist.ts";
 import { launcherRehearsal } from "../lib/launcher.ts";
 import { seatdFixture } from "../../test/seatd-fixture.ts";
@@ -220,14 +221,10 @@ async function verifyStaged(repoRoot: string, version: string, workflow: Workflo
   if (!notices.includes(`[Source repository](${repository})`)) {
     return fail("release verify: the staged notices do not link to the companion source in the pin");
   }
-  const hubPins = new Map<string, string>();
-  for (const line of readFileSync(join(repoRoot, "tools/release/mcp-hub.sha256"), "utf8").split("\n")) {
-    const [hash, name] = line.trim().split(/\s+/);
-    if (hash && name) hubPins.set(name, hash);
-  }
+  const pinned = hubPins(repoRoot);
   for (const binary of ["splice-mcp-holder", "splice-mcp-front"]) {
-    const got = new Bun.CryptoHasher("sha256").update(readFileSync(join(distDir, binary))).digest("hex");
-    const want = hubPins.get(binary);
+    const got = sha256(join(distDir, binary));
+    const want = pinned.get(binary);
     if (!want || got !== want) {
       return fail(`release verify: staged ${binary} is ${got}, expected qualified pin ${want ?? "none"}`);
     }

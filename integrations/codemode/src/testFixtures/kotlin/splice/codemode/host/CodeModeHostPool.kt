@@ -53,7 +53,7 @@ internal class CodeModeHostPool(
             while (isActive && ticker.awaitTick(interval)) {
                 Cancellables.runCatchingBestEffort {
                     val released = lock.locked {
-                        sessions.values.filter { it.users == 0 && now() - it.lastUse >= idleTimeoutMs }.toList()
+                        sessions.values.filter { it.users == 0 && now() - it.lastUse >= idleTimeoutMs }
                             .forEach {
                                 it.idleRetired = true
                                 retire(it)

@@ -76,7 +76,7 @@ async function command(program: string, args: string[]): Promise<string> {
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 15_000);
     child.once("error", () => { clearTimeout(timer); reject(new QualificationFailure("A stand-in prerequisite command could not start")); });
-    child.once("exit", (code) => {
+    child.once("close", (code) => {
       clearTimeout(timer);
       if (code === 0 && !timedOut) resolveCommand(output.trim());
       else reject(new QualificationFailure(`Stand-in prerequisite command ${timedOut ? "timed out" : "failed"}: ${program}`));
@@ -162,9 +162,9 @@ async function main(): Promise<void> {
   await chmod(desk, 0o700);
   const bin = join(desk, "bin"), state = join(desk, ".splice", "state");
   const peerLog = join(desk, "native-peer-outcomes.jsonl");
-  const controlPort = await port(), frontPort = await port(), missingPort = await port();
-  invariant(new Set([controlPort, frontPort, missingPort]).size === 3, "Loopback ports collided; run again with a new desk");
-  invariant(![controlPort, frontPort, missingPort].some((number) => number === 3095 || number === 3096), "A reserved live port was selected");
+  const controlPort = await port(), frontPort = await port();
+  invariant(controlPort !== frontPort, "Loopback ports collided; run again with a new desk");
+  invariant(![controlPort, frontPort].some((number) => number === 3095 || number === 3096), "A reserved live port was selected");
   for (const path of [bin, state, join(desk, ".config", "splice"), join(desk, ".local", "bin")]) await mkdir(path, { recursive: true, mode: 0o700 });
   await copyFile(jar, join(bin, "splice.jar"));
   await copyFile(join(pair, "splice-mcp-holder"), join(bin, "splice-mcp-holder"));
@@ -308,7 +308,7 @@ async function main(): Promise<void> {
       return probe!.samples.length - afterStart >= 100 && probe!.streamEvents > afterStream;
     }, "calls after transition", 30_000);
     const samples = probe!.samples.slice(start), successful = samples.filter((sample) => sample.ok);
-    invariant(successful.length >= 99 && samples.every((sample) => sample.ok), "A continuity call failed");
+    invariant(samples.every((sample) => sample.ok), "A continuity call failed");
     let lastAt = before.at, longestGapMs = 0;
     for (const sample of successful) { longestGapMs = Math.max(longestGapMs, sample.at - lastAt); lastAt = sample.at; }
     invariant(longestGapMs < 3000, "The continuity gap exceeded the documented three-second bound");
@@ -350,11 +350,14 @@ async function main(): Promise<void> {
   phase = "missing MCP publication";
   probe.stop();
   await probeWork;
-  const refused = new Probe(endpoint(frontPort), async () => mcp, launchHeaders, () => {});
+  // The replacement daemon may have published another key: the one to withhold is the one the front serves now.
+  const published = await privateBearer(mcpFile);
+  const refused = new Probe(endpoint(frontPort), async () => published, launchHeaders, () => {});
+  const request = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "standin-missing-publication", version: "1" } } };
+  invariant((await refused.post(request)).status === 200, "The front did not serve the current MCP publication before it was withheld");
   await rename(mcpFile, `${mcpFile}.withheld`);
   try {
-    const request = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "standin-missing-publication", version: "1" } } };
-    const asMcp = await refused.post(request, mcp), asManagement = await refused.post(request, management);
+    const asMcp = await refused.post(request), asManagement = await refused.post(request, management);
     invariant(asMcp.status === 401 && asManagement.status === 401, "Missing MCP publication did not return the source-defined 401 refusal");
     const control = await fetch(`http://127.0.0.1:${controlPort}/api/mcp`, { headers: { Authorization: `Bearer ${management}` }, signal: AbortSignal.timeout(1500) });
     invariant(control.ok, "Management auth was not valid independently of the missing publication");
@@ -382,9 +385,6 @@ async function main(): Promise<void> {
   receipt.method = { realDaemon: true, holderSlice: "private invocation adapter", userNamespace: "retained across daemon replacement", openNotificationStream: true, frontUpgrade: "previously shipped 6a66bd730 pair to different supplied bytes by USR2" };
   receipt.status = readerMode === "jvm-core" ? "PASS" : "NATIVE_PAIR_ONLY";
   receipt.nativePairStatus = "PASS";
-  let log = daemonLog;
-  for (const secret of redactions) log = log.replaceAll(secret, "[redacted]");
-  await writeFile(join(receiptDir, "daemon.log"), log, { mode: 0o600 });
 }
 
 try {

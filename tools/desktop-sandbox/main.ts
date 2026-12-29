@@ -4,7 +4,7 @@
 // store, private X display, and a splice daemon from this build) without touching the person's own Desktop, Claude,
 // splice, or keyring folders.
 
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSafeSandboxRoot } from "./lib/paths.ts";
@@ -15,8 +15,9 @@ import {
   readState,
   runSpliceCli,
   runXdotool,
+  startOf,
   startSandbox,
-  stopProcess,
+  stopRecorded,
   stopSandbox,
   writeState,
 } from "./lib/runtime.ts";
@@ -78,30 +79,16 @@ async function runCheck(explicitRoot?: string): Promise<void> {
     console.log("step: configuration applied");
 
     state.desktopPid = launchDesktop(state.root, state.display);
+    state.desktopStart = startOf(state.desktopPid);
     writeState(state);
 
-    // Wait for Desktop to probe the sandbox door (GET / or /door/v1/models or /desktop/v1/models).
-    const daemonLog = join(state.root, "logs", "daemon.log");
+    // Wait for Desktop to ask the sandbox door for its models. `relaunched` turns true only at a request that names the
+    // configuration written just above (DesktopCaller.appSeen): no health check, no log line and no earlier run does that.
     const deadline = Date.now() + 90_000;
     let askedDoor = false;
     while (Date.now() < deadline) {
-      const logText = existsSync(daemonLog) ? readFileSync(daemonLog, "utf8") : "";
-      if (/\/door\/v1\/models|\/desktop\/v1\/models|desktop-credential|GET \//.test(logText)) {
-        askedDoor = true;
-        break;
-      }
-      // Also check `splice desktop --json` for a discovery call recorded by DesktopCaller.
       const status = runSpliceCli(state.root, state.jar, ["desktop", "--json"], state.display);
-      if (status.code === 0 && /"relaunchNeeded"\s*:\s*false|"discovered"\s*:\s*true/.test(status.stdout)) {
-        askedDoor = true;
-        break;
-      }
-      // Also check Desktop's own main.log for gateway mode / door requests.
-      const mainLog = join(state.root, "config", "Claude-3p", "logs", "main.log");
-      const altLog = join(state.root, "config", "Claude", "logs", "main.log");
-      const appLog = (existsSync(mainLog) ? readFileSync(mainLog, "utf8") : "") +
-        (existsSync(altLog) ? readFileSync(altLog, "utf8") : "");
-      if (appLog.includes(`127.0.0.1:${state.controlPort}`)) {
+      if (status.code === 0 && /"relaunched"\s*:\s*true/.test(status.stdout)) {
         askedDoor = true;
         break;
       }
@@ -117,8 +104,9 @@ async function runCheck(explicitRoot?: string): Promise<void> {
     const shotPath = captureShot(state, join(state.root, "check-screen.png"));
     console.log(`step: screenshot ${shotPath} (${statSync(shotPath).size} bytes)`);
 
-    stopProcess(state.desktopPid);
+    stopRecorded(state.desktopPid, state.desktopStart);
     state.desktopPid = null;
+    state.desktopStart = undefined;
     writeState(state);
 
     const off = runSpliceCli(state.root, state.jar, ["desktop", "off"], state.display);
@@ -188,8 +176,9 @@ async function main(): Promise<void> {
     }
     case "relaunch": {
       const state = readState(assertSafeSandboxRoot(root));
-      stopProcess(state.desktopPid);
+      stopRecorded(state.desktopPid, state.desktopStart);
       state.desktopPid = launchDesktop(state.root, state.display);
+      state.desktopStart = startOf(state.desktopPid);
       writeState(state);
       console.log(`relaunched desktop pid=${state.desktopPid}`);
       return;

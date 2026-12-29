@@ -17,8 +17,12 @@ internal const val PEER_JOURNAL_READ_MAX = 200
 
 internal class JournalScan(private val live: Path, private val rolled: Path) {
 
-    /** The highest seq on disk, and the mark of each message id the files hold, the first message under it. */
-    data class Loaded(val lastSeq: Long, val marks: Map<String, MessageMark>)
+    /** The highest seq on disk, and the mark of each message id each file holds, the first message under it. */
+    data class Loaded(
+        val lastSeq: Long,
+        val rolledMarks: Map<String, MessageMark>,
+        val liveMarks: Map<String, MessageMark>,
+    )
 
     private fun interface Visit {
         fun on(seq: Long, record: JsonObject)
@@ -80,6 +84,17 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
         return 0L
     }
 
+    /** The messages after [after], up to and with [through], in seq order. */
+    fun messages(after: Long, through: Long): List<JsonObject> {
+        val found = TreeMap<Long, JsonObject>()
+        for (file in listOf(live, rolled)) {
+            each(file) { seq, record ->
+                if (seq in (after + 1)..through && JournalLines.isKind(record, PEER_KIND_MESSAGE)) found[seq] = record
+            }
+        }
+        return found.values.toList()
+    }
+
     /** The seq of the message with [id], or null when neither file holds it. */
     fun seqOfMessage(id: String): Long? {
         var found: Long? = null
@@ -95,6 +110,20 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
     private fun isMessageWithId(record: JsonObject, id: String): Boolean =
         JournalLines.isKind(record, PEER_KIND_MESSAGE) && JsonScalars.str(record, PEER_KEY_ID) == id
 
+    /** The seq of the message the newest webhook record names, or null when neither file holds one. Both files are read
+     *  whole, since any number of messages can wait behind one push. The record comes after the message it names, so no
+     *  roll drops the record and keeps the message. */
+    fun lastWebhookRef(): Long? {
+        for (file in listOf(live, rolled)) {
+            var ref: Long? = null
+            each(file) { _, record ->
+                if (JournalLines.isKind(record, PEER_KIND_WEBHOOK)) ref = JsonScalars.long(record, "ref")
+            }
+            if (ref != null) return ref
+        }
+        return null
+    }
+
     /** `pushed` or `failed` for the newest webhook record in the tail of either file, or null when there is none. */
     fun lastWebhookOutcome(): String? {
         for (file in listOf(live, rolled)) {
@@ -104,34 +133,45 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
         return null
     }
 
-    /** The newest codex record in the tail of either file, or null when there is none; with [handOver], the newest
-     *  one that names a message (`ref`), past the records of the thread's start and end. */
-    fun lastCodex(handOver: Boolean = false): JsonObject? {
+    /** The newest codex record in the tail of either file, or null when there is none. */
+    fun lastCodex(): JsonObject? {
         for (file in listOf(live, rolled)) {
             val record = JournalLines.tail(file).asReversed().firstNotNullOfOrNull { line ->
-                JournalLines.parse(line)?.takeIf { codex(it, handOver) }
+                JournalLines.parse(line)?.takeIf { JournalLines.isKind(it, PEER_KIND_CODEX) }
             }
             if (record != null) return record
         }
         return null
     }
 
-    private fun codex(record: JsonObject, handOver: Boolean): Boolean =
-        JournalLines.isKind(record, PEER_KIND_CODEX) && (!handOver || record.containsKey("ref"))
+    /** The newest codex record that names a message (`ref`), or null when neither file holds one. Both files are read
+     *  whole, since any number of messages can wait behind one hand-over. The record comes after the message it names,
+     *  so no roll drops the record and keeps the message. */
+    fun lastHandOver(): JsonObject? {
+        for (file in listOf(live, rolled)) {
+            var last: JsonObject? = null
+            each(file) { _, record ->
+                if (JournalLines.isKind(record, PEER_KIND_CODEX) && record.containsKey("ref")) last = record
+            }
+            if (last != null) return last
+        }
+        return null
+    }
 
-    /** The highest seq and every message id's mark, from the rolled file to the live one. */
+    /** The highest seq and every message id's mark, by the file that holds it. */
     fun load(): Loaded {
         var last = 0L
-        val marks = HashMap<String, MessageMark>()
-        for (file in listOf(rolled, live)) {
+        val (rolledMarks, liveMarks) = listOf(rolled, live).map { file ->
+            val marks = HashMap<String, MessageMark>()
             each(file) { seq, record ->
                 last = maxOf(last, seq)
                 val id = JsonScalars.str(record, PEER_KEY_ID)
                 val mark = if (JournalLines.isKind(record, PEER_KIND_MESSAGE)) MessageMarks.of(record) else null
                 if (id != null && mark != null) marks.putIfAbsent(id, mark)
             }
+            marks
         }
-        return Loaded(last, marks)
+        return Loaded(last, rolledMarks, liveMarks)
     }
 
     /** A cheap reading of both files' size and age, to tell whether anything was appended since the last one. */

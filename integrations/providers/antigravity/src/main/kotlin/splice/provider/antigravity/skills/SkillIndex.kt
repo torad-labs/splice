@@ -47,7 +47,9 @@ internal class SkillIndex {
 
     private fun line(skill: LocalSkillItem, path: Path): String {
         val summary = skill.description.replace(WHITESPACE, " ").trim()
-        val cut = MAX_SUMMARY - ELLIPSIS.length
+        val room = MAX_SUMMARY - ELLIPSIS.length
+        // A character beyond U+FFFF is two UTF-16 units: one that would be halved is left out whole.
+        val cut = if (summary.length > room && summary[room - 1].isHighSurrogate()) room - 1 else room
         val short = if (summary.length <= MAX_SUMMARY) summary else summary.take(cut) + ELLIPSIS
         val about = if (short.isEmpty()) "" else ": $short"
         return "- ${skill.name}$about ($path)"

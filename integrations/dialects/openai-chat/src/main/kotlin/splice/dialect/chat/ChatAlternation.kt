@@ -22,8 +22,8 @@ internal class ChatAlternation {
     /** One client message's mapped messages, in order; an empty list is the gap. */
     fun accept(emitted: List<JsonObject>) {
         if (emitted.isEmpty()) gap = true
-        emitted.forEachIndexed { position, message ->
-            val merged = if (gap && position == 0) mergedWithLast(message) else null
+        emitted.forEach { message ->
+            val merged = if (gap) mergedWithLast(message) else null
             if (merged != null) out[out.lastIndex] = merged else out.add(message)
             gap = false
         }

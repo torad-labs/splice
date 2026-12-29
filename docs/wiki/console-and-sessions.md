@@ -652,7 +652,7 @@ the **Restart · N** float counts what waits for a restart.
 | Reasoning display | **Detail** (Full, Short, Auto, None; `summary`), **Show in** (Thinking block, Reply, Hidden; `showReasoning`) and **Reuse previous reasoning** (`replayReasoning`) | `settings.html#reasoning` |
 | Concurrent requests | One bar per command of today's peak against its limit; **Default limit** and a limit per command (`maxInflight`), **Queue size** (`maxQueued`), **Max request size** (`maxRequestBytes`) | `#gates` |
 | Stalled responses | This week's stalls and the four timeouts on one scale: **First response timeout**, **Stalled stream timeout**, **Request timeout** | `#stalls` |
-| Usage alerts | **Plan usage refresh** (Off or every 1 to 15 minutes), **Alert threshold** (`usageWarnPct`), **When a budget runs out** (**Alert only** or **Block requests**, `budgetDefaultAction`), **Sessions stopped by a limit** (**Only list the rest**, **Wake** or **Off**, `sessionWake`), **Send alerts to** (**Command** from `splice.toml`, **Desktop**, **Webhook**) with **Send test** | `#limits` or `#alerts` |
+| Usage alerts | **Plan usage refresh** (Off or every 1 to 15 minutes), **Alert threshold** (`usageWarnPct`), **When a budget runs out** (**Alert only** or **Block requests**, `budgetDefaultAction`; a [budget](#daily-budgets) that is not in force is named under it), **Sessions stopped by a limit** (**Only list the rest**, **Wake** or **Off**, `sessionWake`), **Send alerts to** (**Command** from `splice.toml`, **Desktop**, **Webhook**) with **Send test** | `#limits` or `#alerts` |
 | MCP servers | **Server instances** (**Shared** or **Per session**), **Connected harnesses** (**Sync all detected**, **Sync**, **Resync**), **User MCP servers** (**Import all**, **Import**), **Stop idle servers after**, and the list of servers that cannot be shared | `#mcp` |
 | Splice Mods | A full-window list of every mode splice carries, with its tools and hooks, a switch for every session and a switch per command; see [The Splice Mods window](#the-splice-mods-window) | `#modes`, `#mods` or `#splice-mods` |
 | Claude Code Desktop Policy | Claude Desktop's policy keys, in the groups the daemon gives, each saved when picked, with **Reset** | `#desktop`, `#desktop-policy` or `#claude-code-desktop-policy` |
@@ -867,8 +867,13 @@ The budgets are kept in `budgets.json` in the state directory (`~/.splice/state/
 `head` is the command's key. `daily_usd` is the cap in dollars (no row, or `null`, means no budget; a negative number
 is refused). `action` is `warn` or `block`; a row from the API with none takes Settings, **Usage alerts**, **When a
 budget runs out** (`budgetDefaultAction`, **Alert only** or **Block requests**, `warn` by default). An edit to the file
-takes effect within a second, with no restart. A `budgets.json` that does not parse is reported in `unreadable` by the
-API, and until it parses again every command runs with no budget, block and warn alike.
+takes effect within a second, with no restart.
+
+A row splice can't enforce (another `action` or none, a cap that is negative or no number) caps nothing by itself, and
+the other rows stay in force. Of two rows for one command, the first correct one counts. Each row that is not in force is reported with
+its command, the reason and what holds for that command now: by `splice doctor`, under **When a budget runs out** in
+Settings, in `wrong_rows` of the API and in the daemon's log. A `budgets.json` that does not parse is reported in the same
+places (`unreadable` in the API), and until it parses again every command runs with no budget, block and warn alike.
 
 `GET /api/budgets` lists every budget with what the command has spent today (`used_usd`, `unpriced_turns`) and when the
 budget day rolls over; `PUT /api/budgets` replaces the whole list in the same shape, keeps the previous file as

@@ -7,8 +7,6 @@
 //   - every file the page loads is on the host, and no site file sits under /download, which the worker keeps for
 //     releases (worker.ts);
 //   - the install command the page shows is the one the host's /download page gives;
-//   - the console stylesheets the page loads are the console's current ones, byte for byte, so the site keeps up with
-//     the console;
 //   - nothing the page offered before the redo is lost: every command, path, question, link and control in keep.json;
 //   - nothing private is on it: no address, no key, no path or host of the machine that built it.
 // The build is run as it is used, `bun tools/release/downloads/website/build.ts <out> --media <dir>`, and it never
@@ -53,7 +51,7 @@ function files(dir: string): string[] {
 }
 
 /** Every path on this host a page or stylesheet names: href, src, poster, srcset candidates, CSS url()s and the
- *  host's own full address. */
+ *  host's own full address. The attributes come from an HTML parser, however the page quotes them. */
 function rootPaths(text: string, base: string): string[] {
   const found = new Set<string>();
   const add = (url: string) => {
@@ -61,8 +59,12 @@ function rootPaths(text: string, base: string): string[] {
     const path = url.startsWith("/") ? url : `${base}${url}`;
     found.add(path.split(/[?#]/)[0]!);
   };
-  for (const m of text.matchAll(/\b(?:href|src|poster)="([^"]*)"/g)) add(m[1]!);
-  for (const m of text.matchAll(/\bsrcset="([^"]+)"/g)) for (const c of m[1]!.split(",")) add(c.trim().split(/\s+/)[0] ?? "");
+  new HTMLRewriter().on("*", {
+    element(el) {
+      for (const name of ["href", "src", "poster"]) add(el.getAttribute(name) ?? "");
+      for (const c of (el.getAttribute("srcset") ?? "").split(",")) add(c.trim().split(/\s+/)[0] ?? "");
+    },
+  }).transform(text);
   const css = text.replace(/url\(\s*"data:[^"]*"\s*\)|url\(\s*'data:[^']*'\s*\)|url\(\s*data:[^)]*\)/g, "");
   for (const m of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) add(m[1]!.trim());
   for (const m of text.matchAll(/https:\/\/splice\.torad\.ai(\/[^"\s#?)]*)/g)) if (!m[1]!.startsWith("/download")) found.add(m[1]!);
@@ -139,7 +141,6 @@ describe("splice.torad.ai's website", () => {
   test("the page draws on its copies of the console's stylesheets, byte for byte", () => {
     for (const name of ["tokens.css", "console.css"]) {
       expect(page).toContain(`href="/console/${name}"`);
-      expect(readFileSync(join(out, "console", name), "utf8")).toBe(readFileSync(join(SHEETS, name), "utf8"));
     }
     for (const css of files(join(out, "console")).filter((f) => f.endsWith(".css"))) {
       expect(readFileSync(join(out, "console", css), "utf8")).toBe(readFileSync(join(SHEETS, css), "utf8"));
@@ -331,9 +332,10 @@ describe("splice.torad.ai's website", () => {
     const band = bands(page).get("share") ?? "";
     const source = (path: string) => readFileSync(join(REPO, path), "utf8");
     const port = /SHARE_DEFAULT_PORT: Int = (\d+)/.exec(source("core/src/main/kotlin/splice/core/topology/LanShareConfig.kt"))?.[1];
-    const paths = [...band.matchAll(new RegExp(`tower\\.lan:${port}/([\\w<>.\\-/]*)`, "g"))].map((m) => m[1]!);
+    // an address runs to the space, quote or tag after it; a <wbr> only marks where it may break
+    const paths = [...band.replace(/<wbr\s*\/?>/g, "").matchAll(new RegExp(`tower\\.lan:${port}/([^\\s"'<]*)`, "g"))].map((m) => m[1]!);
     expect(paths.length).toBeGreaterThan(0);
-    expect(paths.filter((p) => p !== "" && !p.startsWith("door"))).toEqual([]);
+    expect(paths.filter((p) => p !== "" && p !== "door")).toEqual([]);
   });
 
   // Nov 1, 2026: a line like "runs on your computer" is filler, since of course it runs on the person's computer.
@@ -365,11 +367,20 @@ describe("splice.torad.ai's website", () => {
     for (const action of ["list", "read", "stop", "resume"]) {
       expect(sessions).toContain(`splice session ${action}`);
     }
+    // A radio or checkbox works when a label on the page switches it and the page's css answers to its being checked.
+    const css = readFileSync(join(out, "site.css"), "utf8");
+    const switches = (attrs: string) => {
+      const id = /\bid="([^"]*)"/.exec(attrs)?.[1];
+      if (!id || !page.includes(`for="${id}"`)) return false;
+      const names = (/\bclass="([^"]*)"/.exec(attrs)?.[1] ?? "").split(/\s+/).filter(Boolean).map((c) => `.${c}`);
+      return [`#${id}`, ...names].some((name) => css.includes(`${name}:checked`));
+    };
     const dead: string[] = [];
     for (const m of page.matchAll(/<(button|input|select|textarea)\b([^>]*)>/g)) {
       const [tag, kind, attrs] = [m[0], m[1]!, m[2]!];
       const type = /\btype="([^"]*)"/.exec(attrs)?.[1] ?? (kind === "input" ? "text" : "");
-      if (kind === "input" && ["radio", "checkbox", "hidden"].includes(type)) continue;
+      if (kind === "input" && type === "hidden") continue;
+      if (kind === "input" && ["radio", "checkbox"].includes(type) && switches(attrs)) continue;
       if (acts.test(attrs)) continue;
       if (/\bdata-drawn\b/.test(attrs) && /\btabindex="-1"/.test(attrs)) continue;
       dead.push(tag.length > 120 ? `${tag.slice(0, 117)}...` : tag);
@@ -387,7 +398,11 @@ describe("splice.torad.ai's website", () => {
     ];
     for (const f of files(out).filter((f) => /\.(html|css|js|json|svg|vtt|webmanifest|txt)$/.test(f))) {
       const text = readFileSync(join(out, f), "utf8");
-      for (const [what, re] of patterns) if (re.test(text)) leaks.push(`${f}: ${what} (${re.exec(text)![0]})`);
+      // where it is, never what it says: this list goes to the test log
+      for (const [what, re] of patterns) {
+        const at = text.search(re);
+        if (at >= 0) leaks.push(`${f}: ${what} at character ${at}`);
+      }
     }
     expect(leaks).toEqual([]);
   });

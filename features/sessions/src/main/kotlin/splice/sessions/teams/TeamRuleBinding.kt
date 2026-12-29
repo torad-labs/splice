@@ -10,8 +10,8 @@
 //
 // WHICH SLOT. Unarchived teams in created order, their slots in order: the first rule slot on that head whose team's
 // repo holds the folder and that is free. Free is no session, or one the registry no longer runs. A running member is
-// never displaced, and with no registry to ask, only a slot with no session is free. A session already on an active
-// team stays where it is (one active team per session).
+// never displaced, and with no registry to ask, or one that could not be read, only a slot with no session is free. A
+// session already on an active team stays where it is (one active team per session).
 //
 // NEVER A FAILURE OF THE START. The binding is the store's own bind, under the store's lock so two starts cannot take
 // one slot. A refusal comes back as a log line, and the session starts either way.
@@ -54,8 +54,8 @@ public class TeamRuleBinding(private val store: TeamStore, private val sessions:
     private fun taker(head: String, folder: Path): Pair<Team, TeamSlot>? {
         // read only when a rule slot on this head has a session to judge: most starts never touch the registry
         val running by lazy {
-            sessions?.read()?.filter { it.availability != SessionAvailability.GONE }
-                ?.mapNotNull { it.sessionId }?.toSet()
+            sessions?.list()?.takeIf { it.error == null }?.sessions
+                ?.filter { it.availability != SessionAvailability.GONE }?.mapNotNull { it.sessionId }?.toSet()
         }
         val eligible = store.teams().asSequence()
             .filter { !it.archived && it.repo.isNotBlank() && canonical(it.repo)?.let(folder::startsWith) == true }

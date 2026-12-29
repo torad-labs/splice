@@ -23,6 +23,16 @@ internal class ServerSnapshotCodec {
         if (unknown.isNotEmpty()) {
             error("refusing to restore backup snapshot containing unexpected file(s): ${unknown.joinToString(", ")}")
         }
+        check(parsed.version in OLDEST_SNAPSHOT_VERSION..BACKUP_SNAPSHOT_VERSION) {
+            "refusing to restore backup snapshot of version ${parsed.version}: this Splice reads versions " +
+                "$OLDEST_SNAPSHOT_VERSION to $BACKUP_SNAPSHOT_VERSION"
+        }
+        // A snapshot holds the text after a file's last segment, empty or not; segments without it are half a file.
+        val cut = parsed.segments.keys.filterNot { it in parsed.files }
+        check(cut.isEmpty()) {
+            "refusing to restore backup snapshot that names segments of ${cut.joinToString(", ")} without the " +
+                "text after them"
+        }
         return parsed
     }
 
@@ -44,3 +54,5 @@ internal class ServerSnapshotCodec {
         }
     }
 }
+
+private const val OLDEST_SNAPSHOT_VERSION = 1

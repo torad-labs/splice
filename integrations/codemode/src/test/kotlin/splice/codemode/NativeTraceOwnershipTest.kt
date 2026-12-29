@@ -65,9 +65,7 @@ class NativeTraceOwnershipTest {
                     execute.close()
                     assertEquals(2, exporter.spans.size)
                     assertEquals(2, events.count { it.kind == PerfEventKind.TOOL_FINISHED })
-                    val afterShutdown = provider.tracer.spanBuilder("after-shutdown").startSpan()
-                    assertFalse(afterShutdown.isRecording, "the last ticket closes the owned SDK provider")
-                    afterShutdown.end()
+                    assertShutDown(provider)
                     assertSealed(tracing, parent)
                     assertNull(events.last().values["tool_native_span"])
                     assertEquals(2, exporter.spans.size, "late local observations do not fabricate SDK spans")
@@ -97,9 +95,7 @@ class NativeTraceOwnershipTest {
             assertEquals(1, exporter.spans.size)
             span.close()
             assertEquals(1, exporter.spans.size, "a failed publication is not retried")
-            val afterShutdown = provider.tracer.spanBuilder("after-shutdown").startSpan()
-            assertFalse(afterShutdown.isRecording)
-            afterShutdown.end()
+            assertShutDown(provider)
         }
         assertFalse(exporter.closed)
     }
@@ -120,9 +116,7 @@ class NativeTraceOwnershipTest {
             assertEquals("tool observer failed", failure.message)
             assertEquals(1, exporter.spans.size)
             provider.close()
-            val afterShutdown = provider.tracer.spanBuilder("after-shutdown").startSpan()
-            assertFalse(afterShutdown.isRecording)
-            afterShutdown.end()
+            assertShutDown(provider)
         }
         assertFalse(exporter.closed)
     }
@@ -147,9 +141,7 @@ class NativeTraceOwnershipTest {
             val terminal = events.single { it.kind == PerfEventKind.TOOL_FINISHED }
             assertEquals(OutcomeTag.CANCELLED.wire, terminal.outcome)
             assertEquals(exporter.spans.single().spanId, terminal.links.spanId)
-            val afterShutdown = provider.tracer.spanBuilder("after-shutdown").startSpan()
-            assertFalse(afterShutdown.isRecording)
-            afterShutdown.end()
+            assertShutDown(provider)
         }
         assertFalse(exporter.closed)
     }
@@ -176,6 +168,15 @@ class NativeTraceOwnershipTest {
 
         val outcomes = events.filter { it.kind == PerfEventKind.TOOL_FINISHED }.map { it.outcome }
         assertEquals(listOf(OutcomeTag.UNEXPECTED.wire, OutcomeTag.CANCELLED.wire), outcomes)
+    }
+
+    private fun assertShutDown(provider: NativeTracingProvider) {
+        val late = provider.tracer.spanBuilder("after-shutdown").startSpan()
+        try {
+            assertFalse(late.isRecording, "the last ticket closes the owned SDK provider")
+        } finally {
+            late.end()
+        }
     }
 
     private fun assertSealed(tracing: NativeTracing, parent: Context) {

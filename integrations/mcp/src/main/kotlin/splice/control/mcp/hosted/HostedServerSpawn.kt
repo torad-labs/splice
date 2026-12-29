@@ -137,7 +137,7 @@ internal class HostedServerSpawn(
         private val log: LogSink,
     ) {
         fun pump(process: Process) {
-            val reader = McpChildLines(process.inputStream.reader())
+            val reader = McpChildLines(process.inputStream)
             val reason = try {
                 generateSequence { reader.next() }
                     .mapNotNull(::message)
@@ -212,7 +212,7 @@ internal class HostedServerSpawn(
         ): McpResult<HostedServerLifecycle.Initialization> = when (outcome) {
             is Result.Served -> {
                 errors.value = null
-                log("[mcp-host] $name: hosted as pid ${process.pid()}\n")
+                log("[mcp-host] ${LogSafe.str(name)}: hosted as pid ${process.pid()}\n")
                 McpResult.Served(outcome.initialization)
             }
             is Result.Refused -> {

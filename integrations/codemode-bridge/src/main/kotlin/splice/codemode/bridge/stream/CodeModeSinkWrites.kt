@@ -62,8 +62,9 @@ internal class CodeModeSinkWrites {
             write.action.emit(sink)
             write.context?.delivered(write.bytes, MonoClock.nowMs() - write.queuedAt)
             pending.removeFirst()
+            // Each write gives its bytes back as it leaves: a later one that fails must not hold them.
+            pendingBytes -= write.bytes
         }
-        pendingBytes = 0
     }
 }
 

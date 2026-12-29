@@ -21,9 +21,6 @@ import splice.upstream.sse.WireSink
 
 private const val PART_SEPARATOR = "\n\n"
 
-// WIRE-4 guard (hardening r1): far above any legitimate single reasoning item's text.
-private const val MAX_DEDUP_SPLIT_CHARS = 5_000_000
-
 internal class ResponsesReasoningFold(
     private val ctx: StreamTurnContext,
     private val state: ResponsesTurnState,
@@ -249,28 +246,12 @@ internal class ResponsesReasoningFold(
         // a distinct item whose text substring-matched an earlier one was dropped, audit 2026-07-18).
         val streamedByDeltas = existing != null && existing.sawDelta
         if (raw.isEmpty() || streamedByDeltas) return
-        // The item counts as emitted only once its text reaches the sink (below): a copy admitsLate turns away, or one
-        // the recap filter empties, showed nothing, so it must not mark the item shown.
+        // The item counts as emitted only once its text reaches the sink (below): a copy admitsLate turns away showed
+        // nothing, so it must not mark the item shown.
         val key = frames.reasoningKey(outputIndex)
         if (key in emittedReasoningKeys || !statusHeaders.admitsLate(raw)) return
-        // sequential_cutoff recap arrives through THIS path too (completed items restate prior
-        // parts) — same ordered recap model as the delta path, at part granularity. MUST run AFTER
-        // every early-return above: the backend can deliver item.done BEFORE the item's remaining
-        // deltas (openai/codex#16801 ordering anomaly), and filtering first would record parts whose
-        // deltas hadn't arrived — suppressing them both late (sawDelta return) and live (recap
-        // match): total summary starvation (found live 2026-07-19).
-        // Late-path recap filter: drop the leading recap run + within-item repeats, keep the rest.
-        val text = if (ctx.summary.dedupeRepeatedParts && raw.length <= MAX_DEDUP_SPLIT_CHARS) {
-            raw.split(PART_SEPARATOR).filter { part -> !summaryDedup.suppress(outputIndex, part) }
-                .joinToString(PART_SEPARATOR)
-        } else {
-            // WIRE-4: splitting an unbounded upstream reasoning delta allocates one substring per
-            // separator without limit; beyond the cap dedup is immaterial, so pass it through unsplit.
-            raw
-        }
-        if (text.isEmpty()) return
         emittedReasoningKeys.add(key)
-        appendLateReasoning(existing, outputIndex, text, sink)
+        appendLateReasoning(existing, outputIndex, raw, sink)
     }
 
     /** Open (or reuse) the item's thinking block and append [text] with a paragraph separator. */

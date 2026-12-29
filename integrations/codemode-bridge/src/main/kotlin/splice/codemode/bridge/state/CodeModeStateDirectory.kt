@@ -56,6 +56,12 @@ internal class CodeModeStateDirectory(
             state.expired.maxOfOrNull(CodeModeExpiredSnapshot::expiredAt) ?: 0L,
         )
         val modifiedAt: Long = Files.getLastModifiedTime(path).toMillis()
+
+        /** Gives back at once what the decoded payloads are charged. Nothing may read the state after it. */
+        fun release() {
+            state.records.forEach { it.live.heapLease?.close() }
+            state.expired.forEach { it.heapLease?.close() }
+        }
     }
 
     /** Every conversation the folder holds that no other daemon holds. With [told], a conversation the retiring
@@ -83,7 +89,7 @@ internal class CodeModeStateDirectory(
             if (versions.isEmpty()) return@mapNotNull null
             val key = versions.first().key
             // A downgraded jar can create newer .json state beside the .jsonl it cannot discover.
-            val identical = versions.zipWithNext().all { (left, right) -> sameState(left.state, right.state) }
+            val identical = versions.zipWithNext().all { (left, right) -> left.state == right.state }
             val selected = versions.maxWith(
                 compareBy<OnDisk> { it.updatedAt }
                     .thenBy { if (identical) 0L else it.modifiedAt }
@@ -107,7 +113,8 @@ internal class CodeModeStateDirectory(
         return unread
     }
 
-    private data class Pending(val paths: List<Path>, val bytes: Long, val read: Future<List<OnDisk>>)
+    /** A conversation's files and their read under way; none for one that is read by itself, in its turn. */
+    private data class Pending(val paths: List<Path>, val bytes: Long, val read: Future<List<OnDisk>>?)
 
     /** Reads [conversations]' files ahead of the one being handed on and hands them on in their order. [DECODERS]
      *  reads run at a time, on threads that end by themselves once no read is left. The files read ahead or being
@@ -131,25 +138,28 @@ internal class CodeModeStateDirectory(
 
         fun all(): Sequence<List<OnDisk>> = sequence {
             while (next < conversations.size || waiting.isNotEmpty()) {
-                while (next < conversations.size && room()) submit(conversations[next++])
+                while (next < conversations.size && submitted(conversations[next])) next++
                 yield(taken())
             }
         }
 
-        /** One read at least is always under way; more are started while what waits stays under the bound. */
-        private fun room(): Boolean = waiting.isEmpty() || pendingBytes < bound
-
-        private fun submit(paths: List<Path>) {
+        /** Starts the read of [paths] when what waits, with it, stays under the bound. One read at least is always
+         *  under way, however large. None starts beside conversations that are to be read by themselves. */
+        private fun submitted(paths: List<Path>): Boolean {
             val bytes = paths.sumOf(::sizeOf)
+            val room = pendingBytes + bytes <= bound && waiting.none { it.read == null }
+            if (waiting.isNotEmpty() && !room) return false
             waiting.addLast(Pending(paths, bytes, pool.submit(Callable { paths.mapNotNull(::read) })))
             pendingBytes += bytes
+            return true
         }
 
         private fun taken(): List<OnDisk> {
             val pending = waiting.removeFirst()
             pendingBytes -= pending.bytes
+            val read = pending.read ?: return alone(pending.paths)
             return try {
-                pending.read.get()
+                read.get()
             } catch (failure: ExecutionException) {
                 if (failure.cause !is HeapCapacityException) throw failure.cause ?: failure
                 alone(pending.paths)
@@ -157,18 +167,22 @@ internal class CodeModeStateDirectory(
         }
 
         /** Read at the same time, the journals asked the heap for more than it has. Once the reads ahead have ended
-         *  this one is read again by itself, as every start read it before. A file its first read found invalid is
+         *  this one is read again by itself, as every start read it before. What the others read is let go first and
+         *  read again in its turn: kept, it held the heap this one needs. A file its first read found invalid is
          *  already removed, and is not read twice. */
         private fun alone(paths: List<Path>): List<OnDisk> {
-            waiting.forEach { pending ->
-                try {
-                    pending.read.get()
-                } catch (failure: ExecutionException) {
-                    // Its own turn meets it again.
-                    HandledFailures.record("codex.state_directory.parallel_read_retry", failure)
-                }
-            }
+            waiting.forEach { it.read?.let(::ended) }
+            waiting.replaceAll { it.copy(read = null) }
             return paths.filter(Files::exists).mapNotNull(::read)
+        }
+
+        private fun ended(read: Future<List<OnDisk>>) {
+            try {
+                read.get().forEach(OnDisk::release)
+            } catch (failure: ExecutionException) {
+                // Its own turn meets it again.
+                HandledFailures.record("codex.state_directory.parallel_read_retry", failure)
+            }
         }
 
         private fun sizeOf(file: Path): Long = try {
@@ -201,11 +215,6 @@ internal class CodeModeStateDirectory(
         CodeModeStateJournal.liveBytes(state, json, heap)
         return state
     }
-
-    private fun sameState(left: CodeModePersistedState, right: CodeModePersistedState): Boolean =
-        left == right && left.records.zip(right.records).all { (before, after) ->
-            CodeModeStateJournal.same(before, after)
-        }
 
     /** The loaded conversations oldest first, preserving each conversation's record order. */
     fun merge(conversations: Map<String, CodeModePersistedState>): CodeModePersistedState {

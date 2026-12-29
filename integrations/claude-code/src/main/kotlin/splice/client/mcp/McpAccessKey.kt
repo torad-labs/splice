@@ -60,14 +60,17 @@ public class McpAccessKey(
     public fun publicationFile(): Path = checkNotNull(publication) { "MCP rotation requires persisted state" }.file
 
     /** Publishes one new incarnation under the unchanged management key. [expected] prevents a
-     *  prepared header update from revoking a different incarnation. No old-bearer grace exists.
+     *  prepared header update from revoking a different incarnation, and holds until the new one is out: no other
+     *  rotation, nor a replaced management key, publishes between the two. No old-bearer grace exists.
      *  The returned secret is for header regeneration only, never a response, argv or log value. */
     public fun rotate(expected: String): String {
         val published = checkNotNull(publication) { "MCP rotation requires persisted state" }
-        if (!adopted) adopt(published)
-        val replacement = incarnation()
-        published.replace(expected, replacement, bindingOf(replacement))
-        return replacement
+        synchronized(this) {
+            if (!adopted) adopt(published)
+            val replacement = incarnation()
+            published.replace(expected, replacement, bindingOf(replacement))
+            return replacement
+        }
     }
 
     /** Key rotation (Oct 26, 2026): the management key was just replaced in this process, so the publication it bound

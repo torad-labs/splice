@@ -28,7 +28,49 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 
+/** A Mac with Claude Desktop in the person's own Applications folder. */
+private class MacWithClaude(tmp: Path, val home: Path) {
+    val stateDir: Path = Files.createDirectories(tmp.resolve("state"))
+    private val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
+    val sysApp: Path = systemApps.resolve("Claude (Splice).app")
+    val env = EnvReader {
+        mapOf(
+            "HOME" to home.toString(),
+            "SPLICE_STATE_DIR" to stateDir.toString(),
+            "SPLICE_MAC_APPLICATIONS_DIR" to systemApps.toString(),
+        )[it]
+    }
+
+    init {
+        val claudeBin = home.resolve("Applications/Claude.app/Contents/MacOS/Claude")
+        Files.createDirectories(claudeBin.parent)
+        Files.writeString(claudeBin, "#!/bin/sh\n")
+        assertTrue(claudeBin.toFile().setExecutable(true))
+    }
+}
+
 class MacApplicationsLauncherTest {
+    private fun macWithClaude(tmp: Path, test: MacWithClaude.() -> Unit) {
+        val home = Files.createDirectories(tmp.resolve("home"))
+        UserHome.within(home) { MacWithClaude(tmp, home).test() }
+    }
+
+    /** Installs the bundle every account shares, which must name neither the installer's home nor their own Java. */
+    private fun installNeutralBundle(env: EnvReader, home: Path, sharedApps: Path): SideBySideLaunchers {
+        val launchers = SideBySideLaunchers(
+            env,
+            osName = "Mac OS X",
+            javaBin = home.resolve("private-jdk/bin/java"),
+            macSystemAppsDir = sharedApps,
+        )
+        val bundle = sharedApps.resolve("Claude (Splice).app")
+        assertEquals(AppLauncherInstall.Installed(bundle), launchers.installDesktopApp())
+        val script = Files.readString(bundle.resolve("Contents/MacOS/claude-splice"))
+        assertFalse(home.toString() in script, "system bundle script must never embed installer HOME: $script")
+        assertFalse("private-jdk" in script, "system bundle script must never embed installer private Java: $script")
+        return launchers
+    }
+
     @Test
     fun `macOS prefers writable system Applications dir, migrates managed user copy, and uninstalls both`(
         @TempDir tmp: Path,
@@ -112,22 +154,7 @@ class MacApplicationsLauncherTest {
 
     @Test
     fun `macOS aftercare never installs Claude (Splice) in OFF or gateway APP mode`(@TempDir tmp: Path) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
-        val claudeBin = home.resolve("Applications/Claude.app/Contents/MacOS/Claude")
-        Files.createDirectories(claudeBin.parent)
-        Files.writeString(claudeBin, "#!/bin/sh\n")
-        assertTrue(claudeBin.toFile().setExecutable(true))
-        val env = EnvReader {
-            mapOf(
-                "HOME" to home.toString(),
-                "SPLICE_STATE_DIR" to stateDir.toString(),
-                "SPLICE_MAC_APPLICATIONS_DIR" to systemApps.toString(),
-            )[it]
-        }
-        UserHome.within(home) {
-            val sysApp = systemApps.resolve("Claude (Splice).app")
+        macWithClaude(tmp) {
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
             CapabilityAftercare(env, hub = AftercareStep { emptyList() }, osName = "Mac OS X")
                 .aftercare(TerminalOutput {})
@@ -153,22 +180,7 @@ class MacApplicationsLauncherTest {
 
     @Test
     fun `macOS aftercare installs Claude (Splice) when SIDE_BY_SIDE mode is active`(@TempDir tmp: Path) {
-        val home = Files.createDirectories(tmp.resolve("home"))
-        val stateDir = Files.createDirectories(tmp.resolve("state"))
-        val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
-        val claudeBin = home.resolve("Applications/Claude.app/Contents/MacOS/Claude")
-        Files.createDirectories(claudeBin.parent)
-        Files.writeString(claudeBin, "#!/bin/sh\n")
-        assertTrue(claudeBin.toFile().setExecutable(true))
-        val env = EnvReader {
-            mapOf(
-                "HOME" to home.toString(),
-                "SPLICE_STATE_DIR" to stateDir.toString(),
-                "SPLICE_MAC_APPLICATIONS_DIR" to systemApps.toString(),
-            )[it]
-        }
-        UserHome.within(home) {
-            val sysApp = systemApps.resolve("Claude (Splice).app")
+        macWithClaude(tmp) {
             val besideLib = Files.createDirectories(
                 home.resolve("Library/Application Support/claude-splice/Claude-3p/configLibrary"),
             )
@@ -222,23 +234,8 @@ class MacApplicationsLauncherTest {
         val envA = EnvReader { mapOf("HOME" to homeA.toString())[it] }
         val envB = EnvReader { mapOf("HOME" to homeB.toString())[it] }
         val sysApp = sharedApps.resolve("Claude (Splice).app")
-        val scriptPath = sysApp.resolve("Contents/MacOS/claude-splice")
 
-        UserHome.within(homeA) {
-            val launchersA = SideBySideLaunchers(
-                envA,
-                osName = "Mac OS X",
-                javaBin = homeA.resolve("private-jdk/bin/java"),
-                macSystemAppsDir = sharedApps,
-            )
-            assertEquals(AppLauncherInstall.Installed(sysApp), launchersA.installDesktopApp())
-            val script = Files.readString(scriptPath)
-            assertFalse(homeA.toString() in script, "system bundle script must never embed installer HOME: $script")
-            assertFalse(
-                "private-jdk" in script,
-                "system bundle script must never embed installer private Java: $script",
-            )
-        }
+        UserHome.within(homeA) { installNeutralBundle(envA, homeA, sharedApps) }
 
         UserHome.within(homeB) {
             val launchersB = SideBySideLaunchers(envB, osName = "Mac OS X", macSystemAppsDir = sharedApps)
@@ -268,6 +265,7 @@ class MacApplicationsLauncherTest {
         val systemApps = Files.createDirectories(tmp.resolve("SystemApplications"))
         val env = EnvReader { mapOf("HOME" to home.toString())[it] }
         val outsideSentinel = Files.writeString(tmp.resolve("outside-sentinel.txt"), "do-not-touch\n")
+        Files.setPosixFilePermissions(outsideSentinel, PosixFilePermissions.fromString("rw-------"))
         val realMarker = Files.writeString(tmp.resolve("real-marker"), "managed by splice\n")
 
         UserHome.within(home) {
@@ -290,6 +288,8 @@ class MacApplicationsLauncherTest {
 
             assertEquals(AppLauncherInstall.Installed(userApp), userOnly.installDesktopApp())
             assertEquals("do-not-touch\n", Files.readString(outsideSentinel), "outside sentinel must stay untouched")
+            val mode = PosixFilePermissions.toString(Files.getPosixFilePermissions(outsideSentinel))
+            assertEquals("rw-------", mode, "the link must not make the outside sentinel runnable")
             assertFalse(Files.isSymbolicLink(launcherExe), "staged move must replace the symlink itself")
         }
     }
@@ -319,16 +319,7 @@ class MacApplicationsLauncherTest {
         val scriptPath = sysApp.resolve("Contents/MacOS/claude-splice")
 
         UserHome.within(homeA) {
-            val launchersA = SideBySideLaunchers(
-                envA,
-                osName = "Mac OS X",
-                javaBin = homeA.resolve("private-jdk/bin/java"),
-                macSystemAppsDir = sharedApps,
-            )
-            assertEquals(AppLauncherInstall.Installed(sysApp), launchersA.installDesktopApp())
-            val script = Files.readString(scriptPath)
-            assertFalse(homeA.toString() in script, "aliased system bundle must stay account-neutral: $script")
-            assertFalse("private-jdk" in script, "aliased system bundle must not embed private Java: $script")
+            val launchersA = installNeutralBundle(envA, homeA, sharedApps)
             assertTrue(launchersA.refreshManaged() is AppLauncherRefresh.Current)
             assertFalse(homeA.toString() in Files.readString(scriptPath), "refresh must not downgrade scope")
         }

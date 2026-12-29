@@ -35,7 +35,7 @@ class AddRefusalTextTest {
         val console = refusals.map(texts::console) + stale.map { texts.consoleStale("/c/splice.toml", it) }
         val cli = refusals.map(texts::cli) + stale.map(texts::cliStale)
         console.forEach { sentence ->
-            assertTrue('—' !in sentence && "--" !in sentence, "console text carries CLI copy: $sentence")
+            assertTrue(sentence.isNotBlank() && '—' !in sentence && "--" !in sentence, "console text: $sentence")
         }
         cli.forEach { sentence -> assertTrue('—' !in sentence && sentence.isNotBlank(), "CLI text: $sentence") }
     }

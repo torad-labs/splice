@@ -18,6 +18,10 @@
 // what gate.sh's `run` was: every leg runs and reports its own verdict, and the gate is red if any
 // leg is — a ladder that stops at the first red hides every red behind it.
 //
+// WHERE IT RUNS. On a checkout that names a runner (elsewhere.ts), the gradle phase goes there through the slot, and so do the
+// release rehearsal and a pull request's direct legs, each over the gate tree, so HEAD's bytes are what is judged. Only the
+// legs that read the history run here. The verdict and the exit code are the same either way.
+//
 // AFTER THE SLOT: the legs that cannot run inside the graph. The release rehearsal
 // (`bun tools/release verify`) builds and stages a release through the slot itself, and the slot
 // is held for the whole graph — a nested run would wait on its own lock. It runs once the slot is
@@ -29,6 +33,7 @@
 // printed home, and asserts javaMajor reports 21 for its `bin/java`.
 import { join } from "node:path";
 import { ciChanges, ciSelection } from "../lib/ci-selection.ts";
+import { commandElsewhere, keptOffThisMachine } from "../lib/elsewhere.ts";
 import { jdkEnvironment, resolveJdk21 } from "../lib/jdk.ts";
 import { utf8Env } from "../lib/locale.ts";
 import { GATE_TREE, type PrePushTree, preparePrePushTree } from "../lib/prepush-tree.ts";
@@ -115,14 +120,18 @@ async function runSince(base: string): Promise<number> {
     const { changed, comments } = ciChanges(repoRoot, base);
     const scope = ciSelection(repoRoot, changed, comments);
     console.error(`══ splice gate (pull request) ══  scope: ${scope.summary}`);
-    const direct = hook.runDirectLegs(repoRoot, scope.direct);
+    const readsHistory = scope.direct.filter((leg) => leg.on === "push");
+    const direct = Promise.all([
+      hook.runDirectLegs(repoRoot, readsHistory),
+      hook.runLegsElsewhere(repoRoot, scope.direct.filter((leg) => leg.on !== "push"), true),
+    ]);
     let gradleExit = 0;
     if (scope.gradle.length > 0) {
       gradleExit = await runUnderSlot({ layout: judged.where, label: GATE_OF_RECORD_LABEL, args: ["--no-build-cache", ...scope.gradle, "--continue", "--profile"], env: { JAVA_HOME: jdk.javaHome, ...judged.lockEnv } });
       if (cancelledBySignal(gradleExit)) return gradleExit;
     }
-    const failed = await direct;
-    const red = gradleExit !== 0 || failed.length > 0;
+    const [history, legs] = await direct;
+    const red = gradleExit !== 0 || history.length + legs.failed.length > 0 || legs.broken !== undefined;
     console.log(red ? "GATE: FAIL" : "GATE: PASS");
     return red ? 1 : 0;
   } finally {
@@ -168,7 +177,14 @@ export async function run(argv: readonly string[]): Promise<number> {
       return RUN_ALREADY_OPEN_EXIT;
     }
     const verdicts: [string, number][] = [];
-    const slotExit = await runUnderSlot({ layout: where, label: GATE_OF_RECORD_LABEL, args: [...GATE_OF_RECORD_TASKS], env: { JAVA_HOME: jdk.javaHome, ...lockEnv } });
+    // A runner gets a copy of the tree without its history, so the legs that read the history run here.
+    const hook = await import("./hook.ts");
+    const offHere = keptOffThisMachine({ buildRoot: where.repoRoot, env: Bun.env });
+    const readsHistory = offHere ? hook.readLadder(where.repoRoot).filter((leg) => leg.on === "push") : [];
+    const failed = await hook.runDirectLegs(where.repoRoot, readsHistory);
+    for (const leg of readsHistory) verdicts.push([leg.task, failed.includes(leg) ? 1 : 0]);
+    const args = [...GATE_OF_RECORD_TASKS, ...readsHistory.map((leg) => `--exclude-task=${leg.task}`)];
+    const slotExit = await runUnderSlot({ layout: where, label: GATE_OF_RECORD_LABEL, args, env: { JAVA_HOME: jdk.javaHome, ...lockEnv } });
     if (cancelledBySignal(slotExit)) {
       console.error(`gate: cancelled — gradle gateOfRecord ended by signal (exit ${slotExit}); nothing runs after a cancellation`);
       return slotExit;
@@ -176,12 +192,12 @@ export async function run(argv: readonly string[]): Promise<number> {
     verdicts.push(["gradle gateOfRecord", slotExit]);
     for (const leg of AFTER_THE_SLOT) {
       console.error(`── ${leg.label} ──`);
-      const proc = Bun.spawnSync([...leg.command], {
-        cwd: where.repoRoot,
-        env: jdkEnvironment(jdk.javaHome, { ...Bun.env, ...utf8Env(), ...lockEnv }),
-        stdio: ["inherit", "inherit", "inherit"],
-      });
-      verdicts.push([leg.label, exitStatusOf(proc)]);
+      const env = jdkEnvironment(jdk.javaHome, { ...Bun.env, ...utf8Env(), ...lockEnv });
+      const elsewhere = await commandElsewhere({ buildRoot: where.repoRoot, env }, leg.command, { typed: leg.command.join(" "), native: true });
+      verdicts.push([
+        leg.label,
+        elsewhere ?? exitStatusOf(Bun.spawnSync([...leg.command], { cwd: where.repoRoot, env, stdio: ["inherit", "inherit", "inherit"] })),
+      ]);
     }
     for (const [label, code] of verdicts) console.error(code === 0 ? `  ✓ ${label}` : `  ✗ ${label} (exit ${code})`);
     const red = verdicts.filter(([, code]) => code !== 0);

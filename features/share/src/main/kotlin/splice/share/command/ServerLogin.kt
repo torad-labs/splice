@@ -78,6 +78,9 @@ public class ServerLogin(
         if (key.isEmpty()) {
             return RemoteAnswer.Refused("no key arrived on stdin; pipe in the one the server's operator issued")
         }
+        if (key.any { it !in '!'..'~' }) {
+            return RemoteAnswer.Refused("what arrived on stdin is no key: it has a character no key holds")
+        }
         return when (val read = profiles.read(origin, key)) {
             is RemoteAnswer.Refused -> RemoteAnswer.Refused("${read.why}; nothing of the key was kept")
             is RemoteAnswer.Had -> RemoteAnswer.Had(read.value.key)

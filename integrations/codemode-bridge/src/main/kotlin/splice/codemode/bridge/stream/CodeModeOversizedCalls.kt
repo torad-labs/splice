@@ -8,7 +8,6 @@ import splice.codemode.bridge.state.diagnostics.CODE_MODE_RECORD_LOG_CHARS
 import splice.core.util.JsonWire
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeResult
-import java.util.concurrent.ConcurrentHashMap
 
 /** A batch with a call whose arguments exceed the size limit goes back to the script as error results, unsent, and
  *  the model reads why in its own output. Poisoned, it ended the turn as invalid_request, which Claude Code does not
@@ -17,15 +16,12 @@ internal class CodeModeOversizedCalls(
     private val config: CodeModeBridgeConfig,
     private val validation: CodexCodeModeValidation,
 ) {
-    /** Scripts already handed one oversized batch back. A second ends the script, so a script that retries the same
-     *  call in a loop cannot spin. In memory only: one record id per refusal, which is rare. */
-    private val refusedOnce: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
     /** Null when every call fits; the batch's error results the first time one does not; empty the second time,
-     *  which the caller ends the script on. */
+     *  which the caller ends the script on, so a script that retries the same call in a loop cannot spin. */
     fun refused(record: CodeModeRecord, calls: List<CodeModeCall>): List<CodeModeResult>? {
         if (calls.all(::fits)) return null
-        if (!refusedOnce.add(record.id)) return emptyList()
+        if (record.live.oversizedRefused) return emptyList()
+        record.live.oversizedRefused = true
         config.log("[code-mode] ${record.id.take(CODE_MODE_RECORD_LOG_CHARS)}: $OVERSIZED_LOG")
         val limit = OVERSIZED_ERROR.format(config.bounds.maxOutputChars)
         return calls.map { call -> CodeModeResult(call.id, if (fits(call)) BATCH_REFUSED else limit, isError = true) }

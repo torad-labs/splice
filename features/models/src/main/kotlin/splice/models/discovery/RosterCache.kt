@@ -65,7 +65,7 @@ public class RosterCache(
      *  the three reasons there is none — each has a different fix, so the caller's line names it. */
     public fun read(headKey: String, provider: ProviderConfig): KeptRoster {
         val file = statePaths.modelRosterFile(headKey)
-        if (!Files.isRegularFile(file)) return KeptRoster.None
+        if (Files.notExists(file)) return KeptRoster.None
         return Cancellables.runCatchingCancellable { decode(Files.readString(file), provider) }.fold(
             onSuccess = { it },
             onFailure = { KeptRoster.Unreadable("$file could not be read (${SafeFailureText.render(it)})") },

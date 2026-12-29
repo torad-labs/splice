@@ -140,24 +140,19 @@ test("its look comes only from --rv-* custom properties on its own root, and its
 
 for (const size of [PHONE, DESK]) {
   test(`at ${size.width} px it follows night and day and nothing spills sideways`, async () => {
-    const seen: Record<string, { bg: string; fg: string }> = {};
+    const seen: Record<string, string> = {};
     for (const theme of THEMES) {
       const o = await host(b, st, size, theme);
       try {
         await mount(o.page, CHAT);
         expect(await spills(o.page)).toEqual([]);
-        seen[theme] = await o.page.evaluate(() => {
-          const a = document.querySelector(".rv-assistant")!;
-          let bg = "rgba(0, 0, 0, 0)";
-          for (let el: Element | null = document.querySelector(".rv"); el && bg === "rgba(0, 0, 0, 0)"; el = el.parentElement) bg = getComputedStyle(el).backgroundColor;
-          return { bg: bg === "rgba(0, 0, 0, 0)" ? getComputedStyle(document.body).backgroundColor : bg, fg: getComputedStyle(a).color };
-        });
+        seen[theme] = await o.page.evaluate(() => getComputedStyle(document.querySelector(".rv-assistant")!).color);
         expect(o.errors).toEqual([]);
         expect(await o.csp()).toEqual([]);
       } finally {
         await o.close();
       }
     }
-    expect(seen.night!.fg, "the reply's text is the same colour in night and day").not.toBe(seen.day!.fg);
+    expect(seen.night, "the reply's text is the same colour in night and day").not.toBe(seen.day);
   }, 90_000);
 }

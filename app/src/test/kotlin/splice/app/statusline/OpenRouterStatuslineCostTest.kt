@@ -112,7 +112,7 @@ class OpenRouterStatuslineCostTest {
     private fun statusLineAfterTurn(
         tmp: Path,
         model: String = MODEL,
-        edit: (String) -> String = { it },
+        edit: (String) -> String,
         expectFigure: Boolean = true,
     ): String {
         val upstream = FakeOpenRouter()

@@ -54,12 +54,13 @@ export function coreValueWitnesses(input: any, result: any, functions: FunctionW
     if (options.code_mode_only !== false && Array.isArray(input.tools)) {
       // The source harness constructs this actual typed map from the supplied
       // namespace descriptions; a declaration needs its rendered heading/value.
-      const namespaces = new Map<string, string>();
+      // Codex joins its sections by an empty line, so a heading and its guidance fill one whole section.
+      const namespaces = new Map<string, string>(), sections = `\n\n${result.description}\n\n`;
       for (const tool of input.tools) if (typeof tool.namespace === "string") namespaces.set(tool.namespace, typeof tool.namespace_description === "string" ? tool.namespace_description : "");
       const declaration = descriptionUnits.find(unit => unit.kind === "struct_item" && unit.label === "ToolNamespaceDescription");
       if (declaration) for (const [name, description] of namespaces) {
         const fragment = `## ${name}\n${description.trim()}`;
-        if (!name || !description.trim() || !result.description.includes(fragment)) continue;
+        if (!name || !description.trim() || !sections.includes(`\n\n${fragment}\n\n`)) continue;
         add(declaration, "rendered-source-value-v1", path, fragment);
         for (const field of descriptionUnits.filter(unit => unit.kind === "field_declaration" && declaration.start < unit.start && unit.end < declaration.end && ["name", "description"].includes(unit.label))) add(field, "rendered-source-value-v1", path, fragment);
       }

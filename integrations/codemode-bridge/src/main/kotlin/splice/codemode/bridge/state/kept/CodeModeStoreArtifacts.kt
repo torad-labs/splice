@@ -9,6 +9,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.storage.io.JSONL_LOCK_SUFFIX
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -47,9 +48,6 @@ internal class CodeModeStoreArtifacts {
 
     /** Probes `.held` and `.lock` files under [dir] without touching live DB/SHM files directly. */
     fun probeLocks(dir: Path): CodeModeActiveLocks {
-        if (!isWalkableDirectory(dir)) {
-            return CodeModeActiveLocks(storeLocked = false, heldDigests = emptySet())
-        }
         var storeLocked = false
         val heldDigests = HashSet<String>()
         lockFiles(dir).forEach { file ->
@@ -91,7 +89,7 @@ internal class CodeModeStoreArtifacts {
 
     /** Walks all regular files under [dir], never following symlinks; throws if [dir] is unreadable. */
     fun walkRegular(dir: Path): List<Path> {
-        if (!Files.exists(dir, NOFOLLOW_LINKS) || Files.isSymbolicLink(dir)) return emptyList()
+        if (Files.notExists(dir, NOFOLLOW_LINKS) || Files.isSymbolicLink(dir)) return emptyList()
         return try {
             Files.walk(dir).use { walk ->
                 walk.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }.toList()
@@ -101,6 +99,10 @@ internal class CodeModeStoreArtifacts {
             emptyList()
         } catch (failure: IOException) {
             throw IOException("cannot read $dir: ${SafeFailureText.render(failure)}", failure)
+        } catch (failure: UncheckedIOException) {
+            // The walk is lazy: a folder below [dir] that cannot be read fails while it is consumed.
+            val cause = checkNotNull(failure.cause)
+            throw IOException("cannot read $dir: ${SafeFailureText.render(cause)}", failure)
         }
     }
 
@@ -137,9 +139,6 @@ internal class CodeModeStoreArtifacts {
         val isDb = SQLITE_DB_SUFFIXES.any { stripped.endsWith(it) }
         return if (isDb) file.resolveSibling(stripped) else null
     }
-
-    private fun isWalkableDirectory(dir: Path): Boolean =
-        Files.isDirectory(dir, NOFOLLOW_LINKS)
 
     private fun isCountableFile(file: Path): Boolean =
         Files.isRegularFile(file, NOFOLLOW_LINKS) && !file.fileName.toString().startsWith(".")

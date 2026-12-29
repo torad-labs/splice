@@ -26,6 +26,9 @@
 #   - for a service lookup through java.util.ServiceLoader, `ServiceLoader.load(Type::class.java, loader)`
 #     names the compile-time interface the loader resolves; that class token is the lookup, not a
 #     runtime type query, and stays exempt.
+#   - for an exception a mode threw, its class name is the whole answer a person or the model gets (docs/wiki/
+#     modes-and-extensions.md), and the mode is code splice did not write: no branch can name its classes, and `"$e"`
+#     would add the message, which may quote a secret. ModeFailure.kt alone says it, so it alone is left out below.
 #
 # A CLOSED `when` IS NOT AUTOMATICALLY AN IDENTITY (HD-18 review, 2026-08-16). The first version of
 # this wall replaced `e.javaClass.simpleName` in TurnDriver's L3 `unexpected` turn line with a `when`
@@ -49,6 +52,8 @@ message: "No reflection — name the type from the branch, a closed `when`, or t
 files:
   - "**/src/main/**/*.kt"
   - "**/src/main/**/*.kts"
+ignores:
+  - "features/modes/src/main/kotlin/splice/modeshost/ModeFailure.kt"
 rule:
   any:
     # The class token: `Daemon::class.java.getResourceAsStream(...)`, `X::class.java.protectionDomain`.

@@ -48,6 +48,5 @@ internal object ModeFailure {
 
     private fun failed(mode: String, failure: Throwable): String = "mode $mode failed: ${named(failure)}"
 
-    // ast-grep-ignore: kt-no-reflection-in-production
     private fun named(failure: Throwable): String = failure.javaClass.simpleName.ifEmpty { "an exception" }
 }

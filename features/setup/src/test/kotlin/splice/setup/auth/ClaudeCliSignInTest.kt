@@ -84,7 +84,7 @@ class ClaudeCliSignInTest {
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
-                    writeLogin(builder)
+                    writeLogin(builder.environment())
                     child
                 },
                 profileCall = ClaudeProfileCall { ClaudeAccountIdentity("acct-uuid-1", "a@example.invalid") },
@@ -112,7 +112,7 @@ class ClaudeCliSignInTest {
             val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
-                    writeLogin(builder)
+                    writeLogin(builder.environment())
                     NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
                 },
                 profileCall = ClaudeProfileCall { token ->
@@ -327,9 +327,9 @@ class ClaudeCliSignInTest {
         installation = installation,
     )
 
-    /** What Claude Code's own sign-in leaves in the folder [builder] gives it. */
-    private fun writeLogin(builder: ProcessBuilder) {
-        val dir = Files.createDirectories(Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR")))
+    /** What Claude Code's own sign-in leaves in the folder its [environment] names. */
+    private fun writeLogin(environment: Map<String, String>) {
+        val dir = Files.createDirectories(Path.of(environment.getValue("CLAUDE_CONFIG_DIR")))
         Files.writeString(
             dir.resolve(".credentials.json"),
             """{"claudeAiOauth":{"accessToken":"tok-local","refreshToken":"ref","expiresAt":$TEST_TOKEN_EXPIRES_AT}}""",

@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.parse.AnthropicParse
@@ -27,6 +26,7 @@ import splice.dialect.responses.request.ResponsesRequestBuilder
 import java.nio.file.Path
 
 class ReasoningOptionalOrderBudgetTest(@param:TempDir private val state: Path) {
+    private val lanes = ReasoningCacheLanes(state)
     private val key = "splice-" + "a".repeat(32)
     private val indexes = ReasoningPositionIndex()
     private val position = ReasoningHistory().apply { text("user", "Start") }.key
@@ -41,7 +41,7 @@ class ReasoningOptionalOrderBudgetTest(@param:TempDir private val state: Path) {
         val observed = listOf(reasoning("A"), reasoning("B"), reasoning("C"))
         val large = reasoning("D", "d".repeat(8192))
         val budget = (observed + large).sumOf { envelope(it).length.toLong() }
-        val cache = cache(budget)
+        val cache = lanes.open(budget)
         retain(cache, observed, terminal = false, round = "first")
         val authoritative = observed.reversed()
         retain(cache, authoritative, terminal = true, round = "first")
@@ -50,27 +50,11 @@ class ReasoningOptionalOrderBudgetTest(@param:TempDir private val state: Path) {
         val expected = authoritative + large
         assertEquals(expected, native(cache))
         assertEquals(expected, native(cache))
-        assertEquals(expected, native(cache(budget)))
+        assertEquals(expected, native(lanes.open(budget)))
     }
-
-    // REWRITTEN 2026-10-26 (fix 3): a cache writes its records behind its puts, on its write lane, so a restart first
-    // lands every earlier lane's records (the drain the head's stop runs), and each lane is drained after the cell. The
-    // restart here used to read the files right after the puts, which held only while each put forced its record to
-    // disk.
-    private val lanes = mutableListOf<ReasoningCacheWrites>()
 
     @AfterEach
-    fun landAll() = land()
-
-    private fun land() = lanes.forEach { assertTrue(it.drain(LAND_MS), "records were still queued") }
-
-    private fun cache(budget: Long): ReasoningCache {
-        land()
-        return ReasoningCache(
-            maxTotalBytes = budget,
-            writes = ReasoningCacheWrites(ReasoningCacheFiles(state) {}).also(lanes::add),
-        )
-    }
+    fun landAll() = lanes.land()
 
     private fun retain(cache: ReasoningCache, items: List<JsonObject>, terminal: Boolean, round: String) {
         val batch = if (terminal) InputDigest.hex(JsonArray(items)) else null
@@ -110,6 +94,3 @@ class ReasoningOptionalOrderBudgetTest(@param:TempDir private val state: Path) {
 
     private fun envelope(item: JsonObject): String = checkNotNull(ReasoningReplay.encodeReasoningEnvelope(item))
 }
-
-// How long a cell waits for a cache's records to land: far above what landing takes on a disk nobody holds.
-private const val LAND_MS = 10_000L

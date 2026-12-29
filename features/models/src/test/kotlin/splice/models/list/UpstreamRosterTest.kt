@@ -300,6 +300,6 @@ class UpstreamRosterTest {
         assertTrue(rows.first { it.id == "grok-2-legacy" }.note.contains("discovery filter"))
         // The same list from a local runtime discovers nothing: it names the file it loaded.
         val local = diff.of(emptyList(), upstream, local = true)
-        assertTrue(local.all { it.verdict == RosterVerdict.EXCLUDED }, "a local runtime discovers nothing: $local")
+        assertEquals(upstream.associate { it.id to RosterVerdict.EXCLUDED }, local.associate { it.id to it.verdict })
     }
 }

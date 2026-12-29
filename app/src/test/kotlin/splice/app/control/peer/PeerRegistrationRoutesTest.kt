@@ -30,14 +30,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerOwnerProcesses
@@ -58,7 +53,6 @@ import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -100,7 +94,7 @@ class PeerRegistrationRoutesTest {
     ) = testApplication {
         val store = PeerStore(dir.resolve("settings"))
         val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
-        val mount = PeersMount(parts(dir, store), guard(key, store))
+        val mount = PeersMount(parts(dir, store), peerGuardFor(key, log, store))
         application { routing { mount.register(this) } }
         val home = dir.resolve("codex-home").toString()
 
@@ -123,7 +117,7 @@ class PeerRegistrationRoutesTest {
     ) = testApplication {
         val store = PeerStore(dir.resolve("settings"))
         val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
-        val mount = PeersMount(parts(dir, store), guard(key, store))
+        val mount = PeersMount(parts(dir, store), peerGuardFor(key, log, store))
         application { routing { mount.register(this) } }
         val home = dir.resolve("codex-home")
         val socket = home.resolve("app-server-control").resolve("app-server-control.sock")
@@ -149,7 +143,7 @@ class PeerRegistrationRoutesTest {
     ) = testApplication {
         val store = PeerStore(dir.resolve("settings"))
         val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
-        val mount = PeersMount(parts(dir, store), guard(key, store))
+        val mount = PeersMount(parts(dir, store), peerGuardFor(key, log, store))
         application { routing { mount.register(this) } }
         val body = buildJsonObject {
             put("name", "grokbot")
@@ -161,7 +155,8 @@ class PeerRegistrationRoutesTest {
         val again = post(client, key.get(), "/api/peers", body)
         assertEquals(HttpStatusCode.OK, again.first, again.second)
         val session = { reply: String -> JsonScalars.str(JsonScalars.objectOrNull(Json, reply), "sessionId") }
-        assertEquals(session(first.second), session(again.second))
+        val registered = checkNotNull(store.get("grokbot")).sessionId
+        assertEquals(listOf(registered, registered), listOf(session(first.second), session(again.second)))
         val keyFile = JsonScalars.str(JsonScalars.objectOrNull(Json, again.second), "keyFile")
         assertEquals(store.keyFile("grokbot").toString(), keyFile)
     }
@@ -175,7 +170,7 @@ class PeerRegistrationRoutesTest {
         val original = requireNotNull(store.get("research"))
         val peerKey = Files.readString(store.keyFile("research"))
         val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
-        val mount = PeersMount(parts(dir, store), guard(key, store))
+        val mount = PeersMount(parts(dir, store), peerGuardFor(key, log, store))
         application { routing { mount.register(this) } }
         val home = dir.resolve("codex-home")
         val socket = home.resolve("app-server-control/app-server-control.sock")
@@ -213,7 +208,7 @@ class PeerRegistrationRoutesTest {
     ) = testApplication {
         val store = PeerStore(dir.resolve("settings"))
         val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control")))
-        val mount = PeersMount(parts(dir, store), guard(key, store))
+        val mount = PeersMount(parts(dir, store), peerGuardFor(key, log, store))
         application { routing { mount.register(this) } }
 
         val acctDir = Files.createDirectories(dir.resolve("local-agent-mode-sessions/01234567/89abcdef"))
@@ -294,19 +289,6 @@ class PeerRegistrationRoutesTest {
         val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Unknown })
         return PeerParts(store, registry, NoOutbox(), PeerServiceSource { services }, log)
     }
-
-    private fun guard(key: MgmtKey, store: PeerStore) = ControlGuard(
-        key,
-        ControlAudit(log),
-        log,
-        HeapIngress(
-            JvmHeap.budget,
-            { Knob.MAX_REQUEST_BYTES.count().toInt() },
-            AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-            readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-        ),
-        peers = store,
-    )
 
     /** The Gradle worker's parent stands for the Codex process that hosts the thread: a live process of this user. */
     private fun owner(): JsonObject {

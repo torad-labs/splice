@@ -7,6 +7,7 @@ export type RuntimeDriver = Pick<NativeReference, "pid" | "transcript" | "stderr
 /** The reference is the real Codex host, not a JavaScript simulation of it. */
 export class NativeReference {
   private readonly child: ChildProcessWithoutNullStreams;
+  private readonly ended: Promise<void>;
   private bytes = Buffer.alloc(0);
   private readonly queued: HostFrame[] = [];
   private readonly pending: Array<{
@@ -38,6 +39,8 @@ export class NativeReference {
     this.child.stdin.on("error", error => this.fail(new Error(`native host transport write failed: ${error.message}`)));
     this.child.stderr.on("data", (chunk: Buffer) => this.stderr.push(chunk.toString("utf8")));
     this.child.on("error", (error) => this.fail(error));
+    // A host that cannot be started closes without an exit.
+    this.ended = new Promise((resolve) => { this.child.once("exit", () => resolve()); this.child.once("close", () => resolve()); });
     this.child.on("exit", (code, signal) => {
       this.fail(new Error(`native host exited: code=${code} signal=${signal}`));
     });
@@ -133,13 +136,8 @@ export class NativeReference {
 
   async stop(): Promise<void> {
     this.child.stdin.end();
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => this.child.kill("SIGKILL"), 2_000);
-      this.child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
+    const timer = setTimeout(() => this.child.kill("SIGKILL"), 2_000);
+    await this.ended;
+    clearTimeout(timer);
   }
 }

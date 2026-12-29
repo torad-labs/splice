@@ -1,4 +1,4 @@
-// Single bounded file / HTTP(S) / shell-free command reader shared by UpstreamDirectorySource and UpstreamStateSource.
+// Single bounded file / HTTP(S) / shell-free command reader that UpstreamTexts makes for each source.
 // No caller credentials are forwarded, stderr is discarded, and output is strictly size- and time-bounded.
 package splice.server.pool
 

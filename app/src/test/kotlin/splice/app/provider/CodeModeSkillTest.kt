@@ -21,6 +21,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.codemode.bridge.clientscripts.ClientScriptRequest
@@ -126,9 +127,15 @@ private class SkillSession(
         var left = answers.asList()
         while (left.isNotEmpty()) {
             val before = ledger.requestCount()
-            val asked = talk.asked(rig.turn(talk, *left.toTypedArray()))
-            left = left.drop(ledger.requestCount() - before)
-            asked.singleOrNull()?.let { answer(it) }
+            val answer = rig.turn(talk, *left.toTypedArray())
+            val asked = talk.asked(answer).singleOrNull()
+            val read = ledger.requestCount() - before
+            // A request the head answers by itself asks the client for a tool; any other is answered by GPT.
+            assertTrue(read > 0 || asked != null) {
+                "the turn reached neither GPT nor a tool: ${answer.describe()}\n${ledger.summary(rig)}"
+            }
+            left = left.drop(read)
+            asked?.let { answer(it) }
         }
     }
 

@@ -1,8 +1,9 @@
 // NEW: head-catalog (gw-retire, gw-check). The routes `splice claude retire`, `restore` and `check` ask, behind the
 // management key:
 //
-//   POST /api/claude/retire    {"heads": [<command|key>...]} or {"all": true}, one of them: retire them (HeadRetirement)
+//   POST /api/claude/retire    {"heads": [<command|key>...]} or {"all": true}, one of them: HeadRetirement
 //   POST /api/claude/restore   the same shape: bring them back from their backups
+//                              Either takes "anyway": true to go ahead where the answer without it said why not.
 //   GET  /api/claude/heads     how each head's command launches now, read without launching anything
 //
 // Retire and restore always answer 200 with {"ok", "said": [...]}: a head refused is part of the answer, said beside
@@ -37,10 +38,10 @@ internal class RetirementMount(private val retirement: HeadRetirement, private v
 
     fun register(route: Route) {
         route.post("/api/claude/retire") {
-            guard.guarded(call) { asked(call) { names, all -> retirement.retire(names, all) } }
+            guard.guarded(call) { asked(call, retirement::retire) }
         }
         route.post("/api/claude/restore") {
-            guard.guarded(call) { asked(call) { names, all -> retirement.restore(names, all) } }
+            guard.guarded(call) { asked(call, retirement::restore) }
         }
         route.get("/api/claude/heads") {
             guard.guarded(call) { JsonReply(HttpStatusCode.OK, retirement.launchFacts().toString()).send(call) }
@@ -52,9 +53,11 @@ internal class RetirementMount(private val retirement: HeadRetirement, private v
     private suspend fun asked(call: ApplicationCall, act: RetirementAct) {
         val body = jsonBody.parse(call) ?: JsonObject(emptyMap())
         val names = named(body["heads"])
+        val anyway = body["anyway"] == JsonPrimitive(true)
         val answer = when {
-            names != null && "all" !in body -> act(names, false)
-            "heads" !in body && body["all"] == JsonPrimitive(true) -> act(emptyList(), true)
+            names != null && "all" !in body -> act(RetirementAsk(names, all = false, anyway))
+            "heads" !in body && body["all"] == JsonPrimitive(true) ->
+                act(RetirementAsk(emptyList(), all = true, anyway))
             else -> unclear
         }
         JsonReply(HttpStatusCode.OK, answer.toString()).send(call)
@@ -66,7 +69,11 @@ internal class RetirementMount(private val retirement: HeadRetirement, private v
         ?.takeIf { it.isNotEmpty() }
 }
 
-/** Retiring or restoring the heads [names] name, or every one with [all]. */
+/** The heads [names] name, or every one with [all]; [anyway] once the person was told what stands in the way and chose
+ *  to go ahead. */
+internal data class RetirementAsk(val names: List<String>, val all: Boolean, val anyway: Boolean)
+
+/** Retiring or restoring what an ask names. */
 internal fun interface RetirementAct {
-    suspend operator fun invoke(names: List<String>, all: Boolean): JsonObject
+    suspend operator fun invoke(ask: RetirementAsk): JsonObject
 }

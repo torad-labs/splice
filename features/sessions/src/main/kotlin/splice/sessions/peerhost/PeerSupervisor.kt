@@ -299,8 +299,15 @@ public class PeerSupervisor(
                 PeerRegistryFiles(places.registryDirs).withdraw(helper.pid, Path.of(helper.socket), sessionId)
             // A socket path is the pid's; when another process holds that pid's record, the socket is its too.
             if (ours) Files.deleteIfExists(Path.of(helper.socket))
-            // A helper started since this one was read has written its own helper.json, which stays.
-            if (helpers.read(files)?.pid == helper.pid) Files.deleteIfExists(files.helperJson)
+            // A helper writes and removes helper.json only while it holds helper.lock, so under that lock the file cannot
+            // change between this read and the delete. One that holds it now, or has written its own, keeps its file.
+            files.tryLock()?.let { lock ->
+                try {
+                    if (helpers.read(files) == helper) Files.deleteIfExists(files.helperJson)
+                } finally {
+                    lock.release()
+                }
+            }
         }
         cleaned.exceptionOrNull()?.let { say("$name: leftovers stay (${SafeFailureText.render(it)})") }
     }

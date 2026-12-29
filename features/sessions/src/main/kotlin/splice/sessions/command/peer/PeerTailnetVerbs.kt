@@ -9,9 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ShareConfig
 import splice.core.util.Cancellables
@@ -30,36 +28,53 @@ import splice.share.client.TailnetPeerReply
 import splice.share.server.MACHINE_NAME_PATTERN
 import splice.share.server.ShareMachine
 import splice.share.server.TailnetIdentity
+import splice.share.server.TailnetNames
 import splice.share.server.TailscaleCli
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
+
+/** The peer routes of another machine's share listener: a message posted to them, and the sessions they list. */
+internal interface RemotePeerRoutes {
+    suspend fun send(machine: String, port: Int, body: JsonObject): TailnetPeerReply
+
+    suspend fun list(machine: String, port: Int): TailnetPeerReply
+}
+
+/** The real ones, at the tailnet address a machine's name resolves to. */
+internal class TailnetPeerRoutes(
+    private val io: CoroutineDispatcher,
+    private val names: TailnetNames,
+) : RemotePeerRoutes {
+    private val client by lazy { TailnetPeerClient(io, names = names) }
+
+    override suspend fun send(machine: String, port: Int, body: JsonObject): TailnetPeerReply =
+        client.send(machine, port, body)
+
+    override suspend fun list(machine: String, port: Int): TailnetPeerReply = client.list(machine, port)
+}
 
 /** `splice peer send <peer>@<machine>` with no peer bound, and `splice peer list --machine <machine>`. */
 internal class PeerTailnetVerbs(
     private val env: EnvReader,
     private val out: TerminalOutput,
     private val err: TerminalOutput,
-    private val io: CoroutineDispatcher = ProcessDispatchers().io(),
+    private val identity: TailnetIdentity = TailnetIdentity(TailscaleCli(env)),
+    private val routes: RemotePeerRoutes = TailnetPeerRoutes(ProcessDispatchers().io(), identity),
 ) {
-    private val identity by lazy { TailnetIdentity(TailscaleCli(env)) }
     private val destinations by lazy {
         PeerDestinations(identity, ShareMachine(LogSink { }).name())
     }
-    private val client by lazy { TailnetPeerClient(io, names = identity) }
     private val machineName = Regex(MACHINE_NAME_PATTERN)
 
     /** Where [to] sends; a target with no `@` is local at once. */
     fun destination(to: String): PeerDestination = if ('@' !in to) PeerDestination.Here(to) else destinations.route(to)
 
     /** [text] to [remote] with no sender named: the other machine shows it as from `shell@<this machine>`. It names
-     *  [PeerDestination.Machine.to], a plain session's id where the daemon found one. */
-    suspend fun send(remote: PeerDestination.Machine, text: String, id: String?, json: Boolean): Int {
-        val body = buildJsonObject {
-            put("to", remote.to)
-            put("text", text)
-            id?.let { put("id", it) }
-        }
-        return finish(client.send(remote.machine, port(), body), json) { JsonScalars.str(it, "msgId") }
+     *  [PeerDestination.Machine.to], a plain session's id where the daemon found one. The id and the pin in [flags]
+     *  ([PeerSendFlags]) go along: only that machine sees which process its session is. */
+    suspend fun send(remote: PeerDestination.Machine, text: String, flags: Map<String, String>, json: Boolean): Int {
+        val body = PeerSendFlags.body(remote.to, text, flags)
+        return finish(routes.send(remote.machine, port(), body), json) { JsonScalars.str(it, "msgId") }
     }
 
     /** The sessions on [machine] a message may be addressed to, a line each: `<name>@<machine>`, up or down, and how
@@ -70,7 +85,7 @@ internal class PeerTailnetVerbs(
             err.line("splice peer: --machine takes the other machine's Tailscale name, one label such as build-box")
             return VerbExit.BAD_USAGE
         }
-        return finish(client.list(name, port()), json) { reply ->
+        return finish(routes.list(name, port()), json) { reply ->
             val peers = (reply["peers"] as? JsonArray).orEmpty().map { it.jsonObject }
             if (peers.isEmpty()) out.line("no peers on $name")
             peers.forEach { peer -> out.line(listed(peer, name)) }

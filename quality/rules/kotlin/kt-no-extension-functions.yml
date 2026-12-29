@@ -15,17 +15,9 @@
 # CALLING third-party extensions (`Flow.stateIn`, `JsonObjectBuilder.put`, `String.orEmpty`) is
 # untouched — this matches DECLARATIONS only.
 #
-# PROMOTED 2026-08-17 (HD-20) from the dormant .rules/kotlin/ast-grep pack, which was wired to
-# nothing and so had never run. 28 violations at census, 26 fixed, 2 carved out (below).
-#
-# MATCHER STRENGTHENED at promotion. The source rule was `kind: function_declaration` plus a regex
-# enumerating modifier keywords, a generic-parameter clause, a dotted receiver and an opening paren —
-# a spelling census that a `context(...)` clause, an unlisted modifier, an annotation on the same
-# line or a line-wrapped receiver would each walk straight through. The Kotlin grammar names the
-# thing directly: `function_declaration` has a `receiver:` FIELD holding a `receiver_type` node,
-# present if and only if the declaration is an extension. Matching the field is exact where the
-# regex was approximate. Both matchers agreed at 28 on the pre-HD-20 tree, so the strengthening
-# changed no census number here; it removes a class of future blindness, not a current finding.
+# The grammar names the thing directly: `function_declaration` has a `receiver:` FIELD holding a
+# `receiver_type` node, present if and only if the declaration is an extension, however its
+# modifiers, annotations or line breaks are spelled.
 #
 # CARVE-OUT — `override`. Two declarations in quality/compiler-plugin CANNOT be written any other way:
 # the Kotlin compiler plugin API declares

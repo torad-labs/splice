@@ -402,7 +402,7 @@ no-entrance	build-logic/src/test/kotlin/splice/lawsuite/LawSuitesAggregateTest.k
 no-entrance	build-logic/src/test/kotlin/splice/lawsuite/ReadSetTest.kt	1
 no-entrance	build-logic/src/test/kotlin/splice/modulelaw/ModuleLawTableTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/auth/BearerTokenTest.kt	3
-no-entrance	core/src/test/kotlin/splice/core/auth/ClientAuthProviderTest.kt	6
+no-entrance	core/src/test/kotlin/splice/core/auth/ClientAuthProviderTest.kt	5
 no-entrance	core/src/test/kotlin/splice/core/auth/CommandCredentialTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/auth/CredentialExpiryTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/auth/CredentialKeyTest.kt	3
@@ -455,7 +455,7 @@ no-entrance	core/src/test/kotlin/splice/core/pool/UpstreamPoolTest.kt	17
 no-entrance	core/src/test/kotlin/splice/core/process/LinuxProcStatTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/prompt/HeadSystemPromptTest.kt	5
 no-entrance	core/src/test/kotlin/splice/core/prompt/ParagraphStripTest.kt	6
-no-entrance	core/src/test/kotlin/splice/core/prompt/SystemPromptLayersTest.kt	14
+no-entrance	core/src/test/kotlin/splice/core/prompt/SystemPromptLayersTest.kt	11
 no-entrance	core/src/test/kotlin/splice/core/reasoning/ReasoningHistoryTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/reasoning/ReasoningReplayEnvelopeTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/server/UpstreamAvailabilityTest.kt	7
@@ -501,7 +501,7 @@ no-entrance	core/src/test/kotlin/splice/core/util/SafeFailureTextTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/version/ClientUserAgentMemoryTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/version/ClientVersionTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/version/ClientVersionTrackerBoundTest.kt	1
-no-entrance	core/src/test/kotlin/splice/core/wire/ErrorEnvelopeBytesTest.kt	2
+no-entrance	core/src/test/kotlin/splice/core/wire/ErrorEnvelopeBytesTest.kt	1
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/AccountAvailabilityTest.kt	1
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/GatewayAvailabilityTest.kt	2
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/ServedModelsTest.kt	2

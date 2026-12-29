@@ -1,10 +1,12 @@
 package splice.core.testing
 
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.Cancellables
 import java.nio.file.Files
@@ -13,12 +15,19 @@ import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TestPortsTest {
+    private val used = mutableListOf<Int>()
 
-    /** The first of [count] consecutive ports in the band whose lock files no JVM on this machine has made yet, and
-     *  that nothing listens on. */
-    private fun unlockedRun(count: Int): Int = (20_000 until 30_000).shuffled().first { first ->
+    /** The first of [count] consecutive ports that have no lock file and that nothing listens on. They lie below every
+     *  band a reservation draws from: lock files stay on a machine, so a build machine runs out of unlocked ports there. */
+    private fun unlockedRun(count: Int): Int = (1_100 until 2_900).shuffled().first { first ->
         (first until first + count).all { Files.notExists(TestPorts.lockFile(it)) && !TestPorts.listening(it) }
+    }.also { first -> used += first until first + count }
+
+    @AfterAll
+    fun deleteLockFiles() {
+        used.forEach { Files.deleteIfExists(TestPorts.lockFile(it)) }
     }
 
     private fun unlockedPort(): Int = unlockedRun(1)
@@ -94,7 +103,7 @@ internal object ReserveInAnotherJvm {
     @JvmStatic
     fun main(args: Array<String>) {
         val port = args.single().toInt()
-        val said = Cancellables.runCatchingCancellable { TestPorts.reserveFrom(listOf(port).iterator()) }
+        val said = Cancellables.runCatchingBestEffort { TestPorts.reserveFrom(listOf(port).iterator()) }
             .fold(onSuccess = { "reserved" }, onFailure = { "taken: ${it.message}" })
         println(said)
     }

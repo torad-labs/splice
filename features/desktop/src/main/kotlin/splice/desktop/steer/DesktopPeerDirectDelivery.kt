@@ -24,7 +24,6 @@ import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import java.util.concurrent.ConcurrentHashMap
 
-private const val MESSAGE_KIND = "message"
 private const val JOURNAL_WAIT_ATTEMPTS: Int = 20
 private const val JOURNAL_WAIT_STEP_MS: Long = 25L
 private const val QUEUED_REASON = "Desktop queued the message; waiting for the command to start"
@@ -102,6 +101,7 @@ public class DesktopPeerDirectDelivery(
 
     private val liveness = DesktopProjectChatLiveness()
     private val journalMail = DesktopJournalMail()
+    private val messageKinds = setOf("message")
     private val workers = ConcurrentHashMap<String, PeerWorker>()
 
     override fun deliver(
@@ -138,7 +138,7 @@ public class DesktopPeerDirectDelivery(
     override fun confirmedAt(peer: String, id: String, sender: String): Long? {
         val peerMail = mail() ?: return null
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
-        val row = peerMail.inbox(peer, seq - 1L, 1, setOf(MESSAGE_KIND)).items.singleOrNull() ?: return null
+        val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
         val message = journalMail.read(peer, row)?.takeIf { it.id == id && it.sender == sender } ?: return null
         return steer()?.acceptedPeer(message)?.enteredAt
             ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, 0L).deliveredWakeAt()
@@ -148,7 +148,7 @@ public class DesktopPeerDirectDelivery(
         val inbox = mail() ?: return
         var cursor = after
         while (cursor < through) {
-            val page = inbox.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = setOf(MESSAGE_KIND))
+            val page = inbox.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = messageKinds)
             if (page.items.isEmpty() || page.next <= cursor) return
             for (row in page.items) {
                 if (requireNotNull(JsonScalars.long(row, "seq")) > through) return
@@ -167,7 +167,7 @@ public class DesktopPeerDirectDelivery(
         var cursor = peerMail.readCursor(peer)
         var more = true
         while (more) {
-            val page = peerMail.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = setOf(MESSAGE_KIND))
+            val page = peerMail.inbox(peer, after = cursor, limit = RECOVERY_PAGE_SIZE, kinds = messageKinds)
             page.items.forEach { item -> parseRecoveredTask(peer, item)?.let(::enqueue) }
             more = page.items.isNotEmpty() && page.next > cursor
             if (more) cursor = page.next
@@ -248,7 +248,7 @@ public class DesktopPeerDirectDelivery(
 
     private suspend fun waitingBehindEarlierMail(task: DeliveryTask): Boolean {
         val inbox = mail() ?: return false
-        val first = inbox.inbox(task.peer, inbox.readCursor(task.peer), 1, setOf(MESSAGE_KIND)).items.firstOrNull()
+        val first = inbox.inbox(task.peer, inbox.readCursor(task.peer), 1, messageKinds).items.firstOrNull()
         if (first == null || JsonScalars.str(first, "id") == task.msgId) return false
         if (!isAlreadyRead(task.peer, task.msgId)) task.waiting(NEXT_TURN_REASON)
         return true

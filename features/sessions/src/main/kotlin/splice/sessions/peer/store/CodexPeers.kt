@@ -5,11 +5,13 @@
 // attach that names no owner keeps the one it has.
 package splice.sessions.peer.store
 
+import splice.core.util.HandledFailures
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexNames
 import splice.sessions.peer.codex.CodexRequest
 import splice.sessions.peer.codex.NativeProcess
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 // why: each codex peer is a resident helper JVM of about 48 MB, and a machine can run 40 to 50 sessions at a time.
@@ -113,14 +115,23 @@ internal class CodexPeers {
         return PeerFileCodex(request.binding.thread, request.binding.home, owner)
     }
 
-    private fun malformed(request: CodexRequest): String? {
-        val home = Path.of(request.binding.home)
-        val cwd = Path.of(request.cwd)
+    /** Why [request] can never be attached, or null when it may. */
+    fun malformed(request: CodexRequest): String? {
+        val home = path(request.binding.home)
+        val cwd = path(request.cwd)
         return when {
             names.thread(request.binding.thread) != request.binding.thread -> "thread is a Codex thread id"
-            !home.isAbsolute -> "home must be an absolute path"
-            !cwd.isAbsolute || !Files.isDirectory(cwd) -> "cwd must be an absolute path to a directory"
+            home?.isAbsolute != true -> "home must be an absolute path"
+            cwd?.isAbsolute != true || !Files.isDirectory(cwd) -> "cwd must be an absolute path to a directory"
             else -> null
         }
+    }
+
+    /** [text] as a path, or null for text no path can spell. */
+    private fun path(text: String): Path? = try {
+        Path.of(text)
+    } catch (failure: InvalidPathException) {
+        HandledFailures.record("peer_store.codex_path", failure)
+        null
     }
 }

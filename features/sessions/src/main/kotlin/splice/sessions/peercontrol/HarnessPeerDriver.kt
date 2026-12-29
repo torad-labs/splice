@@ -136,11 +136,7 @@ public class HarnessPeerDrivers(
 
     public fun ownerRecord(name: String, snap: PeerSnapshot = parts.store.snapshot): SessionRecord? {
         val owner = snap.nativeOwners[name]?.takeIf(processes::live) ?: return null
-        val legacy = name !in snap.harnesses
-        return parts.registry.read().singleOrNull {
-            it.availability != SessionAvailability.GONE && it.process.pid == owner.pid &&
-                (it.process.procStart == owner.procStart || (legacy && it.process.procStart == null))
-        }
+        return PeerSeatTargets.ownerRecordFor(parts.registry.read(), owner, legacy = name !in snap.harnesses)
     }
 
     /** Agent-to-agent delivery uses local bindings or Splice's UDS sockets — never `seatd` seated messaging. */
@@ -212,6 +208,14 @@ public class HarnessPeerDrivers(
                 ?: peers.singleOrNull { snap.labels[it.name]?.seat == query }
                 ?: peers.singleOrNull { snap.labels[it.name]?.displayName == query }
         }
+
+        /** The one running record of [owner]: its pid at its kernel start. A [legacy] registration, made with no
+         *  harness, also takes a record that says no start. */
+        fun ownerRecordFor(records: List<SessionRecord>, owner: NativeProcess, legacy: Boolean): SessionRecord? =
+            records.singleOrNull {
+                it.availability != SessionAvailability.GONE && it.process.pid == owner.pid &&
+                    (it.process.procStart == owner.procStart || (legacy && it.process.procStart == null))
+            }
 
         fun registryRecordFor(records: List<SessionRecord>, seat: SeatdSeat): SessionRecord? {
             val live = records.filter { it.availability != SessionAvailability.GONE }

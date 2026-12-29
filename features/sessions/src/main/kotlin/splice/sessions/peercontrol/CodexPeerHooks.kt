@@ -192,8 +192,7 @@ public class CodexPeerHooks {
         val group = element as? JsonObject ?: return element
         val hooksArray = group[HOOKS_ROOT_KEY] as? JsonArray ?: return group
         val kept = hooksArray.filterNot { item ->
-            val cmd = (item as? JsonObject)?.let { JsonScalars.str(it, COMMAND_KEY) }
-            cmd != null && commands.isSpliceCommand(cmd)
+            (item as? JsonObject)?.let(::spliceCommand) != null
         }
         return when {
             kept.size == hooksArray.size -> group
@@ -219,7 +218,7 @@ public class CodexPeerHooks {
             val items = group[HOOKS_ROOT_KEY] as? JsonArray ?: return@flatMap emptyList()
             items.mapNotNull { item ->
                 val obj = item as? JsonObject
-                val cmd = obj?.let { JsonScalars.str(it, COMMAND_KEY) }?.takeIf(commands::isSpliceCommand)
+                val cmd = obj?.let(::spliceCommand)
                 if (obj != null && cmd != null) {
                     SpliceEntry(cmd, JsonScalars.int(obj, TIMEOUT_KEY), matcher, obj)
                 } else {
@@ -228,6 +227,10 @@ public class CodexPeerHooks {
             }
         }
     }
+
+    /** The command [handler] runs when it is one of Splice's; null for any other, and for a type that runs none. */
+    private fun spliceCommand(handler: JsonObject): String? = JsonScalars.str(handler, COMMAND_KEY)
+        ?.takeIf { JsonScalars.str(handler, TYPE_KEY) == COMMAND_KEY && commands.isSpliceCommand(it) }
 
     private fun readRoot(file: Path): JsonObject? = try {
         JsonScalars.objectOrNull(lenientJson, Files.readString(file))

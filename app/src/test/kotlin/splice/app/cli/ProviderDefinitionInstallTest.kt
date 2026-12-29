@@ -65,7 +65,9 @@ class ProviderDefinitionInstallTest {
     fun `an install over the same provider needs no word about its own heads`(@TempDir tmp: Path) {
         val verb = SpliceVerb(tmp)
         val text = provider("team") + head("team", "team", "port = 4104") + command("code", "team")
-        assertEquals(0, install(verb, text).exit)
+        val first = install(verb, text)
+        assertEquals(0, first.exit, first.output)
+        assertTrue("control_port = " in Files.readString(config(verb)), "a first install keeps the starter's settings")
 
         val again = install(verb, text.replace("port = 4104", "port = 4105"))
 

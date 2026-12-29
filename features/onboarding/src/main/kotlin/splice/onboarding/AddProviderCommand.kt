@@ -27,7 +27,6 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
 import splice.topology.TopologyStatePaths
 import splice.topology.TopologyWriter
-import java.nio.file.Files
 import java.nio.file.Path
 
 internal class AddProviderCommand(
@@ -51,8 +50,7 @@ internal class AddProviderCommand(
      *  check it. */
     private suspend fun definition(source: String, text: String, flags: Set<String>, env: EnvReader): Boolean {
         val path = TopologyLoader.configPath(env)
-        val existing = if (Files.exists(path)) Files.readString(path) else ""
-        val current = TopologyLoader.parse(existing)
+        val current = TopologyLoader.readIfPresent(path) ?: TopologyLoader.starter()
         val definition = ProviderDefinition(text)
         val key = definition.providerKey ?: return refused(source, definition.findings())
         val checked = checked(definition, key, current, path, TopologyStatePaths(env).of(current).stateDir)
@@ -172,6 +170,8 @@ internal class AddProviderCommand(
         val backups = TopologyStatePaths(env).of(current).configBackupsDir
         val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
         val (merged, key, decoded) = change
+        // A machine with no splice.toml gets the starter first, as `splice add <profile>` gives it.
+        val _ = TopologyLoader.loadOrMaterialize(path)
         return when (val written = writer.write(merged, writer.tree(current))) {
             is TopologyWriteResult.Refused -> refused(path.toString(), written.findings)
             is TopologyWriteResult.Written -> {

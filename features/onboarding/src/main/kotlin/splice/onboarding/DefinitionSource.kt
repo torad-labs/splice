@@ -20,7 +20,6 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -62,13 +61,18 @@ internal class DefinitionSource(private val source: String) {
     private fun fetched(uri: URI): DefinitionRead {
         // HTTP/1.1: a plain-http server that does not answer an h2c upgrade would otherwise hold the read to its timeout
         val client = HttpClients().jdk(version = HttpClient.Version.HTTP_1_1)
-        val reading = CompletableFuture.supplyAsync { answered(client, uri) }
-        return Cancellables.runCatchingCancellable { reading.get(FETCH_TIMEOUT_S, TimeUnit.SECONDS) }
-            .also { client.shutdownNow() }
-            .getOrElse { failure ->
-                val cause = if (failure is ExecutionException) failure.cause ?: failure else failure
-                DefinitionRead.Refused("$source could not be fetched: ${why(cause)}")
-            }
+        val reading = CompletableFuture.supplyAsync {
+            Cancellables.runCatchingCancellable { answered(client, uri) }
+                .getOrElse { DefinitionRead.Refused("$source could not be fetched: ${why(it)}") }
+        }
+        return try {
+            reading.get(FETCH_TIMEOUT_S, TimeUnit.SECONDS)
+        } catch (late: TimeoutException) {
+            HandledFailures.record("definition_source.fetch", late)
+            DefinitionRead.Refused("$source could not be fetched: it did not arrive within $FETCH_TIMEOUT_S seconds")
+        } finally {
+            client.shutdownNow()
+        }
     }
 
     private fun answered(client: HttpClient, uri: URI): DefinitionRead {
@@ -81,7 +85,6 @@ internal class DefinitionSource(private val source: String) {
     }
 
     private fun why(failure: Throwable): String = when (failure) {
-        is TimeoutException -> "it did not arrive within $FETCH_TIMEOUT_S seconds"
         is java.net.ConnectException -> "nothing answered there"
         else -> SafeFailureText.render(failure)
     }

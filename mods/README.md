@@ -410,6 +410,9 @@ keys are valid and the types of `e`, `next(e)` and the handler's answer, includi
 
 ### Events
 
+For the turn events this table names what the wider contract declares. What a handler really receives is the metadata in
+[What a handler is told](#what-a-handler-is-told), and nothing it returns or passes on changes a turn.
+
 | event | filter | what it is |
 |---|---|---|
 | `mod.start` | | The mod loaded: `mod`, `version`, `served` (registered events this host supports), `refused` (why other requests are not served). |
@@ -419,10 +422,10 @@ keys are valid and the types of `e`, `next(e)` and the handler's answer, includi
 | `launch.prepare` | | **not served** (refused at load): the contract shape names `session`, `cwd`, `labels`, `env`, `args`, `mcp`. |
 | `sessions.list` | | Splice is assembling normalized rows: `surface`, `allRows`. Wrap `await next(e)` to add rows or change them; `allRows` says whether the reader asked for mod rows. The legacy HTTP response does not use this chain's output. |
 | `turn.start` | | A turn began: `session`, `turn`, `labels`, `model`. |
-| `request.send` | | A request is about to go to the model: `session`, `turn`, `model`, `body`. Change `body` and pass it on. |
-| `stream.event` | | One event of the model's stream: `session`, `turn`, `event`. Return `null` to drop it. |
-| `tool.call` | `{ server?, tool? }` | `caller`, `session`, `turn?`, `server`, `tool`, `arguments`. A `model` call always carries `session`; an `app` call can be sessionless. Answer a `ToolResult`: `content`, `structuredContent?`, `isError?`, `_meta?`. |
-| `response.receive` | | The whole response, assembled from the stream: `session`, `turn`, `model`, `status`, `body`. |
+| `request.send` | | A request is about to go to the model: `session`, `turn`, upstream `model`, `round`. **Not served**: its `body`. |
+| `stream.event` | | One event of the model's stream: `session`, `turn`, `seq`, `type`, `bytes`. **Not served**: the event itself, or dropping it. |
+| `tool.call` | `{ server?, tool? }` | With a filter that names one of the mod's own tools, a call to answer: `caller`, `session`, `turn?`, `server`, `tool`, `arguments`. A `model` call always carries `session`; an `app` call can be sessionless. Answer a `ToolResult`: `content`, `structuredContent?`, `isError?`, `_meta?`. Any other handler observes the model's tool blocks as metadata, without `arguments`. |
+| `response.receive` | | A response arrived: `session`, `turn`, `model`, `status`, `attempt`. **Not served**: its `body`. |
 | `turn.complete` | | The turn ended: `session`, `turn`, `model`, `stopReason`, `usage` (`input`, `output`, `cacheRead`, `cacheWrite`; `input` includes the two cache counts). |
 | `ui.render` | `{ surface?, slot? }`; add `page` only with `slot: "page"` | An app asks the mod to draw a page, a row or a view. |
 | `command.run` | `{ command }` | A person ran one of the mod's commands: `command`, `args`, `session?`. Answer `{ text }`. |

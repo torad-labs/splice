@@ -143,8 +143,12 @@ public class DesktopPeerDirectDelivery(
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
         val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
         val message = journalMail.read(peer, row)?.takeIf { it.id == id && it.sender == sender } ?: return null
-        return steer()?.acceptedPeer(message)?.enteredAt
-            ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, 0L).deliveredWakeAt()
+        val journaledAt = JsonScalars.long(row, "at") ?: 0L
+        val handoff = steer()?.acceptedPeer(message)
+        val audit = DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, journaledAt)
+        val at = handoff?.enteredAt ?: audit.deliveredWakeAt() ?: audit.startedAt(handoff)
+        // Once the journal has rolled, an id can be used again: a start from before this row was an earlier message's.
+        return at?.takeIf { it >= journaledAt }
     }
 
     /** The receipts go on when the request that asked for them ends; one this daemon does not get to, or that could not

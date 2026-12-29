@@ -26,7 +26,7 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
         val seq = seqOf(mail, peer, id, sender)
         return when (JsonScalars.str(record, STATUS)) {
             ACCEPTED, "queued" -> arrived(mail, peer, seq, sender, record)
-            DELIVERED -> if (seq != null && seq > mail.readCursor(peer)) unread(record) else record
+            DELIVERED -> if (seq != null && untouched(mail, peer, seq, id, sender)) unread(record) else record
             else -> record
         }
     }
@@ -37,6 +37,11 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
             val row = mail.inbox(peer, seq - 1L, 1, setOf("message")).items.singleOrNull()
             JsonScalars.long(row, "seq") == seq && JournalRecords.writer(row) == sender
         }
+
+    /** The chat has neither read the message at [seq] nor started its command. A command's receipt goes before the read
+     *  cursor moves, so the cursor alone does not say so. */
+    private fun untouched(mail: PeerMail, peer: String, seq: Long, id: String, sender: String): Boolean =
+        seq > mail.readCursor(peer) && parts.desktopDelivery?.confirmedAt(peer, id, sender) == null
 
     /** The chat got the message when its command started, or when the chat acknowledged it: the receipt says which. */
     private fun arrived(mail: PeerMail, peer: String, seq: Long?, sender: String, record: JsonObject): JsonObject {
@@ -69,7 +74,7 @@ internal class DesktopSentStatus(private val parts: PeerParts) {
         return own.lastOrNull { if (seq == null) sentAt <= it.at else it.seq == seq }?.at
     }
 
-    /** The message is still unread, so the `delivered` receipt that came is for an earlier one under its id. */
+    /** Nothing happened to the message yet, so the `delivered` receipt that came is for an earlier one under its id. */
     private fun unread(record: JsonObject): JsonObject = buildJsonObject {
         record.forEach { (key, value) -> put(key, value) }
         put(STATUS, ACCEPTED)

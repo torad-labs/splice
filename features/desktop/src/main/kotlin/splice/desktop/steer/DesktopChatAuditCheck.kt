@@ -99,6 +99,12 @@ internal class DesktopChatAuditCheck(
         return commandState()
     }
 
+    /** When the command that carried the message started, or null while the chat's own files show no such start. */
+    fun startedAt(handoff: ProjectSteerHandoff?): Long? {
+        check(handoff)
+        return commands.firstNotNullOfOrNull { started[it] }
+    }
+
     private fun commandState(): MailCommand {
         return when {
             commands.any(started::containsKey) -> MailCommand.STARTED

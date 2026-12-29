@@ -69,7 +69,8 @@ public fun interface DesktopProjectDelivery {
      *  has moved from [after] to [through] already. */
     public suspend fun acknowledge(peer: String, after: Long, through: Long) {}
 
-    /** A verified start that outlived the sender's return socket. Never sends or acknowledges mail. */
+    /** When the command of the message now journaled under [id] started, as the chat's own files show it; never an
+     *  earlier message's. Never sends or acknowledges mail. */
     public fun confirmedAt(peer: String, id: String, sender: String): Long? = null
 }
 

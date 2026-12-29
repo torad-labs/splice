@@ -379,8 +379,6 @@ class DesktopPeerDirectDeliveryTest {
     @Test
     fun `unknown steer needs a matching start otherwise stays unread`() = testApplication {
         val fx = peerFixture("unknown-once")
-        val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
-        val transcript = Files.createFile(project.resolve("${fx.cliId}.jsonl"))
         fx.writeJournal(1L, "msg-unk-audit", "eli", "Landed before stop")
         fx.writeJournal(2L, "msg-unk-wake", "eli", "Lost on stop")
         val steer = desktopSteer(fx, AtomicLong(10_000L))
@@ -409,6 +407,9 @@ class DesktopPeerDirectDeliveryTest {
                 put("origin", buildJsonObject { put("kind", "plugin"); put("name", "splice-steer") })
                 put("prompt", handed1.text)
             }
+            // A new chat's first transcript appears only after the message was handed to it.
+            val project = Files.createDirectories(fx.auditFile.parent.resolve(".claude/projects/fixture"))
+            val transcript = project.resolve("${fx.cliId}.jsonl")
             Files.writeString(transcript, """{"type":"attachment","uuid":"other","attachment":$attachment}""" + "\n")
             Files.writeString(fx.auditFile, lifecycle("other"))
             steer.recordReceipt(handed1.id, SteerDelivery.UNKNOWN)

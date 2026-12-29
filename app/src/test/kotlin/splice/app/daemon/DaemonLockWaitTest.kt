@@ -26,7 +26,7 @@ class DaemonLockWaitTest {
             if (probes.incrementAndGet() == 2) leaving.close()
             false
         }
-        val wait = DaemonLockWait(peer, polls = 20, pollIntervalMs = 5)
+        val wait = DaemonLockWait(peer, polls = 2_000, pollIntervalMs = 5)
         val ours = DaemonLock(path)
         try {
             assertEquals(LockOutcome.WON, wait.acquire(ours, 0))

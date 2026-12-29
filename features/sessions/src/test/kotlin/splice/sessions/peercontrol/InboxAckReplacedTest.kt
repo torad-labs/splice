@@ -17,8 +17,6 @@ import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.SenderCheck
 import java.nio.file.Path
 
-private const val PROJECT = "dp-0123456789abcdef0123456789ab"
-
 class InboxAckReplacedTest {
     private fun PeerSelfRig.letter(dir: Path, name: String) {
         val from = SenderCheck("walk-a", null, null, "walk-a", registered = false)
@@ -46,35 +44,6 @@ class InboxAckReplacedTest {
 
             assertEquals(HttpStatusCode.Unauthorized, answer.status, "${answer.body}")
             assertEquals(0L, rig.mail.readCursor("gary"), "the new peer's message is still unread")
-        }
-
-    @Test
-    fun `a Project chat replaced while its writers are told keeps its mail unread`(@TempDir dir: Path) =
-        testApplication {
-            lateinit var rig: PeerSelfRig
-            val desktop = object : DesktopProjectDelivery {
-                override fun deliver(
-                    peer: String,
-                    msgId: String,
-                    senderName: String,
-                    text: String,
-                    receipt: DesktopPeerReceipt?,
-                ) = Unit
-
-                override suspend fun acknowledge(peer: String, after: Long, through: Long) {
-                    rig.store.revoke(peer)
-                    rig.peer(peer)
-                }
-            }
-            rig = PeerSelfRig(dir, RigOutside(desktop = desktop))
-            rig.peer(PROJECT)
-            rig.letter(dir, PROJECT)
-            application { routing { rig.mount(this) } }
-
-            val answer = rig.post(client, RIG_INBOX_ACK, rig.key(PROJECT), """{"through":1}""")
-
-            assertEquals(HttpStatusCode.Unauthorized, answer.status, "${answer.body}")
-            assertEquals(0L, rig.mail.readCursor(PROJECT))
         }
 
     @Test

@@ -6,9 +6,6 @@ package splice.core.turn
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.Duration
 
-// ErrorType / ToolSearchCall* / TurnOutcome live in TurnOutcome.kt, Usage in Usage.kt
-// (concentration, 2026-08-19). Same-package FQCNs are unchanged.
-
 /** Per-turn facts the pipeline threads through translation and streaming (meta replaces
  *  the v29 body.__claudex* side channel — pure data, never smuggled on the request). */
 public data class TurnMeta(
@@ -223,17 +220,11 @@ public class SharedSummaryParts(
             }
         }
         retainedParts = trimRecords(retainedParts, maxParts)
-        if (currentRoundItems.isNotEmpty()) {
-            // Exact-repeat state cannot outlive the logical-chain occurrence that justifies it.
-            // Rebind to the retained record so equal event text is not stored a second time.
-            previousRoundItems = currentRoundItems.mapNotNull { observed ->
-                retainedParts.lastOrNull { it == observed }
-            }.distinct()
-        } else {
-            previousRoundItems = previousRoundItems.mapNotNull { previous ->
-                retainedParts.lastOrNull { it == previous }
-            }.distinct()
-        }
+        // Exact-repeat state cannot outlive the logical-chain occurrence that justifies it.
+        // Rebind to the retained record so equal event text is not stored a second time.
+        previousRoundItems = currentRoundItems.ifEmpty { previousRoundItems }.mapNotNull { observed ->
+            retainedParts.lastOrNull { it == observed }
+        }.distinct()
         roundParts.clear()
         currentRoundItems.clear()
         currentRoundBytes = 0
@@ -271,23 +262,19 @@ public data class WatchdogBudget(
     /** V4-116: the MID-OUTPUT STALL-RE-ANCHOR tier — how long a round may sit silent AFTER the
      *  client has seen content before the proxy gives up waiting and resumes it itself.
      *
-     *  Why a tier of its own, rather than just a lower [streamIdle]. [streamIdle] is a STALL
-     *  DETECTOR: breaching it is an admission of defeat that ends the round, and its 300 s value is
-     *  inherited from codex-rs because 300 s is genuinely how long a legitimately-silent backend
-     *  may be. A breach of THIS tier is not defeat — it is the signal to CANCEL the round and
-     *  re-POST it from the salvage, which is invisible to the client (a proxy that owns the wire can
-     *  always resume; decided 2026-09-17) and costs one POST. Waiting 300 s to do
-     *  something we are willing to do at 20 s is the scar this tier exists to close: claude-deepseek
-     *  session b10459ba streamed 3810 content frames, went silent, sat through the whole 300 s
-     *  mid-output tier, and then ended the turn as an error even though the provider had been
-     *  MEASURED to continue from an assistant prefill.
+     *  Why a tier of its own, rather than just a lower [streamIdle]. Neither is a verdict. A silence past
+     *  [streamIdle] asks whether the path is alive and holds a path that answers (Knob.STREAM_IDLE_MS). A breach
+     *  of THIS tier CANCELS the round and re-POSTs it from the salvage, which is invisible to the client (a proxy
+     *  that owns the wire can always resume; decided 2026-09-17) and costs one POST. It closes a silence no path
+     *  check would end: claude-deepseek session b10459ba streamed 3810 content frames, went silent, and ended the
+     *  turn as an error even though the provider had been MEASURED to continue from an assistant prefill.
      *
      *  OFF BY DEFAULT ([Duration.INFINITE]), and the default is load-bearing rather than timid.
      *  Whether an early reap helps or hurts is a property of the PROVIDER, not of this class: a
      *  provider that cannot be handed a prefill (muse answers one with a 400 that Claude Code never
      *  retries — see PassthroughReanchorPolicy) has no continuation to be reaped INTO, so for
-     *  it an early reap converts a 300 s wait into an identical error 280 s sooner and can only
-     *  ever cost a slow-but-alive generation. The head that has been MEASURED to continue is the
+     *  it an early reap only reaches the same error sooner and can only ever cost a slow-but-alive
+     *  generation. The head that has been MEASURED to continue is the
      *  one that arms this, at construction (HeadBuildInputs), which is why the value travels on the
      *  budget the head already owns. [streamIdle] therefore stays the hard floor for a provider
      *  that never arms this tier, and for one whose continuation budget is spent (the controller

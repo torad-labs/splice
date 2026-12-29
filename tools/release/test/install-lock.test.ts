@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type Box, exe, failOnce, flatInstall, install, jarBytes, releasedInstall, removeSandboxes, sandbox, start, tree, until,
+  type Box, type Run, exe, failOnce, flatInstall, install, jarBytes, releasedInstall, removeSandboxes, sandbox, start, tree, until,
 } from "./install-fixture.ts";
 
 afterAll(() => {
@@ -90,7 +90,14 @@ async function installerHeldMidway(box: Box, env: Record<string, string> = {}) {
   const started = join(box.dir, "init-started");
   const gate = join(box.dir, "init-gate");
   const run = start(box, { ...env, FAKE_INIT_STARTED: started, FAKE_INIT_GATE: gate });
-  await until(started);
+  try {
+    await until(started);
+  } catch (late) {
+    // Nobody gets open() now: let the fake jar through its gate and see the installer gone before the sandbox is.
+    writeFileSync(gate, "");
+    await run.done;
+    throw late;
+  }
   return { ...run, open: () => writeFileSync(gate, "") };
 }
 
@@ -174,8 +181,9 @@ describe("two installers", () => {
     const started = join(box.dir, "seatd-started");
     const gate = join(box.dir, "seatd-gate");
     const first = start(box, { FAKE_SEATD_STARTED: started, FAKE_SEATD_GATE: gate });
-    await until(started);
+    let finished: Run;
     try {
+      await until(started);
       const competing = await install(box);
       expect(competing.code).toBe(1);
       expect(competing.out).toContain(REFUSED);
@@ -187,8 +195,8 @@ describe("two installers", () => {
       }
     } finally {
       writeFileSync(gate, "");
+      finished = await first.done;
     }
-    const finished = await first.done;
     expect(finished.code, finished.out).toBe(0);
 
     const after = await install(box);
@@ -198,31 +206,22 @@ describe("two installers", () => {
 });
 
 describe("a machine whose perl cannot take the lock", () => {
-  test("a perl that says the platform is unsupported stops the install before it changes anything", async () => {
-    const box = sandbox();
-    flatInstall(box, "9.8.0");
-    const before = tree(box.share);
-    rmSync(join(box.bin, "perl"));
-    exe(join(box.bin, "perl"), "#!/usr/bin/env bash\necho unsupported\n");
+  for (const [perl, does, said] of [
+    ["says the platform is unsupported", "echo unsupported", "cannot take the lock"],
+    ["fails without a word", "exit 1", "could not take the install lock"],
+  ] as const) {
+    test(`a perl that ${perl} stops the install before it changes anything`, async () => {
+      const box = sandbox();
+      flatInstall(box, "9.8.0");
+      const before = tree(box.share);
+      rmSync(join(box.bin, "perl"));
+      exe(join(box.bin, "perl"), `#!/usr/bin/env bash\n${does}\n`);
 
-    const r = await install(box);
+      const r = await install(box);
 
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("cannot take the lock");
-    expect(tree(box.share)).toEqual(before);
-  });
-
-  test("a perl that fails without a word stops the install before it changes anything", async () => {
-    const box = sandbox();
-    flatInstall(box, "9.8.0");
-    const before = tree(box.share);
-    rmSync(join(box.bin, "perl"));
-    exe(join(box.bin, "perl"), "#!/usr/bin/env bash\nexit 1\n");
-
-    const r = await install(box);
-
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("could not take the install lock");
-    expect(tree(box.share)).toEqual(before);
-  });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(said);
+      expect(tree(box.share)).toEqual(before);
+    });
+  }
 });

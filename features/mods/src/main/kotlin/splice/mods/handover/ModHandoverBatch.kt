@@ -2,6 +2,7 @@ package splice.mods.handover
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import splice.mods.events.ModTurnEvents
 import splice.mods.run.ModEvent
 import splice.mods.sessions.ModSessionEntry
 
@@ -44,11 +45,14 @@ public data class ModHandoverBatch(
     private fun bounded(): Boolean =
         events.size + starts.size <= MOD_HANDOVER_BATCH_SIZE && (dropped >= 0 && ordinal >= 0) &&
             accepted.size <= MOD_HANDOVER_RECEIPT_CAP && accepted.keys == acceptedAgeMs.keys &&
-            acceptedAgeMs.values.all { it >= 0 }
+            acceptedAgeMs.values.all { it >= 0 } && uncertain?.bounded() != false
 }
 
 @Serializable
-public data class ModHandoverReceipt(public val ordinal: Long, public val count: Int)
+public data class ModHandoverReceipt(public val ordinal: Long, public val count: Int) {
+    /** Whether one batch could have had this receipt. */
+    internal fun bounded(): Boolean = ordinal >= 0 && count in 0..MOD_HANDOVER_BATCH_SIZE
+}
 
 @Serializable
 public data class ModDelivery(
@@ -71,14 +75,5 @@ public data class ModDelivery(
 }
 
 internal object ModHandoverEvents {
-    public val names = setOf(
-        "session.start",
-        "session.end",
-        "turn.start",
-        "request.send",
-        "response.receive",
-        "stream.event",
-        "tool.call",
-        "turn.complete",
-    )
+    public val names = ModTurnEvents.names + setOf("session.start", "session.end")
 }

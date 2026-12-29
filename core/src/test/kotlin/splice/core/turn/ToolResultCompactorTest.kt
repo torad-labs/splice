@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.JsonWire
 
+private const val LONGEST_CODE_POINT = 4
+
 class ToolResultCompactorTest {
     @Test
     fun `whitespace changes only on opt-in and precedes accounting`() {
@@ -20,6 +22,7 @@ class ToolResultCompactorTest {
     fun `even tiny budgets include the marker and never cut a code point`() {
         val text = "é🍎字A".repeat(12)
         val size = text.encodeToByteArray().size
+        val marker = JsonWire.byteSize("\n[… omitted $size bytes …]")
         for (limit in 1..size) {
             val policy = ToolSurfacePolicy(maxToolResultBytes = limit)
             val result = ToolResultCompactor.compact(text, policy)
@@ -30,12 +33,14 @@ class ToolResultCompactorTest {
             assertEquals(limit != size, result.modified)
             if (limit == size) {
                 assertEquals(CompactedText(text, false, 0), result)
-            } else if ('\n' in actual) {
+            } else if (limit >= marker) {
                 val kept = actual.substringBefore('\n')
                 assertTrue(text.startsWith(kept))
                 val omitted = size - kept.encodeToByteArray().size
                 assertEquals(omitted, result.omittedBytes)
                 assertEquals("$kept\n[… omitted $omitted bytes …]", actual)
+                val unused = limit - JsonWire.byteSize(actual)
+                assertTrue(unused < LONGEST_CODE_POINT, "$unused of $limit bytes unused: $actual")
             } else {
                 assertTrue("[… omitted …]".startsWith(actual))
                 assertEquals(size, result.omittedBytes)

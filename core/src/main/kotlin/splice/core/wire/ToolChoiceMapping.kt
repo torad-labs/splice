@@ -2,8 +2,6 @@
 // and Responses carried byte-identical private copies (the v29 copies-drift class; review
 // 2026-07-22): auto/none map straight through, Anthropic "any" is OpenAI "required", and a named
 // tool becomes {"type":"function","function":{"name":...}}. Absent or unrecognized → "auto".
-// Named object since the 2026-08-16 style migration (HD-M8): the mapper crosses two wire vocabularies
-// and belongs to neither ToolChoice nor JsonElement. Same name, same body, same JSON.
 package splice.core.wire
 
 import kotlinx.serialization.json.JsonElement

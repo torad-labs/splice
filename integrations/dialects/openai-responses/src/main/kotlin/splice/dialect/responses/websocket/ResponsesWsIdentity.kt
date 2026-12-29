@@ -18,6 +18,8 @@ internal class ResponsesWsIdentity(
     private val session: ResponsesWsSession,
     private val log: LogSink,
 ) {
+    private val logKeys = WsLogKeys()
+
     data class PendingCommit(val request: JsonObject, val generation: Long, val epoch: Long) {
         /** call_ids of the client-executed calls this round's response emitted, gathered from the
          *  streamed output items as they close: this backend's terminal carries an EMPTY `output`
@@ -53,7 +55,7 @@ internal class ResponsesWsIdentity(
         val incomplete = type == "response.incomplete" ||
             JsonScalars.str((event["response"] as? JsonObject)?.get("status")) == "incomplete"
         if (type !in ResponsesRoundEnd.FAILED && !incomplete) return
-        log("[ws] ${logKey(key)} round ended on $type: ${pulse.ageAndRound()}\n")
+        log("[ws] ${logKeys.logKey(key)} round ended on $type: ${pulse.ageAndRound()}\n")
     }
 
     private fun commitResponse(chain: String, commit: PendingCommit, response: JsonObject?) {
@@ -169,10 +171,6 @@ internal class ResponsesWsIdentity(
         val bytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
         return bytes.take(DIGEST_BYTES).joinToString("") { "%02x".format(it) }
     }
-
-    /** The operator-facing form: keys are long and carry raw client text, so daemon.log gets a
-     *  short stable digest instead of the key itself. */
-    fun logKey(key: String): String = "ws-" + Integer.toHexString(key.hashCode())
 
     /** A body we cannot parse is a body we must not chain: fall back to SSE, which sends the
      *  original bytes untouched. */

@@ -9,16 +9,17 @@ import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 
 internal class PerfDimensionMetadataBoundaryTest {
+    private val emitted = mutableListOf<PerfObservation>()
+    private var now = 0L
+    private val recorder = PerfRecorder(
+        PerfIdentity("boot", "build", "version", "revision"),
+        PerfObserver { emitted += it; true },
+        ElapsedClock { now },
+        WallClock { now },
+    )
+
     @Test
     fun `recorder preserves exact accepted boundaries and redacts invalid link metadata`() {
-        val emitted = mutableListOf<PerfObservation>()
-        val recorder = PerfRecorder(
-            PerfIdentity("boot", "build", "version", "revision"),
-            PerfObserver { emitted += it; true },
-            ElapsedClock { 0L },
-            WallClock { 0L },
-        )
-
         assertTrue(
             recorder.emit(
                 PerfScope(head = "H".repeat(127) + "/", model = "M".repeat(129)),
@@ -55,14 +56,6 @@ internal class PerfDimensionMetadataBoundaryTest {
 
     @Test
     fun `recorder rejects non-ASCII newline uppercase and over-limit metadata at output`() {
-        val emitted = mutableListOf<PerfObservation>()
-        val recorder = PerfRecorder(
-            PerfIdentity("boot", "build", "version", "revision"),
-            PerfObserver { emitted += it; true },
-            ElapsedClock { 0L },
-            WallClock { 0L },
-        )
-
         recorder.emit(
             PerfScope(head = "_starts-with-punctuation", model = "m\nmodel"),
             PerfEventKind.PROTOCOL_PROGRESS,
@@ -89,13 +82,6 @@ internal class PerfDimensionMetadataBoundaryTest {
 
     @Test
     fun `no observation of a request or its attempts and tools carries text that was not checked`() {
-        val emitted = mutableListOf<PerfObservation>()
-        val recorder = PerfRecorder(
-            PerfIdentity("boot", "build", "version", "revision"),
-            PerfObserver { emitted += it; true },
-            ElapsedClock { 0L },
-            WallClock { 0L },
-        )
         val unchecked = PerfScope(head = "head\nsecret", model = "model\nsecret", transport = "secret", work = "secret")
         val links = PerfLinks(
             sessionId = "session\nsecret",
@@ -133,14 +119,6 @@ internal class PerfDimensionMetadataBoundaryTest {
 
     @Test
     fun `a request reports its first byte and first content once however many frames follow`() {
-        val emitted = mutableListOf<PerfObservation>()
-        var now = 0L
-        val recorder = PerfRecorder(
-            PerfIdentity("boot", "build", "version", "revision"),
-            PerfObserver { emitted += it; true },
-            ElapsedClock { now },
-            WallClock { now },
-        )
         val request = recorder.request(PerfScope(head = "head"), 0L, 0L)
         listOf(FIRST_TEXT, FIRST_TEXT, FIRST_TOOL).forEach { content ->
             now += 10

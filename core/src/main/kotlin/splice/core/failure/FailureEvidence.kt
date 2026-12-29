@@ -1,7 +1,5 @@
 // NEW: failure-handling slice 1 (2026-10-26). What a failure left behind for the journal, the trace and the perf
-// row. The cause decides what happens; the evidence only records it. Slice 1 carries what today's sites hand on:
-// the sentence today's renderers write, the provider's status and the provider's own words for the console's
-// Requests list. Later slices add a field when the reader that fills it lands.
+// row. The cause decides what happens; the evidence only records it.
 package splice.core.failure
 
 /** [message]: the sentence today's renderers write for this failure, or the exception's text. [status]: the

@@ -75,13 +75,10 @@ internal class DecodeScratch {
     }
 
     private fun saveCarry() {
-        // Remaining is always a partial codepoint (<= 3 bytes) under UTF-8; clamp defensively.
-        val keep = inputBuf.remaining().coerceAtMost(carry.size)
-        if (keep > 0) {
-            inputBuf.position(inputBuf.limit() - keep)
-            inputBuf.get(carry, 0, keep)
-        }
-        carryLen = keep
+        // The decoder replaces every malformed byte, so what it leaves is the start of one split codepoint: three bytes
+        // at most.
+        carryLen = inputBuf.remaining()
+        inputBuf.get(carry, 0, carryLen)
     }
 }
 

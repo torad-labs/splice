@@ -36,7 +36,6 @@ import splice.client.mcp.McpHubFront
 import splice.client.mcp.McpHubLaunch
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpServiceRegistry
-import splice.client.mcp.PluginFlagGate
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
@@ -85,7 +84,7 @@ class LaunchWordsHttpTest(@param:TempDir private val home: Path) {
             { "k" },
             McpHubFront(0, paths.stateDir),
             {},
-            PluginFlagGate("unused"),
+            { false },
             HostedMcpOverlay(home, sharing, paths.stateDir, {}, registry = registry, services = services),
         )
     }

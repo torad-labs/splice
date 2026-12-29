@@ -181,6 +181,21 @@ class DesktopModeServersTest {
     }
 
     @Test
+    fun `a server kept out of Desktop is not brought in from the person's regular Desktop either`() {
+        Files.createDirectories(home)
+        val regular = Files.createDirectories(tmp.resolve("config/Claude")).resolve("claude_desktop_config.json")
+        Files.writeString(regular, """{"mcpServers":{"notes":{"command":"notes"},"exa":{"command":"exa"}}}""")
+        Files.writeString(tmp.resolve("splice.toml"), "[desktop]\nmcp_exclude = [\"exa\"]\n")
+        assertTrue(commandSync())
+        assertEquals(setOf("notes"), servers().keys)
+
+        val config = profile.resolve("claude_desktop_config.json")
+        Files.writeString(config, """{"mcpServers":{"exa":{"command":"/opt/exa"}}}""")
+        commandSync()
+        assertEquals(setOf("exa", "notes"), servers().keys, "one the person put in this Desktop stays")
+    }
+
+    @Test
     fun `a server of the person's in Desktop's own file under a mode's name stays, and the mode's row says so`() {
         Files.createDirectories(home)
         val config = Files.createDirectories(profile).resolve("claude_desktop_config.json")

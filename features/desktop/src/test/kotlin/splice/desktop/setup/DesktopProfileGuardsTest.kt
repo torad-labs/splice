@@ -93,6 +93,27 @@ class DesktopProfileGuardsTest {
     }
 
     @Test
+    fun `a skill whose listing could not be written is given at the next sync`() {
+        val mine = Files.createDirectories(tmp.resolve(".claude/skills/mine"))
+        Files.writeString(mine.resolve("SKILL.md"), "---\nname: mine\ndescription: my own\n---\n")
+        val target = Files.createDirectories(tmp.resolve("config/claude-splice/Claude-3p"))
+        val plugin = target.resolve("local-agent-mode-sessions/skills-plugin/org/account")
+        Files.createDirectories(plugin.resolve("skills"))
+        val manifest = Files.writeString(plugin.resolve("manifest.json"), """{"skills":[]}""")
+        val sync = DesktopProfileSync(env, "Linux", tmp, mcp = { DesktopMcpWanted() })
+        Files.setPosixFilePermissions(plugin, PosixFilePermissions.fromString("r-xr-xr-x"))
+        try {
+            assertThrows(IOException::class.java) { sync.syncInto(target) }
+        } finally {
+            Files.setPosixFilePermissions(plugin, PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+
+        assertTrue(sync.syncInto(target))
+        assertTrue("my own" in Files.readString(manifest), Files.readString(manifest))
+        assertTrue(Files.isRegularFile(plugin.resolve("skills/mine/SKILL.md")))
+    }
+
+    @Test
     fun `a read-only folder is copied read-only and a link that climbs out as written is dropped`() {
         val ext = Files.createDirectories(tmp.resolve("src/ext"))
         val locked = Files.createDirectories(ext.resolve("locked"))

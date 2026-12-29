@@ -476,6 +476,8 @@
     hdRight.append(modQuickToggle(m, displayName, blocked), pill, chev);
     hd.append(toggle, hdRight);
     card.append(hd);
+    // the switch is saved; the Claude Desktop folders named here still hold the list from before it
+    if (m.not_published?.length) card.append(h('div', 'mod-callout', `Saved, but Claude Desktop was not updated: ${m.not_published.join('; ')}`));
 
     const info = h('div', 'mod-info');
     info.append(h('p', 'mod-summary', m.summary || displayName));

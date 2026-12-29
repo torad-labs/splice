@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, posix, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { compilerArray as array, compilerArtifact as artifact, compilerHash as hash, compilerObject as object, compilerString as string, compilerStrings as strings, freezeCompilerFacts, verifyCompilerArtifact } from "./current-compiler-evidence";
+import { compilerArray as array, compilerArtifact as artifact, compilerExternPaths, compilerHash as hash, compilerObject as object, compilerString as string, compilerStrings as strings, freezeCompilerFacts, verifyCompilerArtifact } from "./current-compiler-evidence";
 import type { CompilerDef } from "./current-compiler-format";
 import type { CompilerArtifact, CompilerBindingIndex, CompilerDeclaration, CompilerExpectation, CompilerImmutableFile, CompilerNamespace, CompilerRange, CompilerReference, CompilerSourceIdentity } from "./current-compiler-types";
 
@@ -56,9 +56,8 @@ function argsMatch(crate: CompilerDriverProof["crates"][number]): void {
   if (at < 0 || args[at + 1] !== crate.crate || !args.includes("--emit=metadata") || !args.includes("-Zno-steal-thir=yes") || args.some(arg => arg.startsWith("-Zunpretty"))) throw new Error("compiler driver argv differs");
   const cfgs = args.flatMap((arg, index) => arg === "--cfg" ? [args[index + 1]!] : arg.startsWith("--cfg=") ? [arg.slice(6)] : []);
   const features = cfgs.flatMap(cfg => /^feature="([^"]+)"$/.exec(cfg)?.[1] ? [/^feature="([^"]+)"$/.exec(cfg)![1]!] : []);
-  const externs = args.flatMap((arg, index) => arg === "--extern" ? [args[index + 1]!.slice(args[index + 1]!.indexOf("=") + 1)] : []);
   if (JSON.stringify([...cfgs].sort()) !== JSON.stringify([...crate.cfgs].sort()) || JSON.stringify(features.sort()) !== JSON.stringify([...crate.features].sort())) throw new Error("compiler driver cfg/feature identity differs");
-  if (JSON.stringify(externs.sort()) !== JSON.stringify(crate.externs.map(item => item.path).sort())) throw new Error("compiler driver extern argv differs");
+  if (JSON.stringify(compilerExternPaths(args).sort()) !== JSON.stringify(crate.externs.map(item => item.path).sort())) throw new Error("compiler driver extern argv differs");
 }
 async function* rows(file: CompilerArtifact): AsyncIterable<Record<string, unknown>> {
   if (file.bytes > MAX_FACT_BYTES || (await stat(file.path)).size !== file.bytes) throw new Error("compiler facts size differs or exceeds its bound");

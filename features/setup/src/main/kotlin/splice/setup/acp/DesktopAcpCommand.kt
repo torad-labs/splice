@@ -20,6 +20,7 @@ import splice.core.util.TopologyRefusal
 import splice.desktop.acp.DesktopPeerReceiptStore
 import splice.desktop.acp.DesktopPeerSocketConfig
 import splice.desktop.acp.DesktopPeerSocketFactory
+import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.command.peer.PEER_NAME_ENV
@@ -48,7 +49,9 @@ internal class DesktopAcpCommand(private val env: EnvReader, private val err: Te
         val io = ProcessDispatchers().io()
         val hookScope = LifecycleScope(io)
         return try {
-            val hooks = DesktopAcpHooks(env, hookScope, log).build()
+            // A declared harness names no provider of splice's; one that runs agy runs on Antigravity.
+            val agy = Path.of(launch.command.first()).fileName.toString() == "agy"
+            val hooks = DesktopAcpHooks(env, hookScope, log, provider = ANTIGRAVITY_KEY.takeIf { agy }).build()
             val session = DesktopAcp(launch.args, cwd, env, io, log, agy = launch.command)
             session.run(System.`in`, System.out, hooks, peerWiring(launch, cwd, io, log))
         } finally {

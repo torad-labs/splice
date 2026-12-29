@@ -98,10 +98,6 @@ private const val BAND_CHARS = 30
 /** Past the promote floor (40), so the turn's own thinking is picked as the text. */
 private const val PROMOTED_CHARS = 45
 
-/** A config word as the display it names; anything else reads as OFF, as the config reader does. */
-private fun displayOf(raw: String): ReasoningDisplay =
-    ReasoningDisplay.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ReasoningDisplay.OFF
-
 class TurnPipelineTest {
     @TempDir
     lateinit var tmp: Path
@@ -113,10 +109,10 @@ class TurnPipelineTest {
         mirrorReasoning = mirrorReasoning,
     )
 
-    private fun meta(showReasoning: String, compact: Boolean = false) = TurnMeta(
+    private fun meta(showReasoning: ReasoningDisplay, compact: Boolean = false) = TurnMeta(
         compact = compact,
         reasoning = TurnReasoning(
-            showReasoning = displayOf(showReasoning),
+            showReasoning = showReasoning,
             effort = "medium",
             summary = null,
             budgetTokens = null,
@@ -156,13 +152,12 @@ class TurnPipelineTest {
     private val bandThinking = "x".repeat(BAND_CHARS)
 
     private suspend fun run(
-        mirrorReasoning: Boolean,
-        showReasoning: String,
+        showReasoning: ReasoningDisplay,
         thinking: String,
         emittedThinking: Boolean = false,
     ): RecTerminal {
         val rec = RecTerminal()
-        pipeline(mirrorReasoning).finishStream(
+        pipeline().finishStream(
             rec,
             outcome(thinking, emittedThinking),
             meta(showReasoning),
@@ -174,12 +169,12 @@ class TurnPipelineTest {
     /** [run]'s compact sibling, returning the pipeline's own OUTCOME TAG alongside the terminal:
      *  `empty_compact` and `empty_model` both reach the wire as the same OVERLOADED shape, so the
      *  terminal alone cannot tell the compact gate from the non-compact one. */
-    private suspend fun runCompact(thinking: String, mirrorReasoning: Boolean = false): Pair<RecTerminal, String> {
+    private suspend fun runCompact(thinking: String): Pair<RecTerminal, String> {
         val rec = RecTerminal()
-        val tag = pipeline(mirrorReasoning).finishStream(
+        val tag = pipeline().finishStream(
             rec,
             outcome(thinking),
-            meta("text", compact = true),
+            meta(ReasoningDisplay.TEXT, compact = true),
             elapsedMs = 1,
         )
         return rec to tag
@@ -212,7 +207,7 @@ class TurnPipelineTest {
     @Test
     fun `a zero-content turn ends as overloaded, not api_error, so the client retries it`() = runTest {
         val rec = RecTerminal()
-        pipeline().finishStream(rec, outcome(thinking = ""), meta("text"), elapsedMs = 1)
+        pipeline().finishStream(rec, outcome(thinking = ""), meta(ReasoningDisplay.TEXT), elapsedMs = 1)
 
         assertEquals("error", rec.ending, "a zero-content turn is an error ending, not a clean one")
         assertEquals(
@@ -231,7 +226,7 @@ class TurnPipelineTest {
         val tag = pipeline().finishStream(
             rec,
             outcome(thinking = "").let { it.copy(text = it.text.copy(bodyText = "\n\n", emittedText = true)) },
-            meta("text", compact = true),
+            meta(ReasoningDisplay.TEXT, compact = true),
             elapsedMs = 1,
         )
         assertEquals("error", rec.ending, "a blank summary must not end clean")
@@ -242,7 +237,7 @@ class TurnPipelineTest {
     @Test
     fun `the default pipeline keeps the reasoning mirror locked off`() = runTest {
         val rec = RecTerminal()
-        pipeline().finishStream(rec, outcome(bandThinking), meta("text"), elapsedMs = 1)
+        pipeline().finishStream(rec, outcome(bandThinking), meta(ReasoningDisplay.TEXT), elapsedMs = 1)
         assertEquals("error", rec.ending)
         assertEquals(ErrorType.OVERLOADED, rec.errorType) // V4-42: the empty_model branch, retryable
         assertTrue(rec.texts.isEmpty(), "nothing may reach the wire when the turn errors")
@@ -250,7 +245,7 @@ class TurnPipelineTest {
 
     @Test
     fun `the band is an honest error when reasoning is not displayed as text`() = runTest {
-        val rec = run(mirrorReasoning = false, showReasoning = "hide", thinking = bandThinking)
+        val rec = run(showReasoning = ReasoningDisplay.OFF, thinking = bandThinking)
         assertEquals("error", rec.ending)
         assertEquals(ErrorType.OVERLOADED, rec.errorType) // V4-42: the empty_model branch, retryable
     }
@@ -268,8 +263,7 @@ class TurnPipelineTest {
     @Test
     fun `a native thinking block covers the turn even though the text mirror will not fire`() = runTest {
         val rec = run(
-            mirrorReasoning = false,
-            showReasoning = "thinking",
+            showReasoning = ReasoningDisplay.THINKING,
             thinking = bandThinking,
             emittedThinking = true,
         )
@@ -294,7 +288,7 @@ class TurnPipelineTest {
             compactStats = CompactStats(tmp.resolve("compact.jsonl")),
             log = { lines.add(it) },
             clampOutput = { it },
-        ).finishStream(rec, success, meta("thinking"), elapsedMs = 1)
+        ).finishStream(rec, success, meta(ReasoningDisplay.THINKING), elapsedMs = 1)
         // Claude Code's prompt-suggestion requests ask for silence ("Or nothing"); this is that answer.
         assertEquals("empty_message", tag)
         assertEquals("terminal", rec.ending)
@@ -311,7 +305,7 @@ class TurnPipelineTest {
         val tag = pipeline().finishStream(
             rec,
             outcome("", messageClosed = true),
-            meta("text", compact = true),
+            meta(ReasoningDisplay.TEXT, compact = true),
             elapsedMs = 1,
         )
         assertEquals("empty_compact", tag)
@@ -321,7 +315,7 @@ class TurnPipelineTest {
     @Test
     fun `above the promote floor still promotes to text and never errors`() = runTest {
         val long = "x".repeat(PROMOTED_CHARS)
-        val rec = run(mirrorReasoning = false, showReasoning = "text", thinking = long)
+        val rec = run(showReasoning = ReasoningDisplay.TEXT, thinking = long)
         assertEquals("terminal", rec.ending)
         assertTrue(rec.texts.any { it == long }, "promote-to-text must emit the thinking verbatim")
     }
@@ -332,7 +326,7 @@ class TurnPipelineTest {
         pipeline().finishStream(
             rec,
             outcome("x".repeat(PROMOTED_CHARS), stopSequence = "</block>"),
-            meta("text"),
+            meta(ReasoningDisplay.TEXT),
             elapsedMs = 1,
         )
         assertEquals("terminal", rec.ending)
@@ -350,7 +344,7 @@ class TurnPipelineTest {
         )
         terminal.inputJsonDelta(terminal.openTool("toolu_1", "Write"), "{\"path\":\"a")
         val cut = outcome("x".repeat(PROMOTED_CHARS)).copy(incomplete = true, shape = ResponseShape(callCut = true))
-        val tag = pipeline().finishStream(terminal, cut, meta("text"), elapsedMs = 1)
+        val tag = pipeline().finishStream(terminal, cut, meta(ReasoningDisplay.TEXT), elapsedMs = 1)
         assertEquals("ok", tag)
         assertEquals(200, terminal.httpStatus())
         val body = terminal.responseBody()
@@ -358,13 +352,10 @@ class TurnPipelineTest {
         assertEquals(JsonArray(emptyList()), body["content"], "no reasoning text and no half call")
     }
 
-    // THE COMPACT HALF OF THE HONESTY GATE. Every case above builds `compact = false`, so only the
-    // `empty_model` arm was ever exercised — the `empty_compact` arm beside it had no coverage of
-    // any kind. It is the higher-stakes of the two: an empty SUCCESS on a compact turn makes Claude
-    // Code store a blank summary and lose the conversation thread, silently and unrecoverably. The
-    // gate must therefore fire on `compact` REGARDLESS of the mirror band the cases above map out,
-    // because the mirror is off for compact by construction (Mirror.willMirror: "compact is a
-    // text-only summarizer turn").
+    // THE COMPACT HALF OF THE HONESTY GATE, the higher-stakes of the two: an empty SUCCESS on a compact turn makes
+    // Claude Code store a blank summary and lose the conversation thread, silently and unrecoverably. The gate must
+    // therefore fire on `compact` REGARDLESS of the mirror band the cases above map out, because the mirror is off
+    // for compact by construction (Mirror.willMirror: "compact is a text-only summarizer turn").
 
     // DR-126: the (compact, no-text, tooled) shape fell through BOTH recorders — the promote
     // branch skips on hasToolUse and the model_text arm requires emittedText — so the compact
@@ -383,7 +374,7 @@ class TurnPipelineTest {
         val tag = pipeline(mirrorReasoning = false).finishStream(
             rec,
             tooled,
-            meta("text", compact = true),
+            meta(ReasoningDisplay.TEXT, compact = true),
             elapsedMs = 1,
         )
         assertEquals(mapOf("tooled_no_text" to 1), recordedCompact().byOutcome, "the shape must get a row")
@@ -427,9 +418,6 @@ class TurnPipelineTest {
     // Splitting them this way is the point: a cell here that still expected OVERLOADED would be
     // testing a decision this file no longer makes, and would have gone red for the right reason
     // only after someone re-implemented the rule in the wrong place.
-    //
-    // MUTATION PROOF (recorded in the ledger): drop `permanent = outcome.permanent` from the
-    // emitError call in TurnPipeline.finishStream and the permanent cell below goes red BY NAME.
 
     @Test
     fun `the pipeline hands the emitter the failure's own type and permanence`() = runTest {
@@ -451,7 +439,7 @@ class TurnPipelineTest {
                     at = MID,
                     evidence = FailureEvidence("upstream stream ended without response.completed"),
                 ),
-                meta("text"),
+                meta(ReasoningDisplay.TEXT),
                 elapsedMs = 1,
             )
             assertEquals("error", rec.ending)

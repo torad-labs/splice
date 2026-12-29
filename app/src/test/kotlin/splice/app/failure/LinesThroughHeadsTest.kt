@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.failure.ClientLines.assertLine
+import splice.app.failure.ClientLines.lineOf
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
@@ -33,9 +35,6 @@ import splice.head.scripted.withScriptedHeads
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
-
-/** The prefix every line a person reads opens with. */
-private const val PREFIX = "[splice] "
 
 /** When Muse answered its 429 (Oct 25), the reset it stated in its words (trace 0768bed1a506), and
  *  how a person reads that reset in Chicago. */
@@ -121,7 +120,7 @@ class LinesThroughHeadsTest {
 
             val answer = head.client.send()
 
-            val notices = answer.notices.filter { it.startsWith(PREFIX) }
+            val notices = answer.notices.filter { it.startsWith(LINE_PREFIX) }
             assertEquals(1, notices.size, "one line per recovery episode: ${answer.notices}")
             assertTrue(notices.single().endsWith(CARRIES_ON), notices.single())
             assertTrue(answer.contentBeforeError, answer.describe())
@@ -274,9 +273,8 @@ class LinesThroughHeadsTest {
 
             val answer = head.client.send(ClientRequest(text = "x".repeat(LARGE_REQUEST_CHARS)))
 
-            val line = lineOf(answer)
-            assertTrue("more than the" in line, line)
-            assertTrue("MB" in line || "KB" in line, line)
+            // 40,000,000 characters and the envelope around them, against the 33,554,432 bytes a head accepts.
+            assertLine(answer, "This request is 38 MB, more than the 32 MB splice accepts")
         }
     }
 
@@ -391,18 +389,6 @@ class LinesThroughHeadsTest {
                 }
             }
         }
-
-    /** The line the client was given: an in-band error event's message, or the error body of a status. */
-    private fun lineOf(answer: ClientAnswer): String {
-        val message = answer.error?.message ?: ""
-        assertTrue(message.startsWith(PREFIX), "a person reads one [splice] line: ${answer.describe()}")
-        return message
-    }
-
-    private fun assertLine(answer: ClientAnswer, fragment: String) {
-        val line = lineOf(answer)
-        assertTrue(fragment in line, "says \"$fragment\": $line")
-    }
 
     /** A 429 with an exhausted bucket's stated reset, or a throttle that states none. */
     private fun limited(resetsAt: Instant?): ScriptedReply = reply {

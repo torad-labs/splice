@@ -245,15 +245,7 @@ class DescriptorAdoptionTest {
     }
 
     @Test
-    fun `a hand-off that is not a listening loopback socket is refused, with the reason`() {
-        // Descriptor 0 is this JVM's stdin: a real descriptor, not a socket, which is the shape a manager that
-        // passed the wrong thing produces.
-        val notASocket = DescriptorAdoption().adopt(mapOf(CONTROL to 0), mapOf(CONTROL to 1))
-        assertTrue(assertInstanceOf<Adoption.Refused>(notASocket).reasons.single().startsWith("malformed"))
-    }
-
-    @Test
-    fun `server listener adopts non-loopback IPv4 and IPv6 sockets while control still refuses them`() {
+    fun `server listener adopts non-loopback IPv4 and IPv6 sockets while control refuses them and what is no socket`() {
         val wildcardV4 = Manager(SocketProtocolFamily.INET, InetAddress.getByName("0.0.0.0"))
         val wildcardV6 = Manager(SocketProtocolFamily.INET6, InetAddress.getByName("::"))
         try {
@@ -268,6 +260,11 @@ class DescriptorAdoptionTest {
                 mapOf(CONTROL to wildcardV6.port),
             )
             assertTrue(assertInstanceOf<Adoption.Refused>(refusedV6).reasons.single().startsWith("wrong_endpoint"))
+
+            // Descriptor 0 is this JVM's stdin: a real descriptor, not a socket, which is the shape a manager that
+            // passed the wrong thing produces.
+            val notASocket = DescriptorAdoption().adopt(mapOf(CONTROL to 0), mapOf(CONTROL to 1))
+            assertTrue(assertInstanceOf<Adoption.Refused>(notASocket).reasons.single().startsWith("malformed"))
 
             // Server adopts 0.0.0.0 and serves real HTTP on it.
             val adoptedV4 = assertInstanceOf<Adoption.Ready>(

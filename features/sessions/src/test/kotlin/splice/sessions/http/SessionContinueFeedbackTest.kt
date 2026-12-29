@@ -12,7 +12,6 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -55,7 +54,7 @@ class SessionContinueFeedbackTest {
     private var configFolder: Path? = null
 
     /** What the registry reads once a stop the move pressed lands: idle at its prompt, unless a test says otherwise. */
-    private var stoppedTo: () -> Unit = { leadIdle() }
+    private var stoppedTo: () -> Unit = { rig.leadIs(null) }
 
     /** JSON written over many lines, as a writer that indents it leaves it. */
     private val spread = Json { prettyPrint = true }
@@ -112,25 +111,6 @@ class SessionContinueFeedbackTest {
 
     private fun relaunch(session: String) = runBlocking { continueOn.relaunch(session) }
 
-    /** The lead's client reports a turn in flight, as Claude Code writes it to its registry file. */
-    private fun leadWorking() {
-        val file = rig.tmp.resolve("sessions/1.json")
-        Files.writeString(file, Files.readString(file).replace("{", """{"status":"busy","""))
-    }
-
-    private fun leadIdle() {
-        val file = rig.tmp.resolve("sessions/1.json")
-        Files.writeString(file, Files.readString(file).replace(""""status":"busy",""", ""))
-    }
-
-    /** The lead's client rewrites its registration's status, as Claude Code does when its state changes: "busy" in a
-     *  turn, "shell" idle at its prompt with background shells running. */
-    private fun leadIs(status: String) {
-        val file = rig.tmp.resolve("sessions/1.json")
-        val row = rig.json(Files.readString(file)) - "status" + ("status" to JsonPrimitive(status))
-        Files.writeString(file, JsonObject(row).toString())
-    }
-
     /** A feedback draft as Claude Code 2.1.310 writes one: from [session], "queued" in [status] until it is sent. */
     private fun draftText(session: String, status: String): String =
         """{"type":"bug","title":"a tool call failed","details":"the edit did not apply",""" +
@@ -176,7 +156,7 @@ class SessionContinueFeedbackTest {
 
         val idle = move(LEAD, """{"head":"codex","model":"gpt-6-sol"}""")
         val cleared = move(LEAD, """{"head":"codex","clear":true}""")
-        leadWorking()
+        rig.leadIs("busy")
         val working = move(LEAD, """{"head":"codex"}""")
 
         for (reply in listOf(idle, cleared, working)) {
@@ -195,9 +175,9 @@ class SessionContinueFeedbackTest {
     fun `a stopped turn that leaves a feedback draft gets no exit, and the session stays where it is`() {
         panes.remember(LEAD, leadPane)
         configFolder = tmp.resolve("home/.claude-claudex")
-        leadWorking()
+        rig.leadIs("busy")
         stoppedTo = {
-            leadIdle()
+            rig.leadIs(null)
             keepDraft(draftText(LEAD, "queued"))
         }
 
@@ -220,9 +200,9 @@ class SessionContinueFeedbackTest {
         panes.remember(LEAD, leadPane)
         for (left in listOf("shell", "busy")) {
             configFolder = Files.createDirectories(tmp.resolve("folders/$left"))
-            leadIs("busy")
+            rig.leadIs("busy")
             stoppedTo = {
-                leadIs(left)
+                rig.leadIs(left)
                 keepDraft(draftText(LEAD, "queued"))
             }
             val pressed = terminal.pressed.size

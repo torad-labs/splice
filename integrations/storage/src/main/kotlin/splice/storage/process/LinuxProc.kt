@@ -72,17 +72,21 @@ public class LinuxProc(private val root: Path = linuxProcRoot) {
         val lock = Regex("""lock:\s+\d+:\s+POSIX\s+ADVISORY\s+WRITE\s+$pid\s+\S+\s+0\s+EOF""")
         val directory = process(pid)
         Files.newDirectoryStream(directory.resolve("fd")).use { descriptors ->
-            descriptors.any { fd ->
-                Files.isSameFile(fd, file) &&
-                    Files.readAllLines(directory.resolve("fdinfo").resolve(fd.fileName)).any(lock::matches) &&
-                    Files.isSameFile(fd, file)
-            }
+            descriptors.any { fd -> locks(fd, file, directory.resolve("fdinfo").resolve(fd.fileName), lock) }
         }
     } catch (failure: IOException) {
         HandledFailures.record("proc.lock_unavailable", failure)
         false
     } catch (failure: SecurityException) {
         HandledFailures.record("proc.lock_denied", failure)
+        false
+    }
+
+    /** Whether [fd] is [file], held under [lock] by its [info]. One closed meanwhile holds nothing. */
+    private fun locks(fd: Path, file: Path, info: Path, lock: Regex): Boolean = try {
+        Files.isSameFile(fd, file) && Files.readAllLines(info).any(lock::matches) && Files.isSameFile(fd, file)
+    } catch (closed: NoSuchFileException) {
+        HandledFailures.record("proc.fd_closed", closed)
         false
     }
 

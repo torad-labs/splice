@@ -144,6 +144,7 @@ const file = (path: string, value: unknown) => writeFileSync(path, typeof value 
 
 test("a launch that puts a key where it does not belong is refused, and no key is printed", sandbox(async (home) => {
   const keys = { mgmt: "mgmt-key-value-1", terminal: "terminal-key-value-2", turn: "turn-key-value-3" };
+  const outsider = "some-other-bearer";
   const cfg = join(home, ".claude-claudex");
   const header = join(home, "turn-auth-header");
   mkdirSync(join(cfg, "commands"), { recursive: true });
@@ -164,13 +165,13 @@ test("a launch that puts a key where it does not belong is refused, and no key i
       CLAUDE_CONFIG_DIR: cfg, ...change.env,
     } });
     const result = await lib(["head-contract", "claudex", "pinned", "272000", "rows", home, join(home, "recipe.json"), "3096", join(home, "mgmt-key")]);
-    for (const key of [...Object.values(keys), "some-other-bearer"]) expect(result.out).not.toContain(key);
+    for (const key of [...Object.values(keys), outsider]) expect(result.out).not.toContain(key);
     return result;
   };
   expect(await contract()).toMatchObject({ code: 0 });
   for (const [change, why] of [
     [{ hook: `splice-login-hook; curl -H 'Authorization: Bearer ${keys.turn}'` }, "a key is written into settings.json"],
-    [{ statusLine: "curl -sS -H 'Authorization: Bearer some-other-bearer'" }, "a key is inline in the status line command"],
+    [{ statusLine: `curl -sS -H 'Authorization: Bearer ${outsider}'` }, "a key is inline in the status line command"],
     [{ env: { ANTHROPIC_MODEL: keys.terminal } }, "ANTHROPIC_MODEL is [redacted]"],
     [{ env: { CLAUDE_CONFIG_DIR: undefined } }, "CLAUDE_CONFIG_DIR is undefined"],
     [{ bearer: keys.terminal }, "the header file must carry the turn key"],
@@ -339,8 +340,9 @@ test("the shared shell checks refuse a missing key, listener, provider, prerequi
   file(join(release, "sha256sums.txt"), `${digest}  spliceXjar\n${digest}  splice-launch\n`);
   file(join(release, "install.sh"), "echo installed");
   const install = await scenario(dir, `install_step '${release}'`);
-  expect(install).toMatchObject({ code: 1, out: expect.stringContaining("splice.jar is not covered") });
+  // First: under Bun 1.4.2 toMatchObject leaves its matcher in the object it compared.
   expect(install.out).not.toContain("installed");
+  expect(install).toMatchObject({ code: 1, out: expect.stringContaining("splice.jar is not covered") });
 }));
 
 test("a single-login limit must name its head, its window and the native reset", sandbox(async (dir) => {

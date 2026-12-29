@@ -212,8 +212,7 @@ internal class HeadAnswers(
                             ?: return@coroutineScope idled(call, answered, wire, wait.idleMs)
                         val piece = next.getOrElse { failure ->
                             brokeOff(failure, answered)
-                            wire.error(said(HttpStatus.BAD_GATEWAY, answered.cut))
-                            return@coroutineScope
+                            return@coroutineScope cutShort(call, answered, wire)
                         }
                         if (piece == null) return@coroutineScope ended(call, answered, wire, edited)
                         idle.heard(piece)
@@ -251,6 +250,13 @@ internal class HeadAnswers(
         }
         if (whole) return
         log("[${speaker.tag}] ${answered.cut}: its stream ended before its last event did\n")
+        cutShort(call, answered, wire)
+    }
+
+    /** Ends the client's stream, cut short of [answered]'s last event, with the relay's error event. The ledger reads
+     *  the turn as a 502. */
+    private suspend fun cutShort(call: ApplicationCall, answered: Sent.Answered, wire: QuietWire) {
+        AnsweredStatus.late(call, HttpStatus.BAD_GATEWAY)
         wire.error(said(HttpStatus.BAD_GATEWAY, answered.cut))
     }
 

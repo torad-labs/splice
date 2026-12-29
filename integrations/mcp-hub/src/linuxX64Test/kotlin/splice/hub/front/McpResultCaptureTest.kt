@@ -2,15 +2,38 @@
 
 package splice.hub.front
 
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
+import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import platform.posix.F_SETLK
+import platform.posix.F_WRLCK
+import platform.posix.O_WRONLY
+import platform.posix.SEEK_SET
+import platform.posix.SIGKILL
+import platform.posix._exit
+import platform.posix.close
+import platform.posix.fcntl
+import platform.posix.flock
+import platform.posix.fork
+import platform.posix.kill
 import platform.posix.mkdtemp
+import platform.posix.open
+import platform.posix.pipe
+import platform.posix.read
 import platform.posix.rmdir
+import platform.posix.sleep
 import platform.posix.unlink
+import platform.posix.waitpid
 import splice.hub.http.JsonText
 import splice.hub.http.Rpc
 import splice.hub.io.Clock
@@ -23,6 +46,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class McpResultCaptureTest {
     private val server = "server"
@@ -123,6 +147,23 @@ class McpResultCaptureTest {
         }
     }
 
+    @Test
+    fun aLockAnotherProcessKeepsHoldsUpTheFrontOnlyBriefly() {
+        val fixture = NativeReceiptFixture(filename)
+        val owner = fixture.lockedElsewhere()
+        try {
+            val identity = assertNotNull(McpResultIdentities.fromCall(server, request(callbackId)))
+            val clock = Clock()
+            val began = clock.now()
+            NativeMcpResults(fixture.files, clock).capture(identity, JsonObject(mapOf(Rpc.RESULT to raw)))
+            assertTrue(clock.now() - began < KEEPALIVE_MS, "the front's one thread waited past a keepalive")
+        } finally {
+            kill(owner, SIGKILL)
+            waitpid(owner, null, 0)
+            fixture.close()
+        }
+    }
+
     private fun request(id: String): JsonObject = JsonObject(
         mapOf(
             Rpc.METHOD to JsonPrimitive("tools/call"),
@@ -149,6 +190,31 @@ private class NativeReceiptFixture(private val filename: String) {
         checkNotNull(directory.read(filename)?.let(JsonText::objectOrNull))
     }
 
+    /** Starts a process that holds the receipts' lock for longer than any test runs, and returns once it has it. */
+    fun lockedElsewhere(): Int = memScoped {
+        directory.locked {}
+        val path = "${files.toolResultsDir}/.lock"
+        val record = alloc<flock>()
+        record.l_type = F_WRLCK.convert()
+        record.l_whence = SEEK_SET.convert()
+        record.l_start = 0
+        record.l_len = 0
+        val ends = allocArray<IntVar>(2)
+        check(pipe(ends) == 0)
+        val owner = fork()
+        if (owner == 0) {
+            fcntl(open(path, O_WRONLY), F_SETLK, record.ptr)
+            close(ends[1])
+            sleep(LOCK_HELD_SECONDS)
+            _exit(0)
+        }
+        close(ends[1])
+        // End of file: the other process has the lock and closed its end.
+        read(ends[0], allocArray<ByteVar>(1), 1.convert())
+        close(ends[0])
+        owner
+    }
+
     fun close() {
         unlink("${files.toolResultsDir}/$filename")
         unlink("${files.toolResultsDir}/.lock")
@@ -156,3 +222,7 @@ private class NativeReceiptFixture(private val filename: String) {
         rmdir(temporary)
     }
 }
+
+/** How often the front tells a waiting client that its answer is still coming. */
+private const val KEEPALIVE_MS = 15_000L
+private const val LOCK_HELD_SECONDS = 30u

@@ -2,7 +2,6 @@
 // providers-only topology, asserting each resolves to its provider's pinned gateway model with a deprecation notice.
 package splice.app.desktop.lane
 
-import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.header
@@ -21,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
+import splice.app.desktop.ModelListServer
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
@@ -32,10 +32,8 @@ import splice.storage.config.StatePaths
 import splice.storage.retired.CommandRetirement
 import splice.storage.retired.CommandRetirements
 import splice.topology.TopologyLoader
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.Executors
 
 class LegacyHeadLaunchTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -45,45 +43,18 @@ class LegacyHeadLaunchTest {
         @TempDir tmp: Path,
     ) {
         val controlPort = TestPorts.reserve()
-        val (server, pool) = startEmptyModelsServer()
-        val baseUrl = "http://127.0.0.1:${server.address.port}"
+        val provider = ModelListServer(LEGACY_MODELS)
         val client = HttpClient(CIO)
         try {
-            runWithDaemon(tmp, controlPort, baseUrl) { mgmt, stateDir ->
+            runWithDaemon(tmp, controlPort, provider.baseUrl) { mgmt, stateDir ->
                 assertAllLegacyAliases(client, controlPort, mgmt)
                 assertUnknownLineProtocolError(client, controlPort, mgmt)
                 assertRetirementProtocolAndDoorExemption(client, controlPort, mgmt, stateDir)
             }
         } finally {
             client.close()
-            server.stop(0)
-            pool.shutdownNow()
+            provider.close()
         }
-    }
-
-    private fun startEmptyModelsServer(): Pair<HttpServer, java.util.concurrent.ExecutorService> {
-        val ids = listOf(
-            "gpt-6-sol",
-            "grok-4.7",
-            "meta-llama/llama-4-maverick",
-            "accounts/fireworks/models/llama-v3p1-70b-instruct",
-            "k3",
-            "muse-spark-1.3",
-            "deepseek-flash",
-            "qwen3:4b",
-        )
-        val listing = ids.joinToString(",", """{"data":[""", "]}") { """{"id":"$it"}""" }.toByteArray()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val pool = Executors.newCachedThreadPool()
-        server.executor = pool
-        server.createContext("/") { ex ->
-            val _ = ex.requestBody.readBytes()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, listing.size.toLong())
-            ex.responseBody.use { it.write(listing) }
-        }
-        server.start()
-        return server to pool
     }
 
     private fun runWithDaemon(tmp: Path, controlPort: Int, baseUrl: String, block: suspend (String, Path) -> Unit) {
@@ -229,3 +200,15 @@ class LegacyHeadLaunchTest {
         }
     }
 }
+
+/** The model each of 0.6.4's shipped providers pins, all listed by the one provider that stands in for them. */
+private val LEGACY_MODELS = listOf(
+    "gpt-6-sol",
+    "grok-4.7",
+    "meta-llama/llama-4-maverick",
+    "accounts/fireworks/models/llama-v3p1-70b-instruct",
+    "k3",
+    "muse-spark-1.3",
+    "deepseek-flash",
+    "qwen3:4b",
+)

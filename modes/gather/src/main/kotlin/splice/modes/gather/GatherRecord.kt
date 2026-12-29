@@ -15,8 +15,7 @@ import splice.modes.api.ModeStore
 
 private const val LATEST_KEY = "_latest"
 
-/** why: the store turns every character outside letters, digits, "-" and "_" into "_", so only an id that starts with a
- *  letter or a digit is sure to miss [LATEST_KEY]; any other is kept under this prefix. */
+/** why: an id that starts with a letter or a digit is sure to miss [LATEST_KEY]; any other is kept under this prefix. */
 private const val ODD_SESSION_PREFIX = "session-"
 private val PLAIN_SESSION = Regex("[A-Za-z0-9].*", RegexOption.DOT_MATCHES_ALL)
 

@@ -14,6 +14,7 @@ import splice.head.usage.QuotaTracker
 import splice.head.usage.TrackedAccountQuota
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountSelection
+import splice.upstream.credentials.AccountView
 
 /** The one resolver: the SELECTED account's tracker if a selection (or a sticky session) is in
  *  hand, else the head's primary tracker. Owned by [HeadDeps] and read through
@@ -30,6 +31,14 @@ internal class TurnQuota(
         }.of(account)
     }
 
+    /** Whether a turn may run on [account]: [allowed] holds it, and it is signed in, not blocked by its owner and not
+     *  excluded by a refused sign-in. */
+    fun usable(account: AccountView, allowed: HeldLogins): Boolean {
+        val credential = account.credential
+        return allowed.held(account.label) &&
+            credential.present && credential.block == null && credential.excludedUntilEpochMillis == null
+    }
+
     /** V4-452: the head's full reading by the providers' own CURRENT readings, null when there is none. A head
      *  reads full when every usable account allowed by [allowed] does, so a pool needs all of its usable allowed
      *  trackers full and answers with the earliest reset; signed-out, owner-blocked and auth-excluded accounts are
@@ -38,14 +47,8 @@ internal class TurnQuota(
     fun full(allowed: HeldLogins = HeldLogins { true }): QuotaFull? {
         val pool = accountPool
         val trackers = if (pool != null) {
-            val usable = pool.view(null).accounts
-                .filter { allowed.held(it.label) }
-                .filter {
-                    it.credential.present && it.credential.block == null &&
-                        it.credential.excludedUntilEpochMillis == null
-                }
-            if (usable.isEmpty()) return null
-            usable.map { account -> accountQuotas[account.label] ?: primary.takeIf { account.primary } }
+            pool.view(null).accounts.filter { usable(it, allowed) }
+                .map { account -> accountQuotas[account.label] ?: primary.takeIf { account.primary } }
         } else {
             listOfNotNull(primary)
         }

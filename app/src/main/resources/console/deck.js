@@ -530,9 +530,17 @@ window.Deck = (() => {
     track.addEventListener('pointerdown', e => {
       track.setPointerCapture(e.pointerId); let i = nearest(e.clientX);
       el.style.setProperty('--at', xOfIndex(i));
-      const move = ev => { i = nearest(ev.clientX); el.style.setProperty('--at', xOfIndex(i)); };
-      const up = () => { track.removeEventListener('pointermove', move); track.removeEventListener('pointerup', up); pick(i); paint(); };
-      track.addEventListener('pointermove', move); track.addEventListener('pointerup', up);
+      const move = ev => { if (ev.pointerId === e.pointerId) { i = nearest(ev.clientX); el.style.setProperty('--at', xOfIndex(i)); } };
+      // let go, it picks; a drag the browser took away picks nothing, and the thumb goes back
+      const end = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        track.removeEventListener('pointermove', move);
+        for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) track.removeEventListener(kind, end);
+        if (ev.type === 'pointerup') pick(i);
+        paint();
+      };
+      track.addEventListener('pointermove', move);
+      for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) track.addEventListener(kind, end);
     });
     el.addEventListener('keydown', e => {
       const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
@@ -663,6 +671,24 @@ window.Deck = (() => {
     return API.patch(path + '?repair=' + encodeURIComponent(res.body.repair), changes);
   }
 
-  const api = { patchDesktopSetting, PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, stateWord, lastSaid, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
+  /** a settings row that only tells: [title] with [sub] under it, beside a lamp in [color] */
+  function noteRow(cls, color, title, sub) {
+    const n = h('div', 'lr dp-note ' + cls), nm = h('div', 'lr-nm');
+    nm.append(lamp('next', color), ' ', title, h('small', '', sub));
+    n.append(nm); return n;
+  }
+  /** a settings row: its name and line, the state at its end, the control under it. [item] is its place on the page,
+      [last] what the last save of it said ({ state, word, at }), shown for a moment, and [rest] what it says after. */
+  function savedRow({ item, name, sub, rest, last }) {
+    const r = h('div', 'lr'); r.dataset.item = item;
+    const nm = h('div', 'lr-nm', name); if (sub) nm.append(h('small', '', sub));
+    const sv = saveState({ rest: () => rest || '' });
+    if (last && Date.now() - last.at < px('--dur') * 8) sv.set(last.state, last.word);
+    const ctl = h('div', 'lr-ctl');
+    r.append(nm, sv, ctl);
+    return { r, sv, ctl };
+  }
+
+  const api = { noteRow, savedRow, patchDesktopSetting, PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, stateWord, lastSaid, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
   return api;
 })();

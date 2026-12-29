@@ -12,6 +12,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
@@ -52,10 +53,11 @@ public open class FileStateRecords<T>(
     }
 
     private fun read(): T {
-        if (!Files.exists(file)) return empty
+        if (Files.notExists(file, NOFOLLOW_LINKS)) return empty
         return try {
             json.decodeFromString(serializer, Files.readString(file))
         } catch (failure: NoSuchFileException) {
+            if (Files.isSymbolicLink(file)) return unread(failure)
             HandledFailures.record("desktop.records.read_vanished", failure, log)
             empty
         } catch (e: IOException) {

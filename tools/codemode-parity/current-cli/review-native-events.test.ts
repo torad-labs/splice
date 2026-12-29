@@ -37,12 +37,13 @@ test("review completion retains separate native parent and child authority", () 
 });
 
 test("review rejects another parent, root, output, workspace, role or unfinished child", () => {
-  for (const change of ["parent", "root", "output", "cwd", "role", "abort", "unfinished", "duplicate_meta", "truncated"]) {
+  for (const change of ["parent", "root", "started_turn", "output", "cwd", "role", "abort", "unfinished", "duplicate_meta", "truncated"]) {
     const f = fixture();
     try {
       const rows = readFileSync(f.childFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
       if (change === "parent") rows[0].payload.parent_thread_id = child;
       if (change === "root") rows[2].payload.root_turn_id = childTurn;
+      if (change === "started_turn") rows[1].payload.turn_id = "00000000-0000-7000-8000-000000000005";
       if (change === "output") rows[2].payload.last_agent_message = "an unrelated review";
       if (change === "cwd") rows[0].payload.cwd += "-other";
       if (change === "role") rows[0].payload.source = { subagent: "ordinary" };

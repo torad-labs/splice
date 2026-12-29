@@ -1,4 +1,4 @@
-// Process-backed SeatdCommandRunner for invoking the local `seatd` CLI with bounded timeouts.
+// Process-backed SeatdCommandRunner for invoking the local `seatd` CLI with bounded timeouts and output.
 package splice.sessions.peercontrol
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -10,12 +10,17 @@ import splice.storage.install.SeatdOnMachine
 import splice.storage.process.ProcessRunner
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 // why: bound the stream reader wait after process exit so a leaked child descriptor cannot stall the caller.
 private const val SEATD_STREAM_DRAIN_MS = 1_000L
+
+// why: seatd bounds a capture to 128 KiB and lists a seat in some 400 bytes, so no answer of its comes near this.
+private const val SEATD_OUTPUT_MAX_MIB = 8
+private const val SEATD_OUTPUT_MAX_BYTES = SEATD_OUTPUT_MAX_MIB * 1024 * 1024
 
 public data class SeatdExecResult(public val exitCode: Int, public val stdout: String, public val stderr: String)
 
@@ -41,8 +46,8 @@ public class ProcessSeatdCommandRunner(
     private fun resolveBinary(): String = SeatdOnMachine(env).find()?.seatd?.toString() ?: "seatd"
 
     private fun exec(process: Process, timeoutMs: Long): SeatdExecResult {
-        val stdoutTask = FutureTask { process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } }
-        val stderrTask = FutureTask { process.errorStream.bufferedReader(Charsets.UTF_8).use { it.readText() } }
+        val stdoutTask = FutureTask { captured(process, process.inputStream) }
+        val stderrTask = FutureTask { captured(process, process.errorStream) }
         Thread.ofVirtual().start(stdoutTask)
         Thread.ofVirtual().start(stderrTask)
         return try {
@@ -50,7 +55,13 @@ public class ProcessSeatdCommandRunner(
                 ProcessTree(process).kill()
                 SeatdExecResult(-1, "", "seatd timed out after ${timeoutMs}ms")
             } else {
-                SeatdExecResult(process.exitValue(), readStream(stdoutTask), readStream(stderrTask))
+                val stdout = readStream(stdoutTask)
+                val stderr = readStream(stderrTask)
+                if (stdout == null || stderr == null) {
+                    SeatdExecResult(-1, "", "seatd printed more than $SEATD_OUTPUT_MAX_MIB MiB")
+                } else {
+                    SeatdExecResult(process.exitValue(), stdout, stderr)
+                }
             }
         } finally {
             if (process.isAlive) ProcessTree(process).kill()
@@ -59,7 +70,19 @@ public class ProcessSeatdCommandRunner(
         }
     }
 
-    private fun readStream(task: FutureTask<String>): String = try {
+    /** All that [stream] held, or null when it held more than [SEATD_OUTPUT_MAX_BYTES]: [process] is then ended, since
+     *  nobody reads the rest it would wait to write. */
+    private fun captured(process: Process, stream: InputStream): String? = stream.use {
+        val bytes = it.readNBytes(SEATD_OUTPUT_MAX_BYTES + 1)
+        if (bytes.size > SEATD_OUTPUT_MAX_BYTES) {
+            ProcessTree(process).kill()
+            null
+        } else {
+            bytes.decodeToString()
+        }
+    }
+
+    private fun readStream(task: FutureTask<String?>): String? = try {
         task.get(SEATD_STREAM_DRAIN_MS, TimeUnit.MILLISECONDS)
     } catch (failure: TimeoutException) {
         HandledFailures.record("control.seatd_peer_process.drain_stream", failure)

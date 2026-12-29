@@ -153,7 +153,7 @@ const executable = (path: string) => {
 
 /** One offline sign-in: whether `command` reaches the flow of its auth kind, with the evidence printed under `label`. */
 function loginReaches(label: string, kind: string, command: string[]): boolean {
-  const proc = Bun.spawnSync(["timeout", "10", ...command], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawnSync(command, { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
   const out = proc.stdout.toString() + proc.stderr.toString();
   const flow = LOGIN_FLOWS[kind];
   check(flow, `${label}: no login expectation for auth kind '${kind}'`);

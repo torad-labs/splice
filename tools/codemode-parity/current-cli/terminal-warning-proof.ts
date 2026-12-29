@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import xterm from "@xterm/headless";
-import type { TerminalWarningCapture } from "./terminal-warnings";
+import { warningPage, type TerminalWarningCapture } from "./terminal-warnings";
 
 // Fixed synthetic scenarios need far less; refuse an unbounded client transcript as terminal evidence.
 const captureBytes = 16 * 1024 * 1024;
@@ -46,7 +46,9 @@ export async function assertTerminalWarnings(directory: string, capture: Termina
           const row = buffer.getLine(buffer.baseY + index);
           return { text: row?.translateToString(true) ?? "", wrapped: row?.isWrapped ?? false };
         });
-        assert.deepEqual(rows, capture.frames[kept++]!.rows, "Retained warning differs from actual PTY rendering");
+        const { rows: retained, ...page } = capture.frames[kept++]!;
+        assert.deepEqual(rows, retained, "Retained warning differs from actual PTY rendering");
+        assert.deepEqual(page, warningPage(rows), "Retained warning page differs from its rendered header");
       }
     }
     assert.ok(opened && submitted && kept > 0 && kept === capture.frames.length, "Not every retained warning came from an actual viewer key");

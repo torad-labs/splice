@@ -10,24 +10,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class TopologyUnknownKeyTest {
-
-    private fun provider(extra: String) = TopologyLoader.parse(
-        """
-        [providers.openrouter]
-        dialect = "openai-chat"
-        base_url = "https://openrouter.ai/api/v1"
-        auth = { kind = "api-key", env = "OPENROUTER_API_KEY" }
-        $extra
-        """.trimIndent(),
-    )
-
     @Test
     fun `a key the schema does not declare is left out and named, never ignored in silence`() {
-        val plain = provider("")
+        val plain = OpenRouterTopology.parsed("")
         assertEquals("https://openrouter.ai/api/v1", plain.providers.getValue("openrouter").baseUrl)
         assertTrue(plain.off.isEmpty(), plain.off.toString())
 
-        val misspelled = provider("base_uri = \"https://example.invalid\"")
+        val misspelled = OpenRouterTopology.parsed("base_uri = \"https://example.invalid\"")
         assertEquals(plain.providers, misspelled.providers)
         val left = misspelled.off.single()
         assertEquals("providers.openrouter.base_uri is left out (line 5)", left.text().substringBefore(':'))

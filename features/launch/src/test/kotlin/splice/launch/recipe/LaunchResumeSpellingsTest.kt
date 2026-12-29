@@ -31,7 +31,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
-import splice.client.ClaudePolicy
 import splice.client.resume.MovingTrust
 import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.SessionOwnership
@@ -44,12 +43,8 @@ import splice.http.JsonBody
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchAudit
-import splice.launch.LaunchGateway
 import splice.launch.LaunchHead
-import splice.launch.LaunchModels
 import splice.launch.LaunchOutcome
-import splice.launch.LaunchSignIn
-import splice.launch.LaunchSpec
 import splice.launch.absentAuth
 import splice.launch.launch
 import splice.launch.launchHeadsOf
@@ -68,33 +63,7 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
     private val state = StatePaths(baseOverride = tmp.resolve("state"))
     private val resumes = ResumeAcrossHeads(TranscriptModelRewrite(originals = TranscriptOriginals(state)))
     private val service = LaunchService(ClaudeConfigMaterializer(tmp), resumeAcrossHeads = resumes)
-
-    private fun spec(
-        head: String,
-        pinned: String = "gpt-5.6-sol",
-        available: List<String> = listOf("gpt-5.6-sol", "gpt-5.4-mini"),
-        labels: Map<String, String> = available.associateWith { it },
-    ) = LaunchSpec(
-        trees = HeadTrees(tmp.resolve(".claude-$head")),
-        models = LaunchModels(
-            pinnedModel = pinned,
-            availableModelIds = available,
-            modelLabels = labels,
-            contextWindow = 272000,
-            modelOptionsCache = kotlinx.serialization.json.buildJsonObject { },
-        ),
-        signIn = LaunchSignIn(
-            loginCommand = "claudex login",
-            signInLabel = "Codex (ChatGPT)",
-        ),
-        gateway = LaunchGateway(
-            statuslineCommand = "\"/bin/curl\" -s :3096/statusline",
-            port = 3099,
-            bearer = GatewayBearer.Planted("test-inference-token"),
-            apiTimeoutMs = 960_000,
-        ),
-        policy = ClaudePolicy(share = emptySet(), isolate = emptySet()),
-    )
+    private val spec = CodexSpecs(tmp, GatewayBearer.Planted("test-inference-token"))
 
     @Test
     fun `bare -c chooses the older usable own session when the newest transcript is empty`() {
@@ -144,7 +113,7 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `glued -rID copies the transcript via substring 2`() {
-        val sibling = seedSiblingSession("abc-127")
+        val sibling = seedSiblingSession(tmp, "abc-127")
         service.launch(spellingsSpec(sibling), extraArgs = listOf("-rabc-127"), dangerouslySkipPermissions = false)
         assertTrue(
             Files.isRegularFile(tmp.resolve(".claude-spellings/projects/-home-x/abc-127.jsonl")),
@@ -156,7 +125,7 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
     // model the head serves is copied in as it is — Claude Code restores a served model unchanged.
     @Test
     fun `-r SESSION_ID keeps a row whose model this head serves`() {
-        val sibling = seedSiblingSession("abc-456")
+        val sibling = seedSiblingSession(tmp, "abc-456")
         val mine = spec("server", available = listOf("gpt-5.6-sol", "k3-256k"))
             .copy(trees = HeadTrees(tmp.resolve(".claude-server"), listOf(sibling)))
 
@@ -202,7 +171,7 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
         val id = "5e55a0d1-0000-4000-8000-000000000072"
         val selector = "claude-oai--5-oai"
         val relative = "projects/-home-x/$id.jsonl"
-        val source = seedSiblingSession(id).resolve(relative)
+        val source = seedSiblingSession(tmp, id).resolve(relative)
         val original = Files.readString(source)
         val other = tmp.resolve(".claude-other").resolve(relative)
         Files.createDirectories(other.parent)
@@ -235,7 +204,7 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
         val id = "5e55a0d1-0000-4000-8000-000000000073"
         val selector = "claude-oai--5-oai"
         val relative = "projects/-home-x/$id.jsonl"
-        val cached = Files.readString(seedSiblingSession(id).resolve(relative)).replace("hi", "newer local work")
+        val cached = Files.readString(seedSiblingSession(tmp, id).resolve(relative)).replace("hi", "newer local work")
         val target = tmp.resolve(".claude").resolve(relative)
         Files.createDirectories(target.parent)
         Files.writeString(target, cached)
@@ -304,20 +273,5 @@ class LaunchResumeSpellingsTest(@param:TempDir private val tmp: Path) {
         } finally {
             server.stop()
         }
-    }
-
-    /** A SIBLING head's projects tree holding [sessionId] under the encoded cwd `-home-x`. The head
-     *  name is fixed and distinct from every calling head in these tests: seeding the CALLING head's
-     *  own dir would make the adoption a no-op (HeadOwned) and pin nothing. */
-    private fun seedSiblingSession(sessionId: String): Path {
-        val path = tmp.resolve(".claude-sibling/projects/-home-x/$sessionId.jsonl")
-        Files.createDirectories(path.parent)
-        Files.writeString(
-            path,
-            """{"type":"user","sessionId":"$sessionId","message":{"role":"user","content":"hi"}}
-{"type":"assistant","sessionId":"$sessionId","message":{"id":"m1","model":"k3-256k","content":[]}}
-""",
-        )
-        return tmp.resolve(".claude-sibling")
     }
 }

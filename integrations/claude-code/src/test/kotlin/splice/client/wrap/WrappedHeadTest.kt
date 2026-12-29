@@ -12,12 +12,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.storage.config.InstallPaths
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE
 import java.nio.file.attribute.PosixFilePermission.OWNER_READ
 import java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
 import kotlin.io.path.createDirectories
@@ -148,11 +151,13 @@ class WrappedHeadTest {
     @Test
     fun `wrap refuses a real file at the command path rather than overwriting it`(@TempDir home: Path) {
         val rig = WrapRig(home)
-        rig.cmd.writeText("#!/bin/sh\necho not a symlink\n")
+        val own = "#!/bin/sh\necho not a symlink\n"
+        rig.cmd.writeText(own)
         val result = rig.head.wrap()
         assertTrue(result is WrapResult.Refused, "$result")
         assertTrue((result as WrapResult.Refused).reason.contains("not a symlink"), result.reason)
         assertFalse(rig.cmd.isSymbolicLink(), "the real file must survive a refused wrap untouched")
+        assertEquals(own, rig.cmd.readText(), "byte for byte")
     }
 
     @Test
@@ -184,7 +189,9 @@ class WrappedHeadTest {
     }
 
     @Test
-    fun `legacy unwrap restores settings without consuming its backup`(@TempDir home: Path) {
+    fun `legacy unwrap restores settings without consuming its backup, and tries again when it could not`(
+        @TempDir home: Path,
+    ) {
         val rig = WrapRig(home)
         rig.linkCmdToReal()
         assertTrue(rig.head.wrap() is WrapResult.Ok)
@@ -194,7 +201,21 @@ class WrappedHeadTest {
         vanilla.resolve("settings.json").writeText("""{"rewritten":"by the old wrap"}""")
         rig.stateStore.write(rig.stateStore.read().state!!.copy(settingsBackupPath = backup.toString()))
 
+        // a folder that cannot be searched does not say the backup is gone, so the settings in use stay
+        val hidden = home.resolve("hidden").createDirectories()
+        val state = rig.stateStore.read().state!!
+        rig.stateStore.write(state.copy(settingsBackupPath = Files.copy(backup, hidden.resolve("old")).toString()))
+        Files.setPosixFilePermissions(hidden, emptySet())
+        try {
+            assertThrows(AccessDeniedException::class.java) { rig.head.unwrap() }
+        } finally {
+            Files.setPosixFilePermissions(hidden, setOf(OWNER_READ, OWNER_WRITE, OWNER_EXECUTE))
+        }
+        assertEquals("""{"rewritten":"by the old wrap"}""", vanilla.resolve("settings.json").readText())
+        assertEquals(rig.realBinary, rig.cmd.readSymbolicLink(), "claude already runs directly")
+
         assertFalse(rig.head.unwrap().status.isWrapped)
+        assertTrue(rig.stateStore.read() is StoredWrap.Absent, "the state goes once the backup is back")
         assertEquals("""{"before":"wrap"}""", vanilla.resolve("settings.json").readText())
         assertTrue(backup.exists(), "the legacy backup survives an interrupted unwrap and its retry")
         assertEquals("""{"before":"wrap"}""", backup.readText(), "the retained backup keeps its original contents")

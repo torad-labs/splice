@@ -64,7 +64,9 @@ class SignInCodeModeTest {
                 fixture.start()
                 assertEquals(HttpStatus.OK, fixture.turn().statusCode())
                 assertFalse(EXEC in offeredTools(fixture.backend.turns.last()), "account A's list marks no code mode")
-                assertFalse(B_ONLY_MODEL in fixture.picker().body(), fixture.picker().body())
+                val before = fixture.picker()
+                assertEquals(HttpStatus.OK, before.statusCode(), before.body())
+                assertFalse(B_ONLY_MODEL in before.body(), before.body())
 
                 val second = fixture.login.accessToken(ACCOUNT_B, "b")
                 fixture.backend.serve(

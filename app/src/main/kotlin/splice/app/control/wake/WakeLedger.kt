@@ -1,5 +1,7 @@
 package splice.app.control.wake
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.json.SpliceJson
@@ -84,7 +86,7 @@ internal class WakeLedger(private val file: Path) {
             session = session,
             head = JsonScalars.str(row, "head").orEmpty(),
             stoppedAtMs = JsonScalars.long(row, "stopped_at") ?: 0L,
-            midWork = false,
+            midWork = (row?.get("mid_work") as? JsonPrimitive)?.booleanOrNull == true,
             atMs = JsonScalars.long(row, "at") ?: 0L,
             action = action,
             note = JsonScalars.str(row, "note").orEmpty(),

@@ -309,12 +309,16 @@ class DesktopPolicyRoutesTest {
             """{"source":"git","url":"ftp://h.example/r.git"}""",
             """{"source":"url","url":"https://u:a@b@h.example/m.json"}""",
             """{"source":"url","url":"https://tok@h.example/m.json"}""",
+            """{"source":"github","repo":"https://made:up-secret@h.example/a"}""",
+            """{"source":"git","url":"made:up-secret@h.example/a"}""",
         ).map { """{"allowedPluginMarketplaces":[$it]}""" to "allowedPluginMarketplaces" }
         refusedBodies.forEach { (body, key) ->
             val answer = patch(body)
             assertEquals(HttpStatusCode.BadRequest, answer.status, body)
-            val keys = json.parseToJsonElement(answer.bodyAsText()).jsonObject.getValue("keys").jsonObject
+            val said = answer.bodyAsText()
+            val keys = json.parseToJsonElement(said).jsonObject.getValue("keys").jsonObject
             assertTrue(key in keys, "$body names $key: $keys")
+            assertFalse("up-secret" in said, "a refused address is not repeated: $said")
         }
         assertEquals(HttpStatusCode.BadRequest, patch("not json").status)
         assertEquals(HttpStatusCode.BadRequest, patch("{}").status)

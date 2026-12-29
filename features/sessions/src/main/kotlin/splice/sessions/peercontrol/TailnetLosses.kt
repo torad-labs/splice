@@ -100,7 +100,7 @@ internal class TailnetLosses(
             answer
         }
         val refused = when (reply) {
-            is TailnetPeerReply.Answered -> TailnetAnswers.refusal(reply)
+            is TailnetPeerReply.Answered -> reply.refusal
             is TailnetPeerReply.Unavailable -> reply.reason
         }
         val outcome = refused?.let { "could not be told its message was lost: $it" } ?: "was told its message was lost"

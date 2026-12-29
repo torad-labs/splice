@@ -23,10 +23,15 @@ auto_mode_first_action() {
   mkdir -p "$HOME/work"; cd "$HOME/work" || return 1
   tmux new-session -d -s auto -x 180 -y 50 "claude-mockchat --permission-mode auto"
   pane_shows auto "Yes, I trust this folder" || return 1
-  tmux send-keys -t auto Down Enter   # "Yes, I trust this folder"
+  # Claude Code drops every key for 150 ms after it draws this prompt, and shows nothing when that ends. A second is well
+  # past it. The prompt opens on "No, exit", so Enter waits until the other answer is seen selected.
+  sleep 1
+  tmux send-keys -t auto Down
+  pane_shows auto "❯ Yes, I trust this folder" || return 1
+  tmux send-keys -t auto Enter
   pane_shows auto "auto mode on" || return 1
   tmux send-keys -t auto "SCENARIO:runbash please write the file"
-  sleep 1
+  pane_shows auto "SCENARIO:runbash please write the file" || return 1
   tmux send-keys -t auto Enter
   pane_shows auto "BASH DONE" || return 1
   tmux capture-pane -p -t auto | grep -v '^\s*$' | tee "$PANE"

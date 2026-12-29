@@ -147,7 +147,9 @@ fill_interactive() { # model
   answered "$from" 100000 || { tmux capture-pane -p -t "live-$1"; return 1; }
   for size in 230000 30000; do
     sleep 3
-    tmux send-keys -t "live-$1" "SIZE:$size go"; sleep 1; tmux send-keys -t "live-$1" Enter
+    tmux send-keys -t "live-$1" "SIZE:$size go"
+    pane_shows "live-$1" "SIZE:$size go" || return 1
+    tmux send-keys -t "live-$1" Enter
     answered "$from" "$size" || { tmux capture-pane -p -t "live-$1"; return 1; }
   done
   tmux kill-session -t "live-$1"

@@ -33,8 +33,15 @@ class NativeCodeModeRuntimeTest {
     @Test
     fun `simultaneous session callbacks retain separate results when returned in reverse order`() = nativeProcessTest {
         NativeCodeModeRuntime().use { runtime ->
-            val alpha = runtime.startSession("alpha", "text(await tools.Read({key:'alpha'}));", setOf("Read"))
-            val beta = runtime.startSession("beta", "text(await tools.Read({key:'beta'}));", setOf("Read"))
+            val (alpha, beta) = listOf("alpha", "beta").map { key ->
+                val source = "text(await tools.Read({key:'$key'}));"
+                runtime.startNativeSession(key, source, setOf("Read"), emptyMap(), NativeCodeModeOptions())
+            }
+            // The host counts cells per session, so only the session tells these two callbacks apart.
+            assertEquals(
+                runtime.logicalSession("alpha").current().remoteCellId(alpha.cellId),
+                runtime.logicalSession("beta").current().remoteCellId(beta.cellId),
+            )
             val alphaCall = async { (alpha.advance() as CodeModeStep.Calls).calls.single() }
             val betaCall = async { (beta.advance() as CodeModeStep.Calls).calls.single() }
             val a = alphaCall.await()
@@ -103,6 +110,9 @@ class NativeCodeModeRuntimeTest {
     @Test
     fun `timed yield and termination address only their own running cell`() = nativeProcessTest {
         NativeCodeModeRuntime().use { runtime ->
+            val question = "text(await tools.Read({key:'sibling'}));"
+            val sibling = runtime.startSession("terminate", question, setOf("Read"))
+            val waiting = (sibling.advance() as CodeModeStep.Calls).calls.single()
             val cell = runtime.startNativeSession(
                 "terminate",
                 "text('started'); yield_control(); await new Promise(() => {});",
@@ -117,8 +127,8 @@ class NativeCodeModeRuntimeTest {
             assertEquals(cell.cellId, timed.cellId)
             assertEquals("", timed.output)
             assertTrue((cell.terminate() as CodeModeStep.Completed).terminated)
-            val sibling = runtime.startSession("terminate", "text('sibling');", emptySet()).advance()
-            assertEquals("sibling", (sibling as CodeModeStep.Completed).output)
+            val resumed = sibling.advance(listOf(CodeModeResult(waiting.id, "still running")))
+            assertEquals("still running", (resumed as CodeModeStep.Completed).output)
         }
     }
 

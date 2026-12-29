@@ -53,7 +53,7 @@ internal object OtherDaemon {
             channel.lock().use {
                 val mended = Files.writeString(file.resolveSibling("mended"), "${file.readText()}\n")
                 println("stalled")
-                readln()
+                val _ = readln()
                 Files.move(mended, file, StandardCopyOption.ATOMIC_MOVE)
             }
         }

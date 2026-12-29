@@ -140,9 +140,9 @@ class CapabilityRuleTest(@param:TempDir private val tmp: Path) {
             rig.send(head, Turn("s1", later("Fix the bug", "go on")))
 
             assertEquals(listOf("lint", "brief"), asked("s1"))
-            rig.provider.forEach { body ->
-                assertEquals(listOf("Fix the bug", "from lint", "from brief"), firstUserTexts(body), body)
-            }
+            val placed = listOf("Fix the bug", "from lint", "from brief")
+            assertEquals(listOf(placed, placed), rig.provider.map(::firstUserTexts))
+            assertEquals(listOf(false, true), rig.provider.map { "go on" in it }, "the opening, then the follow-up")
         }
 
     @Test

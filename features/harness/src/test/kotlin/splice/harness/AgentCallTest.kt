@@ -277,9 +277,9 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
 
         val sent = rig.lastMessages()
         assertEquals(made, sent.take(made.size), "the answered call and its result are put back")
-        val (last, next) = sent.drop(made.size)
-        assertEquals(listOf(Json.parseToJsonElement(text(ANSWER).block)), last.getValue("content").jsonArray.toList())
-        assertEquals("user", next.string("role"))
+        val answer = """{"role":"assistant","content":[${text(ANSWER).block}]}"""
+        val after = listOf(answer, GO_ON).map { Json.parseToJsonElement(it) }
+        assertEquals(after, sent.drop(made.size), "the cut call is left out")
     }
 
     @Test

@@ -450,6 +450,24 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         }
 
     @Test
+    fun `a replacement transcript cannot reuse the open decision indexed before ready`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                val ready = calls.wakeChoice(card())
+                calls.hook(ready)
+                val chat = account.resolve(MAIN_TARGET.removePrefix("local_").take(SHORT_ID))
+                val log = chat.resolve(UserHome.CLAUDE_DIR).resolve("projects/session/${main.session}.jsonl")
+                val replacement = Files.writeString(tempDir.resolve("replaced"), Files.readString(log))
+                Files.move(replacement, log, StandardCopyOption.REPLACE_EXISTING)
+                assertEquals(LOAD_TOOL, calls.turn(main, NOTICE + helper.target).tool().str("name"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(ready.copy(event = "confirm")).status)
+            }
+        }
+
+    @Test
     fun `an incorrect ready and a late correct one never authorize a close on retry`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {

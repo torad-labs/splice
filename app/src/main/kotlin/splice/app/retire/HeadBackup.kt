@@ -18,12 +18,15 @@ import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.COPY_ATTRIBUTES
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.HexFormat
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isSymbolicLink
 
@@ -77,7 +80,7 @@ internal class HeadBackup(private val root: Path) {
         val entries = try {
             backUp(dir, plan)
         } catch (failure: java.io.IOException) {
-            dir.toFile().deleteRecursively()
+            discard(dir, failure)
             throw failure
         }
         val manifest = BackupManifest(key, command, now.toString(), lane, entries.map { it.first })
@@ -101,6 +104,14 @@ internal class HeadBackup(private val root: Path) {
     /** The paths that hold something now other than what retiring left there, which restore will not write over. */
     fun conflicts(manifest: BackupManifest): List<String> = manifest.entries.filter { !restorable(it) }.map { it.path }
 
+    /** The copies in the backup at [dir] that are gone or no longer what [manifest] recorded, which restore will put
+     *  nothing back from. */
+    fun damaged(dir: Path, manifest: BackupManifest): List<String> = manifest.entries
+        .filter { it.kind == FILE_KIND || it.kind == EDITED }
+        .map { it to dir.resolve(it.stored.orEmpty()) }
+        .filterNot { (entry, copy) -> sound(entry, copy) }
+        .map { (_, copy) -> copy.toString() }
+
     /** Puts back every entry of [manifest] from [dir], parents first; an entry already as it was is left. */
     fun restore(dir: Path, manifest: BackupManifest) {
         for (entry in manifest.entries.sortedBy { Path.of(it.path).nameCount }) {
@@ -112,10 +123,39 @@ internal class HeadBackup(private val root: Path) {
                 }
                 // a file already there is the same file: conflicts() refused every other
                 else -> if (entry.kind == EDITED || !Files.exists(path, NOFOLLOW_LINKS)) {
-                    val from = dir.resolve(entry.stored.orEmpty())
-                    Files.copy(from, path, REPLACE_EXISTING, COPY_ATTRIBUTES, NOFOLLOW_LINKS)
+                    putBack(dir.resolve(entry.stored.orEmpty()), path)
                 }
             }
+        }
+    }
+
+    private fun sound(entry: BackupEntry, copy: Path): Boolean = try {
+        Files.isRegularFile(copy, NOFOLLOW_LINKS) && sha(copy) == entry.sha256
+    } catch (failure: java.io.IOException) {
+        HandledFailures.record("retire.head_backup.read_copy", failure)
+        false
+    }
+
+    /** [copy] put at [path] with its bytes and mode, staged beside it so [path] never holds part of it. */
+    private fun putBack(copy: Path, path: Path) {
+        val staged = path.resolveSibling("${path.fileName}.splice-restore")
+        try {
+            Files.copy(copy, staged, REPLACE_EXISTING, COPY_ATTRIBUTES, NOFOLLOW_LINKS)
+            Files.move(staged, path, REPLACE_EXISTING, ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(staged)
+        }
+    }
+
+    /** Takes the half-written backup at [dir] away. It holds the head's links as links, and a link there is removed
+     *  itself, never followed: what it points at is the person's. What will not go is said with [failure]. */
+    @OptIn(ExperimentalPathApi::class)
+    private fun discard(dir: Path, failure: java.io.IOException) {
+        try {
+            dir.deleteRecursively()
+        } catch (left: java.io.IOException) {
+            HandledFailures.record("retire.head_backup.discard", left)
+            failure.addSuppressed(left)
         }
     }
 

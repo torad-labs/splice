@@ -126,8 +126,8 @@ internal class McpSessions(private val clock: HostClock) {
     )
 
     /** A session on [server], minted with the child's [initResult]. [id] is the client's own id when
-     *  this is an adoption (V4-148); null mints a fresh one. */
-    fun create(server: String, initResult: JsonObject, id: String? = null, head: String? = null): McpSession {
+     *  this is an adoption (V4-148); null mints a fresh one. Null when the client ended [id] meanwhile. */
+    fun create(server: String, initResult: JsonObject, id: String? = null, head: String? = null): McpSession? {
         val session = McpSession(
             id ?: UUID.randomUUID().toString(),
             server,
@@ -138,9 +138,11 @@ internal class McpSessions(private val clock: HostClock) {
         touch(session)
         // putIfAbsent, never put: two concurrent adoptions of one id (a client that retried) must keep
         // ONE session, or the loser's stream sits in nobody's map holding its child's notifications.
-        val winner = sessions.putIfAbsent(session.id, session)
-        if (winner != null) session.stream.close()
-        return winner ?: session
+        val held = synchronized(deleted) {
+            if (session.id in deleted) null else sessions.putIfAbsent(session.id, session) ?: session
+        }
+        if (held !== session) session.stream.close()
+        return held
     }
 
     /** The session when [id] exists AND belongs to [server]; a session never crosses servers. */
@@ -166,11 +168,19 @@ internal class McpSessions(private val clock: HostClock) {
      *  later request adopts it back. */
     fun end(server: String, id: String?): McpSession? {
         val session = get(server, id) ?: return null
-        sessions.remove(session.id)
-        deleted[session.id] = true
+        retire(session)
         session.stream.close()
         ended[server] = clock.millis()
         return session
+    }
+
+    /** Forgets [session] and remembers its id as ended in one step, so an adoption already under way cannot publish the
+     *  id again in between. */
+    private fun retire(session: McpSession) {
+        synchronized(deleted) {
+            sessions.remove(session.id)
+            deleted[session.id] = true
+        }
     }
 
     fun touch(session: McpSession) {
@@ -182,12 +192,11 @@ internal class McpSessions(private val clock: HostClock) {
     /** The registry holds its lease lock: no request or stream attachment can race this retirement. */
     fun expire(server: String, now: Long, idleMillis: Long) {
         forServer(server).filter { it.overflowed || !it.busy(now, idleMillis) }.forEach { session ->
-            sessions.remove(session.id)
-            session.stream.close()
             // V4-148: an OVERFLOWED session must reinitialize — the notifications it missed cannot be
             // replayed — so its id is remembered as ended here too, or the sweep that forgets it would
             // hand the next request an adoption instead of the 404 that forces the reinitialize.
-            if (session.overflowed) deleted[session.id] = true
+            if (session.overflowed) retire(session) else sessions.remove(session.id)
+            session.stream.close()
             // Expiration observes old activity; unlike DELETE, it does not start another idle window.
             ended.merge(server, session.lastActivity, ::maxOf)
         }

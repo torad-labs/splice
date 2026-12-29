@@ -6,7 +6,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import java.nio.file.Files
 import java.nio.file.Path
 
 /** why: 8 scripts are enough to show build/test/lint entry points without cluttering the brief. */
@@ -44,6 +43,10 @@ private val MAKE_TARGET = Regex("^([A-Za-z0-9_.-]+)\\s*:(?!=)")
 private val TOML_NAME = Regex("^name\\s*=\\s*\"([^\"]+)\"")
 private val GO_MODULE = Regex("^module\\s+(\\S+)")
 private val GRADLE_INCLUDE = Regex("include\\(([^)]+)\\)")
+private val GRADLE_COMMENT = Regex("/\\*[\\s\\S]*?\\*/|//[^\\n]*")
+
+/** A module path written out in full: a string with nothing filled in when the build runs. */
+private val GRADLE_LITERAL = Regex("\"[^\"$]+\"|'[^']+'")
 
 /** One summarized manifest or doc file. */
 internal data class NamedSummary(val file: String, val summary: String)
@@ -51,21 +54,11 @@ internal data class NamedSummary(val file: String, val summary: String)
 /** Extracts concise, secret-free metadata from top-level manifests and docs inside a workspace root. */
 internal class GatherManifests(private val policy: GatherPolicy) {
     fun manifests(root: Path): List<NamedSummary> = MANIFEST_FILES.mapNotNull { file ->
-        val path = root.resolve(file)
-        if (!Files.exists(path)) {
-            null
-        } else {
-            policy.readBoundedText(root, path)?.let { NamedSummary(file, summarizeManifest(file, it)) }
-        }
+        policy.readBoundedText(root, root.resolve(file))?.let { NamedSummary(file, summarizeManifest(file, it)) }
     }
 
     fun docs(root: Path): List<NamedSummary> = DOC_FILES.mapNotNull { file ->
-        val path = root.resolve(file)
-        val headings = if (Files.exists(path)) {
-            policy.readBoundedText(root, path)?.let(::extractHeadings).orEmpty()
-        } else {
-            emptyList()
-        }
+        val headings = policy.readBoundedText(root, root.resolve(file))?.let(::extractHeadings).orEmpty()
         if (headings.isEmpty()) null else NamedSummary(file, headings.joinToString(" | "))
     }
 
@@ -91,7 +84,7 @@ internal class GatherManifests(private val policy: GatherPolicy) {
         val parts = buildList {
             JsonScalars.str(obj, "name")?.let { add("name=${policy.oneLine(it)}") }
             val scripts = (obj["scripts"] as? JsonObject)?.keys?.sorted()?.take(MAX_SCRIPTS).orEmpty()
-            if (scripts.isNotEmpty()) add("scripts=[${scripts.joinToString(", ")}]")
+            if (scripts.isNotEmpty()) add(policy.oneLine("scripts=[${scripts.joinToString(", ")}]"))
         }
         return parts.joinToString(", ").ifEmpty { PRESENT }
     }
@@ -117,10 +110,15 @@ internal class GatherManifests(private val policy: GatherPolicy) {
     }
 
     private fun summarizeGradleSettings(text: String): String {
-        val count = GRADLE_INCLUDE.findAll(text).sumOf { match ->
-            match.groupValues[1].split(',').count { it.trim().isNotEmpty() }
+        val modules = GRADLE_INCLUDE.findAll(text.replace(GRADLE_COMMENT, ""))
+            .flatMap { match -> match.groupValues[1].split(',').map(String::trim).filter(String::isNotEmpty) }
+            .toList()
+        return when {
+            modules.isEmpty() -> PRESENT
+            modules.all(GRADLE_LITERAL::matches) -> "Gradle multi-module (${modules.size} included)"
+            // An include the build computes can stand for any number of modules.
+            else -> "Gradle multi-module"
         }
-        return if (count > 0) "Gradle multi-module ($count included)" else PRESENT
     }
 
     private fun extractHeadings(text: String): List<String> = text.lineSequence()

@@ -138,9 +138,6 @@ class ClaudeCarryingPlacesTest {
             { assertEquals("added", carried.carryingAccount(HEAD, "moving")) },
             { assertEquals("claude", carried.carryingAccount(HEAD, "staying")) },
             { assertEquals(emptyList<String>(), lines, "a verified added account is a known login") },
-            { assertFalse(lines.joinToString("").contains(addedKey)) },
-            { assertFalse(lines.joinToString("").contains("synthetic-added")) },
-            { assertFalse(lines.joinToString("").contains("moving")) },
         )
     }
 }

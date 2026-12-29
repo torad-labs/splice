@@ -38,17 +38,15 @@ class ResponsesQuirksOverlayTest {
         pinned_model = "gpt-6.1-sol"
     """.trimIndent()
 
-    private fun delivery(quirks: String, tmp: Path): String? = QuirksOverlay().responsesQuirks(
+    private fun codex(quirks: String, tmp: Path): ResponsesQuirks = QuirksOverlay().responsesQuirks(
         TopologyLoader.parse(toml(quirks)).providers.getValue("codex"),
         CodexQuirks().defaultQuirks(),
         ConfigService(StatePaths(baseOverride = tmp), envReader = { null }).getConfig(),
-    ).reasoning.summaryDelivery
+    )
 
-    private fun prefill(quirks: String, tmp: Path): Boolean = QuirksOverlay().responsesQuirks(
-        TopologyLoader.parse(toml(quirks)).providers.getValue("codex"),
-        CodexQuirks().defaultQuirks(),
-        ConfigService(StatePaths(baseOverride = tmp), envReader = { null }).getConfig(),
-    ).backend.webSocketPrefill
+    private fun delivery(quirks: String, tmp: Path): String? = codex(quirks, tmp).reasoning.summaryDelivery
+
+    private fun prefill(quirks: String, tmp: Path): Boolean = codex(quirks, tmp).backend.webSocketPrefill
 
     @Test
     fun `absent keeps the codex default, off omits it, and the named mode is sent`(@TempDir tmp: Path) {

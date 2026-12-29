@@ -44,7 +44,8 @@ internal data class DoctorReportOptions(
         }
     }
 
-    private fun outValue(value: String?): Path? = value?.takeIf { !it.startsWith("--") }?.let(Paths::get)
+    private fun outValue(value: String?): Path? =
+        value?.takeIf { it.isNotBlank() && !it.startsWith("--") }?.let(Paths::get)
 
     /** --with-logs and --out describe the JSON report: without --json they are malformed. */
     private fun consistent(seen: Set<String>, out: Path?): Boolean =

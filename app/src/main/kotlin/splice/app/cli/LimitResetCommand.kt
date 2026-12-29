@@ -5,8 +5,6 @@
 // for the limits it cleared go on. splice never spends one by itself: only this verb and the console's button do.
 package splice.app.cli
 
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -16,13 +14,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.LocalDaemon
 import splice.daemonclient.PostReading
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 // why: a spend asks Anthropic up to three times, the last given 25 seconds, and a list reads each login in turn.
 private const val LIMIT_RESET_TIMEOUT_MS = 90_000
@@ -35,27 +30,24 @@ private const val RESET_LABEL = "label"
 
 /** `splice limit-reset`: [output] takes what was read or spent, [errors] the one line said when nothing was. */
 internal class LimitResetCommand(private val output: TerminalOutput, private val errors: TerminalOutput) {
+    private val ask = DaemonAsk("limit_reset", errors)
 
     /** [args] is `<command>`, `<command> <login>` or `<command> <login> <kind>`. True when the daemon answered with a
      *  list, or confirmed a spend. */
     fun run(args: List<String>, envReader: EnvReader): Boolean {
         val daemon = LocalDaemon(envReader, errors)
-        val key = daemon.key()
-        if (key == null) {
-            errors.line("splice: no management key to ask the daemon with; `splice status` says whether it is running")
-            return false
-        }
-        val base = daemon.url("/api/auth/${encoded(args[0])}")
+        val key = ask.key(daemon) ?: return false
+        val base = daemon.url("/api/auth/${ask.encoded(args[0])}")
         val spends = args.size == LIMIT_RESET_SPEND_WORDS
         return if (spends) spend(base, key, args[1], args[2]) else list(base, key, args.getOrNull(1))
     }
 
     private fun list(base: String, key: String, login: String?): Boolean {
-        val url = "$base/resets" + login?.let { "?label=${encoded(it)}" }.orEmpty()
+        val url = "$base/resets" + login?.let { "?label=${ask.encoded(it)}" }.orEmpty()
         val reply = ControlPlaneClient.send(url, "GET", key, LIMIT_RESET_TIMEOUT_MS)
-        val body = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.let { parsed(it.body) }
+        val body = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }?.let { ask.parsed(it.body) }
         if (body == null) {
-            errors.line("splice: " + refusal(reply?.body, "the daemon gave no limit resets to list"))
+            errors.line("splice: " + ask.refusal(reply?.body, "the daemon gave no limit resets to list"))
             return false
         }
         objects(body["logins"]).forEach(::printLogin)
@@ -103,10 +95,10 @@ internal class LimitResetCommand(private val output: TerminalOutput, private val
     }
 
     private fun spent(login: String, reading: PostReading.Answered): Boolean {
-        val body = parsed(reading.reply.body)
+        val body = ask.parsed(reading.reply.body)
         val said = JsonScalars.str(body, "said")
         if (body == null || said == null) {
-            errors.line("splice: " + refusal(reading.reply.body, "the daemon gave no answer about the reset"))
+            errors.line("splice: " + ask.refusal(reading.reply.body, "the daemon gave no answer about the reset"))
             return false
         }
         val ok = flag(body, "ok")
@@ -115,21 +107,8 @@ internal class LimitResetCommand(private val output: TerminalOutput, private val
         return ok
     }
 
-    private fun parsed(body: String): JsonObject? = try {
-        Json.parseToJsonElement(body) as? JsonObject
-    } catch (failure: SerializationException) {
-        HandledFailures.record("cli.limit_reset.parse_reply", failure)
-        null
-    }
-
-    /** The daemon's own sentence for a refusal, or [otherwise] when it gave none. */
-    private fun refusal(body: String?, otherwise: String): String =
-        JsonScalars.str(body?.let(::parsed), "error") ?: otherwise
-
     private fun objects(of: JsonElement?): List<JsonObject> =
         (of as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
 
     private fun flag(of: JsonObject, name: String): Boolean = (of[name] as? JsonPrimitive)?.booleanOrNull == true
-
-    private fun encoded(part: String): String = URLEncoder.encode(part, StandardCharsets.UTF_8).replace("+", "%20")
 }

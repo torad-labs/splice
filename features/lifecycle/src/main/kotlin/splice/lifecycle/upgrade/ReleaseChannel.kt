@@ -13,8 +13,8 @@ import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
 
 public class ReleaseChannel internal constructor(
+    private val env: EnvReader,
     private val fetch: UpgradeFetch = JdkUpgradeFetch(),
-    private val env: EnvReader = EnvReader(System::getenv),
 ) {
     private val json = SpliceJson.ignoreUnknown
 

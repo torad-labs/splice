@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -20,6 +21,7 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,7 +40,7 @@ class ProfileManagerTest {
             val completed = awaitSettled(manager, id)
             assertEquals("completed", completed.getValue("status").jsonPrimitive.content)
             assertEquals("recording", completed.getValue("window_scope").jsonPrimitive.content)
-            val artifact = assertNotNull(manager.artifact(id)).let { checkNotNull(manager.artifact(id)) }
+            val artifact = checkNotNull(manager.artifact(id))
             assertTrue(artifact.sizeBytes in 1..ProfileLimits.ARTIFACT_BYTES)
             assertEquals(Files.size(artifact.path), artifact.sizeBytes)
             assertNull(manager.artifact("../../etc/passwd"))
@@ -130,6 +132,13 @@ class ProfileManagerTest {
 
     @Test
     fun `a process that has taken no capture reports none, not a failed one`(@TempDir directory: Path) {
+        // A folder reached through a link is refused before anything about it is changed.
+        val shared = Files.createDirectory(directory.resolve("shared"))
+        Files.setPosixFilePermissions(shared, OPEN)
+        val linked = Files.createSymbolicLink(directory.resolve("linked"), shared)
+        assertThrows(IllegalArgumentException::class.java) { ProfileManager(linked, identity) }
+        assertEquals(OPEN, Files.getPosixFilePermissions(shared))
+
         ProfileManager(directory, identity).use { manager ->
             val status = manager.status(null)
             assertEquals("none", status.getValue("status").jsonPrimitive.content)
@@ -189,3 +198,5 @@ class ProfileManagerTest {
             state
         }
 }
+
+private val OPEN = PosixFilePermissions.fromString("rwxr-xr-x")

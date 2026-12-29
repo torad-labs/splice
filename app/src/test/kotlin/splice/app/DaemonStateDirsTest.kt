@@ -1,5 +1,5 @@
 // NEW: v0.4.0 review — the daemon's first act on its state is to hold what splice owns at 0700
-// (DaemonProcess.secureStateDirs, called before the lock is written). It held state/ and left the
+// (BootProtection.secureStateDirs, called before the lock is written). It held state/ and left the
 // ROOT above it at the umask's 775, where the compact-stats files sit at 664; and nothing pinned the
 // step at all, so a start that skipped it would have passed every test. V4-280: the start's own
 // steps up to the lock are DaemonProcess.prepare, which runDaemon runs and the first test drives.
@@ -14,6 +14,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.storage.config.StatePaths
 import splice.storage.io.DirectoryListing
+import splice.storage.io.FilesListing
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.net.URI
@@ -25,6 +26,7 @@ import java.nio.file.attribute.PosixFilePermissions
 class DaemonStateDirsTest {
 
     private val process = DaemonProcess()
+    private val protection = BootProtection(FilesListing)
 
     private fun mode(dir: Path): String = PosixFilePermissions.toString(Files.getPosixFilePermissions(dir))
 
@@ -62,7 +64,7 @@ class DaemonStateDirsTest {
         val state = openDir(root.resolve("state"))
         Files.writeString(root.resolve("claudex-compact-stats.jsonl"), "{}\n")
 
-        val open = process.secureStateDirs(StatePaths(envReader = EnvReader { null }, homeDir = home))
+        val open = protection.secureStateDirs(StatePaths(envReader = EnvReader { null }, homeDir = home))
 
         assertEquals(emptyList<String>(), open)
         assertEquals("rwx------", mode(root), "the root holds the compact-stats files")
@@ -74,7 +76,7 @@ class DaemonStateDirsTest {
         val parent = openDir(tmp.resolve("operator-owned"))
         val state = parent.resolve("state")
 
-        process.secureStateDirs(StatePaths(baseOverride = state))
+        protection.secureStateDirs(StatePaths(baseOverride = state))
 
         assertEquals("rwxrwxr-x", mode(parent))
         assertEquals("rwx------", mode(state))
@@ -98,7 +100,7 @@ class DaemonStateDirsTest {
         val other = openFile(home.resolve(".config/splice/notes.txt"))
         val own = openFile(home.resolve(".config/splice/splice.toml.bak-2026-09-01"))
 
-        val lines = process.secureConfig(config)
+        val lines = protection.secureConfig(config)
 
         assertEquals("rw-------", mode(config))
         assertEquals("rw-------", mode(backup))
@@ -106,7 +108,7 @@ class DaemonStateDirsTest {
         assertEquals("rw-r--r--", mode(own), "V4-284: a copy in no shape of splice's is the operator's")
         assertEquals(2, lines.size, "one line per file whose mode changed: $lines")
         assertTrue(lines.all { "rw-r--r--" in it }, "each line names the mode the file had: $lines")
-        assertEquals(emptyList<String>(), process.secureConfig(config), "a second start has nothing to say")
+        assertEquals(emptyList<String>(), protection.secureConfig(config), "a second start has nothing to say")
     }
 
     @Test
@@ -116,7 +118,7 @@ class DaemonStateDirsTest {
         Files.createDirectories(link.parent)
         Files.createSymbolicLink(link, target)
 
-        val _ = process.secureConfig(link)
+        val _ = protection.secureConfig(link)
 
         assertEquals("rw-------", mode(target))
         assertTrue(Files.isSymbolicLink(link), "the operator's link stays a link")
@@ -132,7 +134,7 @@ class DaemonStateDirsTest {
             val config = fs.getPath("/splice.toml")
             Files.writeString(config, "[daemon]\n")
 
-            val lines = process.secureConfig(config)
+            val lines = protection.secureConfig(config)
 
             assertEquals(1, lines.size, "one warning: $lines")
             assertTrue("WARNING" in lines.single() && "splice.toml" in lines.single(), lines.single())

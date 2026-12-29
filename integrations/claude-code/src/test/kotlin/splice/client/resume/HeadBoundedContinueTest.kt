@@ -31,8 +31,20 @@ class HeadBoundedContinueTest {
         val resolved = HeadBoundedContinue()
             .resolve(home.resolve(".claude-codex"), listOf("-c", "-p", "hi"), cwd.toString())
 
-        assertEquals(listOf("-p", "hi", "--resume", "newer-session"), resolved.args)
+        assertEquals(listOf("--resume", "newer-session", "-p", "hi"), resolved.args)
         assertNull(resolved.warning)
+
+        val resume = listOf("--resume", "newer-session")
+        val spellings = mapOf(
+            listOf("-c", "--", "hello") to resume + listOf("--", "hello"),
+            listOf("-c", "--model", "opus", "--continue") to resume + listOf("--model", "opus"),
+            listOf("--system-prompt", "-r", "-c") to listOf("--system-prompt", "-r") + resume,
+            listOf("--verbose", "-cp", "hi") to listOf("--verbose") + resume + listOf("-p", "hi"),
+        )
+        spellings.forEach { (given, wanted) ->
+            val args = HeadBoundedContinue().resolve(home.resolve(".claude-codex"), given, cwd.toString()).args
+            assertEquals(wanted, args, "$given")
+        }
     }
 
     @Test
@@ -72,11 +84,30 @@ class HeadBoundedContinueTest {
             listOf("--continue", "--resume=other"),
             listOf("-p", "hi"),
             listOf("-r"),
+            listOf("--system-prompt", "-c"),
+            listOf("-p", "--", "-c"),
         )
         untouched.forEach { args ->
             val resolved = bounded.resolve(ownTree, args, cwd.toString())
             assertEquals(args, resolved.args, "$args is the client's own business")
             assertNull(resolved.warning)
+        }
+
+        // a -r that is prompt text names no session, and nothing in it is replaced
+        val prompts = listOf(listOf("--", "--resume", "demo"), listOf("--system-prompt", "-r", "demo"))
+        prompts.forEach { args ->
+            assertNull(bounded.requestedSessionId(args), "$args")
+            assertEquals(args, bounded.resumingAs(args, "other"))
+        }
+        val named = mapOf(
+            listOf("-r", "demo") to listOf("-r", "other"),
+            listOf("-pr=demo") to listOf("-pr=other"),
+            listOf("--resume=demo", "hi") to listOf("--resume=other", "hi"),
+            listOf("--system-prompt", "-r", "-rdemo") to listOf("--system-prompt", "-r", "-rother"),
+        )
+        named.forEach { (args, copied) ->
+            assertEquals("demo", bounded.requestedSessionId(args), "$args")
+            assertEquals(copied, bounded.resumingAs(args, "other"))
         }
 
         val noCwd = bounded.resolve(ownTree, listOf("-c"), null)

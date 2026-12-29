@@ -73,9 +73,12 @@ class ServedMetricsExportTest {
         val (path, body) = received.single()
         assertEquals("/v1/metrics", path)
         val text = String(body, Charsets.ISO_8859_1)
-        assertTrue(text.contains("splice_server_requests_total"), "the counter is in the push")
-        assertTrue(text.contains("splice_server_ttft_seconds"), "the histogram is in the push")
-        assertTrue(text.contains("ann@example.com") && text.contains("core"), "the series carry the person and team")
+        // A family's bytes are its name, then its series, in the order the snapshot gives the families.
+        val counterOn = text.substringAfter("splice_server_requests_total", "the counter is not in the push")
+        val (counter, histogram) = counterOn.split("splice_server_ttft_seconds")
+        for ((family, series) in mapOf("counter" to counter, "histogram" to histogram)) {
+            assertTrue(series.contains("ann@example.com") && series.contains("core"), "the $family carries its labels")
+        }
         assertFalse(text.contains("splice_server_inflight"), "a family with no series is left out")
     }
 

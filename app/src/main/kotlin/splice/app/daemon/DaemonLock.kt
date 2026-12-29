@@ -49,11 +49,10 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
     internal fun awaitRelease(): Boolean = acquire { it.lock() }
 
     private inline fun acquire(claim: (FileChannel) -> FileLock?): Boolean {
-        val path = lockFile.toAbsolutePath().normalize()
+        val path = identity()
         if (!heldPaths.add(path)) return false
         var won = false
         try {
-            Files.createDirectories(path.parent)
             val ch = FileChannel.open(
                 path,
                 StandardOpenOption.CREATE,
@@ -79,6 +78,18 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
             if (!won) heldPaths.remove(path)
         }
         return won
+    }
+
+    /** The one name of the lock file however it was spelled, a linked state dir included: two names for one file
+     *  would be two reservations, and the second one's descriptor would drop the first one's lock. */
+    private fun identity(): Path {
+        val absolute = lockFile.toAbsolutePath()
+        Files.createDirectories(absolute.parent)
+        return if (Files.exists(absolute)) {
+            absolute.toRealPath()
+        } else {
+            absolute.parent.toRealPath().resolve(absolute.fileName)
+        }
     }
 
     override fun close() {

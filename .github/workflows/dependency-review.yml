@@ -1,3 +1,6 @@
+# What a pull request brings in from outside: the Gradle wrapper jar and the dependencies. The two share a job because
+# they need the same read-only token and neither runs the pull request's code. `dependency-review` is a required check,
+# so this workflow takes no path filter: a filtered-out required check never reports and blocks the merge.
 name: dependency-review
 
 on:
@@ -18,7 +21,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A result of its own, beside the jobs that build and not before them. The build jobs of ci, on main too, make the
+      # same check in their setup-gradle step before the first gradlew.
+      - name: check the Gradle wrapper jar
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: review dependency changes
+        if: ${{ !cancelled() }}
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate

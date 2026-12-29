@@ -18,6 +18,20 @@ test('the existing required context joins all worker results without advisory wo
  expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === 'bun tools/gate ci worker "$WORKER"')).toBe(true);
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
 });
+test("every check main requires reports on every pull request", () => {
+  const required = { "ci.yml": ["gate"], "codeql.yml": ["codeql-java-kotlin", "codeql-javascript-typescript"], "dependency-review.yml": ["dependency-review"] };
+  for (const [file, names] of Object.entries(required)) {
+    const { on, jobs } = Bun.YAML.parse(readFileSync(join(layout().repoRoot, ".github/workflows", file), "utf8")) as { on: Record<string, unknown>; jobs: Record<string, any> };
+    // A filtered-out workflow leaves its required checks pending forever, so none of these may have a filter.
+    expect(Object.keys(on), file).toContain("pull_request");
+    expect(on.pull_request, file).toBeNull();
+    // A matrix job that is skipped reports under its unexpanded name, so a job that names its checks by matrix never skips.
+    const reported = Object.entries(jobs).flatMap(([id, job]) => job.strategy
+      ? job.if ? [] : job.strategy.matrix.include?.map((row: { language: string }) => job.name.replace("${{ matrix.language }}", row.language)) ?? []
+      : [job.name ?? id]);
+    for (const name of names) expect(reported, file).toContain(name);
+  }
+});
 test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
   const { concurrency } = workflow as unknown as { concurrency: Record<string, string> };
   const cancels = (event_name: string) =>

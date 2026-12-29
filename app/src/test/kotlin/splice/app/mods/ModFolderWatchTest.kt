@@ -189,20 +189,23 @@ class ModFolderWatchTest {
         val later = RunnerTestRig(home)
         val copies = home.resolve("state/mods/generations")
         earlier.runner.start()
-        val surface = live(earlier)
-        val left = Files.createDirectories(copies.resolve(".generation-left/hooks"))
-        Files.writeString(left.resolve("register.ts"), "")
-        Files.setPosixFilePermissions(left, PosixFilePermissions.fromString("r-x------"))
         try {
+            val surface = live(earlier)
+            val left = Files.createDirectories(copies.resolve(".generation-left/hooks"))
+            Files.writeString(left.resolve("register.ts"), "")
+            Files.setPosixFilePermissions(left, PosixFilePermissions.fromString("r-x------"))
             later.runner.start()
-            assertEquals(JsonPrimitive(ORIGINAL), answer(surface))
-            assertTrue(Files.exists(left), "nothing is deleted while a mod of the earlier daemon runs")
-            earlier.runner.stop()
-            later.eventually { true.takeIf { Files.notExists(left.parent) } }
-            assertEquals(JsonPrimitive(ORIGINAL), answer(live(later)), "this daemon's own copy stays")
+            try {
+                assertEquals(JsonPrimitive(ORIGINAL), answer(surface))
+                assertTrue(Files.exists(left), "nothing is deleted while a mod of the earlier daemon runs")
+                earlier.runner.stop()
+                later.eventually { true.takeIf { Files.notExists(left.parent) } }
+                assertEquals(JsonPrimitive(ORIGINAL), answer(live(later)), "this daemon's own copy stays")
+            } finally {
+                later.runner.stop()
+            }
         } finally {
             earlier.runner.stop()
-            later.runner.stop()
         }
     }
 
@@ -216,7 +219,7 @@ class ModFolderWatchTest {
         try {
             // Sessions are recovered only once a mod is installed, so this job never completes.
             rig.runner.start(recoveredSessions = Job())
-            assertTrue(rig.eventually { true.takeIf { Files.notExists(left) } })
+            rig.eventually { true.takeIf { Files.notExists(left) } }
         } finally {
             rig.runner.stop()
         }

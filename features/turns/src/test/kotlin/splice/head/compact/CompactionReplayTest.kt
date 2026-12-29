@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -38,6 +39,9 @@ class CompactionReplayTest {
     fun `the key is the session and the upstream bytes - no session, no key`() {
         assertNull(replay.key(null, "{}"))
         assertNull(replay.key(" ", "{}"))
+        // The SHA-256 of these seven bytes, taken outside splice: the key also names files an earlier build wrote.
+        val digest = "015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862"
+        assertEquals("s:$digest", replay.key("s", """{"a":1}"""))
         assertEquals(replay.key("s", """{"a":1}"""), replay.key("s", """{"a":1}"""))
         assertNotEquals(replay.key("s", """{"a":1}"""), replay.key("s", """{"a":2}"""))
         assertNotEquals(replay.key("s", "{}"), replay.key("t", "{}"))
@@ -124,7 +128,7 @@ class CompactionReplayTest {
         val files = mutableMapOf<String, KeptAnswer>()
 
         override fun save(key: String, generation: String, frames: List<String>) {
-            files[key] = KeptAnswer(generation, frames)
+            files[key] = KeptAnswer(generation, frames, ageMs = 0L)
         }
 
         override fun load(key: String): KeptAnswer? = files[key]
@@ -158,6 +162,8 @@ class CompactionReplayTest {
 
         assertEquals(newer.frames(), store.load(key)?.frames, "the older delivery spent a file that is not its own")
         val found = checkNotNull(withStore.lookup(key)) { "the retry of the newer compaction finds its answer" }
+        assertNotSame(newer, found, "memory had let the newer answer go: this one was read back")
+        assertEquals(newer.frames(), found.frames())
         assertEquals(newer.generation, found.generation, "that answer is the newer one, read back from its file")
         withStore.consumed(key, newer)
         assertNull(store.load(key), "the owner's delivery spends its file")

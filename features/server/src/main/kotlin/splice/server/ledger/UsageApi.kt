@@ -3,8 +3,8 @@
 //
 //   rows     since | from, to; person                 every row of the window, oldest first: {"window", "rows"}
 //   report   since | from, to; by; format             the window's rows grouped `by` person (the default), team,
-//                                                     current-team, day, model or device, as json (the default),
-//                                                     csv or md; the json also carries what the providers paid
+//                                                     current-team, day, model, command or device, as json (the
+//                                                     default), csv or md; the json also carries what the providers paid
 //                                                     for by the hour cost over the window, and its totals (F10)
 package splice.server.ledger
 

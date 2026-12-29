@@ -131,9 +131,15 @@ private class EffortLaunchRig(private val tmp: Path, settings: String) {
         return (outcome as LaunchOutcome.Ready).recipe
     }
 
-    /** The values given after each `--effort` in the argv. */
+    /** Every effort the argv asks for, in either spelling; a `--effort` with nothing after it fails. */
     fun efforts(extraArgs: List<String>): List<String> {
         val argv = argv(extraArgs)
-        return argv.indices.filter { argv[it] == "--effort" }.mapNotNull { argv.getOrNull(it + 1) }
+        return argv.mapIndexedNotNull { i, arg ->
+            when {
+                arg == "--effort" -> checkNotNull(argv.getOrNull(i + 1)) { "--effort without a value: $argv" }
+                arg.startsWith("--effort=") -> arg.removePrefix("--effort=")
+                else -> null
+            }
+        }
     }
 }

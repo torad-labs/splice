@@ -223,7 +223,7 @@ public class DesktopProviders(
         val before = published.baseline
         val now = read()
         drift(now.providers + now.desktopOnly, before)
-        return now.copy(catalog = published.current, modelPolicy = modelPolicy())
+        return withPublished(now)
     }
 
     /** The catalog published last, as `model-catalog.json` holds it (`/api/models`), read past the same check as every

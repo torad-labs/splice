@@ -155,18 +155,8 @@ public class AntigravityDoorEngine(
         respond: DoorAgyResponder<T>,
     ): T {
         val ask = DoorAgyRequestParser.parse(request, upstreamModel, turn)
-        synchronized(poolLock) {
-            if (turns++ == 0) drained = CompletableDeferred()
-        }
-        return try {
-            if (turn.compaction || turn.auxiliary) {
-                serveAuxiliary(ask, respond)
-            } else {
-                serveReserved(ask, respond)
-            }
-        } finally {
-            val done = synchronized(poolLock) { if (--turns == 0) drained else null }
-            done?.complete(Unit)
+        return holdResponse {
+            if (turn.compaction || turn.auxiliary) serveAuxiliary(ask, respond) else serveReserved(ask, respond)
         }
     }
 
@@ -366,8 +356,9 @@ public class AntigravityDoorEngine(
         var inFlight: Int = 0
         var retired: Boolean = false
 
-        /** Whether [ask] goes on from where this session stands, which is known only between its turns. */
-        fun continues(ask: DoorAgyAsk): Boolean = inFlight == 0 && !session.needsFreshSession(ask)
+        /** Whether [ask] goes on from where this session stands, which is known only between its turns: ask it of a
+         *  session with none in flight. */
+        fun continues(ask: DoorAgyAsk): Boolean = !session.needsFreshSession(ask)
 
         fun isDisposable(): Boolean = retired || session.dead
 

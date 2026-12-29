@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -472,6 +473,7 @@ class ReasoningInjectionTest {
         assertEquals(1, items(first.req).count { it["id"] == JsonPrimitive("rs_env1") })
         assertEquals(first.req.toString(), repeat.req.toString())
         assertEquals(first.req.toString(), compact.req.toString())
+        assertNotNull(first.meta.scope.reasoningHistory?.key)
         assertEquals(first.meta.scope.reasoningHistory?.key, repeat.meta.scope.reasoningHistory?.key)
     }
 
@@ -545,28 +547,26 @@ private fun toolSurfaceBodyWithHistory(toolName: String) = """{"model":"m",
 class ToolSurfaceRequestTest {
     private val quirksOn = CODEX.copy(tools = CODEX.tools.copy(toolSurface = ToolDeferralPolicy(minDeferred = 4)))
 
+    private fun surfaceTurn(quirks: ResponsesQuirks): BuiltRequest {
+        val parsed = AnthropicParse.parseAnthropicBody(toolSurfaceBody())
+        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, opts(model = "gpt-5.6-sol"))
+    }
+
     @Test
     fun `BuiltRequest toolSearch is non-null exactly when the partition deferred something`() {
-        val parsedOn = AnthropicParse.parseAnthropicBody(toolSurfaceBody())
-        val builtOn = ResponsesRequestBuilder(quirksOn).build(parsedOn.typed, parsedOn.raw, opts(model = "gpt-5.6-sol"))
-        assertTrue(builtOn.toolSearch != null)
-
-        val parsedOff = AnthropicParse.parseAnthropicBody(toolSurfaceBody())
-        val builtOff = ResponsesRequestBuilder(CODEX).build(parsedOff.typed, parsedOff.raw, opts(model = "gpt-5.6-sol"))
-        assertNull(builtOff.toolSearch)
+        assertNotNull(surfaceTurn(quirksOn).toolSearch)
+        assertNull(surfaceTurn(CODEX).toolSearch)
     }
 
     @Test
     fun `TurnMeta stamps tools eager and deferred, null when deferral is off`() {
-        val parsedOn = AnthropicParse.parseAnthropicBody(toolSurfaceBody())
-        val builtOn = ResponsesRequestBuilder(quirksOn).build(parsedOn.typed, parsedOn.raw, opts(model = "gpt-5.6-sol"))
-        assertEquals(1, builtOn.meta.tools.eager)
-        assertEquals(12, builtOn.meta.tools.deferred)
+        val on = surfaceTurn(quirksOn).meta.tools
+        assertEquals(1, on.eager)
+        assertEquals(12, on.deferred)
 
-        val parsedOff = AnthropicParse.parseAnthropicBody(toolSurfaceBody())
-        val builtOff = ResponsesRequestBuilder(CODEX).build(parsedOff.typed, parsedOff.raw, opts(model = "gpt-5.6-sol"))
-        assertNull(builtOff.meta.tools.eager)
-        assertNull(builtOff.meta.tools.deferred)
+        val off = surfaceTurn(CODEX).meta.tools
+        assertNull(off.eager)
+        assertNull(off.deferred)
     }
 
     // Declaration-replay walls (cache-prefix stability, 2026-07-25): ToolSurface.kt's transcript-
@@ -604,7 +604,9 @@ class ToolSurfaceRequestTest {
         assertTrue(call["arguments"] is JsonObject, "tool_search_call.arguments must be a JSON object, not a string")
         assertEquals("mcp__exa__tool_5", call["arguments"]!!.jsonObject["query"]?.jsonPrimitive?.content)
         assertEquals("tool_search_output", output["type"]?.jsonPrimitive?.content)
-        assertEquals(call["call_id"]?.jsonPrimitive?.content, output["call_id"]?.jsonPrimitive?.content)
+        val callId = call["call_id"]?.jsonPrimitive?.content
+        assertFalse(callId.isNullOrBlank(), "the declaration has a call id: $call")
+        assertEquals(callId, output["call_id"]?.jsonPrimitive?.content)
         val tools = output["tools"]!!.jsonArray
         assertEquals(1, tools.size)
         assertEquals("mcp__exa__tool_5", tools[0].jsonObject["name"]?.jsonPrimitive?.content)

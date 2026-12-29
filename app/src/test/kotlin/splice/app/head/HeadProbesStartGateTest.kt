@@ -31,16 +31,13 @@ import java.util.concurrent.TimeUnit
 
 private class CountingHead(override val key: String) : Head {
     var starts = 0
-    var restarts = 0
     override val label = key
     override val port = 0
     override suspend fun start() {
         starts++
     }
     override suspend fun stop() = Unit
-    override suspend fun restart() {
-        restarts++
-    }
+    override suspend fun restart() = Unit
     override fun healthSnapshot() = HeadHealth(ok = true, running = true, port = port, version = "test")
 }
 

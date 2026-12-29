@@ -18,7 +18,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.provider.antigravity.AgentStarted
 import java.net.InetSocketAddress
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -81,12 +80,11 @@ internal class DoorAgyChildTest {
 
     /** One turn on an engine of its own, which hands each agy to [started]. */
     private fun serve(started: AgentStarted, compaction: Boolean = false, auxiliary: Boolean = false) = runBlocking {
-        val script = Files.writeString(tempDir.resolve("agy.sh"), reportingAgy())
-        val request = Json.parseToJsonElement("""{"messages":[{"role":"user","content":"hello"}]}""").jsonObject
-        val command = listOf("bash", script.toString())
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = command, started = started).use { engine ->
+        val agy = listOf(DoorTestFixtures.writeScript(tempDir, reportingAgy()).toString())
+        val request = DoorTestFixtures.chatRequest("hello")
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = agy, started = started).use { engine ->
             val turn = withTimeout(WAIT_MS) {
-                engine.serve(request, "gem-4-neon", Unheard, compaction = compaction, auxiliary = auxiliary)
+                engine.serve(request, "gem-4-neon", RecordingSink(), compaction = compaction, auxiliary = auxiliary)
             }
             assertTrue(turn is DoorAgyTurnResult.Completed, "$turn")
         }
@@ -96,32 +94,17 @@ internal class DoorAgyChildTest {
 
     /** Reports its process, then in each prompt asks to read a file and reports the answer. */
     private fun reportingAgy(): String {
-        val d = '$'
-        return """
-            report() { curl -sS --data "${d}1" "http://127.0.0.1:${server.address.port}/report"; }
-            report "$d$d"
-            while IFS= read -r line; do
-              id=$d(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<< "${d}line")
-              case "${d}line" in
-                *'"method":"session/new"'*) result='{"sessionId":"s-door","configOptions":[{"id":"model","currentValue":"gem-4-neon","options":[{"value":"gem-4-neon","name":"Gemini 4 Neon"}]}]}' ;;
-                *'"method":"session/prompt"'*)
-                  echo '{"jsonrpc":"2.0","id":$REQUEST_ID,"method":"fs/read_text_file","params":{}}'
-                  IFS= read -r answer
-                  report "${d}answer"
-                  result='{"stopReason":"end_turn"}' ;;
-                *) result='{"protocolVersion":1}' ;;
-              esac
-              echo '{"jsonrpc":"2.0","id":'"${d}id"',"result":'"${d}result"'}'
-            done
-        """.trimIndent()
-    }
-
-    private object Unheard : DoorAgySink {
-        override suspend fun onThinking(text: String) = Unit
-
-        override suspend fun onText(text: String) = Unit
-
-        override suspend fun onToolUse(id: String, name: String, inputJson: String) = Unit
+        val url = "http://127.0.0.1:${server.address.port}/report"
+        return DoorTestFixtures.agyScript(
+            session = "sess-report",
+            onStart = """curl -sS --data "${'$'}${'$'}" "$url"""",
+            onPrompt = """
+                echo '{"jsonrpc":"2.0","id":$REQUEST_ID,"method":"fs/read_text_file","params":{}}'
+                IFS= read -r answer
+                curl -sS --data "${'$'}answer" "$url"
+                echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"stopReason\":\"end_turn\"}}"
+            """.trimIndent(),
+        )
     }
 }
 

@@ -51,9 +51,12 @@ internal object UsageTables {
     private fun markdown(report: JsonObject): String {
         val head = columns.joinToString(" | ", "| ", " |")
         val rule = columns.joinToString(" | ", "| ", " |") { "---" }
-        val rows = cells(report).map { row -> row.joinToString(" | ", "| ", " |") { it.replace("|", "\\|") } }
+        val rows = cells(report).map { row -> row.joinToString(" | ", "| ", " |") { markdownCell(it) } }
         return (listOf(head, rule) + rows).joinToString("\n")
     }
+
+    /** [cell] as one cell of a markdown row: a pipe would end the cell and a line break the row. */
+    private fun markdownCell(cell: String): String = cell.replace("|", "\\|").replace(LINE_BREAK, "<br>")
 
     /** Each group's cells, as text: a figure in plain digits, an absent one empty. */
     private fun cells(report: JsonObject): List<List<String>> =
@@ -82,6 +85,8 @@ internal object UsageTables {
     private fun csv(cell: String): String =
         if (cell.any { it in CSV_QUOTED }) "\"${cell.replace("\"", "\"\"")}\"" else cell
 }
+
+private val LINE_BREAK = Regex("\\r\\n|\\r|\\n")
 
 // The characters a CSV field is quoted for.
 private val CSV_QUOTED = setOf(',', '"', '\n', '\r')

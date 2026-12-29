@@ -14,8 +14,12 @@ class NativeMcpResults(files: HubFiles, private val clock: Clock) {
     private val directory = McpResultDirectory(files.toolResultsDir)
     private val report = files::say
 
+    /** Whether the capture in hand has put its record in place, which no later failure takes back. */
+    private var inPlace = false
+
     internal fun capture(identity: McpResultIdentity?, answer: JsonObject) {
         if (identity == null) return
+        inPlace = false
         val outcome = McpResultOutcomes.fromReply(answer)
         try {
             directory.locked {
@@ -28,9 +32,12 @@ class NativeMcpResults(files: HubFiles, private val clock: Clock) {
                 }
             }
         } catch (failure: IllegalStateException) {
-            report(
-                "raw MCP result capture refused (${failure::class.simpleName}); no complete receipt was published",
-            )
+            val state = if (inPlace) {
+                "incomplete (${failure::class.simpleName}); its record is in place but may not survive a crash"
+            } else {
+                "refused (${failure::class.simpleName}); no new receipt was published"
+            }
+            report("raw MCP result capture $state")
         } catch (failure: IllegalArgumentException) {
             report(
                 "raw MCP result capture refused (${failure::class.simpleName}); its retained record was malformed",
@@ -45,7 +52,13 @@ class NativeMcpResults(files: HubFiles, private val clock: Clock) {
     private fun invalidate(callbackId: String) {
         directory.prune(clock.epoch())
         val name = McpResultHash.filename(callbackId)
-        if (directory.read(name) != null) directory.write(name, Rpc.encode(conflict(callbackId, clock.epoch())))
+        if (directory.read(name) != null) store(name, conflict(callbackId, clock.epoch()))
+    }
+
+    private fun store(name: String, record: JsonObject) {
+        directory.write(name, Rpc.encode(record))
+        inPlace = true
+        directory.sync()
     }
 
     private fun publish(identity: McpResultIdentity, outcome: JsonObject) {
@@ -61,9 +74,9 @@ class NativeMcpResults(files: HubFiles, private val clock: Clock) {
         val previous = directory.read(name)?.let { JsonText.objectOrNull(it) ?: error("malformed MCP receipt") }
         check(previous?.get("conflict") != JsonPrimitive(true)) { "conflicting MCP captures" }
         if (previous == null) {
-            directory.write(name, Rpc.encode(record))
+            store(name, record)
         } else if (previous - RESULT_CAPTURED_AT != record - RESULT_CAPTURED_AT) {
-            directory.write(name, Rpc.encode(conflict(identity.callbackId, now)))
+            store(name, conflict(identity.callbackId, now))
             report("raw MCP result capture refused; the callback has conflicting captures")
         }
         directory.prune(now)

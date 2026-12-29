@@ -39,7 +39,7 @@ internal class ShareCatalog(
 
     /** `GET /<command>/launch?auth=&models=`: what the other machine's launch needs, filtered by both params. */
     public suspend fun launch(call: ApplicationCall, head: SharedHead) {
-        if (!head.running()) return notRunning(call, head)
+        if (!head.running()) return notRunning(call, head.command)
         val params = call.request.queryParameters
         val read = withContext(io) { head.launch(params[SHARE_AUTH_PARAM], params[SHARE_MODELS_PARAM]) }
         when (read) {
@@ -50,8 +50,6 @@ internal class ShareCatalog(
             is SharedLaunchRead.Refused -> errors.refuse(call, read.status, read.why)
         }
     }
-
-    public suspend fun notRunning(call: ApplicationCall, head: SharedHead): Unit = notRunning(call, head.command)
 
     /** Says [command] is not running here, in the route's own error shape. */
     public suspend fun notRunning(call: ApplicationCall, command: String) {

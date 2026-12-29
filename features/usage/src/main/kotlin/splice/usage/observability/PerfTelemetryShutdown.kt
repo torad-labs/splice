@@ -37,8 +37,10 @@ internal class PerfTelemetryShutdown(
             stopExport.close(min(EXPORT_CLOSE_MS, remainingMs(deadline)))
             // A periodic checkpoint keeps the phase until its write has landed. When slow storage holds that write, the
             // owners close without a final checkpoint: failing here would fail the daemon's hand-over with it.
-            val phase = withTimeoutOrNull(settle.leftMs(min(PRODUCER_STOP_MS, remainingMs(deadline)))) {
-                PerfWorkPhase.checkpoint()
+            // Kept from inside the wait: a wait that runs out just as the phase is granted answers null.
+            var phase: PerfWorkPhase.Lease? = null
+            withTimeoutOrNull(settle.leftMs(min(PRODUCER_STOP_MS, remainingMs(deadline)))) {
+                phase = PerfWorkPhase.checkpoint()
             }
             phase.use {
                 Cancellables.withCleanup({ closeOwners.close(it) }) { caller.ensureActive() }

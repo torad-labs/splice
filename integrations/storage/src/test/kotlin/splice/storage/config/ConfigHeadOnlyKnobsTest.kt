@@ -57,7 +57,8 @@ class ConfigHeadOnlyKnobsTest {
         assertTrue(result.rejected.values.all { it.contains("[heads.<key>.overrides]") }, "${result.rejected}")
         assertTrue(svc.getConfig("kimi").trace)
         val file = StatePaths(baseOverride = tmp.resolve("state")).configFile
-        assertFalse(Files.exists(file) && file.readText().contains("trace"), "a refused key is never written")
+        val saved = if (Files.exists(file)) file.readText() else ""
+        assertFalse("trace" in saved || "wireTap" in saved, "a refused key is never written: $saved")
     }
 
     @Test

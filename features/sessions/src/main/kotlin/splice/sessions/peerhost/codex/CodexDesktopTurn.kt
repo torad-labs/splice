@@ -1,10 +1,8 @@
 package splice.sessions.peerhost.codex
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.TurnStart
@@ -17,6 +15,8 @@ private const val START_TIMEOUT_MS = 60_000L
 
 /** Plain user input inherits the existing desktop thread's model, effort, permissions and workspace. */
 internal class CodexDesktopTurn(private val rpc: CodexIpcRpc, private val thread: String, private val owner: String) {
+    private val turns = CodexTurnRequest(thread)
+
     public suspend fun start(clientId: String, text: String): TurnStart {
         val answer = rpc.request(
             "thread-follower-start-turn",
@@ -39,19 +39,7 @@ internal class CodexDesktopTurn(private val rpc: CodexIpcRpc, private val thread
     private fun params(clientId: String, text: String): JsonObject = buildJsonObject {
         put("conversationId", thread)
         putJsonObject("turnStart") {
-            putJsonObject("request") {
-                put("threadId", thread)
-                put("clientUserMessageId", clientId)
-                putJsonArray("input") {
-                    add(
-                        buildJsonObject {
-                            put("type", "text")
-                            put("text", text)
-                            put("text_elements", buildJsonArray { })
-                        },
-                    )
-                }
-            }
+            put("request", turns.params(clientId, text))
             putJsonObject("context") { put("inheritThreadSettings", true) }
         }
     }

@@ -9,8 +9,9 @@ export const launchArms: readonly Arm[] = [
   {
     // A body with no Content-Length is sent chunked, and the daemon's ingress charges a chunked body at its
     // whole cap: six launches at once were five 529s on a 2 GB daemon. The stand-in
-    // below charges a body with a length 1 and a chunked one 4 against a budget of 6, so six concurrent launches
-    // fit only when every one states its length.
+    // below charges a body with a length 1 and a chunked one 4 against a budget of 6, so six launches that arrive
+    // together fit only when every one states its length. Launches that arrive apart fit either way, so each length is
+    // read too.
     name: "concurrent launches all reach the daemon without being refused",
     run: async (ctx) => {
       ctx.daemon.forget();
@@ -18,13 +19,14 @@ export const launchArms: readonly Arm[] = [
       const runs = await Promise.all([0, 1, 2, 3, 4, 5].map(() => ctx.launch(ctx.harness)));
       const refused = ctx.daemon.refused;
       const received = ctx.daemon.launches;
+      const lengths = ctx.daemon.launchLengths;
       ctx.daemon.forget();
       const failed = runs.filter((run) => run.code !== 0);
       if (failed.length > 0) return `${failed.length} of 6 concurrent launches failed: ${failed[0]?.output ?? ""}`;
       if (refused !== 0 || received !== 6) {
         return `six concurrent launches must be six requests and no 529, got ${received} requests and ${refused} refused`;
       }
-      return null;
+      return lengths.includes("") ? `every launch must state its body's length, got ${JSON.stringify(lengths)}` : null;
     },
   },
   {
@@ -170,10 +172,13 @@ export const launchArms: readonly Arm[] = [
       const paths: readonly (readonly [string, readonly string[]])[] = [["splice", ["status"]], ["test", ["login"]]];
       for (const [head, argv] of paths) {
         rmSync(ctx.captures.javaArgv, { force: true });
-        await ctx.launch({ SPLICE_HEAD: head }, argv);
+        const run = await ctx.launch({ SPLICE_HEAD: head }, argv);
         const runs = javaRuns(ctx);
         const label = `${head} ${argv.join(" ")}`;
-        if (runs.length === 0) return `${label}: java never ran`;
+        if (run.code !== 0) return `${label} failed: ${run.output}`;
+        if (!runs.some((javaArgv) => javaArgv[javaArgv.indexOf("-jar") + 2] === argv[0])) {
+          return `${label}: java never ran the command, only ${JSON.stringify(runs)}`;
+        }
         if (!runs.every((javaArgv) => javaArgv[0] === "-Djdk.console=java.base")) {
           return `${label}: java ran without -Djdk.console=java.base: ${JSON.stringify(runs)}`;
         }

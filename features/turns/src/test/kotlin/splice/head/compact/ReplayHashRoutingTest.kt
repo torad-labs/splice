@@ -18,7 +18,7 @@ import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.AnthropicBodyParse
-import splice.head.TestLoginAuth
+import splice.head.SignedInAuth
 import splice.head.headDeps
 import splice.head.turn.ProviderTurnBuild
 import splice.upstream.BuiltTurn
@@ -95,7 +95,7 @@ class ReplayHashRoutingTest {
                 defaultContextWindow = 200_000,
             ),
             pinnedModel = MODEL,
-            auth = TestLoginAuth(),
+            auth = SignedInAuth(),
             locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
             watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
         ),

@@ -1,5 +1,4 @@
-// NEW: the construction bag for ResponsesTurnSeams. Split so the collaborator
-// stays under the constructor-arity wall (concentration, 2026-08-19).
+// NEW: the construction bag for ResponsesTurnSeams.
 package splice.dialect.responses
 
 import splice.core.failure.LoginOwner
@@ -8,11 +7,6 @@ import splice.dialect.responses.stream.ConversationSummaryParts
 import splice.dialect.responses.stream.FoldConfig
 import splice.upstream.ToolNameShortener
 import splice.upstream.failure.Replies
-
-/** What the seams carry from one round to the next: the intra-turn fold, as its provider declared it. */
-internal data class RoundCarry(
-    val fold: FoldConfig?,
-)
 
 /** The collaborators the seams hand the stream translator beside its turn context: the tool aliases, the log, and
  *  the head's own reading of a failure its backend sends in band. */
@@ -36,7 +30,8 @@ internal data class ResponsesTurnSeamsDeps(
     val continuity: ReasoningContinuity,
     val summaryParts: ConversationSummaryParts,
     val turnOptions: ResponsesTurnOptions,
-    val carry: RoundCarry,
+    /** What the seams carry from one round to the next: the intra-turn fold, as its provider declared it. */
+    val fold: FoldConfig?,
     val caps: WatchdogCaps,
     val services: TranslatorServices = TranslatorServices(),
 )

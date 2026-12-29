@@ -10,7 +10,6 @@ import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesTurnOptions
 import splice.dialect.responses.ResponsesTurnSeams
 import splice.dialect.responses.ResponsesTurnSeamsDeps
-import splice.dialect.responses.RoundCarry
 import splice.dialect.responses.TranslatorServices
 import splice.dialect.responses.WatchdogCaps
 import splice.dialect.responses.reasoning.ReasoningCache
@@ -82,7 +81,7 @@ internal class ResponsesParts(
             continuity = continuity,
             summaryParts = summaryParts,
             turnOptions = turnOptions,
-            carry = RoundCarry(fold = fold),
+            fold = fold,
             caps = WatchdogCaps(
                 streamIdleMs = tuning.watchdog.streamIdle.inWholeMilliseconds,
                 upstreamTimeoutMs = tuning.watchdog.totalCap.inWholeMilliseconds,

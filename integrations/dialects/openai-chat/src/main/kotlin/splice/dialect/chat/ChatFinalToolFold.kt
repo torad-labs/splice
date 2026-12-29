@@ -15,9 +15,9 @@ import splice.upstream.sse.WireSink
  *      arguments onto the open block or mints a duplicate tool_use (final-shape calls carry no
  *      `index`, so resolveToolIndex cannot map an echo back to its streamed slot).
  *    PENDING slot buffered from deltas that never carried function.name — adopt the echo's name
- *      by id, else flushPendingTools opens it under the "tool" fallback. Take the echo's args
- *      too ONLY when the deltas buffered none (name AND args both final-only, finding 3); a
- *      non-empty buffer is never appended twice.
+ *      by id, else flushPendingTools opens it under the "tool" fallback. The echo's args complete the
+ *      buffered ones: only what they add past a matching prefix is taken (all of them when the deltas
+ *      buffered none, finding 3), so a buffer is never appended twice.
  *    NEW — never streamed, present ONLY in the final consolidated message (including when NO
  *      deltas streamed any tool call) — emit it, even when it carries no name (opened under the
  *      "tool" fallback, finding 5a), or it is silently lost while the turn reports tool_use.

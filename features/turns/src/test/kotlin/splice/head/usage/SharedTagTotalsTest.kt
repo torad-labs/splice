@@ -9,9 +9,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.TurnPrice
@@ -20,6 +17,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -43,12 +41,6 @@ private const val MODEL = "scripted-model"
 private const val FIRST = "019b6a10-1c2d-7e5f-8a9b-0c1d2e3f4a5b"
 private const val SECOND = "019b6a10-9f8e-7d6c-8b5a-4f3e2d1c0b9a"
 private const val OTHER = "019b7f42-0a1b-7c2d-8e3f-5a6b7c8d9e0f"
-
-private object ScriptedLogin : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("scripted-token", "scripted-account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(present = true, kind = "scripted")
-}
 
 class SharedTagTotalsTest {
     @TempDir
@@ -74,7 +66,7 @@ class SharedTagTotalsTest {
                         defaultContextWindow = 200_000,
                     ),
                     pinnedModel = MODEL,
-                    auth = ScriptedLogin,
+                    auth = SignedInAuth(),
                     locations = ProviderLocations(baseUrl = provider.baseUrl),
                     watchdog = WatchdogBudget(30.seconds, 30.seconds, 30.seconds),
                 ),

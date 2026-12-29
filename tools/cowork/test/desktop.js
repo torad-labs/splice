@@ -141,14 +141,14 @@ const send = {
     return true;
   },
 };
-const choices = ["A", "B"].map(label => ({
+const choices = (screen.labels ?? ["A", "B"]).map(label => ({
   ...node("toggle button", label, [], { class: "cds-question-row" }),
   do_action() {
     screen.choice = label;
     (screen.messages ??= []).push(label);
     enter();
     if (act.kind === "card") {
-      const chosen = { type: "user", message: { content: 'Chose "' + label + '"' } };
+      const chosen = { type: "user", message: { content: 'Chose "' + (screen.logged ?? label) + '"' } };
       appendFileSync(log.path, JSON.stringify(chosen) + "\n");
     } else answer();
     return true;

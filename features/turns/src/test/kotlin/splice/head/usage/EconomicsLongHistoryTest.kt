@@ -15,9 +15,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.TurnPrice
@@ -28,6 +25,7 @@ import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -45,12 +43,6 @@ private const val HOUR_MS = 3_600_000L
 /** Hours enough to pass the size the load used to refuse, at the size a busy head writes an hour. */
 private const val KEPT_HOURS = 16_000
 private const val OLD_CAP_BYTES = 4L * 1024 * 1024
-
-private class LongHistoryAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok-test", "acct-test")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 class EconomicsLongHistoryTest {
     private val forever = KeptHistory { HistoryWindow(null) }
@@ -93,7 +85,7 @@ class EconomicsLongHistoryTest {
                         defaultContextWindow = 272_000,
                     ),
                     pinnedModel = "gpt-5.6-sol",
-                    auth = LongHistoryAuth(),
+                    auth = SignedInAuth(),
                     locations = ProviderLocations(baseUrl = mock.baseUrl),
                     watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
                     loginCommand = "claudex login",

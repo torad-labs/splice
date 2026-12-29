@@ -78,18 +78,16 @@ public class ChatAnswerMeter internal constructor(private val clock: Clock = Clo
         finished = true
     }
 
-    /** One frame's data, as the stream carried it. */
-    internal fun data(data: String) {
-        if (data == CHAT_DONE) {
-            ended = true
-        } else if (data.isNotBlank()) {
-            parse(data)
-        }
+    /** One frame's data, as the stream carried it, and the object it is; null for `[DONE]` and what is no object. */
+    internal fun data(data: String): JsonObject? {
+        if (data == CHAT_DONE) ended = true
+        return if (data == CHAT_DONE || data.isBlank()) null else parse(data)
     }
 
-    private fun parse(text: String) {
+    private fun parse(text: String): JsonObject? {
         val obj = json.objectOf(text)
         if (obj == null) invalid = true else frame(obj)
+        return obj
     }
 
     /** The server closed its stream cleanly, with or without `[DONE]`. */

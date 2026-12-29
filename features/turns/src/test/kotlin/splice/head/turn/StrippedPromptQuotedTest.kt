@@ -14,10 +14,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
 import splice.core.auth.ForeignHostLog
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.HeadVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -36,6 +33,7 @@ import splice.head.AnthropicBodyParse
 import splice.head.ClientAuth
 import splice.head.HeadDeps
 import splice.head.RequestBodyReader
+import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.admission.AdmissionResponses
 import splice.head.compact.SessionProjectLookup
@@ -52,12 +50,6 @@ import kotlin.time.Duration.Companion.seconds
 
 private const val MODEL = "quoted-model"
 private const val PROMPT = "Be terse."
-
-private object QuotedTestAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "test")
-}
 
 class StrippedPromptQuotedTest {
     @TempDir
@@ -142,7 +134,7 @@ class StrippedPromptQuotedTest {
             defaultContextWindow = 200_000,
         ),
         pinnedModel = MODEL,
-        auth = QuotedTestAuth,
+        auth = SignedInAuth(),
         locations = ProviderLocations(baseUrl = "http://127.0.0.1"),
         watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
     )

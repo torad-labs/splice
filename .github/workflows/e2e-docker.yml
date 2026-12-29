@@ -83,6 +83,9 @@ jobs:
       # `gh release download` for the upgrade's from-release; read-only is enough for a public release.
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: planted failure, on the first attempt only (throwaway)
+        if: github.event_name == 'pull_request' && matrix.lane == 'fresh' && github.run_attempt == '1'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

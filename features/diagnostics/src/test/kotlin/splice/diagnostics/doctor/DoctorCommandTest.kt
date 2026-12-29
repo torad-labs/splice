@@ -202,7 +202,7 @@ class DoctorCommandTest {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `a foreign non-symlink wrapper file gets a move-aside fix`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve())
+        val install = DoctorInstall(tmp, starterToml)
         Files.writeString(install.bin.resolve("splice"), "#!/bin/sh\necho foreign\n")
         install.bin.resolve("splice").toFile().setExecutable(true)
 
@@ -246,7 +246,7 @@ class DoctorCommandTest {
 
     @Test
     fun `a missing api key is the failure and the fix names splice key set`(@TempDir tmp: Path) {
-        val install = DoctorInstall(tmp, starterToml, TestPorts.reserve()).linked("claude-openrouter")
+        val install = DoctorInstall(tmp, starterToml).linked("claude-openrouter")
 
         val (ok, out) = DoctorTestPorts.run(install.env())
         assertFalse(ok)

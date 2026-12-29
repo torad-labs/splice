@@ -91,7 +91,7 @@ async function toolLoop(content: string): Promise<void> {
     said("assistant", "Again."), said("user", "Q")], false);
   await post([said("user", "Summarize the work.")], false);
   emit({ type: "system", subtype: "compact_boundary" });
-  const reply = await (await post([said("user", "Go on.")], false)).json();
+  const reply = await (await post([said("user", "Go on.")], false)).json() as { choices: { message: { content: string } }[] };
   finish(behaviour === "fails-at-the-end", reply.choices[0].message.content);
 }
 

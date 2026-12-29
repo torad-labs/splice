@@ -43,7 +43,7 @@ function launch(head: Head, args: string[], cwd: string): Response {
 async function answer(request: Request): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname === "/health") return Response.json({ ok: true, readyHeads: heads.length });
-  const body = await request.json();
+  const body = await request.json() as { args: string[]; cwd: string };
   if (pathname.startsWith("/launch/")) return launch(config.heads[pathname.slice("/launch/".length)]!, body.args, body.cwd);
   const reply = await fetch(`${provider.base_url}/chat/completions`, { method: "POST", body: JSON.stringify(body) });
   return new Response(await reply.text(), { status: reply.status, headers: { "content-type": "application/json" } });

@@ -81,10 +81,14 @@ public data class ScreenOffer(
     /** What the prompt holds when nothing is offered: words the person typed there, or a stopped message the client
      *  put back. Empty when the prompt is empty or could not be read. */
     val draft: String = "",
+    /** Where the client's pointer sits in a menu drawn without numbers, counted from its first option at 0; null for a
+     *  numbered menu. It can sit past the last of [choices], which stop at nine. */
+    val pointer: Int? = null,
+) {
     /** True when the client drew its choices without numbers: a choice is answered by moving the pointer to it and
      *  accepting, never by its digit, which such a menu ignores. */
-    val pointed: Boolean = false,
-) {
+    public val pointed: Boolean get() = pointer != null
+
     /** Whether the screen is offering anything to press. Nothing offered is not "nothing pending". */
     public val offering: Boolean get() = choices.isNotEmpty()
 
@@ -107,9 +111,8 @@ public data class ScreenOffer(
     /** The keys that answer the option [digit] names as the person would: the digit itself on a numbered menu, and on
      *  a pointed one the moves from where the pointer sits to it, then Enter. */
     public fun keys(digit: SessionKey): List<SessionKey> {
-        if (!pointed) return listOf(digit)
-        val from = choices.indexOfFirst { it.here }.coerceAtLeast(0)
-        val moves = digit.ordinal - SessionKey.CHOICE_1.ordinal - from
+        if (pointer == null) return listOf(digit)
+        val moves = digit.ordinal - SessionKey.CHOICE_1.ordinal - pointer
         val step = if (moves > 0) SessionKey.NEXT else SessionKey.PREVIOUS
         return List(abs(moves)) { step } + SessionKey.ACCEPT
     }
@@ -202,7 +205,7 @@ public class ScreenChoices {
         while (last < lines.lastIndex && item(lines[last + 1])) last += 1
         val labels = (first..last).map { lines[it].substring(column).trim() }.take(choiceKeys.size)
         val choices = labels.mapIndexed { i, label -> ScreenChoice(choiceKeys[i], label, here = first + i == at) }
-        return ScreenOffer(asked(lines, first), choices, panel(lines, first), pointed = true)
+        return ScreenOffer(asked(lines, first), choices, panel(lines, first), pointer = at - first)
     }
 
     /** The option line [at] draws, null when it draws none. Its three parts are named by CHOICE_LINE's own order: the

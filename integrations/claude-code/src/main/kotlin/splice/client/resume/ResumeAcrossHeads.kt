@@ -71,11 +71,6 @@ import kotlin.concurrent.withLock
 /** A Claude Code session id, and the only shape allowed to become a path component or a message. */
 private val SESSION_ID_SHAPE = Regex("[A-Za-z0-9_-]{1,128}")
 
-/** One copy-in at a time: two launches resuming one session would share its stage ([StagedCopy]). */
-private object CopyIn {
-    val mutex = ReentrantLock()
-}
-
 /** One primary transcript is eligible for -r only when its own regular file has conversation bytes.
  *  The durable history index uses this same rule; a zero-byte file remains in its source census. */
 internal object ResumableTranscript {
@@ -120,6 +115,8 @@ public class ResumeAcrossHeads(
     public val rewriter: TranscriptModelRewrite = TranscriptModelRewrite(),
     private val listing: DirectoryListing = FilesListing,
 ) {
+    /** One copy-in at a time: two launches resuming one session would share its stage ([StagedCopy]). */
+    private val copying = ReentrantLock()
 
     /** Resolve `-r [sessionId]` for the head launching from [callingConfigDir], looking in every
      *  other head's CLAUDE_CONFIG_DIR. [roster] is that head's model and its whole roster:
@@ -137,7 +134,7 @@ public class ResumeAcrossHeads(
             is ResumePlan.Empty -> SessionAdoption.Empty(plan.sessionId, plan.transcript)
             is ResumePlan.Owned ->
                 resumeSeen(plan.transcript, sessionId, roster, log)
-            is ResumePlan.Copy -> CopyIn.mutex.withLock { copyIn(callingConfigDir, plan, sessionId, roster, log) }
+            is ResumePlan.Copy -> copying.withLock { copyIn(callingConfigDir, plan, sessionId, roster, log) }
         }
     }
 

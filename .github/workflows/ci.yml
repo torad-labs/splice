@@ -31,7 +31,7 @@ concurrency:
 jobs:
   # The existing required context joins exact-candidate receipts, not advisory coverage or Docker.
   gate:
-    needs: [plan, workers, test-workers, platforms, macos]
+    needs: [plan, workers, test-workers, macos]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -42,7 +42,6 @@ jobs:
           WORKERS: ${{ needs.workers.result }}
           TESTS: ${{ needs.plan.outputs.tests }}
           TEST_WORKERS: ${{ needs.test-workers.result }}
-          PLATFORMS: ${{ needs.platforms.result }}
           MACOS_MATRIX: ${{ needs.plan.outputs.macos }}
           MACOS: ${{ needs.macos.result }}
         run: |
@@ -53,7 +52,6 @@ jobs:
           else
             test "$TEST_WORKERS" = success
           fi
-          test "$PLATFORMS" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
             test "$MACOS" = skipped
           else
@@ -291,14 +289,11 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.tests) }}
     steps: *worker
 
-  platforms:
-    uses: ./.github/workflows/platforms.yml
-
   macos:
-    needs: [plan, platforms, classes]
-    # The plan can assign Mac journeys even when the changed paths select no extra platform lanes.
+    needs: [plan, classes]
+    # The plan names the Mac lanes: those the changed paths select and those its own journeys need.
     if: >-
-      ${{ !cancelled() && needs.plan.result == 'success' && needs.platforms.result == 'success' &&
+      ${{ !cancelled() && needs.plan.result == 'success' &&
       needs.classes.result != 'failure' && needs.plan.outputs.macos != '{"include":[]}' }}
     strategy:
       fail-fast: false

@@ -7,16 +7,15 @@ import { partitionGraph, verifyReceipts, type Receipt } from '../src/ci/plan.ts'
 import { platformLanes } from '../src/ci/platforms.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the existing required context joins all worker results without advisory workflows',()=>{
- expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','platforms','macos']);
+ expect(workflow.jobs.gate.needs).toEqual(['plan','workers','test-workers','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
  expect(workflow.jobs['test-workers'].strategy['fail-fast']).toBe(false);
  expect(workflow.jobs['test-workers'].needs).toEqual(['plan','test-classes']);
  expect(workflow.jobs['test-workers'].steps).toEqual(workflow.jobs.workers.steps);
  expect(workflow.jobs.workers.needs).toEqual(['plan','classes']);
- expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms", "classes"]);
+ expect(workflow.jobs.macos.needs).toEqual(["plan", "classes"]);
  expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === 'bun tools/gate ci worker "$WORKER"')).toBe(true);
- expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
 });
 test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
@@ -40,7 +39,6 @@ test("the macOS job and gate require planned journeys even with no extra platfor
   const scheduled = new Function("needs", "cancelled", `return ${/^\$\{\{(.*)\}\}$/.exec(macos.if)![1]}`);
   const runs = (matrix: string) => scheduled({
     plan: { result: "success", outputs: { macos: matrix } },
-    platforms: { result: "success", outputs: { macos: JSON.stringify(lanes) } },
     classes: { result: "success" },
   }, () => false);
   const empty = JSON.stringify(macMatrix(lanes, []));
@@ -51,13 +49,13 @@ test("the macOS job and gate require planned journeys even with no extra platfor
   function passes(overrides: Record<string, string>) {
     const env = { GITHUB_EVENT_NAME: "pull_request", PLAN: "success", WORKERS: "success",
       TESTS: '{"include":[{"worker":"jvm-0"}]}', TEST_WORKERS: "success",
-      PLATFORMS: "success", MACOS_MATRIX: empty, MACOS: "skipped", ...overrides };
+      MACOS_MATRIX: empty, MACOS: "skipped", ...overrides };
     return Bun.spawnSync(["bash", "-ec", check.run], { env }).exitCode === 0;
   }
   expect(passes({})).toBe(true);
   expect(passes({ MACOS_MATRIX: selected })).toBe(false);
   expect(passes({ MACOS_MATRIX: selected, MACOS: "success" })).toBe(true);
-  for (const job of ["PLAN", "WORKERS", "PLATFORMS", "TEST_WORKERS", "MACOS"]) {
+  for (const job of ["PLAN", "WORKERS", "TEST_WORKERS", "MACOS"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
       expect(passes({ MACOS_MATRIX: selected, MACOS: "success", [job]: result }), `${job}=${result}`).toBe(false);
       if (job !== "MACOS") expect(passes({ [job]: result }), `${job}=${result} without macOS`).toBe(false);

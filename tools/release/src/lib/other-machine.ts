@@ -10,7 +10,7 @@
 //   2. on a machine with no provider yet, it installs and says what the jar lacks;
 //   3. once that machine signs in to ChatGPT, `splice doctor` fails its `code mode` row with the same fix.
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeSandbox, platformJar, runInstall, runInstalled, sandboxEnv, type Sandbox } from "./sandbox.ts";
 
@@ -56,10 +56,13 @@ export function otherMachineJarProblem(distDir: string, assets: readonly string[
   if (own === null || !assets.includes(own)) return null;
   const other = assets.find((asset) => /^splice-[a-z]+-[a-z0-9]+\.jar$/.test(asset) && asset !== own);
   if (other === undefined) return null;
-  const named = `release accept: ${other} on this machine`;
+  return overWorkingInstall(distDir, own, other, runtimeDir) ?? onFreshMachine(distDir, other, runtimeDir);
+}
 
-  // 1. Over a working install with a ChatGPT sign-in.
-  const working = makeSandbox();
+/** 1. Over a working install with a ChatGPT sign-in. */
+function overWorkingInstall(distDir: string, own: string, other: string, runtimeDir: string): string | null {
+  const named = `release accept: ${other} on this machine`;
+  using working = makeSandbox();
   const first = machine(working, runtimeDir);
   const installed = runInstall(distDir, working, { ...first.env, SPLICE_JAR: join(distDir, own) });
   if (!installed.ok) return `release accept: ${own} did not install from SPLICE_JAR\n${installed.output}`;
@@ -76,11 +79,13 @@ export function otherMachineJarProblem(distDir: string, assets: readonly string[
   for (const said of [NO_HOST, FIX, "splice: nothing was installed"]) {
     if (!refused.output.includes(said)) return `${named} was refused without saying "${said}"\n${refused.output}`;
   }
-  if (sha256(live) !== before) return `${named} was refused, and the installed jar changed all the same`;
-  rmSync(working.dir, { recursive: true, force: true });
+  return sha256(live) === before ? null : `${named} was refused, and the installed jar changed all the same`;
+}
 
-  // 2. On a machine with no provider yet.
-  const fresh = makeSandbox();
+/** 2. On a machine with no provider yet, and 3. once that machine has signed in to ChatGPT. */
+function onFreshMachine(distDir: string, other: string, runtimeDir: string): string | null {
+  const named = `release accept: ${other} on this machine`;
+  using fresh = makeSandbox();
   const second = machine(fresh, runtimeDir);
   const told = runInstall(distDir, fresh, { ...second.env, SPLICE_JAR: join(distDir, other) });
   if (!told.ok) return `${named}, with no provider yet, did not install\n${told.output}`;
@@ -88,12 +93,11 @@ export function otherMachineJarProblem(distDir: string, assets: readonly string[
     return `${named} installed without saying what it lacks\n${told.output}`;
   }
 
-  // 3. That machine signs in to ChatGPT: doctor's row.
+  // That machine signs in to ChatGPT: doctor's row.
   appendFileSync(second.config, CHATGPT);
   const doctor = runInstalled(fresh, ["doctor"], { ...second.env, SPLICE_JAR: join(fresh.share, "splice.jar") });
   for (const said of ["✗ code mode", NO_HOST, FIX]) {
-    if (!doctor.includes(said)) return `${named}: splice doctor did not say "${said}"\n${doctor}`;
+    if (!doctor.stdout.includes(said)) return `${named}: splice doctor did not say "${said}"\n${doctor.stdout}`;
   }
-  rmSync(fresh.dir, { recursive: true, force: true });
-  return null;
+  return doctor.code === 1 ? null : `${named}: splice doctor failed its code mode row and exited ${doctor.code}\n${doctor.stdout}`;
 }

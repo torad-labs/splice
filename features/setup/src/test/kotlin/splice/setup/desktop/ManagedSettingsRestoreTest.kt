@@ -14,28 +14,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.ManagedSettings
-import splice.client.PlatformPolicy
-import splice.core.util.EnvReader
-import splice.desktop.setup.DesktopPrograms
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-class ManagedSettingsRestoreTest(@param:TempDir private val tmp: Path) {
-    private val home = tmp.resolve("home")
-    private val state = tmp.resolve("state")
-    private val platformDir = tmp.resolve("etc/claude-code")
-    private val managedFile = platformDir.resolve("managed-settings.json")
-    private val launch = DesktopPrograms(state).launch
-    private val env = EnvReader { key ->
-        when (key) {
-            "HOME" -> home.toString()
-            "SPLICE_STATE_DIR" -> state.toString()
-            else -> null
-        }
-    }
-
+class ManagedSettingsRestoreTest(@TempDir tmp: Path) : ManagedPlaces(tmp) {
     @Test
     fun `re-installing with a moved Splice launcher preserves the original admin wrapper for revert`() {
         Files.createDirectories(platformDir)
@@ -194,18 +177,4 @@ class ManagedSettingsRestoreTest(@param:TempDir private val tmp: Path) {
         }.awaitAll()
         assertFalse(Files.exists(state.resolve("managed-settings-prior.json")))
     }
-
-    private fun installer(
-        directWritable: Boolean,
-        runner: PrivilegeRunner = PrivilegeRunner { error("unexpected sudo call: $it") },
-        folder: Path = platformDir,
-    ): ManagedSettingsInstaller = ManagedSettingsInstaller(
-        env = env,
-        osName = "Linux",
-        managed = ManagedSettings("Linux", platformDir = folder, policy = PlatformPolicy("Linux")),
-        runner = runner,
-        timestamp = BackupTimestamp { "20261129-050000" },
-        directWritable = DirectWritableProbe { directWritable },
-        stateDir = state,
-    )
 }

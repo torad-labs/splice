@@ -40,14 +40,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
-import splice.app.provider.muse.MuseResponsesArm
 import splice.core.auth.RefreshAttempt
 import splice.core.index.WireBlockIndex
 import splice.core.parse.AnthropicParse
-import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
-import splice.provider.muse.MuseKeyMintCall
-import splice.provider.muse.MuseMintAttempt
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -58,7 +54,6 @@ import splice.upstream.sse.WireSink
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.seconds
 
 private const val STRICT_RUNS = 250
 private const val ON_CODEX = "claude-codex"
@@ -69,7 +64,7 @@ private const val ON_XAI = "claude-xai"
 private const val ANSWER_ENDING = 4
 
 /** The draws of a value that nest no further, first in the draw table. */
-private const val SHALLOW_DRAWS = 11
+private const val SHALLOW_DRAWS = 10
 
 /** Each head and the model its requests name. */
 private val STRICT_MODELS = mapOf(ON_CODEX to "gpt-5.5", ON_OPENAI to "gpt-5.5", ON_XAI to "grok-4.5")
@@ -156,7 +151,6 @@ private class SchemaDraw(private val random: Random) {
             }
         },
         { _ -> buildJsonObject { put("const", "fixed") } },
-        { depth -> definition(depth) },
         { _ ->
             buildJsonObject {
                 openAi = false
@@ -165,6 +159,7 @@ private class SchemaDraw(private val random: Random) {
                 putJsonObject("additionalProperties") { put("type", "string") }
             }
         },
+        { depth -> definition(depth) },
         { depth ->
             buildJsonObject {
                 put("type", "array")
@@ -635,37 +630,14 @@ private class StrictHeads(root: Path, scope: CoroutineScope) {
         val codexAuth = root.resolve("codex-auth.json")
         Files.writeString(codexAuth, """{"tokens":{"access_token":"synthetic-primary","account_id":"primary-id"}}""")
         val topology = TopologyLoader.parse(topology(codexAuth))
-        val log = LogSink { }
         val assembly = ProviderAssembly(
             paths,
             scope,
-            log = log,
+            log = LogSink { },
             refreshCall = TokenUrlRefreshCall { _, _ -> RefreshAttempt.Denied("synthetic") },
-            museArm = MuseResponsesArm(
-                paths,
-                log,
-                scope,
-                MuseKeyMintCall { _, _ -> MuseMintAttempt.Denied("no mint in this test") },
-            ),
         )
         val config = ConfigService(paths, envReader = { null })
-        providers = STRICT_MODELS.keys.associateWith { key ->
-            val head = topology.heads.getValue(key)
-            val provider = topology.providers.getValue(head.provider)
-            assembly.buildProvider(
-                ProviderBuild(
-                    key = key,
-                    head = head,
-                    providerCfg = provider,
-                    catalog = provider.catalogFor(head),
-                    faultPlan = UpstreamFaultPlan(
-                        watchdog = WatchdogBudget(30.seconds, 30.seconds, 60.seconds),
-                        loginCommand = "$key login",
-                    ),
-                    cfg = config.getConfig(key),
-                ),
-            ).provider
-        }
+        providers = assembly.providersOf(STRICT_MODELS.keys, topology, config)
     }
 
     fun close() {

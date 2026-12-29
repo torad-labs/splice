@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.accounts.availability.LaunchAvailabilityWarning
+import splice.core.util.SafeFailureText
 import splice.sessions.command.seat.PeerLookupOutcome
 import java.nio.file.Path
 
@@ -73,6 +74,10 @@ internal object LaunchOutput {
         "splice launch: no launch profile named '$profile' in splice.toml (configured: $list); " +
             "add [launch.profiles.$profile] and restart splice, or pass --model <model> directly"
     }
+
+    fun unreadableConfigMessage(profile: String, failure: Throwable): String =
+        "splice launch: splice.toml could not be read, so launch profile '$profile' was not looked up; " +
+            "leave out --profile to launch without one. ${SafeFailureText.render(failure)}"
 
     private fun peerStateLabel(peer: PeerLookupOutcome): String = when (peer) {
         is PeerLookupOutcome.Attached -> "attached"

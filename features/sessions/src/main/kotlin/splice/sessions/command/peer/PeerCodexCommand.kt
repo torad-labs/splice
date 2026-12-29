@@ -54,12 +54,22 @@ internal class PeerCodexCommand(
     /** `attach [<thread>] [--cwd DIR] [--codex-home DIR] [--json] [--hook]`. */
     private fun attach(args: List<String>): Int? {
         val parsed = attachArgs.parse(args)?.takeUnless { it.values[CODEX_HOME_OPTION]?.isBlank() == true }
+        return onThread(args, parsed, ::post)
+    }
+
+    /** What a verb asks of the daemon for one thread. */
+    private fun interface ThreadAsk {
+        fun of(thread: String, parsed: VerbArgs, look: HookLook): Int
+    }
+
+    /** [ask] for the one thread that [parsed], the environment or the hook's payload names. */
+    private fun onThread(args: List<String>, parsed: VerbArgs?, ask: ThreadAsk): Int? {
         val look = hooks.look(parsed?.switches?.contains(HOOK_FLAG) == true || HOOK_FLAG in args)
         val thread = parsed?.takeIf { it.words.size <= 1 }?.let { named(it.words, look) }
         return when {
             parsed == null || parsed.words.size > 1 -> look.refuseUsage()
             thread == null -> look.noThread()
-            else -> post(thread, parsed, look)
+            else -> ask.of(thread, parsed, look)
         }
     }
 
@@ -102,25 +112,13 @@ internal class PeerCodexCommand(
             sink.line(answer.body.toString())
         } else {
             val reply = answer.body
-            sink.line("attached ${JsonScalars.str(reply, "name")}")
-            sink.line("  session id  ${JsonScalars.str(reply, "sessionId")}")
-            sink.line("  key file    ${JsonScalars.str(reply, "keyFile")}")
-            sink.line("  socket      ${JsonScalars.str(reply, "socket") ?: "not yet: the peer is still starting"}")
+            PeerLines(sink).registration("attached", reply)
             sink.line("  owner       ${JsonScalars.str(reply, "owner")?.let { "codex pid $it" } ?: "none found above"}")
         }
     }
 
     /** `detach [<thread>] [--purge] [--hook]`: revokes the thread's peer; its journal stays unless --purge. */
-    private fun detach(args: List<String>): Int? {
-        val parsed = detachArgs.parse(args)
-        val look = hooks.look(parsed?.switches?.contains(HOOK_FLAG) == true || HOOK_FLAG in args)
-        val thread = parsed?.takeIf { it.words.size <= 1 }?.let { named(it.words, look) }
-        return when {
-            parsed == null || parsed.words.size > 1 -> look.refuseUsage()
-            thread == null -> look.noThread()
-            else -> delete(thread, parsed, look)
-        }
-    }
+    private fun detach(args: List<String>): Int? = onThread(args, detachArgs.parse(args), ::delete)
 
     private fun delete(thread: String, parsed: VerbArgs, look: HookLook): Int {
         val key = call.managementKey() ?: return look.keep(VerbExit.REFUSED)

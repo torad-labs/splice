@@ -9,30 +9,21 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.server.relay.ChatServer
-import splice.server.relay.HeadUpstreams
 import java.net.http.HttpResponse
 import java.nio.file.Path
 
 internal class ServerOpenAiReplyTest {
     @TempDir lateinit var state: Path
 
-    private val box = ScriptedBox("box").apply { replies = OWN }
-    private var opened: OpenAiRig? = null
+    private val fixture = BoxFixture()
+    private val box = fixture.box.apply { replies = OWN }
 
     /** Server mode over `claude-team`, whose provider speaks openai-chat on [box], and one person's key. */
-    private fun serve(): Pair<OpenAiRig, String> {
-        val upstreams = object : HeadUpstreams {
-            override fun chat(head: String): ChatServer? = BoxServer(box.base).takeIf { head == "team" }
-        }
-        val rig = OpenAiRig(state, upstreams).also { opened = it }
-        return rig to rig.keyFor("ola@example.com")
-    }
+    private fun serve(): Pair<OpenAiRig, String> = fixture.serve(state)
 
     @AfterEach
     fun stop() {
-        opened?.close()
-        box.stop()
+        fixture.stop()
     }
 
     private fun typeOf(answer: HttpResponse<String>): String =

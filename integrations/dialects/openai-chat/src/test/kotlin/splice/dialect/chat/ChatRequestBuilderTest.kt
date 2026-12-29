@@ -63,7 +63,6 @@ class ChatRequestBuilderTest {
             ]}""",
         ).messages().map { it["role"]?.jsonPrimitive?.content }
         assertEquals(listOf("assistant", "tool"), roles)
-        assertFalse(roles.contains("user"))
     }
 
     @Test

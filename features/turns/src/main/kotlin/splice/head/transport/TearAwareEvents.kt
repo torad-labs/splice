@@ -19,6 +19,7 @@ import splice.head.turn.TurnDrive
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.Provider
 import splice.upstream.sse.SseReader
+import splice.upstream.transport.HeaderRedaction
 import java.io.IOException
 
 internal class TearAwareEvents(
@@ -53,7 +54,9 @@ internal class TearAwareEvents(
             onMalformed = { sn ->
                 drive.perf.add(PerfKeys.FRAMES_SKIPPED, 1)
                 if (!capture.malformedLogged) {
-                    log("[${provider.key}] malformed SSE frame skipped: ${sn.take(ERR_SNIPPET)}\n")
+                    // A header the frame quotes loses its value before the cut, as in ZeroEventFailure.
+                    val shown = HeaderRedaction.redactText(sn).take(ERR_SNIPPET).replace("\n", "\\n").replace("\r", "")
+                    log("[${provider.key}] malformed SSE frame skipped: $shown\n")
                 }
                 capture.malformedLogged = true
             },

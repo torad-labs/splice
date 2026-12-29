@@ -4,6 +4,7 @@ package splice.dialect.responses.stream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -65,36 +66,28 @@ class ConversationSummaryPartsTest {
     }
 
     @Test
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun `TTL cannot replace a scope while its round is active`() = runTest {
         var now = 0L
         val registry = ConversationSummaryParts(ttlMs = 10, clock = ElapsedClock { now })
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        var overlap = false
-        val first = async {
-            registry.ownerForConversation("s", "c")!!.withRound {
-                entered.complete(Unit)
-                release.await()
-            }
-        }
-        entered.await()
-        now = 11
-        val second = async {
-            registry.ownerForConversation("s", "c")!!.withRound { overlap = true }
-        }
-        runCurrent()
-        assertFalse(overlap, "TTL created a second scope beside the active one")
-        release.complete(Unit)
-        first.await()
-        second.await()
-        assertTrue(overlap)
+        assertRoundsStaySerial(registry, "TTL") { now = 11 }
     }
 
     @Test
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun `LRU pressure cannot replace a scope while its round is active`() = runTest {
         val registry = ConversationSummaryParts(maxConversations = 1)
+        assertRoundsStaySerial(registry, "LRU pressure") {
+            registry.ownerForConversation("s", "neighbor")!!.withRound { }
+        }
+    }
+
+    /** Two rounds of one conversation in [registry], with [pressure] put on it while the first one runs: the second
+     *  waits for the first, so the conversation still has one scope. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.assertRoundsStaySerial(
+        registry: ConversationSummaryParts,
+        named: String,
+        pressure: suspend () -> Unit,
+    ) {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var overlap = false
@@ -105,12 +98,12 @@ class ConversationSummaryPartsTest {
             }
         }
         entered.await()
-        registry.ownerForConversation("s", "neighbor")!!.withRound { }
+        pressure()
         val second = async {
             registry.ownerForConversation("s", "active")!!.withRound { overlap = true }
         }
         runCurrent()
-        assertFalse(overlap, "LRU pressure created a second scope beside the active one")
+        assertFalse(overlap, "$named created a second scope beside the active one")
         release.complete(Unit)
         first.await()
         second.await()

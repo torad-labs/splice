@@ -9,8 +9,10 @@
 package splice.usage.alerts
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.storage.process.ProcessRunner
 import splice.storage.process.SpawnRequest
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 // why: the bound a webhook alert has: one round trip, never longer.
@@ -30,11 +32,25 @@ public class AlertCommand(private val argv: List<String>) {
 
     private fun run(text: String): String? {
         val process = ProcessRunner().spawn(SpawnRequest(argv))
-        process.outputStream.use { it.write(text.toByteArray()) }
-        if (!process.waitFor(RUN_TIMEOUT_S, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            return "it was still running after $RUN_TIMEOUT_S s and was stopped"
+        try {
+            Thread.ofVirtual().start { give(process, text) }
+            if (!process.waitFor(RUN_TIMEOUT_S, TimeUnit.SECONDS)) {
+                return "it was still running after $RUN_TIMEOUT_S s and was stopped"
+            }
+            return process.exitValue().takeIf { it != 0 }?.let { "it exited $it" }
+        } finally {
+            // By its handle: Process.destroyForcibly also closes the input, which waits for a write still held.
+            process.toHandle().destroyForcibly()
         }
-        return process.exitValue().takeIf { it != 0 }?.let { "it exited $it" }
+    }
+
+    /** Writes the message beside the wait, not before it: a command that doesn't read holds this write for as long as
+     *  it runs. One that closes its input breaks the write, and its exit still says how it went. */
+    private fun give(process: Process, text: String) {
+        try {
+            process.outputStream.use { it.write(text.toByteArray()) }
+        } catch (failure: IOException) {
+            HandledFailures.record("alert_command.write", failure)
+        }
     }
 }

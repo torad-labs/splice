@@ -48,11 +48,19 @@ public class DaemonModes(
         switches.set(settings)
     }
 
+    /** Mode [name]'s switches after a write to its table, null when it has none; every other mode keeps its own. */
+    internal fun follow(name: String, setting: ModeSetting?) {
+        switches.updateAndGet { held -> if (setting == null) held - name else held + (name to setting) }
+    }
+
     public fun mode(name: String): FoundMode? = catalog.mode(name)
 
-    /** The mode's value for a session of [head] whose requests come from [caller] (ModeRule.forHead). */
-    public fun state(mode: FoundMode, head: String, caller: ModeCaller? = null): ModeState =
-        ModeRule.forHead(mode.manifest, settings[mode.name], head, caller)
+    /** The mode's value for a session of [head] whose requests come from [caller] (ModeRule.forHead), or its every-head
+     *  value where no head is named. */
+    public fun state(mode: FoundMode, head: String?, caller: ModeCaller? = null): ModeState {
+        if (head == null) return everyHead(mode, caller)
+        return ModeRule.forHead(mode.manifest, settings[mode.name], head, caller)
+    }
 
     /** The mode's every-head value for [caller] (ModeRule.everyHead). */
     public fun everyHead(mode: FoundMode, caller: ModeCaller? = null): ModeState =

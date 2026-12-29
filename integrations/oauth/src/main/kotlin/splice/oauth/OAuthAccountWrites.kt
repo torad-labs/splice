@@ -106,8 +106,6 @@ internal class OAuthAccountWrites(private val json: Json, private val validation
             paths.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
                 .filter { it.fileName.toString().endsWith(JSON_SUFFIX) }
                 .map { it.fileName.toString().removeSuffix(JSON_SUFFIX) }
-                // A file discovery skips for its name is no login, whatever is inside it.
-                .filter(validation::isLabel)
                 .sorted()
                 .filter { candidate -> match.matches(dir.resolve("$candidate$JSON_SUFFIX"), candidate) }
                 .findFirst().orElse(null)

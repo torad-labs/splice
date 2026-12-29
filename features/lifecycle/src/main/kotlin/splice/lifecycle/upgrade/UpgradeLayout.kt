@@ -94,8 +94,13 @@ internal class UpgradeLayout(
     /** The version the live jar points at: the current link when one exists, else this CLI's own. */
     fun installedVersion(): String = pointedVersion(current) ?: GATEWAY_VERSION
 
-    fun pointedVersion(link: Path): String? =
-        if (Files.isSymbolicLink(link)) Files.readSymbolicLink(link).fileName.toString() else null
+    /** What [link] names, or null when there is no link there; a folder that cannot be read throws, since the link
+     *  may well be in it. */
+    fun pointedVersion(link: Path): String? {
+        if (Files.notExists(link, LinkOption.NOFOLLOW_LINKS)) return null
+        val isLink = Files.getAttribute(link, "isSymbolicLink", LinkOption.NOFOLLOW_LINKS) == true
+        return if (isLink) Files.readSymbolicLink(link).fileName.toString() else null
+    }
 
     /** A flat install (install.sh before 0.4.0) has no release copy of what it runs; record the live
      *  jar AND shim under its version so rollback has somewhere to go. The live shim is the one that

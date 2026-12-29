@@ -39,7 +39,19 @@ class LimitTextTest {
             "2027-01-02T02:30:00Z",
             error("[splice] claude reached its weekly limit, which resets Jan 2, 2:30 AM UTC. It retries then."),
         )
-        assertNull(error("The usage limit has been reached"))
+        assertEquals("2026-03-24T20:00:00Z", error("Usage limit resets in 2 weeks."))
+        assertEquals("2026-03-10T23:00:00Z", error("Usage limit. Resets at 11pm"))
+        assertEquals("2026-03-11T19:00:00Z", error("usage limit resets at 3pm (America/Port-au-Prince)"))
+        assertEquals("2026-03-10T21:00:00Z", error("usage limit resets at 4pm (Etc/GMT+5)"))
+        listOf(
+            "The usage limit has been reached",
+            "usage limit resets in 2 months",
+            "usage limit resets in 9223372036854775808 days",
+            "usage limit resets in 9223372036854775807 days",
+            "usage limit resets on Foo 12 at 3pm",
+            "usage limit resets at 99pm",
+            "usage limit resets at 0am",
+        ).forEach { assertNull(error(it), it) }
         assertNotNull(text.error("API error: The usage limit has been reached", at))
         assertNotNull(text.error("API error: You've hit your Opus limit · resets Febtember 99, 3am", at))
     }

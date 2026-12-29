@@ -19,34 +19,14 @@ import splice.core.util.EnvReader
 import splice.daemonclient.DaemonFiles
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.lifecycle.CapturedStdout
+import splice.lifecycle.DeniedFolder
 import splice.setup.TestHost
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 
 class CliAuthPresenceTest {
-
-    private fun <T> withDenied(dir: Path, block: () -> T): T = try {
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"))
-        block()
-    } finally {
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-    }
-
-    private fun capturingStdout(block: () -> Unit): String {
-        val savedOut = System.out
-        val out = ByteArrayOutputStream()
-        try {
-            System.setOut(PrintStream(out, true))
-            block()
-        } finally {
-            System.setOut(savedOut)
-        }
-        return out.toString()
-    }
 
     private fun oauthProvider(file: Path) = ProviderConfig(
         dialect = Dialect.OPENAI_RESPONSES,
@@ -61,15 +41,15 @@ class CliAuthPresenceTest {
         Files.writeString(credential, """{"access_token":"tok"}""")
         var present = false
         val printed =
-            capturingStdout {
-                present = withDenied(
+            CapturedStdout.of {
+                present = DeniedFolder.within(
                     dir,
                 ) { CredentialFile(TestHost.out).present(credential.toString()) }
             }
         assertTrue(present, "an intact credential one chmod away must not read as logged-out")
         assertTrue(printed.contains("fix access, not login"), printed)
         val absent = tmp.resolve("absent.json").toString()
-        val absentPrinted = capturingStdout { present = CredentialFile(TestHost.out).present(absent) }
+        val absentPrinted = CapturedStdout.of { present = CredentialFile(TestHost.out).present(absent) }
         assertFalse(absentPrinted.contains("unreadable"), absentPrinted)
         assertFalse(present, "proven absence is the only not-logged-in")
     }
@@ -80,9 +60,9 @@ class CliAuthPresenceTest {
         val credential = dir.resolve("auth.json")
         Files.writeString(credential, """{"access_token":"tok"}""")
         val none = EnvReader { null }
-        val configured = capturingStdout {
+        val configured = CapturedStdout.of {
             assertTrue(
-                withDenied(dir) {
+                DeniedFolder.within(dir) {
                     CredentialPresence(TestHost.out).configured("codex", oauthProvider(credential), none)
                 },
                 "unreadable-but-present must count as configured",
@@ -119,7 +99,7 @@ class CliAuthPresenceTest {
             "a readable key is Present and trimmed",
         )
 
-        val denied = withDenied(stateDir) { MgmtKeyFile().read(env) }
+        val denied = DeniedFolder.within(stateDir) { MgmtKeyFile().read(env) }
         assertTrue(denied is MgmtKeyRead.Unreadable, "a key one chmod away is Unreadable, never Absent")
         // Asserted on what the reason CONTAINS, not on the key being absent from it: a filesystem
         // exception carries the path and never the file's bytes, so "the key is not in this string"
@@ -146,7 +126,7 @@ class CliAuthPresenceTest {
             val jar = spliceDir.resolve("splice.jar")
             Files.writeString(jar, "not really a jar")
             var located: Path? = null
-            val printed = capturingStdout { located = withDenied(spliceDir) { TestHost.jar.path() } }
+            val printed = CapturedStdout.of { located = DeniedFolder.within(spliceDir) { TestHost.jar.path() } }
             assertEquals(jar, located, "unreadable is not a dev build")
             assertTrue(printed.contains("unreadable"), printed)
 

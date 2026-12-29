@@ -76,7 +76,11 @@ internal class PerfEvidenceCursors(
 
     private fun failed(request: PerfEvidenceCursorRequest, issue: PerfReadIssue): PerfEvidencePage {
         val reason = issue.code
-        val status = if (reason.endsWith("_limit")) "incomplete" else "expired"
+        val status = when {
+            issue == PerfReadIssue.CURSOR_BUSY -> "busy"
+            reason.endsWith("_limit") -> "incomplete"
+            else -> "expired"
+        }
         return failure(request, status, reason)
     }
 
@@ -125,7 +129,8 @@ internal class PerfEvidenceCursors(
     }
 
     private fun validate(manifest: PerfCursorManifest, request: PerfEvidenceCursorRequest) {
-        if (clock() - manifest.asOfMs !in 0..PERF_CURSOR_TTL_MS) {
+        val age = clock() - manifest.asOfMs
+        if (age !in 0..PERF_CURSOR_TTL_MS || manifest.schemaVersion != 1) {
             throw PerfReadRefusal(
                 PerfReadIssue.CURSOR_SNAPSHOT_EXPIRED,
             )

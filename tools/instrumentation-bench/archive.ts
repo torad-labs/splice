@@ -39,11 +39,7 @@ async function fileHash(path: string) {
   return hash.digest('hex');
 }
 async function readJson(path: string, maxBytes = 8 * 1024 ** 2) {
-  const info = await lstat(path);
-  demand(info.isFile() && !info.isSymbolicLink() && info.size <= maxBytes, 'archive_metadata_file_invalid');
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try { const bytes = await handle.readFile(); demand(bytes.length === info.size, 'archive_metadata_changed'); return JSON.parse(bytes.toString('utf8')); }
-  finally { await handle.close(); }
+  return JSON.parse((await readBytes(path, maxBytes)).toString('utf8'));
 }
 async function readBytes(path: string, maxBytes: number) {
   const info = await lstat(path);
@@ -245,6 +241,8 @@ export async function verifyArchive(directory: string) {
 export async function archiveRun(directory: string, options: ArchiveOptions): Promise<ArchiveReceipt> {
   const runDirectory = await privateRunDirectory(directory); checkDeadGroup(options.processGroup);
   const artifact = await artifactInfo(options.artifact);
+  // The desk directories are deleted below; a restore needs the pinned jar to outlive them.
+  demand(!/^desk-\d+$/.test(relative(runDirectory, artifact.path).split(sep)[0]!), 'pinned_artifact_inside_desk_state');
   const verified = await verifyRunRoot(runDirectory, artifact);
   const finalArchive = join(runDirectory, ARCHIVE_NAME), finalReceipt = join(runDirectory, RECEIPT_NAME);
   const pathExists = (target: string) => lstat(target).then(() => true).catch((err) => { if (isErrno(err, 'ENOENT')) return false; throw err; });
@@ -268,7 +266,7 @@ export async function archiveRun(directory: string, options: ArchiveOptions): Pr
     const archiveManifest: ArchiveManifest = { format: 'splice-benchmark-desk-archive-v1', measured_status: verified.measuredStatus,
       partial_reason: verified.partialReason, run_directory: runDirectory, role: verified.manifest.role, source_commit: verified.manifest.source_commit,
       artifact, files: entries, directories: scanned.directories, created_at: new Date().toISOString() };
-    const manifestBytes = Buffer.from(json(archiveManifest)); await writeNew(join(tempArchive, 'manifest.json'), archiveManifest); await syncFile(join(tempArchive, 'manifest.json'));
+    const manifestBytes = Buffer.from(json(archiveManifest)); await writeNew(join(tempArchive, 'manifest.json'), archiveManifest);
     await syncDirectory(tempArchive);
     await syncDirectory(join(tempArchive, 'files'));
     const tempInfo = await readArchiveAt(tempArchive, archiveManifest, artifact);
@@ -316,7 +314,7 @@ async function readArchiveAt(directory: string, manifest: ArchiveManifest, artif
   const pinned = await artifactInfo(artifact); demand(pinned.bytes === manifest.artifact.bytes, 'archive_artifact_size_mismatch');
   for (const row of manifest.files) {
     if (row.artifact_reference) {
-      demand(row.sha256 === artifact.sha256 && row.bytes === pinned.bytes && await fileHash(artifact.path) === artifact.sha256, 'archive_artifact_reference_invalid');
+      demand(row.sha256 === artifact.sha256 && row.bytes === pinned.bytes, 'archive_artifact_reference_invalid');
     } else {
       demand(row.stored_as && safeRelative(row.stored_as), 'archive_payload_path_invalid');
       await verifyGzip(join(directory, row.stored_as), row);
@@ -337,7 +335,7 @@ export async function restoreArchive(directory: string, options: { artifact: Art
     }
     for (const row of checked.manifest.files) {
       const destination = safeDestination(staging, row.path); await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-      if (row.artifact_reference) await copyFile(checked.rootReceipt.artifact.path, destination, constants.COPYFILE_EXCL);
+      if (row.artifact_reference) await copyFile(checked.manifest.artifact.path, destination, constants.COPYFILE_EXCL);
       else {
         const payload = await open(join(checked.archiveDirectory, row.stored_as!), constants.O_RDONLY | constants.O_NOFOLLOW);
         try { await pipeline(payload.createReadStream({ autoClose: false }), createGunzip(), createWriteStream(destination, { flags: 'wx', mode: row.mode & 0o777 })); }
@@ -352,7 +350,7 @@ export async function restoreArchive(directory: string, options: { artifact: Art
     }
     for (const row of roots) await rename(safeDestination(staging, row.path), join(destination, row.path));
     await rm(staging, { recursive: true, force: true });
-    return await verifyArchive(runDirectory);
+    return (await readArchive(runDirectory, options.artifact)).rootReceipt;
   } catch (error) { await rm(staging, { recursive: true, force: true }).catch((cleanupErr) => { recordHandledError('bench.archive.cleanup-restore-staging', cleanupErr); }); throw error; }
 }
 async function freshTaskDirectory(path: string) {

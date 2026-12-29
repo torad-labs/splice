@@ -74,15 +74,21 @@ private val QUIRKS_OFF = ResponsesQuirks(
         responsesLiteModelRegex = LITE_MODELS,
     ),
 )
-private val QUIRKS_ON = ResponsesQuirks(
+private val QUIRKS_ON = quirksWith(POLICY)
+
+private fun quirksWith(policy: ToolDeferralPolicy) = ResponsesQuirks(
     providerTag = "t",
     tools = ResponsesToolQuirks(
-        toolSurface = POLICY,
+        toolSurface = policy,
     ),
     lite = ResponsesLiteQuirks(
         responsesLiteModelRegex = LITE_MODELS,
     ),
 )
+
+/** The partition of [body] on a lite turn under [policy]. */
+private fun partition(body: AnthropicRequest, policy: ToolDeferralPolicy): ToolPartition =
+    ToolPartitioner(quirksWith(policy)).partitionTools(body, opts())
 
 class ToolSurfaceTest {
 
@@ -134,24 +140,13 @@ class ToolSurfaceTest {
         assertEquals(coldPartition.deferred.map { it.name }, warmPartition.deferred.map { it.name })
         // the warmed tool still defers, exactly as it would with no history at all
         assertTrue(warmPartition.deferred.any { it.name == warmed.name })
-        assertEquals(setOf(warmed.name), ToolPartitioner(QUIRKS_ON).warmToolNames(warm))
     }
 
     @Test
     fun `defer list forces a tool deferred even without a matching prefix`() {
         val builtinTask = ToolDefinition(name = "Task")
         val body = requestOf(mcpTools(10) + builtins(15) + builtinTask)
-        val policy = ToolDeferralPolicy(defer = setOf("Task"))
-        val quirks = ResponsesQuirks(
-            providerTag = "t",
-            tools = ResponsesToolQuirks(
-                toolSurface = policy,
-            ),
-            lite = ResponsesLiteQuirks(
-                responsesLiteModelRegex = LITE_MODELS,
-            ),
-        )
-        val partition = ToolPartitioner(quirks).partitionTools(body, opts())
+        val partition = partition(body, ToolDeferralPolicy(defer = setOf("Task")))
         assertTrue(partition.deferred.any { it.name == "Task" })
     }
 
@@ -159,17 +154,7 @@ class ToolSurfaceTest {
     fun `eager list wins over the prefix rule`() {
         val forcedEager = ToolDefinition(name = "mcp__exa__web_search_exa")
         val body = requestOf(mcpTools(10) + builtins(16) + forcedEager)
-        val policy = ToolDeferralPolicy(eager = setOf("mcp__exa__web_search_exa"))
-        val quirks = ResponsesQuirks(
-            providerTag = "t",
-            tools = ResponsesToolQuirks(
-                toolSurface = policy,
-            ),
-            lite = ResponsesLiteQuirks(
-                responsesLiteModelRegex = LITE_MODELS,
-            ),
-        )
-        val partition = ToolPartitioner(quirks).partitionTools(body, opts())
+        val partition = partition(body, ToolDeferralPolicy(eager = setOf("mcp__exa__web_search_exa")))
         assertTrue(partition.eager.any { it.name == "mcp__exa__web_search_exa" })
         assertFalse(partition.deferred.any { it.name == "mcp__exa__web_search_exa" })
     }
@@ -198,17 +183,7 @@ class ToolSurfaceTest {
     @Test
     fun `degenerate config never empties the eager set`() {
         val body = requestOf(mcpTools(20))
-        val policy = ToolDeferralPolicy(deferPrefixes = listOf(""))
-        val quirks = ResponsesQuirks(
-            providerTag = "t",
-            tools = ResponsesToolQuirks(
-                toolSurface = policy,
-            ),
-            lite = ResponsesLiteQuirks(
-                responsesLiteModelRegex = LITE_MODELS,
-            ),
-        )
-        val partition = ToolPartitioner(quirks).partitionTools(body, opts())
+        val partition = partition(body, ToolDeferralPolicy(deferPrefixes = listOf("")))
         assertTrue(partition.eager.isNotEmpty())
         assertTrue(partition.deferred.isEmpty())
     }

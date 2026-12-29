@@ -1,9 +1,5 @@
 // NEW: "what this request does about tools" — wraps ToolPartitioner, decides the declaration-replay
-// map, and mints the search controller. Split out of ResponsesRequestBuilder.kt (2026-08-17,
-// concentration campaign) into its own sibling rather than into ToolSurface.kt or
-// ResponsesToolSearch.kt (both themselves campaign targets already at/over the gate) — pushing work
-// into them would move concentration sideways again. Every relocated member kept its identical name
-// and argument list.
+// map, and mints the search controller.
 package splice.dialect.responses.tools
 
 import splice.core.wire.AnthropicRequest
@@ -45,19 +41,13 @@ internal class ResponsesToolPlan(
     }
 
     /** The declaration-replay input for CHANGE 2 (cache-prefix stability, 2026-07-25): every
-     *  DEFERRED tool this turn's transcript already named via a ToolUseBlock, keyed by name so
-     *  [ResponsesInputTools] can hand its full schema straight to the injector without a second
-     *  body.tools lookup. [ToolPartitioner.warmToolNames] used to gate the (now-removed)
-     *  always-eager promotion in ToolSurface.kt; it feeds this instead — see that file's header. A
-     *  tool warm but NOT in this map (eager, or dropped from body.tools since it was last used)
-     *  gets no declaration on purpose: eager tools are already declared via tools[] every turn, and
-     *  a dropped tool has no schema to declare — the degrade-to-status-quo path [appendToolUse]
-     *  documents. */
-    internal fun declarationCandidates(body: AnthropicRequest, partition: ToolPartition?): Map<String, ToolDefinition> {
+     *  DEFERRED tool, keyed by name. [ResponsesInputTools] declares the ones a ToolUseBlock in the
+     *  transcript names. A named tool NOT in this map (eager, or dropped from body.tools since it was
+     *  last used) gets no declaration on purpose: eager tools are already declared via tools[] every
+     *  turn, and a dropped tool has no schema to declare — the degrade-to-status-quo path
+     *  [appendToolUse] documents. */
+    internal fun declarationCandidates(partition: ToolPartition?): Map<String, ToolDefinition> {
         if (quirks.tools.toolSurface?.mode == ToolSearchMode.HOSTED) return emptyMap()
-        val deferred = partition?.deferred
-        if (deferred.isNullOrEmpty()) return emptyMap()
-        val warm = partitioner.warmToolNames(body)
-        return deferred.filter { it.name in warm }.associateBy { it.name }
+        return partition?.deferred.orEmpty().associateBy { it.name }
     }
 }

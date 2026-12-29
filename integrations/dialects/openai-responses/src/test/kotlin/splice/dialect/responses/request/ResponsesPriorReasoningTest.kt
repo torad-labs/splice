@@ -39,7 +39,8 @@ class ResponsesPriorReasoningTest {
         ),
     )
 
-    /** Two turns. The first ran two rounds; the second, the one in flight, has run two rounds as well. */
+    /** Two turns. The first ran two rounds; the second, the one in flight, has run two rounds as well,
+     *  each result with reminders beside it, which are not a new prompt. */
     private val transcript = """{"model":"m","messages":[
         {"role":"user","content":"first prompt"},
         {"role":"assistant","content":[{"type":"tool_use","id":"old1","name":"run","input":{}}]},
@@ -49,9 +50,11 @@ class ResponsesPriorReasoningTest {
         {"role":"assistant","content":[{"type":"text","text":"done"}]},
         {"role":"user","content":"second prompt"},
         {"role":"assistant","content":[{"type":"tool_use","id":"now1","name":"run","input":{}}]},
-        {"role":"user","content":[{"type":"tool_result","tool_use_id":"now1","content":"ok"}]},
+        {"role":"user","content":[{"type":"tool_result","tool_use_id":"now1","content":"ok"},
+            {"type":"text","text":"hook context"},{"type":"text","text":"a reminder"}]},
         {"role":"assistant","content":[{"type":"tool_use","id":"now2","name":"run","input":{}}]},
-        {"role":"user","content":[{"type":"tool_result","tool_use_id":"now2","content":"ok"}]}
+        {"role":"user","content":[{"type":"tool_result","tool_use_id":"now2","content":"ok"},
+            {"type":"text","text":"another reminder"},{"type":"text","text":"and one more"}]}
     ]}"""
 
     private fun sent(options: BuildOptions): Pair<List<String>, List<String>> {

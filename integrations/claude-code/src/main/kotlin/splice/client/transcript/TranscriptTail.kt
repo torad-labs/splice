@@ -3,10 +3,7 @@ package splice.client.transcript
 
 import splice.core.session.transcript.TranscriptMessage
 import splice.core.session.transcript.TranscriptRole
-import splice.storage.io.FileIdentity
-import splice.storage.io.FileStat
 import java.nio.file.Path
-import java.nio.file.attribute.FileTime
 
 // why: per-card polls must never walk a multi-megabyte transcript prefix.
 private const val TAIL_BLOCK_BYTES = 64 shl 10
@@ -42,7 +39,7 @@ internal class TranscriptTail(
 
     fun read(file: Path): TailReading {
         val key = file.toRealPath()
-        val stamp = stamp(key)
+        val stamp = ReadStat(key).stamp
         val cached = synchronized(held) { held[key]?.takeIf { it.stamp == stamp } }
         if (cached != null) return cached.reading
         val entry = Held(stamp, scan(key, stamp.size))
@@ -52,11 +49,6 @@ internal class TranscriptTail(
             if (held.size > TAIL_HELD_FILES) held.remove(held.keys.first())
         }
         return entry.reading
-    }
-
-    private fun stamp(file: Path): Stamp {
-        val attrs = FileStat(file, "size,lastModifiedTime")
-        return Stamp(attrs["size"] as Long, attrs["lastModifiedTime"] as FileTime, attrs.identity)
     }
 
     /** Windows grow backwards, with no overlapping reads. A reply whose start lies outside the
@@ -95,15 +87,11 @@ internal class TranscriptTail(
     private fun reading(selected: TailSelection) =
         TailReading(selected.message, selected.model, selected.answered, selected.modelAt)
 
-    private fun unsettled(last: TailSelection?): TailReading {
-        val settled = last?.takeIf { it.complete }
-        return settled?.let(::reading)
-            ?: TailReading(
-                last?.message?.takeIf { it.role == TranscriptRole.USER },
-                last?.model,
-                modelAt = last?.modelAt,
-            )
-    }
+    private fun unsettled(last: TailSelection?) = TailReading(
+        last?.message?.takeIf { it.role == TranscriptRole.USER },
+        last?.model,
+        modelAt = last?.modelAt,
+    )
 
     private fun join(chunks: ArrayDeque<ByteArray>, size: Int): ByteArray {
         val bytes = ByteArray(size)
@@ -115,6 +103,5 @@ internal class TranscriptTail(
         return bytes
     }
 
-    private data class Stamp(val size: Long, val modified: FileTime, val identity: FileIdentity?)
-    private data class Held(val stamp: Stamp, val reading: TailReading)
+    private data class Held(val stamp: ReadStamp, val reading: TailReading)
 }

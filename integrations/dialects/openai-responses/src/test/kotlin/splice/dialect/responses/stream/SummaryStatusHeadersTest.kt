@@ -4,11 +4,9 @@ package splice.dialect.responses.stream
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,17 +31,11 @@ private val HEADERS = listOf(
 )
 private const val ROUND_ORDER = "012311111111415315111353161111117531111318111111135111111353111"
 
-private fun ev(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
-
 private fun event(type: String, oi: Int, extra: Map<String, String> = emptyMap()): JsonObject = buildJsonObject {
     put("type", type)
     put("output_index", oi)
     extra.forEach { (k, v) -> put(k, v) }
 }
-
-private val completed = ev(
-    """{"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":1,"output_tokens":1}}}""",
-)
 
 /** One reasoning item as the backend streams it live: one summary part, its deltas, its done. */
 private fun liveItem(oi: Int, deltas: List<String>, summaryOnDone: String? = null): List<JsonObject> = buildList {
@@ -156,7 +148,7 @@ private fun doneAmongDeltas(text: String, pieces: List<String>, doneAt: Int): Li
         addAll(live.take(doneAt))
         add(itemEvent("response.output_item.done", 0, summaryItem(listOf(text))))
         addAll(live.drop(doneAt))
-        add(completed)
+        add(roundCompleted)
     }
 }
 
@@ -290,7 +282,7 @@ class SummaryStatusHeadersTest {
                     }
                 }
                 add(itemEvent("response.output_item.done", 0, summaryItem(parts)))
-                add(completed)
+                add(roundCompleted)
             }
             val outcome = ResponsesStreamTranslator(ctx()).driveTurn(frames.asFlow(), sink) as TurnOutcome.Success
             val expected = parts.joinToString("\n\n")
@@ -310,7 +302,7 @@ class SummaryStatusHeadersTest {
         )
         val outcome = ResponsesStreamTranslator(
             ctx(),
-        ).driveTurn((frames + completed).asFlow(), sink) as TurnOutcome.Success
+        ).driveTurn((frames + roundCompleted).asFlow(), sink) as TurnOutcome.Success
         assertEquals(text, visibleThinking(sink))
         assertEquals(text, outcome.text.thinkingText)
     }
@@ -327,7 +319,7 @@ class SummaryStatusHeadersTest {
                 first.drop(3).forEach { emit(it) }
                 liveItem(1, listOf(literal), summaryOnDone = literal)
                     .filter { JsonScalars.str(it, "type") !in omitted }.forEach { emit(it) }
-                emit(completed)
+                emit(roundCompleted)
             }
             val outcome = ResponsesStreamTranslator(ctx()).driveTurn(upstream, sink) as TurnOutcome.Success
             assertEquals(
@@ -357,7 +349,7 @@ class SummaryStatusHeadersTest {
                 assertTrue(sink.calls.none { it.startsWith("openThinking") }, "a live prefix must stay held")
                 first.drop(2).forEach { emit(it) }
                 rawItem(1, "Later.").forEach { emit(it) }
-                emit(completed)
+                emit(roundCompleted)
             }
             val outcome = ResponsesStreamTranslator(ctx()).driveTurn(upstream, sink) as TurnOutcome.Success
             val parts = listOfNotNull(expected.takeIf { it.isNotEmpty() }, "Later.")
@@ -370,7 +362,7 @@ class SummaryStatusHeadersTest {
     fun `blank and comment-only summary parts never open thinking blocks`() = runTest {
         val sink = RecordingSink()
         val frames = liveItem(0, listOf(" ", "  ")) + liveItem(1, listOf("<!--", " -->")) +
-            liveItem(2, listOf("**Checking**", "\n\n", "<!-- -->")) + completed
+            liveItem(2, listOf("**Checking**", "\n\n", "<!-- -->")) + roundCompleted
         val outcome = ResponsesStreamTranslator(ctx()).driveTurn(frames.asFlow(), sink) as TurnOutcome.Success
         assertEquals("", outcome.text.thinkingText)
         assertTrue(!outcome.text.emittedThinking)
@@ -382,7 +374,7 @@ class SummaryStatusHeadersTest {
         val text = "<!-- --> is quoted model text."
         val sink = RecordingSink()
         val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            (liveItem(0, listOf("<!--", " -->", " is quoted model text.")) + completed).asFlow(),
+            (liveItem(0, listOf("<!--", " -->", " is quoted model text.")) + roundCompleted).asFlow(),
             sink,
         ) as TurnOutcome.Success
         assertEquals(text, outcome.text.thinkingText)
@@ -393,7 +385,7 @@ class SummaryStatusHeadersTest {
     fun `the captured gpt-6-sol round renders each of its nine headers once`() = runTest {
         val events = ROUND_ORDER.mapIndexed { oi, c -> liveItem(oi, split(HEADERS[c.digitToInt()])) }.flatten()
         val sink = RecordingSink()
-        val outcome = ResponsesStreamTranslator(ctx()).driveTurn((events + completed).asFlow(), sink)
+        val outcome = ResponsesStreamTranslator(ctx()).driveTurn((events + roundCompleted).asFlow(), sink)
 
         assertTrue(outcome is TurnOutcome.Success)
         assertEquals(HEADERS.size, sink.calls.count { it.startsWith("openThinking") }, "blocks: ${sink.calls}")
@@ -408,7 +400,7 @@ class SummaryStatusHeadersTest {
         val deltas = listOf("**Evaluating", " screenshot capture**", "\n\n", "I need to create ", "a script.")
         val sink = RecordingSink()
         val outcome = ResponsesStreamTranslator(ctx()).driveTurn(
-            (liveItem(0, deltas) + completed).asFlow(),
+            (liveItem(0, deltas) + roundCompleted).asFlow(),
             sink,
         )
 
@@ -437,7 +429,7 @@ class SummaryStatusHeadersTest {
                 itemDone(1, header),
                 added(2),
                 itemDone(2, body.replace("\n", "\\n")),
-                completed,
+                roundCompleted,
             ).asFlow(),
             sink,
         )

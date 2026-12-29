@@ -16,10 +16,11 @@ files:
   - "**/src/main/**/*.kts"
 rule:
   any:
+    # the mode as a whole literal, quoted or raw ("""rw-------""");
     # the one declaration of the mode is a const val, exempt by that shape and not by the file that holds it
     - all:
         - kind: string_literal
-          regex: '^"rw-------"$'
+          regex: '^"(?:"")?rw-------(?:"")?"$'
         - not:
             inside:
               matches: single-source-declaration

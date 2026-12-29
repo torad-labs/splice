@@ -227,13 +227,15 @@ impl Harness {
             return Ok(json!({"ok":true}));
         }
         if op == "crash_host" || op == "pause_host" {
-            if let Some(host) = self.host.as_mut() {
+            if op == "crash_host" && let Some(host) = self.host.as_mut() {
                 host.child.kill().await.map_err(|e|e.to_string())?;
             } else {
-                let file = std::env::var("SPLICE_HOST_PID_FILE").map_err(|e|e.to_string())?;
-                let pid = std::fs::read_to_string(file).map_err(|e|e.to_string())?;
+                let pid = match &self.host {
+                    Some(host) => host.child.id().ok_or("the witness host has already exited")?.to_string(),
+                    None => std::fs::read_to_string(std::env::var("SPLICE_HOST_PID_FILE").map_err(|e|e.to_string())?).map_err(|e|e.to_string())?,
+                };
                 let status = Command::new("kill").args([if op == "pause_host" { "-STOP" } else { "-KILL" },pid.trim()]).status().await.map_err(|e|e.to_string())?;
-                if !status.success() { return Err("could not crash the current witness host".into()); }
+                if !status.success() { return Err(format!("could not {op} the current witness host")); }
             }
             return Ok(json!({"ok":true}));
         }
@@ -344,10 +346,11 @@ async fn main() {
     let mut body = String::new();
     std::io::stdin().read_to_string(&mut body).unwrap();
     let input:Value = serde_json::from_str(&body).unwrap();
-    let result = match tokio::time::timeout(Duration::from_millis(unsigned(&input,"case_timeout_ms").unwrap_or(30_000).min(90_000)),run(&input,&binary)).await {
+    let limit = unsigned(&input,"case_timeout_ms").unwrap_or(30_000).min(90_000);
+    let result = match tokio::time::timeout(Duration::from_millis(limit),run(&input,&binary)).await {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => json!({"harness_error":error}),
-        Err(_) => json!({"harness_error":"case exceeded 30 seconds"}),
+        Err(_) => json!({"harness_error":format!("case exceeded {limit} ms")}),
     };
     println!("{}",json!({"id":input["id"],"nonce":input["nonce"],"result":result}));
 }

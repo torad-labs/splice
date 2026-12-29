@@ -1,6 +1,7 @@
 // NEW: the two OS-touching steps shared by every login flow (browser OAuth + device flow): opening the
-// browser (best-effort, loopback-safe) and writing the signed-in credential (atomic, owner-only). Every operator-facing line goes out
-// through [TerminalOutput] (LAYOUT-01); the terminal-and-install half is app's cli/auth/CliSignIn.kt.
+// browser (best-effort, loopback-safe) and writing the signed-in credential (atomic, owner-only). Every
+// operator-facing line goes out through [TerminalOutput] (LAYOUT-01); the terminal-and-install half is
+// app's cli/auth/CliSignIn.kt.
 package splice.oauth
 
 import io.ktor.client.request.HttpRequestBuilder
@@ -267,26 +268,26 @@ internal class LoginIo(
      *  refresh does (SH-10). The fields the CLI stores beside ours survive, and each key the sign-in writes
      *  replaces the old identity's whole, codex's and grok's nested `tokens` object included. What the old
      *  identity's sign-in derived from its account and this one names no value for goes with it
-     *  ([AuthJsonResult.Credential.drops]). A file that is no JSON object is said and replaced; an absent one is
+     *  ([AuthJsonResult.Credential.drops]). A file that does not parse is said and replaced; an absent one is
      *  the first sign-in. */
     private fun mergedOntoDisk(path: Path, signedIn: AuthJsonResult.Credential): String {
         val onDisk = Cancellables.runCatchingCancellable {
-            loginJson.parseToJsonElement(Files.readString(path))
+            loginJson.parseToJsonElement(Files.readString(path)) as? JsonObject
         }.fold(
-            onSuccess = { it as? JsonObject ?: replacedWhole(path, "it is not a JSON object") },
+            onSuccess = { it },
             onFailure = { failure ->
-                if (failure is NoSuchFileException) null else replacedWhole(path, SafeFailureText.render(failure))
+                if (failure !is NoSuchFileException) {
+                    output.line(
+                        "splice: $path could not be read (${SafeFailureText.render(failure)}); " +
+                            "the sign-in replaces it whole",
+                    )
+                }
+                null
             },
         )
         val kept = onDisk?.let { JsonObject(it - signedIn.drops) }
         val merged = CredentialJson.mergedCredentialJson(kept, signedIn.json)
         return loginJson.encodeToString(JsonObject.serializer(), merged)
-    }
-
-    /** Says that nothing in the credential at [path] can be kept, and why; there is nothing to merge onto. */
-    private fun replacedWhole(path: Path, why: String): JsonObject? {
-        output.line("splice: $path could not be read ($why); the sign-in replaces it whole")
-        return null
     }
 
     private suspend fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {

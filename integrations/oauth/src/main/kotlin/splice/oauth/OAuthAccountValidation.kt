@@ -97,8 +97,6 @@ internal class OAuthAccountValidation(private val json: Json) {
         labelRefusal(label)?.let { throw OAuthAccountRefused(it) }
     }
 
-    fun isLabel(label: String): Boolean = labelRefusal(label) == null
-
     /** Why [label] cannot name an account, or null when it can. Never echoes the label. */
     private fun labelRefusal(label: String): String? = when {
         !AccountLabelPolicy.isSafe(label) -> "invalid OAuth account label"

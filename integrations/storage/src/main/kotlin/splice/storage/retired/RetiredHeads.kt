@@ -5,12 +5,6 @@
 package splice.storage.retired
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import splice.core.json.SpliceJson
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
-import splice.storage.io.SecureFile
-import java.nio.file.Files
 import java.nio.file.Path
 
 // why: the one file name, in the state dir the daemon and the CLI share.
@@ -22,36 +16,23 @@ public data class RetiredHead(val key: String, val command: String, val configDi
 
 /** The retired heads, one JSON file in the state dir. Every call reads the file, so a daemon and the CLI agree. */
 public class RetiredHeads(stateDir: Path) {
-    private val file: Path = stateDir.resolve(RETIRED_HEADS_FILE)
-    private val json = SpliceJson.ignoreUnknown
+    private val records = RetirementRecords(
+        stateDir.resolve(RETIRED_HEADS_FILE),
+        RetiredHead.serializer(),
+        RetiredHead::key,
+        "retired_heads.read",
+    )
 
-    public fun all(): List<RetiredHead> {
-        if (!Files.isRegularFile(file)) return emptyList()
-        // A record that cannot be read leaves nothing retired: the commands stay gone from splice.toml either way.
-        return Cancellables.runCatchingCancellable {
-            json.decodeFromString(ListSerializer(RetiredHead.serializer()), Files.readString(file))
-        }.fold(
-            onSuccess = { it },
-            onFailure = { failure ->
-                HandledFailures.record("retired_heads.read", failure)
-                emptyList()
-            },
-        )
-    }
+    /** A record that cannot be read leaves nothing retired: the commands stay gone from splice.toml either way. */
+    public fun all(): List<RetiredHead> = records.all()
 
     /** Records [head], replacing an earlier record of the same key. */
     public fun retire(head: RetiredHead) {
-        write(all().filterNot { it.key == head.key } + head)
+        records.put(head)
     }
 
     /** Forgets [key]: the command is back, and its history is its own again. */
     public fun rejoin(key: String) {
-        val kept = all()
-        if (kept.any { it.key == key }) write(kept.filterNot { it.key == key })
-    }
-
-    private fun write(heads: List<RetiredHead>) {
-        Files.createDirectories(file.parent)
-        SecureFile.writeAtomic0600(file, json.encodeToString(ListSerializer(RetiredHead.serializer()), heads))
+        records.remove(key)
     }
 }

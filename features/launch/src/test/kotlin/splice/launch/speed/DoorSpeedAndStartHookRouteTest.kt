@@ -57,6 +57,12 @@ class DoorSpeedAndStartHookRouteTest {
         assertEquals(Speed.STANDARD, sessions.speedOf("door-codex"))
         assertTrue("standard speed" in offReply["reason"]?.jsonPrimitive?.content.orEmpty())
 
+        val ultraReply = route.decide(DOOR_HOOK_KEY, """{"session_id":"door-codex","prompt":"/ultrafast"}""")
+        assertEquals("block", ultraReply["decision"]?.jsonPrimitive?.content)
+        assertEquals(Speed.ULTRAFAST, sessions.speedOf("door-codex"))
+        route.decide(DOOR_HOOK_KEY, """{"session_id":"door-codex","prompt":"/ultrafast off"}""")
+        assertEquals(Speed.STANDARD, sessions.speedOf("door-codex"))
+
         // Non-ChatGPT (Claude) session: /fast must pass through untouched ({}), never hijacked by Codex.
         val claudeFast = route.decide(DOOR_HOOK_KEY, """{"session_id":"door-claude","prompt":"/fast"}""")
         assertTrue(claudeFast.isEmpty(), "Claude /fast must pass through untouched: $claudeFast")

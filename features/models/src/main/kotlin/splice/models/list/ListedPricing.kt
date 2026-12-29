@@ -68,11 +68,12 @@ internal object ListedPricing {
         return input to output
     }
 
-    /** USD per million tokens from a per-token decimal string, or null when it is absent, not a number, or
-     *  negative. */
+    /** USD per million tokens from a per-token decimal string, or null when it is absent, not a number, negative, or
+     *  past what a card's number holds. */
     private fun perMillion(from: JsonObject, key: String): Double? =
         JsonScalars.str(from, key)?.trim()?.toBigDecimalOrNull()
             ?.takeIf { it.signum() >= 0 }
             ?.movePointRight(PER_MILLION)
             ?.let(BigDecimal::toDouble)
+            ?.takeIf(Double::isFinite)
 }

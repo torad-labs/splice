@@ -1,11 +1,13 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 2.3 and 7): a peer's journal. The helper appends the messages it
 // receives, the receipts that come back for its sends and the outcome of each webhook push, each as one flushed
-// line with the next seq. The daemon reads the same two files for the inbox routes and writes only read.cursor. The
-// journal rolls at 50 MiB: journal.jsonl becomes journal.1.jsonl, and the seq goes on across the roll.
+// line with the next seq. The daemon reads the same two files for the inbox routes and writes only
+// read.cursor and acknowledged.json. The journal rolls at 50 MiB: journal.jsonl becomes journal.1.jsonl, and the seq
+// goes on across the roll.
 package splice.sessions.peer.journal
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -50,7 +52,10 @@ public class PeerJournal(
     private val files = PeerJournalFiles(dir)
     private val scan = JournalScan(live, rolled)
     private val ioLock = Any()
-    private val marks = HashMap<String, MessageMark>()
+
+    /** The marks of the messages in the live file and in the rolled one, which go when their file goes. */
+    private var liveMarks = HashMap<String, MessageMark>()
+    private var rolledMarks = HashMap<String, MessageMark>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** The codex peer's own wake: a conflated channel wakes one receiver, and the webhook pusher holds [wake]. */
@@ -86,14 +91,31 @@ public class PeerJournal(
     public fun seqOfMessage(id: String): Long? = scan.seqOfMessage(id)
 
     /** Advances the read cursor through the seq of [id], or returns null when [id] is not in the journal. */
-    public fun ackMessage(id: String): Long? = scan.seqOfMessage(id)?.let(::ackThrough)
+    public fun ackMessage(id: String): Long? = scan.seqOfMessage(id)?.let { cursors.advanceRead(it).through }
 
-    /** Moves the read cursor to [through], at most the newest seq and never backwards; the cursor as it then stands. */
-    public fun ackThrough(through: Long): Long {
-        val held = cursors.read()
-        val next = maxOf(held, minOf(through, scan.lastSeq()))
-        if (next != held) cursors.advanceRead(next)
-        return next
+    /** The reader's own acknowledgment: moves the read cursor to [through], at most the newest seq and never backwards;
+     *  the part it moved past. A Desktop chat's writers are told of it, so its messages are kept as acknowledged. */
+    public fun ackThrough(through: Long): AcknowledgedRange {
+        val to = minOf(through, scan.lastSeq())
+        return cursors.advanceRead(to, if (name.startsWith("dp-")) acknowledging(cursors.read(), to) else emptyList())
+    }
+
+    /** The messages kept as acknowledged by [ackThrough], in seq order. */
+    public fun acknowledged(): List<AcknowledgedMessage> = cursors.acknowledged()
+
+    /** Keeps that the writer of the acknowledged message [seq] needs no more word of it. */
+    public fun told(seq: Long): Unit = cursors.told(seq)
+
+    private fun acknowledging(after: Long, through: Long): List<AcknowledgedMessage> {
+        val at = wallClock()
+        return scan.messages(after, through).map { row ->
+            AcknowledgedMessage(
+                seq = checkNotNull(JournalLines.seqOf(row)),
+                id = JsonScalars.str(row, PEER_KEY_ID).orEmpty(),
+                from = JournalRecords.checkedSender(row),
+                at = at,
+            )
+        }
     }
 
     /** The newest receipt that came back for the send [origMsgId], a `held` one only while no other did; or null. */
@@ -112,11 +134,11 @@ public class PeerJournal(
     internal fun appendMessage(entry: JournalRecords.MessageEntry): JournalAdmission = synchronized(ioLock) {
         loadOnce()
         val mark = MessageMarks.of(entry)
-        MessageMarks.admission(marks[entry.id], mark) ?: run {
+        MessageMarks.admission(rolledMarks[entry.id] ?: liveMarks[entry.id], mark) ?: run {
             // Desktop's inbox is a queue; the command start, not this append, delivers the mail.
             val receipt = if (name.startsWith("dp-")) DeliveryStatus.HELD else DeliveryStatus.DELIVERED
             val seq = commit(RecordLine { n, now -> JournalRecords.message(n, now, entry, receipt) })
-            marks[entry.id] = mark
+            liveMarks[entry.id] = mark
             wake.trySend(Unit)
             codexWake.trySend(Unit)
             JournalAdmission.Journaled(seq)
@@ -159,6 +181,8 @@ public class PeerJournal(
         val incoming = encoded.toByteArray(Charsets.UTF_8).size + 1
         if (size > 0L && size + incoming > rotateBytes) {
             files.roll(live, rolled)
+            rolledMarks = liveMarks
+            liveMarks = HashMap()
             log("[peers] ${LogSafe.str(name)}: the journal rolled")
         }
         files.append(live, encoded, Long.MAX_VALUE)
@@ -170,6 +194,7 @@ public class PeerJournal(
         if (nextSeq > 0L) return
         val loaded = scan.load()
         nextSeq = loaded.lastSeq + 1
-        marks.putAll(loaded.marks)
+        rolledMarks.putAll(loaded.rolledMarks)
+        liveMarks.putAll(loaded.liveMarks)
     }
 }

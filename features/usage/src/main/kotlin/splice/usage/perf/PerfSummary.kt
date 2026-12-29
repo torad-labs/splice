@@ -5,7 +5,7 @@
 // as zero-latency traffic; a window the files cannot fill says so (clamped + covers_ms), no rows
 // at all says THAT, and a generation that could not be read is carried as read_error, never as
 // short retention, and while a generation is unread the coverage is UNKNOWN, never a clamp.
-// telemetry_dropped (shown as "Record gaps") is the count of rows during which the counter rose; io_drops_in_window is a LOWER BOUND on the async file-io writes the daemon dropped during the
+// telemetry_dropped (shown as "Record gaps") is the count of rows whose own cumulative counter is positive; io_drops_in_window is a LOWER BOUND on the async file-io writes the daemon dropped during the
 // window: the per-row counter is cumulative per process and the rows carry no process identity,
 // so a restart is only visible as a decrease, and a new process whose count catches the old one
 // up hides its drops. A dropped perf row is absent from the file, so this is the evidence that

@@ -9,8 +9,18 @@ import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+
+/** What [PathProbe.resolution] found. */
+public sealed class PathResolution {
+    public data class Found(public val path: Path) : PathResolution()
+
+    public data class Absent(public val failure: NoSuchFileException) : PathResolution()
+
+    public data class Failed(public val failure: IOException) : PathResolution()
+}
 
 public object PathProbe {
     /** [path] with its links resolved; null when it is absent or unreadable. */
@@ -24,17 +34,27 @@ public object PathProbe {
         }
     }
 
+    /** [path] with its links resolved, or what kept that from an answer: absence apart from any other failure. */
+    public fun resolution(path: Path): PathResolution = try {
+        PathResolution.Found(path.toRealPath())
+    } catch (failure: NoSuchFileException) {
+        PathResolution.Absent(failure)
+    } catch (failure: IOException) {
+        PathResolution.Failed(failure)
+    }
+
     /** Where [path] is or would be: every link on the way resolved as far as the path exists, the rest as written. Two
      *  paths that reach one folder, through a link or not, are equal here. */
     public fun real(path: Path): Path {
-        val absolute = path.toAbsolutePath().normalize()
+        // Not normalized first: a `..` after a link leads up from where the link points.
+        val absolute = path.toAbsolutePath()
         var base: Path? = absolute
         while (base != null) {
-            val found = resolved(base)
-            if (found != null) return found.resolve(base.relativize(absolute)).normalize()
+            val rest = absolute.drop(base.nameCount)
+            resolved(base)?.let { found -> return rest.fold(found) { at, name -> at.resolve(name) }.normalize() }
             base = base.parent
         }
-        return absolute
+        return absolute.normalize()
     }
 
     /** Where [path] is or would land, following even dangling links before interpreting `..`.

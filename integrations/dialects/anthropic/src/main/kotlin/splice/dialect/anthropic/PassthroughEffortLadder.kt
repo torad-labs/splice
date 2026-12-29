@@ -1,9 +1,3 @@
-// NEW: PassthroughRequestBuilder.effortLadder's two split-out rules — split out of
-// PassthroughRequestBuilder.kt (2026-08-17, concentration campaign). It was already a standalone
-// collaborator that closes over nothing; it was denied its own file only because the prior wave
-// was solving a function-count wall, not a concentration one. Must be a SEPARATE file from
-// PassthroughThinking.kt: merging the two types into one file is the exact sideways move this
-// campaign forbids. Every relocated member kept its identical name and argument list.
 package splice.dialect.anthropic
 
 import splice.core.util.LogSink

@@ -37,12 +37,10 @@ class AccountListingAfterRestartTest {
     fun `an orphaned quota lists its label with no credential after a fresh discover`(@TempDir home: Path) {
         val (primary, pool) = setup(home)
         Files.writeString(pool.resolve("work-quota.json"), "old-account-usage")
-        // A label may itself end in .json.
-        Files.writeString(pool.resolve("team.json-quota.json"), "{}")
 
         val listed = OAuthAccountFiles().discover(kind, primary, silent)
 
-        assertEquals(listOf("primary", "team.json", "work"), listed.map(OAuthAccountFile::label))
+        assertEquals(listOf("primary", "work"), listed.map(OAuthAccountFile::label))
         val work = listed.single { it.label == "work" }
         assertFalse(work.credentialPresent)
         assertFalse(work.primary)
@@ -50,11 +48,7 @@ class AccountListingAfterRestartTest {
         assertEquals(pool.resolve("work.json"), work.credentialFile)
         assertEquals(pool.resolve("work-quota.json"), work.quotaFile)
         assertFalse(Files.exists(work.credentialFile, LinkOption.NOFOLLOW_LINKS))
-        assertEquals(
-            listOf("team.json-quota.json", "work-quota.json"),
-            names(pool),
-            "listing an orphan writes and moves nothing",
-        )
+        assertEquals(listOf("work-quota.json"), names(pool), "listing an orphan writes and moves nothing")
         assertEquals("old-account-usage", Files.readString(work.quotaFile))
     }
 

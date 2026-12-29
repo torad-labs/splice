@@ -3,9 +3,7 @@
 // different machines. This class owns the second: what happens when the refresh path does not simply
 // work — a peer rotating underneath us, a bounded retry, a bounded dead refresh, the invalid_grant
 // latch, and the SH-02 backoff branches. The cases and their comments arrive VERBATIM; only the
-// class name and the helpers are new, and the helpers are copies because that is the idiom an
-// earlier split in the same file established (a shared helper file would couple two classes whose
-// only relationship is that they once shared a file).
+// class name is new.
 //
 // The split's acceptance is the total: :providers-grok:test must report the same count before and
 // after, because a dropped case leaves detekt green and the suite green and shows up in nothing else.
@@ -21,7 +19,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import java.nio.file.Files
@@ -30,28 +27,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
 
 class GrokAuthRefreshRecoveryTest {
-    private fun authFile(
-        dir: Path,
-        access: String = "grok-access",
-        refresh: String = "grok-refresh",
-        expiresAtMs: Long? = null,
-    ): Path {
-        val file = dir.resolve(".grok").resolve("auth.json")
-        Files.createDirectories(file.parent)
-        val expires = expiresAtMs?.let { """"expires":$it,""" }.orEmpty()
-        Files.writeString(
-            file,
-            """{"tokens":{"access_token":"$access","refresh_token":"$refresh"},
-                $expires"cli_field":"keep-me"}""",
-        )
-        return file
-    }
-
-    private fun bearerToken(creds: Credentials?): String {
-        assertTrue(creds is Credentials.Bearer)
-        return (creds as Credentials.Bearer).token
-    }
-
     // G1: a peer process (or the official grok CLI) rotated the token on disk while we were about to
     // refresh. The freshly-read access token differs from what we last served, so the POST is skipped
     // and the peer's token is served — no wasted refresh, no double token burn.

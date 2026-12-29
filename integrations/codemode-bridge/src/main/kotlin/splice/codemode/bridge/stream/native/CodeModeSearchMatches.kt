@@ -17,7 +17,7 @@ internal class CodeModeSearchMatches(
     /** The best of the known matches and of those only the client [found]: the closest to the query first, and among
      *  equals one from each side in turn, so that neither hides the other's. */
     fun with(found: List<CodeModeFoundTool>): List<CodeModeFoundTool> {
-        val names = known.map { it.identifier }
+        val names = known.mapTo(HashSet()) { it.identifier }
         val sides = listOf(known, found.filter { it.identifier !in names }).map { it.groupBy(query::closeness) }
         return ToolQuery.Closeness.entries.flatMap { closeness ->
             val equals = sides.map { it[closeness].orEmpty() }

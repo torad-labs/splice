@@ -20,11 +20,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.core.testing.TestPorts
-import splice.head.awaitListening
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds
@@ -82,7 +80,6 @@ private class PoolCatalogRig(private val root: Path) : AutoCloseable {
     private val team = TestPorts.reserve()
     private val client = HttpClient(CIO)
     private val paths = StatePaths(baseOverride = root.resolve("state"))
-    private val config = root.resolve("splice.toml")
     private val directory = root.resolve("upstreams.json")
     private lateinit var daemon: Daemon
     private val terminal by lazy { FileHeldKey(paths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get() }
@@ -91,26 +88,7 @@ private class PoolCatalogRig(private val root: Path) : AutoCloseable {
 
     suspend fun boot(selectors: String = "") {
         publish(null)
-        val key = Files.writeString(root.resolve("box.key"), "fixture-provider-key")
-        val toml = """
-            [daemon]
-            control_port = $control
-            [server]
-            listen = "127.0.0.1:$team"
-            commands = ["box"]
-            [server.upstreams.box]
-            file = "upstreams.json"
-            every_seconds = 1
-            [providers.box]
-            dialect = "openai-chat"
-            auth = { kind = "api-key", file = "$key" }
-            health_seconds = 1
-        """.trimIndent() + "\n" + selectors
-        Files.writeString(config, toml)
-        val topology = TopologyLoader.loadForBoot(config).topology
-        daemon = Daemon(topology, statePaths = paths, log = {}, topologyPath = config)
-        daemon.start()
-        awaitListening(control, team)
+        daemon = bootBoxPool(root, paths, control, team, selectors)
     }
 
     fun publish(provider: FormatProvider?) {

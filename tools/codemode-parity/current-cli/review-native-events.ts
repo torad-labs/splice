@@ -15,7 +15,7 @@ function completed(conversation: Conversation): ObjectValue | undefined {
   if (events.some(event => ["turn_aborted", "error"].includes(String(event?.type)))) return;
   const starts = events.filter(event => event?.type === "task_started");
   const ends = events.filter(event => event?.type === "task_complete");
-  if (starts.length !== 1 || ends.length !== 1 || events.indexOf(starts[0]) >= events.indexOf(ends[0])) return;
+  if (starts.length !== 1 || ends.length !== 1 || events.indexOf(starts[0]) >= events.indexOf(ends[0]) || starts[0]!.turn_id !== ends[0]!.turn_id) return;
   return ends[0];
 }
 
@@ -50,7 +50,7 @@ export function nativeReviewCompletion(home: string, cwd: string, expectedReview
       !Array.isArray(item.meta.source) && (item.meta.source as ObjectValue).subagent === "review" && item.meta.thread_source === "subagent");
     if (parents.length !== 1 || children.length !== 1) return null;
     const parent = parents[0]!, child = children[0]!;
-    if (parent === child || parent.meta.id === child.meta.id || child.meta.parent_thread_id !== parent.meta.id ||
+    if (parent.meta.id === child.meta.id || child.meta.parent_thread_id !== parent.meta.id ||
       child.meta.cli_version !== parent.meta.cli_version) return null;
     const parentEnd = completed(parent), childEnd = completed(child);
     if (!parentEnd || !childEnd || typeof parentEnd.turn_id !== "string" || !uuid.test(parentEnd.turn_id) ||

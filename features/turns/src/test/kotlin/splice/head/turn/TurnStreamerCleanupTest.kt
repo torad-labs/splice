@@ -86,7 +86,6 @@ class TurnStreamerCleanupTest {
             assertTrue(rig.handedOff.get())
             assertEquals(0, rig.gate.snapshot().inflight, "recording failure must not leak the handed-off slot")
             assertNull(rig.replay.lookup(rig.key), "finish must drop the failed recording with keep=false")
-            assertNull(rig.replay.lookup(rig.key), "an identical retry must not follow the dead drive")
         }
     }
 

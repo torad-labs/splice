@@ -12,6 +12,7 @@ export const register: Register = on => {
   let running = false
   let session = ''
   let launch = ''
+  let last = ''
   let post: (action: string, values?: object) => Promise<void>
 
   on('session.start', async ($, e, next) => {
@@ -43,7 +44,9 @@ export const register: Register = on => {
       while (running) {
         let response
         try {
-          response = await request('/next?session=' + encodeURIComponent(launch))
+          // This CLI serializes further SDK input and idle notification behind the fetch.
+          // A full 25-second host poll would add 25 seconds to each queued turn.
+          response = await request('/next?timeout_ms=400&session=' + encodeURIComponent(launch))
         } catch {
           response = undefined
         }
@@ -62,6 +65,7 @@ export const register: Register = on => {
         } catch {
           status = 'unknown'
         }
+        last = item.id
         await post('receipt', { id: item.id, status })
       }
     }
@@ -73,6 +77,7 @@ export const register: Register = on => {
   on('session.append', { door: 'prompt' }, async (_, e, next) => {
     const answer = await next(e)
     if (running && !e.agentId && e.origin.kind !== 'plugin') {
+      last = e.uuid
       await post('receipt', { id: e.uuid, status: 'entered' })
     }
     return answer
@@ -80,10 +85,11 @@ export const register: Register = on => {
 
   on('session.state', async ($, e, next) => {
     const answer = await next(e)
-    if (running && e.status === 'idle') {
+    if (running && e.status === 'idle' && last) {
+      const admitted = last
       const messages = await $.session.messages({ last: 1 })
       const tip = Array.isArray(messages) ? messages[0]?.uuid : undefined
-      void post('idle', { tip })
+      void post('idle', { tip, last: admitted })
     }
     return answer
   })

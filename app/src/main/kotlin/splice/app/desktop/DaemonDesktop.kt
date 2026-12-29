@@ -240,7 +240,7 @@ internal class DaemonDesktop(
             statePaths.desktopSteerFile,
             SignedSteerVerifier(steerPaths.keyPaths()),
             steerPaths,
-            projects = ProjectOwners(statePaths, steerPaths, door),
+            projects = ProjectOwners(statePaths, steerPaths, door, topology.desktop.seatGroup),
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

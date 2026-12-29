@@ -400,14 +400,15 @@ internal class DesktopSteerHttpTest {
                 assertTrue(send().bodyAsText().contains("duplicate"))
                 val launch = Json.parseToJsonElement(Files.readString(state.resolve("project-runs/$cli.json")))
                     .jsonObject.getValue("launch").jsonPrimitive.content
-                suspend fun entered() {
+                suspend fun entered(): String {
                     val input = Json.parseToJsonElement(Files.readString(xdg.resolve("input.json")))
                         .jsonObject.getValue("action").jsonObject
                     val uuid = input.getValue("id").jsonPrimitive.content
                     val receipt = """"action":"receipt","launch":"$launch","id":"$uuid","status":"entered""""
                     assertEquals(HttpStatusCode.OK, event(receipt).status)
+                    return uuid
                 }
-                entered()
+                val original = entered()
                 val status = client.get("/api/desktop/steer/$id") {
                     header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
                 }
@@ -415,9 +416,11 @@ internal class DesktopSteerHttpTest {
                 assertTrue(event(open).bodyAsText().contains("ok"))
                 val typed = """"action":"prompt","id":"typed","text":"Also typed","tip":"old""""
                 assertTrue(event(typed).bodyAsText().contains("sent"))
-                entered()
+                val latest = entered()
                 assertTrue(Files.readString(xdg.resolve("input.json")).contains("Also typed"))
-                val idle = """"action":"idle","launch":"$launch","tip":"latest""""
+                val idle = """"action":"idle","launch":"$launch","tip":"latest","last":"$latest""""
+                event(idle.replace(latest, original))
+                assertTrue(Files.readString(state.resolve("project-runs/$cli.json")).contains(launch))
                 assertEquals(HttpStatusCode.OK, event(idle).status)
                 val fresh = typed.replace("old", "latest")
                 assertTrue(event(fresh).bodyAsText().contains("local"))

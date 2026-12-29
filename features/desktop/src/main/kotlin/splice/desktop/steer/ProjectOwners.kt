@@ -22,9 +22,14 @@ private const val FAILED_ROUTE = "failed"
 private const val STATUS_FIELD = "status"
 
 /** One gate per conversation, shared by the Desktop hook, agent mail and the signed phone route. */
-public class ProjectOwners(paths: StatePaths, profiles: SignedSteerPaths, door: String) {
+public class ProjectOwners(
+    paths: StatePaths,
+    profiles: SignedSteerPaths,
+    door: String,
+    seatGroup: String? = null,
+) {
     private val runs = paths.stateDir.resolve("project-runs")
-    private val seats = ProjectSeat(paths, door)
+    private val seats = ProjectSeat(paths, door, seatGroup)
     private val chats = ProjectChats(profiles)
     internal var inbox: DesktopPeerDirectDelivery? = null
     private val slots = ConcurrentHashMap<String, ProjectSlot>()
@@ -64,6 +69,7 @@ private data class ProjectRun(
     val launch: String? = null,
     val pending: Map<String, String> = emptyMap(),
     val tip: String? = null,
+    val last: String? = null,
 )
 
 private class ProjectSlot(private val file: Path, private val seats: ProjectSeat) {
@@ -83,12 +89,8 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
     }
 
     suspend fun hand(chat: ProjectChat, steer: DesktopSteer, offer: ProjectOffer): SteerSubmission? = gate.withLock {
-        val unenrolledOrActive = !enrolledIdle(chat)
-        val hostMayWrite = run.launch == null && unenrolledOrActive
-        if (hostMayWrite && chat.hasHost()) {
-            return@withLock null
-        }
-        if (!chat.hasTranscript() || !seats.available()) return@withLock null
+        if (!offer.item.asUser && waiting(chat)) return@withLock SteerSubmission.NotActive(offer.item.id, offer.target)
+        if (!canResume(chat)) return@withLock null
         val seat = owner(chat)
         val launch = requireNotNull(run.launch)
         val item = offer.item
@@ -100,7 +102,14 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
         sendPhone(seat, steer, offer, launch)
     }
 
-    private fun enrolledIdle(chat: ProjectChat): Boolean = host != null && status == "idle" && !chat.busy
+    private fun waiting(chat: ProjectChat): Boolean = chat.hasOpenCard || (status == "waiting" && chat.hasHost())
+
+    private fun canResume(chat: ProjectChat): Boolean {
+        val enrolledIdle = host != null && status == "idle" && !chat.busy
+        val hostMayWrite = run.launch == null && !enrolledIdle
+        if (hostMayWrite && chat.hasHost()) return false
+        return chat.hasTranscript() && seats.available()
+    }
 
     private suspend fun sendPhone(
         seat: JsonObject,
@@ -196,19 +205,19 @@ private class ProjectSlot(private val file: Path, private val seats: ProjectSeat
                 val delivery = SteerDelivery.entries.singleOrNull { it.wire == JsonScalars.str(body, STATUS_FIELD) }
                     ?: return
                 if (steerId.isNotEmpty()) steer.recordReceipt(steerId, delivery)
-                save(run.copy(pending = run.pending - id))
+                save(run.copy(pending = run.pending - id, last = id))
             }
-            "idle" -> if (run.pending.isEmpty()) retire(steer, body)
+            "idle" -> retire(steer, body)
         }
     }
 
     private suspend fun retire(steer: DesktopSteer, body: JsonObject) {
+        // A plugin prompt need not have a Seatd input opener. The CLI's own idle event is
+        // authoritative only for the last input it acknowledged, never a later queued one.
+        if (run.pending.isNotEmpty() || run.last != JsonScalars.str(body, "last")) return
         val key = requireNotNull(run.launch)
         val seat = seats.inspect(key)
-        if (seat != null) {
-            if (seats.running(seat)) return
-            seats.retire(seat)
-        }
+        if (seat != null) seats.retire(seat)
         steer.markIdle(key)
         save(ProjectRun(tip = JsonScalars.str(body, "tip")))
     }

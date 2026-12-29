@@ -23,7 +23,11 @@ private const val LAUNCH_KEY = "launchKey"
 private const val EPISODE = "episode"
 
 /** One managed endpoint per CLI conversation. Only Seatd owns the subprocess and its action journal. */
-internal class ProjectSeat(private val paths: StatePaths, private val door: String) {
+internal class ProjectSeat(
+    private val paths: StatePaths,
+    private val door: String,
+    private val group: String?,
+) {
     private val machine = SeatdOnMachine(paths.envReader)
     private val io = ProcessDispatchers().io()
 
@@ -35,6 +39,7 @@ internal class ProjectSeat(private val paths: StatePaths, private val door: Stri
             put(LAUNCH_KEY, key)
             put("session", "project:${chat.cli}")
             put("seat", "project-${chat.cli}")
+            group?.let { put("group", it) }
             putJsonObject("template") {
                 put("id", "project")
                 put("workspace", "shared")
@@ -90,9 +95,6 @@ internal class ProjectSeat(private val paths: StatePaths, private val door: Stri
         val turn = openTurn(directory) ?: return
         action(seat, "interrupt", actionId(seat, "stop:$turn"), buildJsonObject { put("turn", turn) })
     }
-
-    fun running(seat: JsonObject): Boolean =
-        openTurn(Path.of(requireNotNull(JsonScalars.str(seat, "directory")))) != null
 
     private fun openTurn(directory: Path): String? {
         var current: String? = null

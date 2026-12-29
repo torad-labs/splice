@@ -28,6 +28,7 @@ internal class ProjectChat(
     val directory: Path,
     val model: String,
     val busy: Boolean,
+    val hasOpenCard: Boolean,
 ) {
     val cwd: Path = directory.resolve("host-cwd")
     val config: Path = directory.resolve(UserHome.CLAUDE_DIR)
@@ -119,7 +120,15 @@ internal class ProjectChats(private val paths: SignedSteerPaths) {
         if (!uuid.matches(id)) return null
         val dir = file.resolveSibling(id.take(CHAT_DIRECTORY_CHARS))
         val model = JsonScalars.str(row, "model")?.takeIf(String::isNotBlank) ?: return null
-        val chat = ProjectChat(cli, peer, profile, dir, model, row["turnUnderWay"] == JsonPrimitive(true))
+        val chat = ProjectChat(
+            cli,
+            peer,
+            profile,
+            dir,
+            model,
+            busy = row["turnUnderWay"] == JsonPrimitive(true),
+            hasOpenCard = row["hasOpenCard"] == JsonPrimitive(true),
+        )
         if (!Files.isDirectory(chat.cwd, NOFOLLOW_LINKS) || chat.cwd.toRealPath() != chat.cwd) return null
         return chat.takeIf { liveness.isLive(peer, it.cwd.toString()) }
     }

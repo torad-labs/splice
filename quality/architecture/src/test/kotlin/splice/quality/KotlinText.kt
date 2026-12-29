@@ -1,25 +1,23 @@
-// NEW: the text-level Kotlin readers shared by the laws ported from checks/ (restructure PR 6, §4.3).
+// The text-level Kotlin readers the laws share.
 //
-// Each function keeps the EXACT semantics of the TypeScript it replaces — comment- and string-aware
-// walks, top-level splits, Python's line splitting — because every law's red proof was measured
-// against those semantics and its live census was diffed against the checker's own `report` at the
-// port. A "better" reader is a different denominator, and a denominator that moves silently is the
-// one failure every law here exists to prevent. The readers are text-level on purpose: the walls
-// grade what is WRITTEN (a comment above a constant, a literal handed to a seam, a `stty` inside a
-// string), which the compiler's model does not carry.
-//
-// The checkers each carried their own copy of one string/comment state machine; here it runs once,
-// in [KotlinText.kinds], and every reader is a short pass over its verdict.
+// They are text-level on purpose: the walls grade what is WRITTEN (a comment above a constant, a literal
+// handed to a seam, a `stty` inside a string), which the compiler's model does not carry. One pass,
+// [KotlinText.kinds], decides what is code, literal or comment, and every reader is a short pass over its
+// verdict. A change to it moves every law's denominator at once.
 package splice.quality
 
 import java.io.File
 
 internal object KotlinText {
-    /** What a character is to a reader: code, part of a string literal (quotes included), or part
-     *  of a comment (delimiters included; a line comment stops BEFORE its newline). */
+    /** What a character is to a reader: code, part of a string literal (quotes included), part of a
+     *  comment (delimiters included; a line comment stops BEFORE its newline), or part of a character
+     *  literal (quotes included). */
     const val CODE: Byte = 0
     const val STRING: Byte = 1
     const val COMMENT: Byte = 2
+    const val CHAR: Byte = 3
+
+    private const val RAW_QUOTE = "\"\"\""
 
     /** Python's `str.splitlines()`: no trailing empty element, and separators beyond `\n`. */
     private val LINE_BOUNDARY = Regex("\r\n|[\n\r\u000B\u000C\u001C-\u001E\u0085  ]")
@@ -49,62 +47,80 @@ internal object KotlinText {
 
     /**
      * One pass from [start]: the kind of every character at or after it (positions before [start]
-     * read as code and are never consulted). Strings open on `"` or `'`, honour backslash escapes
-     * and run to the end when unterminated. Comments, when [comments] is set, are `//` up to (not
-     * including) the newline and `/*` through `*/` with no nesting, unterminated to the end. This is
-     * the state machine every checker carried; the readers below differ only in what they do with
-     * its verdict.
+     * read as code and are never consulted). A quoted string honours backslash escapes, a raw string
+     * runs to the last quote of its closing run, and either runs to the end when unterminated.
+     * Comments, when [comments] is set, are `//` up to (not including) the newline and `/*` through
+     * the `*/` that closes it, nested ones included, unterminated to the end.
      */
     fun kinds(source: String, start: Int = 0, comments: Boolean = true): ByteArray {
         val out = ByteArray(source.length)
         var i = start
         while (i < source.length) {
-            val ch = source[i]
-            i = when {
-                ch == '"' || ch == '\'' -> markString(source, i, out)
-                comments && source.startsWith("//", i) -> markLineComment(source, i, out)
-                comments && source.startsWith("/*", i) -> markBlockComment(source, i, out)
-                else -> i + 1
-            }
+            val kind = kindAt(source, i, comments)
+            val end = endOf(kind, source, i)
+            out.fill(kind, i, end)
+            i = end
         }
         return out
     }
 
-    /** Marks the literal opening at [at] and returns the index after its closing quote. */
-    private fun markString(source: String, at: Int, out: ByteArray): Int {
-        val quote = source[at]
-        out[at] = STRING
-        var i = at + 1
-        var escape = false
-        while (i < source.length) {
-            out[i] = STRING
-            val ch = source[i]
-            i += 1
-            if (escape) {
-                escape = false
-            } else if (ch == '\\') {
-                escape = true
-            } else if (ch == quote) {
-                break
-            }
-        }
-        return i
+    /** What opens at [at], an index outside every literal and comment. */
+    private fun kindAt(source: String, at: Int, comments: Boolean): Byte = when {
+        source[at] == '"' -> STRING
+        source[at] == '\'' && charLiteralEnd(source, at) > at + 1 -> CHAR
+        comments && source.startsWith("//", at) -> COMMENT
+        comments && source.startsWith("/*", at) -> COMMENT
+        else -> CODE
     }
 
-    private fun markLineComment(source: String, at: Int, out: ByteArray): Int {
+    /** The index after the token of [kind] opening at [at]. */
+    private fun endOf(kind: Byte, source: String, at: Int): Int = when (kind) {
+        STRING -> if (source.startsWith(RAW_QUOTE, at)) rawStringEnd(source, at) else quotedEnd(source, at)
+        CHAR -> charLiteralEnd(source, at)
+        COMMENT -> if (source.startsWith("//", at)) lineEnd(source, at) else blockCommentEnd(source, at)
+        else -> at + 1
+    }
+
+    private fun lineEnd(source: String, at: Int): Int =
+        source.indexOf('\n', at).let { if (it < 0) source.length else it }
+
+    /** The index after the closer of the block comment opening at [at]; Kotlin nests block comments. */
+    private fun blockCommentEnd(source: String, at: Int): Int {
+        var depth = 0
         var i = at
-        while (i < source.length && source[i] != '\n') {
-            out[i] = COMMENT
-            i += 1
+        while (i < source.length) {
+            val opens = source.startsWith("/*", i)
+            val closes = source.startsWith("*/", i)
+            if (opens) depth += 1
+            if (closes) depth -= 1
+            i += if (opens || closes) 2 else 1
+            if (depth == 0) return i
         }
-        return i
+        return source.length
     }
 
-    private fun markBlockComment(source: String, at: Int, out: ByteArray): Int {
-        val close = source.indexOf("*/", at + 2)
-        val end = if (close < 0) source.length else close + 2
-        for (i in at until end) out[i] = COMMENT
+    /** The index after the raw string opening at [at]. Of a longer run of quotes, the last three close it. */
+    private fun rawStringEnd(source: String, at: Int): Int {
+        val close = source.indexOf(RAW_QUOTE, at + RAW_QUOTE.length)
+        if (close < 0) return source.length
+        var end = close + RAW_QUOTE.length
+        while (end < source.length && source[end] == '"') end += 1
         return end
+    }
+
+    private fun quotedEnd(source: String, at: Int): Int {
+        var i = at + 1
+        while (i < source.length && source[i] != '"') i += if (source[i] == '\\') 2 else 1
+        return minOf(i + 1, source.length)
+    }
+
+    /** The index after the character literal opening at [at], so the quote inside `'"'` opens no string. One that does
+     *  not close on its own line is no literal, and only its apostrophe is stepped over. */
+    private fun charLiteralEnd(source: String, at: Int): Int {
+        val lineEnd = lineEnd(source, at)
+        var i = at + 1
+        while (i < lineEnd && source[i] != '\'') i += if (source[i] == '\\') 2 else 1
+        return if (i < lineEnd) i + 1 else at + 1
     }
 
     /** Remove line and block comments, respecting string literals (quirks-keys-documented.ts). */
@@ -117,88 +133,17 @@ internal object KotlinText {
 
     /** Replace comment bodies with spaces, preserving length and newlines; literals intact
      *  (env-vars-documented.ts). Length-preserving so every finding's line number is the file's. */
-    fun blankComments(source: String): String {
+    fun blankComments(source: String): String = blank(source, COMMENT)
+
+    /** Blank comments AND string literals (raw and escaped), preserving offsets and newlines
+     *  (autocloseable-closed.ts). Character literals are left as written. */
+    fun blankCommentsAndStrings(source: String): String = blank(source, COMMENT, STRING)
+
+    private fun blank(source: String, vararg blanked: Byte): String {
         val kinds = kinds(source)
         return buildString(source.length) {
-            source.forEachIndexed { i, ch -> append(if (kinds[i] == COMMENT && ch != '\n') ' ' else ch) }
+            source.forEachIndexed { i, ch -> append(if (kinds[i] in blanked && ch != '\n') ' ' else ch) }
         }
-    }
-
-    /** Blank comment bodies AND string literal bodies (raw and escaped), preserving offsets and
-     *  newlines (autocloseable-closed.ts). Char literals are left alone, exactly as there. */
-    fun blankCommentsAndStrings(source: String): String {
-        val out = StringBuilder(source.length)
-        var i = 0
-        while (i < source.length) {
-            i = when {
-                source.startsWith("//", i) -> blankUntilNewline(source, i, out)
-                source.startsWith("/*", i) -> blankThrough(source, i, "*/", out)
-                source.startsWith("\"\"\"", i) -> blankRawString(source, i, out)
-                source[i] == '"' -> blankQuoted(source, i, out)
-                source[i] == '\'' -> keepCharLiteral(source, i, out)
-                else -> {
-                    out.append(source[i])
-                    i + 1
-                }
-            }
-        }
-        // The TS pushed one blank per consumed char and could overrun by the closer of an unclosed
-        // literal; offsets only ever matter INSIDE the source, so the tail is cut to its length.
-        return if (out.length > source.length) out.substring(0, source.length) else out.toString()
-    }
-
-    private fun blankUntilNewline(source: String, at: Int, out: StringBuilder): Int {
-        var i = at
-        while (i < source.length && source[i] != '\n') {
-            out.append(' ')
-            i += 1
-        }
-        return i
-    }
-
-    /** Blanks from [from] up to [closer], then the closer itself, newlines kept; the closer's
-     *  blanks are appended even when it never comes (the TS overran the same way). */
-    private fun blankThrough(source: String, from: Int, closer: String, out: StringBuilder): Int {
-        var i = from
-        while (i < source.length && !source.startsWith(closer, i)) {
-            out.append(if (source[i] == '\n') '\n' else ' ')
-            i += 1
-        }
-        repeat(closer.length) { out.append(' ') }
-        return i + closer.length
-    }
-
-    /** A character literal, kept as written and stepped over whole, so the quote inside `'"'` opens no string. Until
-     *  Nov 21, 2026 it did: HeadConfig's `trim('"', '\'')` blanked the rest of that file to the next quote, the reader
-     *  of its `picker` key with it, and the schema-keys law read a key that is acted on as dead. One that does not
-     *  close on its own line is no literal, and only its apostrophe is kept. */
-    private fun keepCharLiteral(source: String, at: Int, out: StringBuilder): Int {
-        val lineEnd = source.indexOf('\n', at).let { if (it < 0) source.length else it }
-        var i = at + 1
-        while (i < lineEnd && source[i] != '\'') i += if (source[i] == '\\') 2 else 1
-        val end = if (i < lineEnd) i + 1 else at + 1
-        out.append(source, at, end)
-        return end
-    }
-
-    private fun blankRawString(source: String, at: Int, out: StringBuilder): Int {
-        out.append("   ")
-        return blankThrough(source, at + 3, "\"\"\"", out)
-    }
-
-    /** An escaped literal: the backslash and the character after it are both blanked, a newline
-     *  elsewhere in the body is kept. Returns the index after the closing quote. */
-    private fun blankQuoted(source: String, at: Int, out: StringBuilder): Int {
-        out.append(' ')
-        var i = at + 1
-        while (i < source.length && source[i] != '"') {
-            val escaped = source[i] == '\\'
-            val step = if (escaped) minOf(2, source.length - i) else 1
-            repeat(step) { k -> out.append(if (!escaped && source[i + k] == '\n') '\n' else ' ') }
-            i += step
-        }
-        out.append(' ')
-        return i + 1
     }
 
     /** +1 on an opening bracket, -1 on a closing one, 0 otherwise; `<>` count only when [angles]

@@ -647,16 +647,20 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/PeerRegistryRecord.kt" to mapOf(
         "writeAtomic0600(" to 2,
     ),
-    // A peer's journal, outbox log and two cursors: every write package C makes is in this one file.
+    // A peer's journal, outbox log, cursors and acknowledged.json: every write package C makes is in this one file.
     "features/sessions/src/main/kotlin/splice/sessions/peer/journal/PeerJournalFiles.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
         "Files.move(" to 1,
         "createNew0600(" to 1,
         "writeAtomic0600(" to 1,
     ),
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 2),
+    // One webhook's secret and bearer, and their copies at the documented names, in the disk page's webhook row.
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerWebhookFiles.kt" to mapOf(
+        "writeAtomic0600(" to 1,
+    ),
     // A purged peer's state folder, moved aside whole before it is deleted, in the disk page's state/peers rows.
     "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerMailbox.kt" to mapOf("Files.move(" to 1),
-    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt" to mapOf("writeAtomic0600(" to 4),
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),
     // Server mode's keys and people (Nov 15, 2026), in the disk page's server/keys.json row.

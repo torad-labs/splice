@@ -1,11 +1,13 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 2.3 and 7): a peer's journal. The helper appends the messages it
 // receives, the receipts that come back for its sends and the outcome of each webhook push, each as one flushed
-// line with the next seq. The daemon reads the same two files for the inbox routes and writes only read.cursor. The
-// journal rolls at 50 MiB: journal.jsonl becomes journal.1.jsonl, and the seq goes on across the roll.
+// line with the next seq. The daemon reads the same two files for the inbox routes and writes only
+// read.cursor and acknowledged.json. The journal rolls at 50 MiB: journal.jsonl becomes journal.1.jsonl, and the seq
+// goes on across the roll.
 package splice.sessions.peer.journal
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -89,10 +91,32 @@ public class PeerJournal(
     public fun seqOfMessage(id: String): Long? = scan.seqOfMessage(id)
 
     /** Advances the read cursor through the seq of [id], or returns null when [id] is not in the journal. */
-    public fun ackMessage(id: String): Long? = scan.seqOfMessage(id)?.let(::ackThrough)
+    public fun ackMessage(id: String): Long? = scan.seqOfMessage(id)?.let { cursors.advanceRead(it).through }
 
-    /** Moves the read cursor to [through], at most the newest seq and never backwards; the cursor as it then stands. */
-    public fun ackThrough(through: Long): Long = cursors.advanceRead(minOf(through, scan.lastSeq()))
+    /** The reader's own acknowledgment: moves the read cursor to [through], at most the newest seq and never backwards;
+     *  the part it moved past. A Desktop chat's writers are told of it, so its messages are kept as acknowledged. */
+    public fun ackThrough(through: Long): AcknowledgedRange {
+        val to = minOf(through, scan.lastSeq())
+        return cursors.advanceRead(to, if (name.startsWith("dp-")) acknowledging(cursors.read(), to) else emptyList())
+    }
+
+    /** The messages kept as acknowledged by [ackThrough], in seq order. */
+    public fun acknowledged(): List<AcknowledgedMessage> = cursors.acknowledged()
+
+    /** Keeps that the writer of the acknowledged message [seq] needs no more word of it. */
+    public fun told(seq: Long): Unit = cursors.told(seq)
+
+    private fun acknowledging(after: Long, through: Long): List<AcknowledgedMessage> {
+        val at = wallClock()
+        return scan.messages(after, through).map { row ->
+            AcknowledgedMessage(
+                seq = checkNotNull(JournalLines.seqOf(row)),
+                id = JsonScalars.str(row, PEER_KEY_ID).orEmpty(),
+                from = JournalRecords.checkedSender(row),
+                at = at,
+            )
+        }
+    }
 
     /** The newest receipt that came back for the send [origMsgId], a `held` one only while no other did; or null. */
     public fun receiptFor(origMsgId: String): Receipt? = scan.receiptFor(origMsgId)

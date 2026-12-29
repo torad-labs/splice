@@ -9,6 +9,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.storage.io.JSONL_LOCK_SUFFIX
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
@@ -18,9 +19,7 @@ import java.nio.file.Path
 internal data class CodeModeActiveLocks(
     val storeLocked: Boolean,
     val heldDigests: Set<String>,
-) {
-    val anyActive: Boolean get() = storeLocked || heldDigests.isNotEmpty()
-}
+)
 
 /** Classifies Code Mode store files into atomic deletion units and probes cross-process lock files. */
 internal class CodeModeStoreArtifacts {
@@ -49,20 +48,21 @@ internal class CodeModeStoreArtifacts {
 
     /** Probes `.held` and `.lock` files under [dir] without touching live DB/SHM files directly. */
     fun probeLocks(dir: Path): CodeModeActiveLocks {
-        if (!isWalkableDirectory(dir)) {
-            return CodeModeActiveLocks(storeLocked = false, heldDigests = emptySet())
-        }
         var storeLocked = false
         val heldDigests = HashSet<String>()
-        walkRegular(dir).forEach { file ->
-            val name = file.fileName.toString()
-            val isLock = name.endsWith(CodeModeHoldFiles.HELD_SUFFIX) || name.endsWith(JSONL_LOCK_SUFFIX)
-            if (isLock && CodeModeHoldFiles.heldElsewhere(file)) {
+        lockFiles(dir).forEach { file ->
+            if (CodeModeHoldFiles.heldElsewhere(file)) {
                 val digest = conversationDigest(file)
                 if (digest != null) heldDigests += digest else storeLocked = true
             }
         }
         return CodeModeActiveLocks(storeLocked = storeLocked, heldDigests = heldDigests)
+    }
+
+    /** The files another process may lock while it uses the store at [dir] or one conversation in it. */
+    fun lockFiles(dir: Path): List<Path> = walkRegular(dir).filter { file ->
+        val name = file.fileName.toString()
+        name.endsWith(CodeModeHoldFiles.HELD_SUFFIX) || name.endsWith(JSONL_LOCK_SUFFIX)
     }
 
     /** Groups regular files into atomic units: SQLite DB + sidecars stay together, and journal + lock stay together. */
@@ -89,7 +89,7 @@ internal class CodeModeStoreArtifacts {
 
     /** Walks all regular files under [dir], never following symlinks; throws if [dir] is unreadable. */
     fun walkRegular(dir: Path): List<Path> {
-        if (!Files.exists(dir, NOFOLLOW_LINKS) || Files.isSymbolicLink(dir)) return emptyList()
+        if (Files.notExists(dir, NOFOLLOW_LINKS) || Files.isSymbolicLink(dir)) return emptyList()
         return try {
             Files.walk(dir).use { walk ->
                 walk.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }.toList()
@@ -99,7 +99,24 @@ internal class CodeModeStoreArtifacts {
             emptyList()
         } catch (failure: IOException) {
             throw IOException("cannot read $dir: ${SafeFailureText.render(failure)}", failure)
+        } catch (failure: UncheckedIOException) {
+            // The walk is lazy: a folder below [dir] that cannot be read fails while it is consumed.
+            val cause = checkNotNull(failure.cause)
+            throw IOException("cannot read $dir: ${SafeFailureText.render(cause)}", failure)
         }
+    }
+
+    /** Deletes the single-file state [legacyFile] when it was last written before [beforeMs]. One that vanishes
+     *  meanwhile is recorded as [vanishedTag]. */
+    fun trimLegacy(legacyFile: Path, beforeMs: Long, vanishedTag: String) {
+        if (!Files.isRegularFile(legacyFile, NOFOLLOW_LINKS)) return
+        val modified = try {
+            Files.getLastModifiedTime(legacyFile, NOFOLLOW_LINKS).toMillis()
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record(vanishedTag, failure)
+            return
+        }
+        if (modified < beforeMs) Files.deleteIfExists(legacyFile)
     }
 
     /** Returns the canonical grouping key for [file] so DB sidecars and journal locks are never split. */
@@ -122,9 +139,6 @@ internal class CodeModeStoreArtifacts {
         val isDb = SQLITE_DB_SUFFIXES.any { stripped.endsWith(it) }
         return if (isDb) file.resolveSibling(stripped) else null
     }
-
-    private fun isWalkableDirectory(dir: Path): Boolean =
-        Files.isDirectory(dir, NOFOLLOW_LINKS)
 
     private fun isCountableFile(file: Path): Boolean =
         Files.isRegularFile(file, NOFOLLOW_LINKS) && !file.fileName.toString().startsWith(".")

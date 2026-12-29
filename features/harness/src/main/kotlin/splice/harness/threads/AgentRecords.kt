@@ -8,6 +8,7 @@ package splice.harness.threads
 
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
 import splice.core.util.Cancellables
@@ -16,6 +17,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import splice.storage.io.TopologyFileLock
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -60,12 +62,18 @@ internal class AgentRecords(private val dir: Path?, private val log: LogSink, pr
 
     /** Session [session]'s calls, by key. */
     fun of(session: String): Map<String, KeptCall> {
-        val calls = current(session).calls
+        val calls = try {
+            current(session).calls
+        } catch (failure: IOException) {
+            log("[harness] a session's kept calls could not be read: ${SafeFailureText.render(failure)}\n")
+            emptyList()
+        }
         if (upkeep.due()) upkeep.scope.launch { clean() }
         return calls.associateBy { it.key }
     }
 
-    /** Keeps [call] for [session], in place of one of the same key: on disk before it returns. */
+    /** Keeps [call] for [session], in place of one of the same key: on disk before it returns. Throws where the calls
+     *  kept before cannot be read, rather than write this one over them. */
     fun put(session: String, call: KeptCall) {
         val path = file(session)
         if (path == null) {
@@ -91,7 +99,7 @@ internal class AgentRecords(private val dir: Path?, private val log: LogSink, pr
         val cleaned = Cancellables.runCatchingCancellable {
             TopologyFileLock.held(folder.resolve(LOCKED)) {
                 sessions.keys.mapNotNull(::file).forEach(upkeep::used)
-                upkeep.unused(folder).forEach { Files.deleteIfExists(it) }
+                upkeep.unusedIn(folder).forEach { Files.deleteIfExists(it) }
             }
         }
         HandledFailures.recordResult(cleaned, "harness.agent_records.clean", log)
@@ -106,13 +114,13 @@ internal class AgentRecords(private val dir: Path?, private val log: LogSink, pr
         val calls = when {
             held != null && held.stamp == stamp -> held.calls
             stamp == null -> SessionCalls()
-            else -> read(path) ?: SessionCalls()
+            else -> read(path)
         }
         sessions[session] = Held(calls, stamp, upkeep.nowMs())
         return calls
     }
 
-    private fun file(session: String): Path? = dir?.resolve("${digest(session)}.json")
+    private fun file(session: String): Path? = dir?.resolve("${digest(session)}$RECORD_SUFFIX")
 
     /** Every write puts a new file in place, so its identity changes with its content; null when there is none. */
     private fun stamp(path: Path): String? {
@@ -125,11 +133,16 @@ internal class AgentRecords(private val dir: Path?, private val log: LogSink, pr
         }
     }
 
-    private fun read(path: Path): SessionCalls? = Cancellables.runCatchingCancellable {
-        lenientJson.decodeFromString(SessionCalls.serializer(), Files.readString(path))
-    }.onFailure {
-        log("[harness] a session's kept calls could not be read: ${SafeFailureText.render(it)}\n")
-    }.getOrNull()
+    /** What the file at [path] holds: nothing where its text is no record, which is damage no later read repairs. */
+    private fun read(path: Path): SessionCalls {
+        val text = Files.readString(path)
+        return try {
+            lenientJson.decodeFromString(SessionCalls.serializer(), text)
+        } catch (failure: SerializationException) {
+            log("[harness] a session's kept calls are damaged: ${SafeFailureText.render(failure)}\n")
+            SessionCalls()
+        }
+    }
 
     private fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))

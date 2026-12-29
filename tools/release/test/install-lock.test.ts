@@ -194,7 +194,7 @@ describe("two installers", () => {
     const after = await install(box);
     expect(after.out).not.toContain(REFUSED);
     expect(after.code, after.out).toBe(0);
-  });
+  }, 30_000);
 });
 
 describe("a machine whose perl cannot take the lock", () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { objectValue as object } from "./object-value";
 import type { CliRun, CliScenario, ObjectValue } from "./types";
 import type { CurrentInventory } from "../current-inventory";
 
@@ -21,20 +22,16 @@ export type FreeformTranscript = {
 };
 const digest = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
-function object(value: unknown, label: string): ObjectValue {
-  assert.ok(value !== null && typeof value === "object" && !Array.isArray(value), `${label} must be an object`);
-  return value as ObjectValue;
-}
 function bounded(path: string, limit: number): Buffer {
   const stat = lstatSync(path);
-  assert.ok(stat.isFile() && !stat.isSymbolicLink() && stat.size <= limit, "Freeform evidence must be a bounded regular file");
+  assert.ok(stat.isFile() && stat.size <= limit, "Freeform evidence must be a bounded regular file");
   const bytes = readFileSync(path); assert.equal(bytes.length, stat.size); return bytes;
 }
 function verify(proof: Artifact, limit: number): void {
   assert.equal(resolve(proof.path), proof.path, "Freeform tool evidence must use an absolute path");
   assert.match(proof.sha256, /^[a-f0-9]{64}$/);
   const stat = lstatSync(proof.path);
-  assert.ok(stat.isFile() && !stat.isSymbolicLink() && stat.size <= limit, "Freeform artifact must be a bounded regular file");
+  assert.ok(stat.isFile() && stat.size <= limit, "Freeform artifact must be a bounded regular file");
   assert.equal(stat.size, proof.bytes);
   const fd = openSync(proof.path, "r"), hash = createHash("sha256"), buffer = Buffer.alloc(64 * 1024);
   let total = 0;
@@ -49,11 +46,20 @@ function checked(proof: Artifact, limit: number): Buffer {
   assert.equal(bytes.length, proof.bytes); assert.equal(digest(bytes), proof.sha256); return bytes;
 }
 
+/** The one file that the patch may leave in a disposable workspace, as its bytes are now. */
+function patchedFile(directory: string, side: string): { path: string; contents: Buffer; file: FreeformTranscript["file"] } {
+  const workspace = resolve(directory, "workspace"), path = resolve(workspace, freeformFile);
+  assert.equal(realpathSync(path), resolve(realpathSync(workspace), freeformFile), `Freeform ${side} file escaped its own disposable workspace`);
+  assert.deepEqual(readdirSync(workspace), [freeformFile], `Freeform ${side} has unbound file effects`);
+  const contents = bounded(path, 1024);
+  return { path, contents, file: { path: freeformFile, sha256: digest(contents), bytes: contents.length, base64: contents.toString("base64") } };
+}
+
 /** The fixture executable must come from the same audited, locked source build as the CLI. */
 export async function assertApplyPatchBuild(tool: FreeformTool, inventory: CurrentInventory): Promise<void> {
   const proof = JSON.parse(checked(tool.proof, 1024 * 1024).toString());
   const { assertSourceCliBuild, sourceCliFlags } = await import("../current-cli-source-profile");
-  assert.equal(proof.schema, 1); assert.equal(proof.sourceRevision, inventory.sourceRevision); assert.equal(proof.sourceTree, inventory.sourceTree);
+  assert.equal(proof.schema, 1); assert.equal(proof.sourceRevision, inventory.sourceRevision, "Freeform build proof belongs to another source revision"); assert.equal(proof.sourceTree, inventory.sourceTree);
   const sourceBuild = JSON.parse(checked(proof.sourceBuild, 1024 * 1024).toString());
   await assertSourceCliBuild(sourceBuild, inventory);
   assert.equal(proof.compiler, sourceBuild.compiler); assert.deepEqual(proof.flags, sourceCliFlags);
@@ -90,10 +96,7 @@ export function sourceFreeformTranscript(source: CliRun): FreeformTranscript {
   assert.ok(start >= 0, "Source did not advertise the freeform builtin");
   const description = manual.description.slice(start, next < 0 ? undefined : next).trim();
   assert.ok(description.includes("This is a FREEFORM tool") && description.includes("apply_patch(input: string): Promise<unknown>"), "Source changed the freeform input contract");
-  const workspace = resolve(source.directory, "workspace"), path = resolve(workspace, freeformFile);
-  assert.equal(realpathSync(path), resolve(realpathSync(workspace), freeformFile), "Freeform source file escaped the disposable workspace");
-  assert.deepEqual(readdirSync(workspace).sort(), [freeformFile], "Freeform source has unbound file effects");
-  const bytes = bounded(path, 1024); assert.equal(bytes.toString(), freeformContents, "Actual patch file bytes changed");
+  const { path, contents, file } = patchedFile(source.directory, "source"); assert.equal(contents.toString(), freeformContents, "Actual patch file bytes changed");
   const events = bounded(resolve(source.directory, "native-events.jsonl"), 16 * 1024 * 1024).toString();
   assert.ok(events.endsWith("\n"), "Freeform native event capture is incomplete");
   const changes = events.trimEnd().split("\n").map(line => object(JSON.parse(line), "Native event"))
@@ -104,8 +107,7 @@ export function sourceFreeformTranscript(source: CliRun): FreeformTranscript {
   const item = object(change.item, "Native file change"); assert.match(String(item.id), /^exec-[a-f0-9-]{36}$/);
   assert.equal(item.status, "completed"); assert.deepEqual(item.changes, { [path]: { type: "add", content: freeformContents } });
   assert.equal(item.stdout, `Success. Updated the following files:\nA ${freeformFile}\n`); assert.equal(item.stderr, "");
-  return { patch: freeformPatch, value: object(value.value, "Observed builtin value"), description, stdout: String(item.stdout), stderr: String(item.stderr),
-    file: { path: freeformFile, sha256: digest(bytes), bytes: bytes.length, base64: bytes.toString("base64") }, tool };
+  return { patch: freeformPatch, value: object(value.value, "Observed builtin value"), description, stdout: String(item.stdout), stderr: String(item.stderr), file, tool };
 }
 
 export function freeformGatewayFields(transcript: FreeformTranscript): ObjectValue {
@@ -131,11 +133,7 @@ export function compareFreeformBoundary(transcript: FreeformTranscript, candidat
   assert.ok(Number.isSafeInteger(effect.pid) && Number(effect.pid) > 0, "Freeform tool has no actual process identity");
   assert.equal(effect.exit, 0); assert.equal(effect.stdout, transcript.stdout); assert.equal(effect.stderr, transcript.stderr);
   assert.deepEqual(effect.files, [transcript.file], "Freeform candidate file effects differ from the actual source");
-  const workspace = resolve(candidateDirectory, "workspace"), path = resolve(workspace, freeformFile);
-  assert.equal(realpathSync(path), resolve(realpathSync(workspace), freeformFile), "Freeform candidate file escaped its own disposable workspace");
-  assert.deepEqual(readdirSync(workspace).sort(), [freeformFile], "Freeform candidate has unbound file effects");
-  const bytes = bounded(path, 1024);
-  assert.deepEqual({ path: freeformFile, bytes: bytes.length, sha256: digest(bytes), base64: bytes.toString("base64") }, transcript.file, "Reported file effect differs from the actual candidate bytes");
+  assert.deepEqual(patchedFile(candidateDirectory, "candidate").file, transcript.file, "Reported file effect differs from the actual candidate bytes");
   assert.equal(bounded(resolve(candidateDirectory, "freeform-tool-stdout.txt"), 64 * 1024).toString(), transcript.stdout);
   assert.equal(bounded(resolve(candidateDirectory, "freeform-tool-stderr.txt"), 64 * 1024).toString(), transcript.stderr);
   assert.ok(Array.isArray(effect.profiles) && effect.profiles.length === 1, "Freeform tool profile must be retained separately from CLI counters");

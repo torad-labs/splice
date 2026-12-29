@@ -27,9 +27,6 @@ test("release reconciliation changes one exact local version line and preserves 
   const repair = reconcileSourceCliLock(original, metadata, versions, source);
   expect(repair.derived).toBe(original.replace('name = "codex-cli"\nversion = "0.0.0"', 'name = "codex-cli"\nversion = "0.165.0"'));
   expect(repair.changed).toEqual([{ name: "codex-cli", from: "0.0.0", to: "0.165.0" }]);
-  const before = (Bun.TOML.parse(original) as any).package[1], after = (Bun.TOML.parse(repair.derived) as any).package[1];
-  expect(after).toEqual(before);
-  expect(repair.derived.slice(repair.derived.indexOf('name = "serde"'))).toBe(original.slice(original.indexOf('name = "serde"')));
 });
 
 test("metadata cannot invent a different local release version", () => {

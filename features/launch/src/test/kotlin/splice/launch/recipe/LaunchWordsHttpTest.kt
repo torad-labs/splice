@@ -31,12 +31,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
+import splice.client.ManagedSettings
+import splice.client.PlatformPolicy
 import splice.client.mcp.HostedMcpOverlay
 import splice.client.mcp.McpHubFront
 import splice.client.mcp.McpHubLaunch
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpServiceRegistry
-import splice.client.mcp.PluginFlagGate
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
@@ -79,13 +80,14 @@ class LaunchWordsHttpTest(@param:TempDir private val home: Path) {
         )
         val registry = McpUserRegistry(paths)
         val sharing = McpSharing(true, emptySet(), "http://127.0.0.1:3096/mcp/", { "k" })
+        val managed = ManagedSettings("Linux", platformDir = home.resolve("managed"), policy = PlatformPolicy("Linux"))
         return McpHubLaunch(
-            McpLaunchPlanner(home, home.resolve("managed.json"), registry = registry, services = services),
+            McpLaunchPlanner(home, managed, registry = registry, services = services),
             sharing,
             { "k" },
             McpHubFront(0, paths.stateDir),
             {},
-            PluginFlagGate("unused"),
+            { false },
             HostedMcpOverlay(home, sharing, paths.stateDir, {}, registry = registry, services = services),
         )
     }

@@ -25,18 +25,17 @@ internal class CacheMarks {
         return wire.message(wire.role(message).orEmpty(), blocks.dropLast(1) + JsonObject(last + (MARK to mark)))
     }
 
-    /** The key a message's content is known by: its blocks with every cache mark left out and every object's keys in
-     *  one order, so the same content keys the same however a client marks it and writes it. */
+    /** The key a message's content is known by: its blocks, each without its cache mark, and every object's keys in one
+     *  order, so the same content keys the same however a client marks it and writes it. */
     fun key(blocks: List<JsonObject>): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.update(JsonWire.string(canonical(JsonArray(blocks))).toByteArray(Charsets.UTF_8))
+        val unmarked = JsonArray(blocks.map { JsonObject(it - MARK) })
+        digest.update(JsonWire.string(canonical(unmarked)).toByteArray(Charsets.UTF_8))
         return HexFormat.of().formatHex(digest.digest())
     }
 
     private fun canonical(element: JsonElement): JsonElement = when (element) {
-        is JsonObject -> JsonObject(
-            element.filterKeys { it != MARK }.toSortedMap().mapValues { (_, v) -> canonical(v) },
-        )
+        is JsonObject -> JsonObject(element.toSortedMap().mapValues { (_, v) -> canonical(v) })
         is JsonArray -> JsonArray(element.map(::canonical))
         is JsonPrimitive -> element
     }

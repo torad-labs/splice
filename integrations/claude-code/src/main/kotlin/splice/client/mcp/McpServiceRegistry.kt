@@ -74,12 +74,17 @@ public class McpServiceRegistry(
         candidates(PathProbe.entries(folder.resolve(projectDirectory))).mapNotNull { path ->
             val name = path.fileName.toString().removeSuffix(SERVICE_SUFFIX)
             val entry = (json.topLevel(path)["server"] as? JsonObject)?.takeIf(::runnable) ?: return@mapNotNull null
-            val cwd = JsonScalars.str(entry, "cwd")?.let(folder::resolve) ?: folder
-            val local = JsonScalars.str(entry, "type") != "http"
-            val fixed = if (local) JsonObject(entry + ("cwd" to JsonPrimitive(cwd.normalize().toString()))) else entry
+            val fixed = if (JsonScalars.str(entry, "type") == "http") entry else inFolder(entry, folder)
+            if (fixed == null) return@mapNotNull null
             val provenance = McpServerProvenance.REGISTERED_SERVICE
             McpPlannedServer(name, McpPlanScope.PROJECT, path, fixed, provenance = provenance)
         }
+
+    /** [entry], a local server, with its working directory fixed; null when its `cwd` is no path. */
+    private fun inFolder(entry: JsonObject, folder: Path): JsonObject? {
+        val cwd = PathProbe.spelled(JsonScalars.str(entry, "cwd").orEmpty()) ?: return null
+        return JsonObject(entry + ("cwd" to JsonPrimitive(folder.resolve(cwd).normalize().toString())))
+    }
 
     private fun runnable(entry: JsonObject): Boolean = when (JsonScalars.str(entry, "type")) {
         null, "stdio" -> !JsonScalars.str(entry, "command").isNullOrBlank()

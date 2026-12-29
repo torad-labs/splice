@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { procTable, Sampler } from "../mcp-host/bench.ts";
 
 const script = join(import.meta.dir, "../mcp-host/bench.ts");
 const linux = process.platform === "linux";
@@ -62,6 +63,24 @@ sleep 1.25
     expect(receipt[mode].wall_s).toBeLessThan(5);
   }
 }, 60_000);
+
+test.skipIf(!linux)("a process that ended is not a missing measurement, and a running one without its memory is", () => {
+  const gaps = (pid: number, table: ReturnType<typeof procTable>) => {
+    const sampler = new Sampler(new Set([pid]), null);
+    sampler.sample(table);
+    return [...sampler.measurementGaps];
+  };
+  // Nothing can reap it before this test returns, so /proc still lists it, without its memory.
+  const ended = Bun.spawn(["/bin/true"]).pid;
+  Bun.sleepSync(200);
+  const table = procTable();
+  expect(table.find(([pid]) => pid === ended)?.[2]).toBeNull();
+  expect(gaps(ended, table)).toEqual([]);
+  // The scan listed it, and it was gone when its files were read. No pid is this high.
+  expect(gaps(2 ** 22 + 1, [[2 ** 22 + 1, null, null, null]])).toEqual([]);
+  expect(gaps(process.pid, [[process.pid, 1, null, null]])).toEqual([process.pid]);
+  expect(gaps(process.pid, [])).toEqual([process.pid]);
+});
 
 test.skipIf(!linux)("a client that may not be started is reported as refused, not as missing", async () => {
   writeFileSync(join(root, "bin/claude"), "#!/etc/passwd\n", { mode: 0o755 });

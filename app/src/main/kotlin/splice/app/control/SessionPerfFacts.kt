@@ -45,7 +45,9 @@ internal class SessionPerfFacts(
         endingOf = endingOf(),
         servedOf = servedOf(moves),
         windowOf = SessionWindowOf { record ->
-            record.head?.let(heads::get)?.statusline?.clientWindows?.windowFor(record.sessionId)
+            // A gateway session's status line leaves its window with the provider that ran its turns (StatuslineHeads).
+            record.sessionId?.let { books.servedBy(it)?.windows?.windowFor(it) }
+                ?: record.head?.let(heads::get)?.statusline?.clientWindows?.windowFor(record.sessionId)
         },
         labelsOf = SessionLabels { ports.modLaunches },
     )

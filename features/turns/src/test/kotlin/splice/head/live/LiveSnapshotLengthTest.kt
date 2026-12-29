@@ -30,7 +30,7 @@ class LiveSnapshotLengthTest {
 
     private fun openReply(): LiveReply {
         val reply = hub.begin(
-            LiveTurnFacts(session = "s1", agent = null, model = "claude-x--model", head = "x", compact = false),
+            LiveTurnFacts("s1", agent = null, model = "claude-x", head = "x", compact = false, suggestion = false),
         )
         reply.frame(frame("message_start", """"message":{"id":"msg","content":[]}"""))
         repeat(BLOCKS) { index ->

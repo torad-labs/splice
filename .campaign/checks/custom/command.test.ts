@@ -10,26 +10,20 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { slottedHead } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { ask, lane, picker, session, toDoor } from "../door/lib/claude.ts";
-import { MODEL } from "./lib/team.ts";
+import { ask, lane, listedRows, picker, session, toDoor } from "../door/lib/claude.ts";
+import { MODEL, SELECTOR, ranAs } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
 const OTHER = "claude-other--other-model";
-const BIG = `claude-acme--${MODEL}`;
-const SMALL = "claude-acme--glm-mini";
+const BIG = SELECTOR;
+const SMALL = "claude-acme--zai-mini";
 const HAIKU = "anthropic.claude-haiku-5-5";
 const OPUS = "anthropic.claude-opus-5-5";
 
 let other: Upstream;
 let team: Upstream;
 let s: Splice;
-
-/** The model the upstream ran the turn carrying `marker` as, or null when it ran none. */
-function ranAs(u: Upstream, marker: string): string | null {
-  const seen = u.completions().filter((c) => JSON.stringify(c.body?.messages ?? []).includes(marker));
-  return seen.length ? String(seen.at(-1)!.body?.model) : null;
-}
 
 beforeAll(async () => {
   other = new Upstream("other", "other-model").start();
@@ -71,7 +65,9 @@ describe("cp-command", () => {
   test("models = door lists the door's whole picker", async () => {
     const x = await session(s, "claude-acme-all");
     expect(x.sets.ANTHROPIC_MODEL).toBe(BIG);
-    expect((picker(x) ?? []).map((r) => r.model)).toEqual((picker(await session(s)) ?? []).map((r) => r.model));
+    const rows = (await listedRows(x)).map((r) => r.model);
+    expect(rows).toEqual([OTHER, BIG, SMALL]);
+    expect((await listedRows(await session(s))).map((r) => r.model)).toEqual(rows);
   });
 
   test("the person's plain claude lane does not move", async () => {

@@ -20,7 +20,7 @@ class LiveRepliesTest {
     private val hub = LiveReplies(heap, WallClock { 1_000L })
 
     private fun facts(session: String = "s1", agent: String? = null) =
-        LiveTurnFacts(session = session, agent = agent, model = "claude-x--model", head = "x", compact = false)
+        LiveTurnFacts(session, agent, model = "claude-x--model", head = "x", compact = false, suggestion = false)
 
     private fun frame(type: String, data: String) = "event: $type\ndata: $data\n\n"
 

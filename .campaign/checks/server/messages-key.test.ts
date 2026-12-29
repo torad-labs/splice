@@ -2,8 +2,8 @@
 // forward_headers names rides on to the provider unchanged, unless its value holds one of the server's keys: then the
 // turn is still answered, that header stays behind, and the daemon log names the header and never the key.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { mockHead } from "./lib/harness.ts";
+import { readFileSync, statSync } from "node:fs";
+import { mockHead, until } from "./lib/harness.ts";
 import { COMMAND, MODEL, Server } from "./lib/server.ts";
 
 let srv: Server;
@@ -55,9 +55,14 @@ test("so does one that holds another person's key, streamed or not", async () =>
   }
 }, 60_000);
 
-test("the daemon log names the header it held back, and no key", () => {
+test("the daemon log names the header it held back, and no key", async () => {
+  const from = statSync(srv.s.log).size;
+  expect((await srv.turn(ola, { headers: { "x-team-user": ola, "x-team-note": `for ${ben} today` } })).status).toBe(200);
+  await until("both headers named in the log", () => {
+    const fresh = readFileSync(srv.s.log).subarray(from).toString("utf8");
+    return fresh.includes("x-team-user") && fresh.includes("x-team-note");
+  });
   const log = readFileSync(srv.s.log, "utf8");
-  expect(log).toContain("x-team-note");
   expect(log).not.toContain(ola);
   expect(log).not.toContain(ben);
-});
+}, 60_000);

@@ -74,5 +74,22 @@ describe("live-join", () => {
     await f.endOf(String((await f.turnOf(t.message()!)).turn));
     const late = await heads.follow(session);
     expect(await late.hello()).toEqual({ session, live: [] });
+
+    // only what the person might say next is still sent then, until the session's next turn
+    const ask = (content?: string) => ClientTurn.send(heads.d.url, heads.d.key, { model: ANT, session, ...(content ? { content } : {}) });
+    const suggested = ask("[SUGGESTION MODE: Suggest what the user might naturally type next into Claude Code.]");
+    await suggested.done;
+    const joined = await heads.follow(session);
+    expect(await joined.hello()).toEqual({ session, live: [] });
+    const turn = await joined.turnOf(suggested.message()!);
+    expect(turn.suggestion).toBe(true);
+    await joined.until("the suggestion's end", (me) => me.of(String(turn.turn)).some((e) => e.event === "end"), 15_000);
+    const reply = ask();
+    await reply.done;
+    expect((await joined.turnOf(reply.message()!)).suggestion).toBe(false);
+    const after = await heads.follow(session);
+    await after.hello();
+    await Bun.sleep(1_000);
+    expect(after.turnEvent(suggested.message()!)).toBeUndefined();
   });
 });

@@ -67,9 +67,11 @@ import splice.core.util.WallClock
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.steer.DesktopPeerDirectDelivery
+import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.DesktopThreadRelay
+import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
@@ -700,6 +702,7 @@ internal abstract class DesktopSteerHttpFixture {
         controlPort: Int = 0,
         clock: WallClock = WallClock(System::currentTimeMillis),
         threads: DesktopThreadRelay? = null,
+        projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
     ): SteerRig {
         Files.createDirectories(stateDir)
         if (keys != null) {
@@ -765,7 +768,13 @@ internal abstract class DesktopSteerHttpFixture {
         )
         val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(mgmtKey, log = {}).guard()
-        val routes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }), threads = threads)
+        val routes = DesktopRoutes(
+            ports,
+            guard,
+            ClaudeLink(DaemonWrap { null }),
+            threads = threads,
+            projectOrigin = projectOrigin,
+        )
         return SteerRig(routes, requireNotNull(daemon.opened?.steer), mgmtKey.get(), turnKey.get())
     }
 

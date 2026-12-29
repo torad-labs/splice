@@ -6,7 +6,7 @@
 // order, so a loaded tool lands in the middle of it; a placeholder tool is declared `defer_loading` from the start and
 // never loaded; and the last block of each request carries the `cache_control` mark, which moves on with every turn.
 
-import { sessionKey, type Launched } from "../../speed/lib/session.ts";
+import { presentedKey, type Launched } from "../../speed/lib/session.ts";
 
 export interface Tool {
   name: string;
@@ -127,7 +127,7 @@ export class Conversation {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       "anthropic-version": "2023-06-01",
-      "x-api-key": sessionKey(this.l),
+      "x-api-key": presentedKey(this.l),
       "x-claude-code-session-id": this.session,
     };
     if (this.agent) headers["x-claude-code-agent-id"] = this.agent;

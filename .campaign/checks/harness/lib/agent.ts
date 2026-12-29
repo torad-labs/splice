@@ -5,7 +5,7 @@
 // to "agent" or "both" and the tool it offers.
 
 import { createHash } from "node:crypto";
-import type { Block, Message, SeenTurn } from "./capability.ts";
+import { type Block, type Message, type SeenTurn, sessionOf } from "./capability.ts";
 
 type Server = ReturnType<typeof Bun.serve>;
 
@@ -259,16 +259,6 @@ function refusal(body: SeenTurn["body"]): string | null {
     }
   }
   return null;
-}
-
-function sessionOf(body: SeenTurn["body"]): string | null {
-  const id = (body.metadata as { user_id?: unknown } | undefined)?.user_id;
-  if (typeof id !== "string") return null;
-  try {
-    return String((JSON.parse(id) as { session_id?: unknown }).session_id ?? "") || null;
-  } catch {
-    return null;
-  }
 }
 
 /** One event of a stream the client was sent. */

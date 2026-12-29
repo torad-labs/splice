@@ -38,6 +38,7 @@ internal class TearAwareEvents(
         frameEmittedThisRound: ClientFrameEmitted,
         end: RoundEnd = RoundEnd(),
     ): Flow<JsonObject> {
+        drive.trace?.answering(capture.sent)
         val reader = SseReader(
             onBytes = { chunkBytes ->
                 // Bytes TOUCH the slot (liveness) and stamp FIRST_BYTE; they do not pick the
@@ -54,8 +55,10 @@ internal class TearAwareEvents(
             onMalformed = { sn ->
                 drive.perf.add(PerfKeys.FRAMES_SKIPPED, 1)
                 if (!capture.malformedLogged) {
-                    // A header the frame quotes loses its value before the cut, as in ZeroEventFailure.
-                    val shown = HeaderRedaction.redactText(sn).take(ERR_SNIPPET).replace("\n", "\\n").replace("\r", "")
+                    // The key this attempt sent and a header the frame quotes go before the cut, as in
+                    // ZeroEventFailure.
+                    val shown = HeaderRedaction.redactText(capture.sent.mask(sn)).take(ERR_SNIPPET)
+                        .replace("\n", "\\n").replace("\r", "")
                     log("[${provider.key}] malformed SSE frame skipped: $shown\n")
                 }
                 capture.malformedLogged = true

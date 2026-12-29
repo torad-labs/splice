@@ -47,10 +47,10 @@ const selectors = () => desktop(s).models.map((m) => m.model);
 describe("desktop-lineup", () => {
   test("splice desktop lists one model for each model of each head in the door, in splice.toml's order", () => {
     expect(desktop(s).models).toEqual([
-      { model: "claude-astra--astra-large", label: "astra-large", head: "astra", command: "claude-astra" },
-      { model: "claude-astra--astra-small", label: "astra-small", head: "astra", command: "claude-astra" },
-      { model: "claude-borealis--borealis-large", label: "borealis-large", head: "borealis", command: "claude-borealis" },
-      { model: "claude-borealis--borealis-small", label: "borealis-small", head: "borealis", command: "claude-borealis" },
+      { model: "claude-astra--astra-large", label: "Astra Large", provider: "astra" },
+      { model: "claude-astra--astra-small", label: "Astra Small", provider: "astra" },
+      { model: "claude-borealis--borealis-large", label: "Borealis Large", provider: "borealis" },
+      { model: "claude-borealis--borealis-small", label: "Borealis Small", provider: "borealis" },
     ]);
   });
 
@@ -64,17 +64,17 @@ describe("desktop-lineup", () => {
     const r = await fetch(`http://127.0.0.1:${astraPort}/v1/models`, { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } });
     expect(r.status).toBe(200);
     const ids = ((await r.json()) as { data: { id: string }[] }).data.map((m) => m.id);
-    for (const m of desktop(s).models.filter((x) => x.head === "astra")) expect(ids).toContain(m.model);
+    for (const m of desktop(s).models.filter((x) => x.provider === "astra")) expect(ids).toContain(m.model);
   });
 
   test("a head that forwards the caller's own Claude login has no model, and splice desktop names it with the reason", () => {
     expect(selectors().filter((m) => m.startsWith("claude-corvus--"))).toEqual([]);
     const out = desktop(s).left_out;
-    expect(out.map((h) => [h.head, h.command])).toEqual([["corvus", "claude-corvus"]]);
+    expect(out.map((h) => h.provider)).toEqual(["corvus"]);
     expect(out[0]!.reason).toMatch(/login/i);
     const said = s.cli(["desktop"]);
     expect(said.code).toBe(0);
-    expect(said.out).toContain("claude-corvus");
+    expect(said.out).toContain(`corvus: ${out[0]!.reason}`);
   });
 
   test("a head added to splice is in the door with no command run, and its models run through the same door", async () => {
@@ -90,13 +90,13 @@ describe("desktop-lineup", () => {
       "claude-cygnus--cygnus-large",
       "claude-cygnus--cygnus-small",
     ]);
-    // the door and its key are the ones set in Desktop before
-    const again = turnOn(s);
-    expect(again.url).toBe(d.url);
-    expect(again.key).toBe(d.key);
+    // the address and key set in Desktop before still work, before `desktop on` could open the door again
     const t = await doorTurn(d.url, { key: d.key, model: "claude-cygnus--cygnus-small", session: crypto.randomUUID() });
     expect(t.status).toBe(200);
     expect(t.reply).toBe(cygnus.reply());
+    const again = turnOn(s);
+    expect(again.url).toBe(d.url);
+    expect(again.key).toBe(d.key);
   }, 120_000);
 
   test("a head taken out of splice leaves the door, and its models are refused", async () => {

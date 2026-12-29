@@ -28,30 +28,17 @@ class SingleFlightTest {
             val sf = SingleFlight<String>(UnconfinedTestDispatcher(testScheduler))
             val runs = AtomicInteger(0)
             val gate = CompletableDeferred<Unit>()
+            suspend fun shared(): String = sf.run {
+                runs.incrementAndGet()
+                gate.await()
+                "value"
+            }
 
             // Leader initiates the shared refresh, then suspends on the gate.
-            val leader = launch {
-                sf.run {
-                    runs.incrementAndGet()
-                    gate.await()
-                    "value"
-                }
-            }
+            val leader = launch { shared() }
             // TWO followers coalesce behind it — the exact case that regressed to a per-follower run.
-            val f1 = async {
-                sf.run {
-                    runs.incrementAndGet()
-                    gate.await()
-                    "value"
-                }
-            }
-            val f2 = async {
-                sf.run {
-                    runs.incrementAndGet()
-                    gate.await()
-                    "value"
-                }
-            }
+            val f1 = async { shared() }
+            val f2 = async { shared() }
 
             leader.cancel() // the leader's client disconnects; the shared refresh must continue
             gate.complete(Unit) // the single shared block finishes

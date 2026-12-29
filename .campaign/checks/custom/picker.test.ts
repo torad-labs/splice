@@ -91,7 +91,7 @@ describe("cp-picker", () => {
 
   test("picker = false keeps a provider out of /model, says why, and its selector still runs when named", async () => {
     expect((await rows()).some((r) => r.model.startsWith("claude-hidden--"))).toBe(false);
-    const out = (lane(s).left_out ?? []).find((h) => h.head === "hidden");
+    const out = (lane(s).left_out ?? []).find((h) => h.provider === "hidden");
     expect(out).toBeDefined();
     expect(out!.reason).toContain("picker = false");
     const t = await ask(await session(s), { model: "claude-hidden--hidden-model" });
@@ -110,7 +110,7 @@ describe("cp-picker", () => {
 
   test("a head's own picker = false wins over its provider's picker = true", async () => {
     expect((await rows()).some((r) => r.model.startsWith("claude-headout--"))).toBe(false);
-    expect((lane(s).left_out ?? []).find((h) => h.head === "headout")?.reason ?? "").toContain("picker = false");
+    expect((lane(s).left_out ?? []).find((h) => h.provider === "headout")?.reason ?? "").toContain("picker = false");
   });
 
   test("splice claude --json lists exactly the rows /model lists", async () => {

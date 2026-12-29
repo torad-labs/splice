@@ -87,16 +87,21 @@ function restored(got: SeenTurn, c: Called, next: string): void {
   for (const b of signed) expect(typeof b.signature === "string" && b.signature.length > 0).toBe(true);
 }
 
+/** The session's next turn after `c`: the provider gets the conversation it produced, and the worker is not asked again. */
+async function nextTurn(c: Called): Promise<void> {
+  const next = "Now add a test for the new module.";
+  const sent = await send(astra, c.session, history(c, next));
+  expect(sent.status).toBe(200);
+  expect(sent.error).toBeNull();
+  restored(up.of(c.session).at(-1)!, c, next);
+  expect(advisor.of(c.session).length).toBe(1);
+  expect(up.refused.length).toBe(0);
+}
+
 describe("agent-call-history", () => {
   test("the next turn sends the provider the conversation it produced, byte for byte, and asks the worker nothing", async () => {
     const c = await called(astra);
-    const next = "Now add a test for the new module.";
-    const sent = await send(astra, c.session, history(c, next));
-    expect(sent.status).toBe(200);
-    expect(sent.error).toBeNull();
-    restored(up.of(c.session).at(-1)!, c, next);
-    expect(advisor.of(c.session).length).toBe(1);
-    expect(up.refused.length).toBe(0);
+    await nextTurn(c);
   });
 
   test("the request that compacts the conversation carries the call and its result the same way", async () => {
@@ -111,13 +116,7 @@ describe("agent-call-history", () => {
   test("after the daemon restarts, a later turn puts the call back the same way", async () => {
     const c = await called(astra);
     await s.restart();
-    const next = "Now add a test for the new module.";
-    const sent = await send(astra, c.session, history(c, next));
-    expect(sent.status).toBe(200);
-    expect(sent.error).toBeNull();
-    restored(up.of(c.session).at(-1)!, c, next);
-    expect(advisor.of(c.session).length).toBe(1);
-    expect(up.refused.length).toBe(0);
+    await nextTurn(c);
   }, 180_000);
 
   test("a session whose record is gone still gets an answer: the provider accepts what it is sent", async () => {

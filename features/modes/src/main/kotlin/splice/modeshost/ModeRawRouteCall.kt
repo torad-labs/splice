@@ -25,7 +25,9 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.Cancellables
+import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
+import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import splice.http.ClientConnectionClose
 import splice.http.JsonReply
@@ -45,6 +47,7 @@ public class ModeRawRouteCall(
     private val route: ModeRawRoute,
     private val store: ModeStore,
     private val host: ModeHost,
+    private val log: LogSink = LogSink(DaemonLog::write),
 ) {
     private val paths = ModeRoutePaths()
 
@@ -135,7 +138,7 @@ public class ModeRawRouteCall(
 
     private suspend fun stream(call: RoutingCall, response: ModeRawResponse.Stream) {
         call.response.status(HttpStatusCode.fromValue(response.status))
-        call.respond(StreamContent(call, response, mode))
+        call.respond(StreamContent(call, response, log))
     }
 
     private suspend fun reply(call: RoutingCall, status: HttpStatusCode, message: String) {
@@ -153,7 +156,7 @@ public class ModeRawRouteCall(
     private class StreamContent(
         private val call: RoutingCall,
         private val response: ModeRawResponse.Stream,
-        private val mode: String,
+        private val log: LogSink,
     ) : OutgoingContent.WriteChannelContent() {
         override val contentType: ContentType = try {
             ContentType.parse(response.contentType)
@@ -182,7 +185,7 @@ public class ModeRawRouteCall(
             }
             attempt.exceptionOrNull()?.let { failure ->
                 val operation = if (failure is IOException) "modes.route.stream_closed" else "modes.route.stream_failed"
-                HandledFailures.record(operation, failure)
+                HandledFailures.recordTypeOnly(operation, failure, log)
             }
         }
     }

@@ -35,6 +35,9 @@ const forbidden = (t: Turn, command: string) => {
   expect(t.error?.message).toContain(command);
 };
 
+/** Lets the team `core` use `commands` alone. */
+const coreUses = (commands: string) => expect(srv.cli(["server", "team", "set", "core", "--commands", commands]).code).toBe(0);
+
 test("someone with no setting may use every command", async () => {
   const key = srv.mint("free@elsewhere.test").key;
   expect((await on(COMMAND, key)).status).toBe(200);
@@ -42,8 +45,7 @@ test("someone with no setting may use every command", async () => {
 }, 120_000);
 
 test("a team's commands hold for its people: another command is a 403 naming it, and nothing reaches the upstream", async () => {
-  const r = srv.cli(["server", "team", "set", "core", "--commands", COMMAND]);
-  expect(r.code).toBe(0);
+  coreUses(COMMAND);
   const ann = srv.mint("ann@example.com").key;
   expect((await on(COMMAND, ann)).status).toBe(200);
   const before = reached();
@@ -54,6 +56,7 @@ test("a team's commands hold for its people: another command is a 403 naming it,
 }, 120_000);
 
 test("a person's own commands win over the team's, both wider and narrower", async () => {
+  coreUses(COMMAND);
   expect(srv.cli(["server", "person", "set", "bea@example.com", "--commands", "all"]).code).toBe(0);
   const bea = srv.mint("bea@example.com").key;
   expect((await on(TWO, bea)).status).toBe(200);
@@ -64,9 +67,10 @@ test("a person's own commands win over the team's, both wider and narrower", asy
 }, 120_000);
 
 test("a change takes effect on the person's next turn, with the keys they already hold", async () => {
+  coreUses(COMMAND);
   const dan = srv.mint("dan@example.com").key;
   forbidden(await on(TWO, dan), TWO);
-  expect(srv.cli(["server", "team", "set", "core", "--commands", `${COMMAND},${TWO}`]).code).toBe(0);
+  coreUses(`${COMMAND},${TWO}`);
   expect((await on(TWO, dan)).status).toBe(200);
 }, 120_000);
 

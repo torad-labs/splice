@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { reported } from "../desktop/lib/desktop.ts";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { ask, session, toDoor } from "../door/lib/claude.ts";
-import { Gateway, MODEL, TeamCli } from "./lib/team.ts";
+import { Gateway, MODEL, TeamCli, keyProvider } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
@@ -22,28 +22,10 @@ let declared: Gateway;
 let broken: Gateway;
 let s: Splice;
 
+/** A provider that reports usage: a hosted api-key one does so only when asked (QuirksOverlay, V4-163), and the counts
+ *  are what is scaled. */
 function provider(key: string, gw: Gateway, port: number, extra = ""): string {
-  return `
-[providers.${key}]
-dialect = "openai-chat"
-base_url = "${gw.url}"
-auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
-# a team gateway on another machine: no local server probe
-local = false
-# a hosted api-key provider reports usage only when asked (QuirksOverlay, V4-163); the counts are what is scaled
-quirks = { stream_usage = true }
-${extra}
-
-[[providers.${key}.models]]
-id = "${MODEL}"
-context_window = ${DECLARED}
-
-[heads.${key}]
-provider = "${key}"
-port = ${port}
-discovery_prefix = "claude-${key}--"
-pinned_model = "${MODEL}"
-`;
+  return keyProvider({ key, url: gw.url, port, provider: `quirks = { stream_usage = true }\n${extra}` });
 }
 
 /** The share of the session's window one door turn on `key`'s model reports. */
@@ -65,8 +47,9 @@ beforeAll(async () => {
   for (const g of [served, declared, broken]) g.open = true;
   served.servedWindow = SERVED;
   s = await Splice.boot(
-    provider("served", served, await freePort(), `served_window = { url = "${served.propsUrl}", field = "default_generation_settings.n_ctx" }`) +
-      provider("declared", declared, await freePort()) +
+    // the first model's window is the session's; a count is never told smaller than it is, so the largest goes first
+    provider("declared", declared, await freePort()) +
+      provider("served", served, await freePort(), `served_window = { url = "${served.propsUrl}", field = "default_generation_settings.n_ctx" }`) +
       provider("broken", broken, await freePort(), `served_window = { url = "${broken.url}/no-such-route", field = "default_generation_settings.n_ctx" }`),
   );
   toDoor(s);

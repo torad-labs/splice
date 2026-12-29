@@ -15,9 +15,9 @@
 //      a head which has not been measured to continue from a prefill keeps, and it is the reason
 //      the field defaults to INFINITE rather than to a number.
 //
-// CLOCK POLICY: real clock and real sleeps, like the idle arms of WatchdogTest, because what is
-// under test is the IDLE tier and idleness is measured by InflightGate.Slot, whose clock is its own
-// and outside this wave's seams. The budgets are scaled so the slowest arm here is under a second.
+// CLOCK POLICY: real clock and real sleeps, on budgets short enough that the slowest arm here is under a second. That is
+// this file's choice: the gate and the watchdog can share one injected clock, as WatchdogTest's idle arms do. What the
+// arms need is several polls past the tier, not the wall time those polls take.
 package splice.upstream.retry
 
 import kotlinx.coroutines.delay

@@ -156,6 +156,7 @@ class TailnetStandInsTest {
         val record = world.standInRecords().single()
         assertEquals(THERE_SESSION, JsonScalars.str(record, "name"), "$record")
         assertEquals(THERE, JsonScalars.str(record, "spliceStandIn"), "$record")
+        assertEquals("""["splice-peer-v1"]""", record.getValue("peerFeatures").toString())
         val socket = Path.of(JsonScalars.str(record, "messagingSocketPath").orEmpty())
         assertTrue(Files.exists(socket), "its socket is up: $socket")
         assertFalse(

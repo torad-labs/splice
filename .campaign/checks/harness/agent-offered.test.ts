@@ -56,7 +56,9 @@ describe("agent-call-offered", () => {
         head({ key: "borealis", command: "claude-borealis", port: await freePort(), url: up.url }) +
         agentCapability("advisor", { heads: ["astra"], url: advisor.url, when: '{ thread = "main", mode = "interactive", models = ["astra-large"] }' }) +
         agentCapability("both", { heads: ["cirrus"], url: both.url, call: "both", extra: 'place = "first-user-message"\nmay = "add"' }) +
-        capability("brief", { heads: ["draco"], url: brief.url }),
+        capability("brief", { heads: ["draco"], url: brief.url }) +
+        // the mode that ships on would offer its own tools beside the capability's
+        "\n[modes.ccdsession]\non = false\n",
       KEYS,
     );
     astra = await launch(s, "claude-astra");

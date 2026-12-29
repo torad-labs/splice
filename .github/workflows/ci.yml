@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # GitHub's merge queue: one pull request on top of main and of those ahead of it, as one commit. It gets the checks its
+  # own diff selects, as on the pull request.
+  merge_group:
   workflow_call:
     inputs:
       staged:
@@ -29,16 +32,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The existing required context joins exact-candidate receipts, not advisory coverage or Docker.
+  # The existing required context joins exact-candidate receipts and the Docker journeys, not advisory coverage.
   gate:
-    needs: [plan, workers, test-workers, macos]
+    needs: [plan, workers, test-workers, macos, docker]
     if: ${{ !cancelled() }}
     # On a pull request this reads receipts for 15 s. On Dec 29, 2026 it queued 4.5 minutes for ubuntu-latest, while the
     # ubuntu-slim jobs of the same commit started in 7 s. Main's also runs Gradle, which needs the larger runner.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-slim' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && 'ubuntu-slim' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
-      - name: Require every selected worker and macOS
+      - name: Require every selected worker, macOS and Docker
         env:
           PLAN: ${{ needs.plan.result }}
           WORKERS: ${{ needs.workers.result }}
@@ -46,6 +49,8 @@ jobs:
           TEST_WORKERS: ${{ needs.test-workers.result }}
           MACOS_MATRIX: ${{ needs.plan.outputs.macos }}
           MACOS: ${{ needs.macos.result }}
+          DOCKER_LANES: ${{ needs.plan.outputs.docker }}
+          DOCKER: ${{ needs.docker.result }}
         run: |
           test "$PLAN" = success
           test "$WORKERS" = success
@@ -54,23 +59,28 @@ jobs:
           else
             test "$TEST_WORKERS" = success
           fi
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
+          if [[ "$GITHUB_EVENT_NAME" =~ ^(pull_request|merge_group)$ ]] && [ "$MACOS_MATRIX" = '{"include":[]}' ]; then
             test "$MACOS" = skipped
           else
             test "$MACOS" = success
+          fi
+          if [ "$DOCKER_LANES" = '[]' ]; then
+            test "$DOCKER" = skipped
+          else
+            test "$DOCKER" = success
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # PR collection verifies receipts with Bun only. Main and release calls also run Gradle discovery.
       - uses: ./.github/actions/ci-setup
-        if: github.event_name != 'pull_request'
+        if: ${{ !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: github.event_name == 'pull_request'
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.3
       - name: Install collector dependencies
-        if: github.event_name == 'pull_request'
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         run: bun install --frozen-lockfile
       - name: Download the CI plan (re-run all jobs if expired)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -108,6 +118,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       tests: ${{ steps.plan.outputs.tests }}
       macos: ${{ steps.plan.outputs.macos }}
+      docker: ${{ steps.plan.outputs.docker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,9 +131,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             bun tools/gate ci plan-pr "$PR_HEAD_SHA"
+          elif [ "$EVENT" = merge_group ]; then
+            bun tools/gate ci plan "$QUEUE_BASE_SHA"
           else
             bun tools/gate ci plan
           fi
@@ -152,13 +166,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/ci-setup
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'pull_request'
+      - uses: ./.github/actions/saved-classes
+        if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         id: last
         with:
-          path: .ci/plugins
-          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
-          restore-keys: classes-
+          do: restore
       - run: bun tools/gate ci "$GITHUB_JOB"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -170,11 +182,10 @@ jobs:
           if-no-files-found: error
       # GitHub gives a pull request's cache to that pull request alone, and main's to every pull request.
       - name: Keep the classes for the next push
-        if: github.job == 'test-classes' && steps.last.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.job == 'test-classes' && github.event_name != 'merge_group' && steps.last.outputs.exact != 'true'
+        uses: ./.github/actions/saved-classes
         with:
-          path: .ci/plugins
-          key: classes-${{ hashFiles('**/src/main/**', '**/src/testFixtures/**', '**/src/test/**', '**/*.gradle.kts', 'build-logic/src/**', 'gradle/**', 'gradle.properties') }}
+          do: save
 
   # The same with every module's tests, for the workers that run them. The others start on the job above, a minute or more
   # sooner. Until Dec 27, 2026 each of ten JVM workers compiled its share of the tests: 3,561 s in all, against 2,941 s
@@ -202,8 +213,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Attribution reads ancestry. The PR rehearsal checks the hub tree at HEAD.
-          fetch-depth: ${{ (matrix.worker == 'direct' || ((matrix.worker == 'source' || matrix.worker == 'rehearsal') && github.event_name != 'pull_request')) && '0' || '1' }}
+          # The rules count older faults on the commit a change starts from. Attribution reads ancestry. The PR rehearsal checks the hub tree at HEAD.
+          fetch-depth: ${{ (matrix.worker == 'direct' || ((matrix.worker == 'source' || matrix.worker == 'rehearsal') && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name))) && '0' || '2' }}
       - uses: ./.github/actions/ci-setup
         with:
           browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}
@@ -252,10 +263,14 @@ jobs:
         env:
           WORKER: ${{ matrix.worker }}
         run: bun tools/gate ci worker "$WORKER"
+      # The cache this job saves serves every worker of every pull request, so it needs their test libraries too.
+      - name: Fetch every module's libraries for the shared cache
+        if: github.ref == 'refs/heads/main' && matrix.worker == 'source'
+        run: SPLICE_CI_ROOT="$GITHUB_WORKSPACE" ./gradlew -I tools/gate/ci.init.gradle --no-configuration-cache --console=plain fetchDependencies
       # The worker's own `rules` leg is the verdict. This only shows its findings on the diff, so it never fails. GitHub
       # keeps about 10 errors and 10 warnings of a step; the rest are in the log.
       - name: Annotate wall violations
-        if: ${{ !cancelled() && matrix.worker == (github.event_name == 'pull_request' && 'direct' || 'source') }}
+        if: ${{ !cancelled() && matrix.worker == (github.event_name == 'pull_request' && 'direct' || github.event_name == 'push' && 'source') }}
         run: ./node_modules/.bin/ast-grep scan --format github || true
       - name: Keep candidate-bound receipts even on failure
         if: ${{ !cancelled() }}
@@ -339,7 +354,7 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.3
       - name: install workspaces
         run: bun install --frozen-lockfile
       - name: verify stock Bash
@@ -425,6 +440,17 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # On main e2e-docker.yml runs by itself, beside this workflow, and a release rehearses its own package: the plan names no lane.
+  docker:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.docker != '[]' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/e2e-docker.yml
+    with:
+      lanes: ${{ needs.plan.outputs.docker }}
+
   # Advisory only. Read timing metadata after gate, without a checkout or access to PR artifacts.
   timing:
     name: PR CI budget
@@ -451,7 +477,7 @@ jobs:
             const gate = completed.find(j => j.name === 'gate');
             if (!gate) throw new Error('Successful CI run has no gate timing');
             const wall = seconds(run.created_at, gate.completed_at);
-            const workers = completed.filter(j => j.name.startsWith('verify (') || j.name.startsWith('macos'))
+            const workers = completed.filter(j => j.name.startsWith('verify (') || j.name.startsWith('macos') || j.name.startsWith('docker / docker-e2e'))
               .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at));
             if (!workers.length) throw new Error('No worker timings in successful CI run');
             const verdict = wall >= 600 ? 'Over budget' : wall >= 570 ? 'Near budget' : 'Within budget';

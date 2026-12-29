@@ -3,6 +3,7 @@ package splice.sessions.note
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,10 +15,12 @@ import org.junit.jupiter.api.io.TempDir
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionStatus
 import java.net.StandardProtocolFamily
@@ -30,8 +33,16 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.HexFormat
 
+private const val STALLED_INBOX_MS = 250L
+
 class PeerNoteSocketTest {
     private val gary = PeerSender("/run/user/1000/cc-socks/42.sock", "gary")
+    private val currentHelper = SessionClient(
+        "splice-peer",
+        "splice-peer/1",
+        1,
+        peerFeatures = listOf("splice-peer-v1", "splice-journal-ack-v1"),
+    )
 
     private fun perms(text: String) = PosixFilePermissions.fromString(text)
 
@@ -64,6 +75,16 @@ class PeerNoteSocketTest {
             Channels.newInputStream(it).readBytes().toString(Charsets.UTF_8)
         }
 
+        /** Consume the whole send but either disconnect or answer for an unrelated message. */
+        fun answer(reply: ByteArray) {
+            server.configureBlocking(true)
+            server.accept().use { channel ->
+                val request = Channels.newInputStream(channel).readBytes().decodeToString()
+                assertTrue(request.contains("\"splice_ack\":true"))
+                Channels.newOutputStream(channel).write(reply)
+            }
+        }
+
         /** True when nobody has connected since the last [received]. */
         fun untouched(): Boolean = server.accept() == null
     }
@@ -83,6 +104,51 @@ class PeerNoteSocketTest {
     }
 
     private fun refusal(target: SessionRecord) = assertInstanceOf(NoteOutcome.Refused::class.java, send(target))
+
+    @Test
+    fun `an old host accepts one ordinary message without the new acknowledgment`(@TempDir root: Path) {
+        val inbox = inbox(root)
+        val pid = ProcessHandle.current().pid()
+        val registry = Files.createDirectory(root.resolve("sessions"))
+        Files.writeString(
+            registry.resolve("$pid.json"),
+            """{"pid":$pid,"sessionId":"s-1","kind":"splice-peer","version":"splice-peer/1","peerProtocol":1,""" +
+                """"peerFeatures":["splice-peer-v1"],"messagingSocketPath":"${inbox.socket}"}""",
+        )
+        val peer = SessionRegistry(registry, RouteOfPid { SessionRoute.Unknown }).read().single()
+        val wire = PeerNoteSocket(Dispatchers.IO)
+        val outcome = runBlocking { wire.send(peer, "old host", gary, "original") }
+        assertEquals(SendOutcome.Submitted("original"), outcome)
+        assertEquals(PeerWire.encodeMessage("original", "s-1", "old host", gary), inbox.received())
+        assertTrue(inbox.untouched())
+    }
+
+    @Test
+    fun `a full write to a silent helper never counts as saved`(@TempDir root: Path) {
+        val inbox = inbox(root)
+        val peer = record(inbox.socket).copy(client = currentHelper)
+        val wire = PeerNoteSocket(Dispatchers.IO, timeoutMs = STALLED_INBOX_MS)
+        val outcome = runBlocking { wire.send(peer, "waiting", gary, "stalled") }
+        val failure = assertInstanceOf(SendOutcome.Failed::class.java, outcome)
+        assertEquals("the inbox did not confirm message stalled in time", failure.reason)
+        assertTrue(inbox.received().contains("waiting"))
+    }
+
+    @Test
+    fun `disconnect or another id cannot acknowledge a Splice send`(@TempDir root: Path) {
+        val inbox = inbox(root)
+        val peer = record(inbox.socket).copy(client = currentHelper)
+        val wire = PeerNoteSocket(Dispatchers.IO)
+        runBlocking {
+            for (reply in listOf(ByteArray(0), PeerWire.journalAck("other"))) {
+                val reader = async(Dispatchers.IO) { inbox.answer(reply) }
+                val outcome = wire.send(peer, "note", gary, "first")
+                reader.await()
+                val failure = assertInstanceOf(SendOutcome.Failed::class.java, outcome)
+                assertEquals("the peer closed without confirming that the message was saved", failure.reason)
+            }
+        }
+    }
 
     @Test
     fun `a session on any version the probe proved is sent the note`(@TempDir root: Path) {

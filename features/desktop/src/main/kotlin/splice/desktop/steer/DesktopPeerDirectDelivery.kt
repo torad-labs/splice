@@ -151,7 +151,7 @@ public class DesktopPeerDirectDelivery(
      * Call before accepting new HTTP sends so recovered messages always precede newly arriving ones.
      */
     public fun startRecovery() {
-        steer()?.projects?.inbox = this
+        steer()?.projectOwners?.inbox = this
         val peerStore = store ?: return
         Cancellables.runCatchingCancellable {
             val peerMail = mail() ?: return
@@ -444,7 +444,7 @@ public class DesktopPeerDirectDelivery(
     }
 
     override fun close() {
-        steer()?.projects?.inbox = null
+        steer()?.projectOwners?.inbox = null
         workers.values.forEach { it.channel.close() }
         lifecycle.cancel()
     }

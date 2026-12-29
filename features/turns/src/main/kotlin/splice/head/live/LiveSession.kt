@@ -18,6 +18,10 @@ internal class LiveSession(val id: String, private val forget: SessionForget) {
     private val followers = ArrayList<LiveFollower>()
     private val turns = LinkedHashMap<String, LiveReply>()
 
+    /** The last suggestion of what the person might say next, whole: it stands until the session's next reply starts, and
+     *  Claude Code writes it nowhere, so a follower that joins later gets it from here. */
+    private var suggestion: List<String> = emptyList()
+
     /** A follower joins: its queue begins with the snapshot of each turn in flight, in the order the turns started,
      *  and it gets every event from here on. A turn whose frames already hold its end is no longer in flight. Under
      *  the lock (the hub's). */
@@ -26,9 +30,14 @@ internal class LiveSession(val id: String, private val forget: SessionForget) {
         val ended = ArrayList<LiveReply>()
         for (reply in turns.values) {
             val events = reply.snapshot()
-            if (events == null) ended += reply else snapshot += events
+            if (events != null) {
+                snapshot += events
+            } else {
+                ended += reply
+                keep(reply)
+            }
         }
-        val follower = LiveFollower(snapshot, overflow)
+        val follower = LiveFollower(suggestion + snapshot, overflow)
         followers += follower
         // Only once the follower is registered: the last turn to finish retires a session nobody follows.
         ended.forEach(::finish)
@@ -43,6 +52,7 @@ internal class LiveSession(val id: String, private val forget: SessionForget) {
     /** [reply]'s response began reaching its client. Under the lock (the hub's). */
     fun started(reply: LiveReply) {
         turns[reply.id] = reply
+        if (reply.facts.agent == null) suggestion = emptyList()
         if (followers.isNotEmpty()) publish(listOf(reply.opening()))
     }
 
@@ -69,14 +79,20 @@ internal class LiveSession(val id: String, private val forget: SessionForget) {
 
     /** Forgotten by the hub once nobody follows and nothing is in flight. Under the lock. */
     fun retireIfIdle() {
-        val inUse = followers.isNotEmpty() || turns.isNotEmpty()
+        val inUse = followers.isNotEmpty() || turns.isNotEmpty() || suggestion.isNotEmpty()
         if (retired || inUse) return
         retired = true
         forget.forget(this)
     }
 
+    /** An ended suggestion, kept whole while its frames are still held. */
+    private fun keep(reply: LiveReply) {
+        if (reply.facts.suggestion) suggestion = reply.whole().orEmpty()
+    }
+
     private fun finish(reply: LiveReply) {
         turns.remove(reply.id)
+        keep(reply)
         reply.release()
         retireIfIdle()
     }

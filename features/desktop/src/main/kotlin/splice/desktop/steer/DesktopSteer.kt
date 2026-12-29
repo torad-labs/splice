@@ -8,6 +8,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.storage.io.SecureFile
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -52,6 +53,11 @@ public data class DeliveredSteer(
     public val id: String,
     public val text: String,
     public val asUser: Boolean = true,
+)
+
+private data class SteerWaiter(
+    val project: ProjectPoll?,
+    val delivery: CompletableDeferred<DeliveredSteer?> = CompletableDeferred(),
 )
 
 /** Current persisted state of a steering ID, returned by `GET /api/desktop/steer/{id}`. */
@@ -104,13 +110,17 @@ public class DesktopSteer(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val waitForModMs: Long = DEFAULT_WAIT_FOR_MOD_MS,
     private val pollSilenceUnknownMs: Long = DEFAULT_POLL_SILENCE_UNKNOWN_MS,
-    public val projects: ProjectOwners? = null,
+    projectDirectory: Path? = null,
+    public val projectOwners: ProjectOwners? = null,
 ) {
+    public val projects: ProjectInbox? = projectDirectory?.let {
+        ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject)
+    }
     private val input = SteerInput(verifier)
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
     private val prettyJson = SpliceJson.pretty
-    private val waiters = mutableMapOf<String, CompletableDeferred<DeliveredSteer?>>()
+    private val waiters = mutableMapOf<String, SteerWaiter>()
     private val lastPollSeenMs = mutableMapOf<String, Long>()
     private val arrivalSignals = mutableListOf<Pair<Set<String>, CompletableDeferred<Unit>>>()
     private val receiptCallbacks = mutableMapOf<String, SteerReceiptListener>()
@@ -155,7 +165,7 @@ public class DesktopSteer(
         val digest = input.digest(target, item.text)
         val now = clock()
         synchronized(lock) { knownLocked(submission, digest, now) }?.let { return it }
-        val managed = projects?.hand(this, submission)
+        val managed = projectOwners?.hand(this, submission)
         return managed ?: offer(submission, paths?.resolveAliases(target) ?: setOf(target))
     }
 
@@ -217,6 +227,7 @@ public class DesktopSteer(
     /** A later positive receipt settles an uncertain handoff. Nothing can undo a confirmed start. */
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
         if (id.isBlank() || !isTerminalReceipt(delivery)) return false
+        if (id.startsWith(PROJECT_TICKET)) return projects?.record(id, delivery) == true
         val now = clock()
         var callback: SteerReceiptListener? = null
         val ok = synchronized(lock) {
@@ -236,13 +247,14 @@ public class DesktopSteer(
         delivery == SteerDelivery.ENTERED || delivery == SteerDelivery.MISSED || delivery == SteerDelivery.UNKNOWN
 
     /** Immediately removes any held long-poll waiter for [sessionId] when its main turn completes. */
-    public fun markIdle(sessionId: String) {
+    public fun markIdle(sessionId: String, turn: String? = null) {
         if (sessionId.isBlank()) return
         val removed = synchronized(lock) {
+            if (waiters[sessionId]?.project?.turn != turn) return
             lastPollSeenMs.remove(sessionId)
             waiters.remove(sessionId)
         }
-        removed?.complete(null)
+        removed?.delivery?.complete(null)
     }
 
     /** Whether a live session mod is currently holding a `/hooks/steer/next` request for [sessionId]. */
@@ -253,30 +265,57 @@ public class DesktopSteer(
      * Supersedes any older held request for the same [sessionId] (e.g. after a mod reload). Once a message has been
      * picked for this request, it waits past [timeoutMs] for the handoff to be recorded.
      */
-    public suspend fun takeNext(sessionId: String, timeoutMs: Long = 25_000L): DeliveredSteer? {
+    public suspend fun takeNext(
+        sessionId: String,
+        timeoutMs: Long = 25_000L,
+        project: ProjectPoll? = null,
+    ): DeliveredSteer? {
         if (sessionId.isBlank()) return null
-        val deferred = CompletableDeferred<DeliveredSteer?>()
-        var superseded: CompletableDeferred<DeliveredSteer?>?
+        val waiter = SteerWaiter(project)
+        val deferred = waiter.delivery
+        var superseded: SteerWaiter?
         val toNotify: List<CompletableDeferred<Unit>>
         val startedAt = clock()
         synchronized(lock) {
             lastPollSeenMs[sessionId] = startedAt
-            superseded = waiters.put(sessionId, deferred)
+            superseded = waiters.put(sessionId, waiter)
             toNotify = arrivalSignals.filter { (aliases, _) -> sessionId in aliases }.map { it.second }
         }
-        superseded?.complete(null)
+        superseded?.delivery?.complete(null)
         toNotify.forEach { it.complete(Unit) }
         return try {
+            offerProject(sessionId)
             val taken = withTimeoutOrNull(timeoutMs) { deferred.await() }
             // Whoever takes a waiter out of the map always completes it.
-            if (taken != null || withdraw(sessionId, deferred)) taken else deferred.await()
+            if (taken != null || withdraw(sessionId, waiter)) taken else deferred.await()
         } finally {
-            withdraw(sessionId, deferred)
+            withdraw(sessionId, waiter)
+        }
+    }
+
+    /** Claim only after finding a verified queued message. Publish only after the claim is on disk. */
+    private fun offerProject(session: String) {
+        val waiter = synchronized(lock) { waiters[session] } ?: return
+        val poll = waiter.project ?: return
+        var claimed = false
+        var item: DeliveredSteer? = null
+        try {
+            item = projects?.take(session, poll) {
+                claimed = withdraw(session, waiter)
+                claimed
+            }
+        } catch (failure: IOException) {
+            // The management route reports broken storage. It must not take peer and ordinary steer down too.
+            HandledFailures.recordTypeOnly("desktop.project.poll", failure)
+        } catch (failure: UncheckedIOException) {
+            HandledFailures.recordTypeOnly("desktop.project.scan", failure)
+        } finally {
+            if (claimed) waiter.delivery.complete(item)
         }
     }
 
     /** Stops [waiter] from being picked; false when it is no longer waiting to be. */
-    private fun withdraw(sessionId: String, waiter: CompletableDeferred<DeliveredSteer?>): Boolean {
+    private fun withdraw(sessionId: String, waiter: SteerWaiter): Boolean {
         val endedAt = clock()
         return synchronized(lock) {
             val waiting = waiters.remove(sessionId, waiter)
@@ -309,7 +348,7 @@ public class DesktopSteer(
     private fun removeMatchingWaiterLocked(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
         val key = aliases.firstOrNull { it in waiters } ?: return null
         lastPollSeenMs[key] = clock()
-        return waiters.remove(key)
+        return waiters.remove(key)?.delivery
     }
 
     /** Only a peer message explicitly reported missed may be handed out again. */

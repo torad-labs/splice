@@ -271,7 +271,7 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest", "window-only"];
 
 /** Only an ordinary bridge signature authorizes steer. Never turn a card or prompt answer into a new prompt. */
 type Bridge = { target: string; id: string; text: string; signature: string };
@@ -552,8 +552,8 @@ async function main() {
   if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
   const id = options.find(o => /^--id=[\w.-]{1,96}$/.test(o))?.slice(5);
   if (!target || !id || (action !== "bridge" && action !== "act") ||
-      options.some(o => o !== "--replace-clipboard" && o !== "--now" && !o.startsWith("--id="))) {
-    throw Error("Usage: splice-cowork bridge|act <session> --id=unique-id [--replace-clipboard] [--now], or splice-cowork features. Bridge and act read signed JSON on stdin.");
+      options.some(o => o !== "--replace-clipboard" && o !== "--now" && !(action === "bridge" && o === "--window-only") && !o.startsWith("--id="))) {
+    throw Error("Usage: splice-cowork bridge|act <session> --id=unique-id [--replace-clipboard] [--now] [--window-only], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
   const { profile, isolated, chat } = resolveDesktopChat(config, target);
@@ -561,7 +561,11 @@ async function main() {
   mkdirSync(state, { mode: 0o700, recursive: true });
   const input = await Bun.stdin.text();
   const act = action === "act" ? bridgeAct(state, target, id, input) : undefined;
-  const given = act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, input) : "";
+  // When the caller already owns the signed handoff, this process owns only the window.
+  // A captured ordinary signature cannot opt a message out of mailbox reconciliation.
+  const windowOnly = options.includes("--window-only");
+  const given = windowOnly ? signed(state, "splice-cowork/window/v1", target, id, input, "text") :
+    act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, input) : "";
   const bridge: Bridge | undefined = action === "bridge" ? { target, id, text: given, signature: JSON.parse(input).signature } : undefined;
   const text = desktopText(given);
   if (!ink(text) && (!act || act.kind === "reply")) throw Error("Supply non-empty reply text on stdin.");
@@ -569,7 +573,7 @@ async function main() {
   // Stands while words are in the box unsent: a caller that ends this program then would leave them there.
   const typing = record + ".typing";
   const hash = digest(act ? "act\0" + JSON.stringify(act) : "bridge\0" + given);
-  const report = (event: { status: string; uuid?: string | undefined; reason?: string }) =>
+  const report = (event: { status: string; uuid?: string | undefined; reason?: string; turn?: string }) =>
     console.log(JSON.stringify({ session: chat.id, id, ownerVerified: true, ...event }));
   // Desktop qualifies a pasted decision ID with the thread ID, not the title it displays.
   // Derive both from this chat and the signed action. Never accept an arbitrary prefix.
@@ -628,7 +632,7 @@ async function main() {
     if (sent.status !== 0 && sent.stderr.trim()) throw Error(sent.stderr.trim());
     return sent.status === 0;
   };
-  // A working turn never probes input devices.
+  // A working turn stays in the background unless the owner explicitly requested a Stop now.
   let canHoldKeys: boolean | undefined;
   const windowMode = options.includes("--now") ? "now" : "own";
   let pause: string = windowMode;
@@ -698,17 +702,24 @@ async function main() {
   // Long waits mustn't reparse a large chat on every accessibility recheck.
   let checkedThrough = -1;
   let open: boolean | "behind" = true;
-  let running = false;
+  let running: string | undefined;
   let prompt = false;
-  const phoneRoute = (): "steer" | "visible" | "window" | "waits" | "gone" => {
+  const refresh = () => {
     const size = statSync(chat.audit).size;
     if (checkedThrough !== size) {
       checkedThrough = size;
       const log = rowsOf(readFileSync(chat.audit, "utf8"));
-      running = Boolean(runningTurn(log));
+      running = runningTurn(log);
       if (act) open = stands(act, chat.audit);
       else prompt = openRequests(log).length > 0;
     }
+  };
+  // An urgent delivery handed back by the signer may cross the start of a new turn.
+  // Only the signer can issue the Stop for this exact turn. Release the lock and
+  // return it the blocker, with no claim or paste. Never wait for the editor to blur.
+  const blockedTurn = () => windowOnly && windowMode === "now" && !prompt && running;
+  const phoneRoute = (): "steer" | "visible" | "window" | "waits" | "gone" | "busy" => {
+    refresh();
     if (!open) return "gone";
     if (open === "behind") {
       says("Queued behind the prompt this chat shows first");
@@ -719,7 +730,8 @@ async function main() {
         says("Waiting for the open prompt in this chat to be answered");
         return "waits";
       }
-      if (!missed && Date.now() >= nextSteer && running && bridge.text.trim() === text &&
+      if (blockedTurn()) return "busy";
+      if (!windowOnly && !missed && Date.now() >= nextSteer && running && bridge.text.trim() === text &&
           existsSync(join(spliceStateDir(), "mgmt-key"))) return "steer";
     }
     pid = desktopPid();
@@ -727,8 +739,11 @@ async function main() {
       says("Waiting for Desktop to run; the request stays queued without opening a window");
       return "waits";
     }
-    pause = running ? "background" : windowMode;
-    if (!running) return "window";
+    // A hidden Stop cannot wait for that turn to end. Its signature names one turn and the
+    // composer checks it again before pressing. Ordinary steering never borrows the window.
+    const interrupt = act?.kind === "stop" && windowMode === "now";
+    pause = running && !interrupt ? "background" : windowMode;
+    if (!running || interrupt) return "window";
     const ready = ui("ready");
     if (ready === "gone") return "gone";
     if (ready === "not shown") says("Waiting for the matching control in the open chat");
@@ -922,6 +937,7 @@ async function main() {
       shared.at = at;
       switched = false;
       const route = phoneRoute();
+      if (route === "busy") return report({ status: "busy", turn: running });
       if (route === "gone") return report({ status: "gone" });
       if (route === "waits") {
         release();
@@ -1011,6 +1027,8 @@ async function main() {
       }
       if (route === "window" && !press) {
         const ready = ui("ready");
+        refresh();
+        if (blockedTurn()) return report({ status: "busy", turn: running });
         if (ready === "gone") return report({ status: "gone" });
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
@@ -1023,6 +1041,9 @@ async function main() {
         }
         await stopFocusGuard();
         clipboard = (process.env.WAYLAND_DISPLAY ? borrowClipboard : borrowXClipboard)(options.includes("--replace-clipboard"));
+        refresh();
+        if (blockedTurn()) return report({ status: "busy", turn: running });
+        if (prompt && bridge) { says("Waiting for the open prompt in this chat to be answered"); continue; }
         // Enter can take the paste before our Send. Claim the ID and audit offset before
         // the first paste, just as we do before a background insertion or button press.
         start = statSync(chat.audit).size;

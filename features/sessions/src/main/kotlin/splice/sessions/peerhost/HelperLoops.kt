@@ -22,6 +22,7 @@ import splice.sessions.peer.codex.CodexLedger
 import splice.sessions.peer.codex.CodexReturns
 import splice.sessions.peer.helper.HelperSetup
 import splice.sessions.peer.helper.PeerFileState
+import splice.sessions.peer.helper.PeerSocketWaits
 import splice.sessions.peer.helper.RunningHelper
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
@@ -81,7 +82,8 @@ internal class HelperLoops(
         val registry = RegistryFolders(
             setup.registryDirs.map { SessionRegistry(it, RouteOfPid { SessionRoute.Unknown }) },
         )
-        val server = helper.server(inbox, PeerTargets(registry), io, System.getProperty("user.name").orEmpty())
+        val user = System.getProperty("user.name").orEmpty()
+        val server = helper.server(inbox, PeerTargets(registry), PeerSocketWaits, user)
         scope.launch {
             Cancellables.runCatchingBestEffort { server.serve() }.exceptionOrNull()?.let { log.error("inbox", it) }
             // An inbox that stopped serving is a helper with no reason to stay: the supervisor starts a new one.

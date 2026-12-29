@@ -60,12 +60,14 @@ describe("cp-ready", () => {
       expect(pids.length, "the harness daemon is running").toBeGreaterThan(0);
       for (const pid of pids) process.kill(pid, "SIGSTOP");
       let out = "";
+      let err = "";
       let code: number | null = null;
       try {
         const cli = s.spawnCli(["claude", "--json"]);
         cli.stdout?.on("data", (b) => (out += b));
-        cli.stderr?.on("data", (b) => (out += b));
-        const exited = new Promise<number | null>((r) => cli.on("exit", (c) => r(c)));
+        cli.stderr?.on("data", (b) => (err += b));
+        // close, not exit: what it printed has all been read by then
+        const exited = new Promise<number | null>((r) => cli.on("close", (c) => r(c)));
         // The daemon stays still for 10 s: long past the CLI's start and its one /health probe, and inside the
         // cold-start budget (62 s) the CLI already gives a daemon it started itself.
         code = await Promise.race([exited, Bun.sleep(10_000).then(() => undefined as unknown as number | null)]);
@@ -78,10 +80,10 @@ describe("cp-ready", () => {
           } catch {}
         }
       }
-      expect(out).not.toContain("still shutting down");
-      expect(out).not.toContain("couldn't be started");
-      expect(code, out).toBe(0);
-      expect(JSON.parse(out.slice(out.indexOf("{")))).toBeTruthy();
+      expect(said({ out, err })).not.toContain("still shutting down");
+      expect(said({ out, err })).not.toContain("couldn't be started");
+      expect(code, said({ out, err })).toBe(0);
+      expect(JSON.parse(out)).toHaveProperty("lane");
       // It ran on the daemon that was there: no second daemon was started beside it.
       expect(daemonPids(s).sort()).toEqual(pids.sort());
     } finally {

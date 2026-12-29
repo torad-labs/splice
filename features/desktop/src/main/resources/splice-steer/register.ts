@@ -168,10 +168,10 @@ export const register: Register = on => {
     }
   }
 
-  const notifyIdle = async (fetchFn: FetchFn, readAuth: ReadAuthFn, sess: string) => {
+  const notifyIdle = async (fetchFn: FetchFn, readAuth: ReadAuthFn, sess: string, turn: string) => {
     try {
       const auth = await authHeader(readAuth)
-      await fetchFn(`${MAILBOX}/idle?session=${encodeURIComponent(sess)}`, {
+      await fetchFn(`${MAILBOX}/idle?session=${encodeURIComponent(sess)}&turn=${encodeURIComponent(turn)}`, {
         method: 'POST',
         headers: { authorization: auth },
         timeoutMs: 5_000,
@@ -239,7 +239,7 @@ export const register: Register = on => {
         const auth = await authHeader(readAuth)
         // Splice keeps one waiter for a session: a request for an ended turn would send the next turn's away.
         if (activeTurnId === null || generation !== myGen) return
-        const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}`
+        const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}&turn=${encodeURIComponent(activeTurnId)}`
         const resp = await fetchFn(url, {
           method: 'GET',
           headers: { authorization: auth },
@@ -378,6 +378,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e?.agentId) return next(e)
     const aborted = e?.isAborted === true
+    const ended = activeTurnId
     activeTurnId = null
     mainToolDepth = 0
     generation++
@@ -415,11 +416,12 @@ export const register: Register = on => {
         'unknown',
       )
     }
-    if (sessionId) {
+    if (sessionId && ended) {
       void notifyIdle(
         (u, init) => $.http.fetch(u, init),
         () => $.fs.read(AUTH_FILE),
         sessionId,
+        ended,
       )
     }
     return next(e)

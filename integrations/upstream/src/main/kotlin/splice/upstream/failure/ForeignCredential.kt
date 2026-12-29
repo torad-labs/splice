@@ -27,6 +27,8 @@ public object ForeignCredential {
                 secret == null || (secret.startsWith(head) && secret.endsWith(tail))
 
             override fun mask(text: String): String = maskSecret(text, secret)
+
+            override fun maskCut(text: String): String = maskEnd(mask(text), secret)
         }
     }
 
@@ -48,6 +50,19 @@ public object ForeignCredential {
         val escaped = JsonWire.string(JsonPrimitive(value)).removeSurrounding("\"")
         return if (escaped == value) plain else replaceSecret(plain, escaped)
     }
+
+    /** [text] with the longest start of [secret] it ends in masked, in plain or JSON-escaped form. A start shorter than
+     *  [MIN_SUBSTRING_SECRET_CHARS] says too little of the secret to tell it from the text. */
+    private fun maskEnd(text: String, secret: String?): String {
+        val value = secret?.takeIf { it.isNotBlank() } ?: return text
+        val escaped = JsonWire.string(JsonPrimitive(value)).removeSurrounding("\"")
+        val left = maxOf(startLeftAtEnd(text, value), startLeftAtEnd(text, escaped))
+        return if (left == 0) text else text.dropLast(left) + SHORT_STARS
+    }
+
+    private fun startLeftAtEnd(text: String, needle: String): Int =
+        (minOf(needle.length - 1, text.length) downTo MIN_SUBSTRING_SECRET_CHARS)
+            .firstOrNull { text.regionMatches(text.length - it, needle, 0, it) } ?: 0
 
     private fun replaceSecret(text: String, needle: String): String {
         if (needle.length >= MIN_SUBSTRING_SECRET_CHARS) return text.replace(needle, SHORT_STARS)

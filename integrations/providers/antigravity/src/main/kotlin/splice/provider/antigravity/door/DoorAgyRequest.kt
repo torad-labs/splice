@@ -25,14 +25,9 @@ internal data class DoorAgyAsk(
 ) {
     val turnRoot: String get() = transcript.turnRoot
 
-    /** The last raw result may be a repeat. Attach the correction once to a result agy will actually get. */
-    fun pendingResults(ids: Set<String>): List<BridgedToolResult> {
-        val pending = trailingToolResults.distinctBy { it.toolUseId }.filter { it.toolUseId in ids }
-        val last = pending.lastOrNull() ?: return pending
-        if (besideResults.isEmpty()) return pending
-        val beside = listOf(DoorToolRpc.text(CAME_BESIDE)) + DoorToolResults().items(JsonArray(besideResults))
-        return pending.dropLast(1) + last.copy(content = last.content + beside)
-    }
+    /** A repeated callback cannot answer an already settled call. */
+    fun pendingResults(ids: Set<String>): List<BridgedToolResult> =
+        trailingToolResults.distinctBy { it.toolUseId }.filter { it.toolUseId in ids }
 }
 
 internal object DoorAgyRequestParser {
@@ -264,7 +259,6 @@ private const val ASK_NAME = "name"
 internal const val ASK_USER = "user"
 internal const val ASK_ASSISTANT: String = "assistant"
 internal const val ASK_TEXT: String = "text"
-private const val CAME_BESIDE = "[Not from the tool. The person or their app sent the following with this result:]"
 private const val BLOCK_TOOL_USE = "tool_use"
 private const val BLOCK_TOOL_RESULT = "tool_result"
 private const val BLOCK_IMAGE = "image"

@@ -50,15 +50,15 @@ describe("desktop-recorded", () => {
     expect(await rows(s, "astra", session)).toEqual([]);
   });
 
-  test("a turn of a session launched on the head carries no door", async () => {
+  test("a turn of a session launched on the head says it came from the terminal", async () => {
     const l = await launch(s, "claude-astra");
     const session = crypto.randomUUID();
     expect((await ask(l, session, "from the terminal")).status).toBe(200);
     const r = await row("astra", session);
-    expect(r.door ?? null).toBeNull();
+    expect(r.door).toBe("terminal");
   });
 
-  test("splice desktop names the last turn through the door: the session, the head, the model asked for and the one that ran", async () => {
+  test("splice desktop names the last turn through the door: the session, the provider, the model asked for and the one that ran", async () => {
     const session = crypto.randomUUID();
     const asked = "anthropic.claude-haiku-5-5";
     const sent = Date.now();
@@ -66,7 +66,7 @@ describe("desktop-recorded", () => {
     await row("astra", session);
     const last = desktop(s).last_turn;
     expect(last?.session_id).toBe(session);
-    expect(last?.head).toBe("astra");
+    expect(last?.provider).toBe("astra");
     expect(last?.model_asked).toBe(asked);
     expect(String(last?.model)).toContain("astra-small");
     const at = Date.parse(String(last?.at));

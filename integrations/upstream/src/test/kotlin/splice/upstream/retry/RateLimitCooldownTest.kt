@@ -22,7 +22,6 @@ import splice.core.util.WallClock
 import splice.upstream.RetryNotice
 import splice.upstream.RoundBody
 import splice.upstream.StreamRead
-import splice.upstream.Waiter
 import splice.upstream.failure.Replies
 import splice.upstream.transport.PostContext
 import splice.upstream.transport.PostLimits
@@ -152,19 +151,27 @@ class RateLimitCooldownTest {
 }
 
 class RateLimitCooldownBudgetTest {
-    private val fakeAuth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "fake", emptyMap())
-    }
+    /** A client over [engine] whose clock stands still and whose waits only [waiter] hears. */
+    private fun client(engine: MockEngine, waiter: RecordingWaiter) = UpstreamClient(
+        totalTimeoutMs = 60_000L,
+        client = HttpClient(engine),
+        pacing = RetryPacing(waiter = waiter),
+        clock = ElapsedClock { 0L },
+    )
 
-    private class RecordingWaiter : Waiter {
-        val waits = mutableListOf<Long>()
-
-        override suspend fun wait(ms: Long) {
-            waits.add(ms)
-        }
-    }
+    private fun context(
+        limits: PostLimits,
+        observers: PostObservers = PostObservers(),
+        recovery: PostRecovery = PostRecovery(),
+    ) = PostContext(
+        url = "https://api.example.test/v1",
+        auth = fakeAuth,
+        extraHeaders = { emptyMap() },
+        replies = Replies(OpenAiReplies),
+        recovery = recovery,
+        limits = limits,
+        observers = observers,
+    )
 
     @Test
     fun `a spent outer turn budget refuses attempt one with typed local expiry`() = runTest {
@@ -179,12 +186,8 @@ class RateLimitCooldownBudgetTest {
             client = HttpClient(engine),
             clock = ElapsedClock { 0L },
         )
-        val context = PostContext(
-            url = "https://api.example.test/v1",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-            limits = PostLimits(remainingTurnWait = RemainingTurnWait { 0L }),
+        val context = context(
+            PostLimits(remainingTurnWait = RemainingTurnWait { 0L }),
             observers = PostObservers(onRetry = RetryNotice(notices::add)),
         )
 
@@ -211,22 +214,12 @@ class RateLimitCooldownBudgetTest {
             calls.incrementAndGet()
             respond("busy", HttpStatusCode.ServiceUnavailable, headersOf())
         }
-        val client = UpstreamClient(
-            totalTimeoutMs = 60_000L,
-            client = HttpClient(engine),
-            pacing = RetryPacing(waiter = waiter),
-            clock = ElapsedClock { 0L },
-        )
-        val context = PostContext(
-            url = "https://api.example.test/v1",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
+        val context = context(
+            PostLimits(remainingTurnWait = RemainingTurnWait { 100L }),
             observers = PostObservers(perf = perf),
-            limits = PostLimits(remainingTurnWait = RemainingTurnWait { 100L }),
         )
 
-        assertEnds<UpstreamFailed> { client.posted(context, "{}") { error("unreachable") } }
+        assertEnds<UpstreamFailed> { client(engine, waiter).posted(context, "{}") { error("unreachable") } }
 
         assertEquals(1, calls.get())
         assertTrue(waiter.waits.isEmpty())
@@ -243,19 +236,8 @@ class RateLimitCooldownBudgetTest {
             calls.incrementAndGet()
             respond("slow down", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "5301"))
         }
-        val client = UpstreamClient(
-            totalTimeoutMs = 60_000L,
-            client = HttpClient(engine),
-            pacing = RetryPacing(waiter = waiter),
-            clock = ElapsedClock { 0L },
-        )
-        val context = PostContext(
-            url = "https://api.example.test/v1",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-            limits = PostLimits(remainingTurnWait = RemainingTurnWait { 60_000L }),
-        )
+        val client = client(engine, waiter)
+        val context = context(PostLimits(remainingTurnWait = RemainingTurnWait { 60_000L }))
 
         assertEnds<UpstreamFailed> { client.posted(context, "{}") { error("unreachable") } }
 
@@ -275,18 +257,8 @@ class RateLimitCooldownBudgetTest {
             calls.incrementAndGet()
             respond("slow down", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "1"))
         }
-        val client = UpstreamClient(
-            totalTimeoutMs = 60_000L,
-            client = HttpClient(engine),
-            pacing = RetryPacing(waiter = waiter),
-            clock = ElapsedClock { 0L },
-        )
-        val context = PostContext(
-            url = "https://api.example.test/v1",
-            auth = fakeAuth,
-            extraHeaders = { emptyMap() },
-            replies = Replies(OpenAiReplies),
-            limits = PostLimits(
+        val context = context(
+            PostLimits(
                 rateLimitCooldown = cooldown,
                 remainingTurnWait = RemainingTurnWait { 20_000L },
             ),
@@ -294,7 +266,7 @@ class RateLimitCooldownBudgetTest {
             recovery = PostRecovery(clientFrameEmitted = { false }),
         )
 
-        val posted = client.post(context, RoundBody.Text("{}")) { StreamRead.Read("unreachable") }
+        val posted = client(engine, waiter).post(context, RoundBody.Text("{}")) { StreamRead.Read("unreachable") }
 
         assertTrue(posted is UpstreamPost.Refused, "the pooled turn is handed to another login: $posted")
         assertEquals(5, calls.get())
@@ -320,6 +292,8 @@ class RateLimitCooldownOuterTurnTest {
             val selection = cooldown.unavailableForMs()
             val reset = cooldown.providerUnavailableForMs()
             val plan = cooldown.planHold.live()
+            val written = listOf(horizon, selection, reset, cooldown.planHold.forMs())
+            assertEquals(60_000L, written[writer], "writer $writer put its refusal in place")
 
             accepted()
 

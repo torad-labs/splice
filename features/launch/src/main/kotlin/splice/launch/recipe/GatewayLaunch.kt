@@ -20,9 +20,9 @@ import splice.storage.process.LaunchOwners
 internal class GatewayLaunch(private val owners: LaunchOwners) {
     private val mode = GatewayMode()
 
-    /** What a launch on the gateway takes out of the environment it inherits: every way past it, every model list but
-     *  its own, and the compaction window a head plants. */
-    val unset: List<String> = mode.unset + COMPACT_WINDOW
+    /** What a launch on the gateway takes out of the environment it inherits: every way past it, and every model list
+     *  but its own. */
+    val unset: List<String> = mode.unset
 
     /** [spec] with its session holding [at]'s key, the gateway's, in place of the head's own bearer: no helper of the
      *  head's own turn key beside it (Claude Code 2.1.329 warns "Both ANTHROPIC_AUTH_TOKEN and apiKeyHelper set").
@@ -62,11 +62,13 @@ internal class GatewayLaunch(private val owners: LaunchOwners) {
     /** What [spec]'s head sets on the gateway [at]: [own], everything else its launch carries (with no tiers), less its
      *  own address, bearer, model and windows, and gateway mode with the head's model and the head's own window, the
      *  one its turns name to the gateway (LaunchModelEnvironment.windowHeader), as 0.6.4 launched it; the gateway's
-     *  for a head that has none. */
+     *  for a head that has none. That window is planted as `claude`'s is (LaunchModelEnvironment.gatewayWindows): Claude
+     *  Code 2.1.323 holds 1,000,000 for a gateway selector whatever its context variable says, so without the compaction
+     *  window beside it a session grew past what its model takes. */
     fun env(own: Map<String, String>, spec: LaunchSpec, at: GatewayAt): Map<String, String> {
         val model = at.model ?: spec.models.pinnedSelector
         val window = spec.models.contextWindow.takeIf { it > 0L } ?: at.window
-        return own - OWN_ROUTE + mode.env(at.base, at.key, model) + (WINDOW to window.toString())
+        return own - OWN_ROUTE + mode.env(at.base, at.key, model) + LaunchModelEnvironment.gatewayWindows(window)
     }
 
     /** The session the launcher [launch] becomes recorded as [head]'s on the gateway [at], before it starts, so
@@ -85,12 +87,6 @@ internal class GatewayLaunch(private val owners: LaunchOwners) {
 private const val SESSION_KIND = "session"
 private const val ORIGIN = "other"
 
-/** The window a session holds, and the compaction window a head plants beside it, which a session on the gateway
- *  does not: every count the gateway reports is a share of the one window [GatewayAt] names. */
-private const val WINDOW = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
-private const val COMPACT_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
-
 /** What a head's launch sets for its own route, which a session on the gateway takes from the gateway instead: its
- *  address, a bearer, the model, the windows, and the word that its address is Anthropic's own. */
-private val OWN_ROUTE =
-    setOf(GATEWAY_BASE_URL, GATEWAY_TOKEN, "ANTHROPIC_MODEL", WINDOW, COMPACT_WINDOW, FIRST_PARTY_ENV)
+ *  address, a bearer, the model, and the word that its address is Anthropic's own. Its windows are planted over. */
+private val OWN_ROUTE = setOf(GATEWAY_BASE_URL, GATEWAY_TOKEN, "ANTHROPIC_MODEL", FIRST_PARTY_ENV)

@@ -140,8 +140,11 @@ class DesktopGeminiTransportTest {
         assertEquals("7", next.rest())
     }
 
-    @Test
-    fun `Send now folded into a single user message keeps the process and sends only the correction`() =
+    @ParameterizedTest
+    @MethodSource("interruptions")
+    fun `Send now folded into a single user message keeps the process and sends only the correction`(
+        interruption: String,
+    ) =
         chat { desktop, agy ->
             val first = desktop.send(listOf("Check the build"))
             assertEquals(listOf("Check the build"), agy.given(0))
@@ -151,7 +154,7 @@ class DesktopGeminiTransportTest {
                 addJsonObject {
                     put("role", "user")
                     putJsonArray("content") {
-                        val parts = listOf("Check the build\n", "[This turn ended before it finished.]\n", "Version?")
+                        val parts = listOf("Check the build\n", interruption, "Version?")
                         for (part in parts) {
                             addJsonObject {
                                 put("type", "text")
@@ -851,6 +854,13 @@ class DesktopGeminiTransportTest {
         const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
         const val BROKEN = "A response attempt was discarded due to a generation error"
         const val BLOCKED = "A response attempt was blocked by content safety filters"
+
+        @JvmStatic
+        fun interruptions(): List<String> = listOf(
+            "[This turn ended before it finished.]\n",
+            "[Request interrupted by user]\n",
+            "[Request interrupted by user for tool use]\n",
+        )
 
         /** What a careless hop would change. */
         @JvmStatic

@@ -27,6 +27,7 @@ internal object LiveWire {
         put("model", reply.facts.model)
         put("head", reply.facts.head)
         put("compact", reply.facts.compact)
+        put("suggestion", reply.facts.suggestion)
         put("at", reply.at)
     }
 

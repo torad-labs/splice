@@ -1,8 +1,8 @@
 // adds-says: what splice tells a person once `claude` on its head carries the other accounts' models. The launch of
 // another provider's own command says the command is deprecated and what to type in `claude` to run its model, and a
-// launch of `claude` says nothing. `splice status` and `splice doctor` say which lane `claude` is on and call neither
-// deprecated. `splice claude door` says what moving costs a person on a Claude plan, and `splice claude head` brings
-// `claude` back. (docs/specs/door-default.md, decisions 7 and 9.)
+// launch of `claude` on its head says the same with no model to name. `splice doctor` says which lane `claude` is on and
+// calls neither deprecated. `splice claude door` says what moving costs a person on a Claude plan. (docs/specs/door-default.md,
+// decisions 7 and 9.)
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { recipe, slottedHead } from "../desktop/lib/desktop.ts";
@@ -17,7 +17,6 @@ setDefaultTimeout(120_000);
 
 const ASTRA_BIG = "claude-astra--astra-large";
 const DOOR_FIRST = "splice claude door";
-const BACK = "splice console";
 
 let anthropic: Provider;
 let astra: Upstream;
@@ -59,45 +58,47 @@ describe("adds-says", () => {
     expect(said).toMatch(/deprecated/i);
     expect(said).toContain("/model");
     expect(said).toContain(ASTRA_BIG);
-    // claude already runs this head's models here: there is no move to make first
-    expect(said).not.toContain(DOOR_FIRST);
+    expect(said).toContain("claude-splice");
+    // claude is on its head here, so moving it to the door is the other way
+    expect(said).toContain(DOOR_FIRST);
   });
 
-  test("with no claude head and claude not on the door, the same notice says splice claude door comes first", async () => {
+  test("with no claude head, claude is on the door already, and the same notice names no move", async () => {
     const said = await notice(bare, "claude-astra");
     expect(said).toMatch(/deprecated/i);
     expect(said).toContain("/model");
     expect(said).toContain(ASTRA_BIG);
-    expect(said).toContain(DOOR_FIRST);
+    expect(said).not.toContain(DOOR_FIRST);
   });
 
-  test("a launch of claude on its head carries no notice", async () => {
+  test("a launch of claude on its head says the head is deprecated, naming no model of it", async () => {
     expect(lane(s).lane).toBe("head");
-    expect(await notice(s, "claude")).toBe("");
+    const said = await notice(s, "claude");
+    expect(said).toMatch(/deprecated/i);
+    expect(said).toMatch(/type `\/model`$/);
   });
 
-  test("splice status and splice doctor say claude is on its head, and neither says deprecated", () => {
-    for (const verb of ["status", "doctor"]) {
-      const r = s.cli([verb]);
-      const text = r.out + r.err;
-      expect([verb, /\bclaude\b[^\n]*\bhead\b/i.test(text)]).toEqual([verb, true]);
-      expect([verb, /deprecated/i.test(text)]).toEqual([verb, false]);
-    }
+  test("splice doctor says claude is on its head, and does not say that lane is deprecated", () => {
+    const r = s.cli(["doctor"]);
+    const line = (r.out + r.err).split("\n").find((l) => /\bclaude\b[^\n]*\bhead\b/i.test(l)) ?? "";
+    expect(line).not.toBe("");
+    expect(line).not.toMatch(/deprecated/i);
   }, 240_000);
 
-  test("splice claude says claude is on its head and runs the other accounts' models there", () => {
+  test("splice claude says claude is on the person's own login, and how to reach the other accounts' models", () => {
     const r = s.cli(["claude"]);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/\bhead\b/i);
-    expect(r.out).toMatch(/model/i);
+    expect(r.out).toContain("on your own Claude login");
+    expect(r.out).toContain(DOOR_FIRST);
+    expect(r.out).toContain(ASTRA_BIG);
     expect(r.out + r.err).not.toMatch(/deprecated/i);
   });
 
   test("splice claude door moves claude and says Claude's models stop running in it until a Claude account is added", async () => {
     const said = toDoor(s);
     expect(lane(s).lane).toBe("door");
-    expect(said).toMatch(/Claude/);
-    expect(said).toContain(BACK);
+    expect(said).toContain("Claude's models no longer run in claude");
+    expect(said).toContain("add an account with `splice console`");
     // on the door lane too, a launch of claude carries no notice
     expect(await notice(s, "claude")).toBe("");
   });

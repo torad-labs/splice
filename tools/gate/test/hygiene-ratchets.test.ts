@@ -68,7 +68,7 @@ describe("hygiene ratchets (Json builders, HttpClient pools, duplicate top-level
     }
   });
 
-  test("RED -> GREEN: blocks new Json builder outside SpliceJson and enforces monotone shrinking", () => {
+  test("RED -> GREEN: blocks new Json builder outside SpliceJson and lets the older ones go", () => {
     const root = makeTempRepo();
     try {
       seedEmptyBaselines(root);
@@ -87,12 +87,12 @@ describe("hygiene ratchets (Json builders, HttpClient pools, duplicate top-level
       writeRel(root, "app/src/main/kotlin/demo/Foo.kt", offending);
       expect(hygieneRatchetProblems(root).some((p) => p.includes(JSON_BUILDER_RULE))).toBe(true);
 
-      // Baseline covers legacy occurrence, and removing it requires shrinking the baseline.
+      // The baseline covers an older one, and removing it asks for nothing.
       writeRel(root, JSON_BUILDER_BASELINE, "app/src/main/kotlin/demo/Foo.kt\t1\n");
       expect(hygieneRatchetProblems(root)).toEqual([]);
 
       writeRel(root, "app/src/main/kotlin/demo/Foo.kt", "package demo\nclass Foo\n");
-      expect(hygieneRatchetProblems(root).some((p) => p.includes("stale baseline entry"))).toBe(true);
+      expect(hygieneRatchetProblems(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

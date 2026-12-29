@@ -17,8 +17,8 @@ import { ask, lane, listedRows, session, toDoor } from "./lib/claude.ts";
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
 
-const ASTRA = "claude-astra--gpt-6-astra";
-const TERRA = "claude-terra--gpt-6.1-terra";
+const ASTRA = "claude-astra--oai-6-astra";
+const TERRA = "claude-terra--oai-6.1-terra";
 const BOREALIS_BIG = "claude-borealis--borealis-large";
 const BOREALIS_SMALL = "claude-borealis--borealis-small";
 // A local model server that declares no model in splice.toml: every model it lists is a row.
@@ -49,8 +49,8 @@ beforeAll(async () => {
   local = new Upstream("local", "local-model").start();
   terraPort = await freePort();
   const localHead = mockHead({ key: "local", command: "claude-local", port: await freePort(), url: local.url, model: "local-model" })
-    // a local server whose table declares no model: what it lists is what it serves
-    .replace(/\n\[\[providers\.local\.models\]\][\s\S]*?(?=\n\[heads\.local\])/, "\n");
+    // a local server whose table declares no model: what it lists is what it serves, once discovery there is turned on
+    .replace(/\n\[\[providers\.local\.models\]\][\s\S]*?(?=\n\[heads\.local\])/, "\n[providers.local.discovery]\nlocal = true\n");
   const toml =
     gptHead({ key: "astra", command: "claude-astra", port: await freePort(), backend: backend.url, model: "gpt-6-astra", dir: logins }) +
     slottedHead({ key: "borealis", command: "claude-borealis", port: await freePort(), url: borealis.url, big: "borealis-large", small: "borealis-small" }) +
@@ -81,14 +81,14 @@ describe("door-picker", () => {
     expect(rows.length).toBeGreaterThan(0);
     expect(rows!.map((r) => r.model)).toEqual([ASTRA, BOREALIS_BIG, BOREALIS_SMALL, LOCAL]);
     expect(rows![0]!.label ?? "").not.toBe("");
-    expect(rows![0]!.description ?? "").toContain("claude-astra");
+    expect(rows![0]!.description ?? "").toContain("astra");
     expect(rows![0]!.description ?? "").toMatch(/splice/i);
-    expect(rows![1]!.description ?? "").toContain("claude-borealis");
+    expect(rows![1]!.description ?? "").toContain("borealis");
     expect(lane(s).models).toEqual([
-      { model: ASTRA, label: rows![0]!.label!, head: "astra", command: "claude-astra" },
-      { model: BOREALIS_BIG, label: rows![1]!.label!, head: "borealis", command: "claude-borealis" },
-      { model: BOREALIS_SMALL, label: rows![2]!.label!, head: "borealis", command: "claude-borealis" },
-      { model: LOCAL, label: rows![3]!.label!, head: "local", command: "claude-local" },
+      { model: ASTRA, label: rows![0]!.label!, provider: "astra" },
+      { model: BOREALIS_BIG, label: rows![1]!.label!, provider: "borealis" },
+      { model: BOREALIS_SMALL, label: rows![2]!.label!, provider: "borealis" },
+      { model: LOCAL, label: rows![3]!.label!, provider: "local" },
     ]);
   });
 
@@ -103,13 +103,12 @@ describe("door-picker", () => {
   });
 
   test("a head whose login is missing is left out, and splice claude names it with the reason", async () => {
-    await until("splice claude names the signed-out head", () => (lane(s).left_out ?? []).some((h) => h.head === "terra"));
-    const out = (lane(s).left_out ?? []).find((h) => h.head === "terra")!;
-    expect(out.command).toBe("claude-terra");
+    await until("splice claude names the signed-out head", () => (lane(s).left_out ?? []).some((h) => h.provider === "terra"));
+    const out = (lane(s).left_out ?? []).find((h) => h.provider === "terra")!;
     expect(out.reason).toMatch(/sign|log/i);
     const text = s.cli(["claude"]);
     expect(text.code).toBe(0);
-    expect(text.out).toContain("claude-terra");
+    expect(text.out).toContain("terra");
   });
 
   test("an account signed in while splice runs is in the next session's picker, with no restart", async () => {

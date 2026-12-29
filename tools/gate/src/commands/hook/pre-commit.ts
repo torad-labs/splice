@@ -10,7 +10,8 @@ import { type Finding, parseScan } from "../../lib/scan-verdict.ts";
 import { git, gitPaths, gitText } from "./refs.ts";
 import { KOTLIN, type GradleModule, gradleModules, checksFor } from "./selection.ts";
 import { type HookDeps, keptOffHere } from "./gradle.ts";
-import { LADDER, seconds, parseLadder, runDirectLegs, errorText } from "./legs.ts";
+import { LADDER } from "../../leg-inputs.ts";
+import { seconds, parseLadder, runDirectLegs, errorText } from "./legs.ts";
 
 /** Every path this commit changes, read from the index git is writing (GIT_INDEX_FILE when git sets one): added, copied,
  *  modified, type-changed and deleted. A rename is read as the two paths it moves between, so the module it leaves is
@@ -80,7 +81,7 @@ export async function commitLegsLeg(lay: Layout, deps: HookDeps = {}): Promise<n
   const started = performance.now();
   let legs: readonly Leg[];
   try {
-    legs = deps.legs ?? parseLadder(indexBlob(lay.repoRoot, LADDER).toString("utf8"));
+    legs = deps.legs ?? parseLadder(lay.repoRoot, indexBlob(lay.repoRoot, LADDER).toString("utf8"));
   } catch (error) {
     console.error(`pre-commit: ✗ cannot choose the ladder legs: ${errorText(error)}`);
     return 1;

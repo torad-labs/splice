@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, session, toDoor } from "../door/lib/claude.ts";
-import { MODEL, errorOf } from "./lib/team.ts";
+import { MODEL, errorOf, keyProvider } from "./lib/team.ts";
 import { type Authority, authority } from "./lib/tls.ts";
 
 setDefaultTimeout(180_000);
@@ -19,24 +19,7 @@ let front: ReturnType<typeof Bun.serve>;
 
 /** The team's provider behind the inspecting proxy's certificate, on an API key. */
 async function provider(extra = ""): Promise<string> {
-  return `
-[providers.acme]
-dialect = "openai-chat"
-base_url = "https://127.0.0.1:${front.port}/v1"
-auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
-local = false
-${extra}
-
-[[providers.acme.models]]
-id = "${MODEL}"
-context_window = 65536
-
-[heads.acme]
-provider = "acme"
-port = ${await freePort()}
-discovery_prefix = "claude-acme--"
-pinned_model = "${MODEL}"
-`;
+  return keyProvider({ key: "acme", url: `https://127.0.0.1:${front.port}/v1`, port: await freePort(), provider: extra });
 }
 
 /** Boot on `toml` with `env`, send one door turn on the team's model, and stop. */

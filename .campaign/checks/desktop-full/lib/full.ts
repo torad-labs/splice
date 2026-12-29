@@ -5,12 +5,28 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Ran, type Splice, type Turn, jar, json, turn } from "../../server/lib/harness.ts";
+import { type Splice, type Turn, jar, json, turn } from "../../server/lib/harness.ts";
 
-/** Desktop's per-user configuration library, under the home's own config folder (Electron's appData on Linux). */
+/** The configuration library of Claude (Splice), the Desktop profile splice keeps beside the person's own. */
 export function library(s: Splice): string {
+  return join(s.home, ".config", "claude-splice", "Claude-3p", "configLibrary");
+}
+
+/** The configuration library of the person's own Claude Desktop, which splice leaves alone. */
+export function theirLibrary(s: Splice): string {
   return join(s.home, ".config", "Claude-3p", "configLibrary");
 }
+
+/** The window a Desktop gives a Code tab session, and the one it gives a model picked as its 1M variant. */
+export const CODE_WINDOW = 200_000;
+export const CODE_WINDOW_1M = 1_000_000;
+
+/** splice.toml told those windows, which has the door report counts as a share of them. */
+export const WINDOWS_TOML = `
+[desktop]
+code_window = ${CODE_WINDOW}
+code_window_1m = ${CODE_WINDOW_1M}
+`;
 
 export interface Meta {
   appliedId: string;
@@ -32,34 +48,21 @@ export function applied(s: Splice): Record<string, unknown> | null {
   return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>) : null;
 }
 
-/** Every file in the library, by name, with its text. */
-export function libraryFiles(s: Splice): Record<string, string> {
-  const dir = library(s);
+/** Every file in a library, by name, with its text: splice's own when none is named. */
+export function libraryFiles(s: Splice, dir = library(s)): Record<string, string> {
   if (!existsSync(dir)) return {};
   return Object.fromEntries(readdirSync(dir).sort().map((n) => [n, readFileSync(join(dir, n), "utf8")]));
 }
 
-/** A config of someone else's, applied, as Desktop's own window or another vendor's CLI leaves it. */
+/** A config of someone else's, applied in the person's own Desktop, as its window or another vendor's CLI leaves it. */
 export function theirConfig(s: Splice): { id: string; text: string; meta: string } {
   const id = "0b7f7f3e-2c1a-4c55-9a51-5f0d1e2a3b4c";
   const text = `${JSON.stringify({ inferenceProvider: "bedrock", inferenceBedrockRegion: "us-east-1" }, null, 2)}\n`;
   const m = `${JSON.stringify({ appliedId: id, entries: [{ id, name: "Work Bedrock" }] }, null, 2)}\n`;
-  mkdirSync(library(s), { recursive: true });
-  writeFileSync(join(library(s), `${id}.json`), text);
-  writeFileSync(join(library(s), "_meta.json"), m);
+  mkdirSync(theirLibrary(s), { recursive: true });
+  writeFileSync(join(theirLibrary(s), `${id}.json`), text);
+  writeFileSync(join(theirLibrary(s), "_meta.json"), m);
   return { id, text, meta: m };
-}
-
-/** `splice desktop on --app`, with more arguments. Nothing is asked: no terminal is attached. */
-export function appOn(s: Splice, ...args: string[]): Ran {
-  return s.cli(["desktop", "on", "--app", ...args]);
-}
-
-/** `splice desktop on --app --yes`, which must take. */
-export function appOnYes(s: Splice): Ran {
-  const r = appOn(s, "--yes");
-  if (r.code !== 0) throw new Error(`splice desktop on --app --yes exited ${r.code}:\n${r.out}\n${r.err}`);
-  return r;
 }
 
 /** The base URL the applied config gives Desktop. */
@@ -154,6 +157,7 @@ export async function modelsPage(url: string, o: { key?: string; scheme?: "beare
   if (o.after) q.set("after_id", o.after);
   const r = await fetch(`${url.replace(/\/+$/, "")}/v1/models?${q}`, { headers, redirect: "manual" });
   const j = (await r.json().catch(() => ({}))) as Partial<ModelsPage> & { error?: ModelsPage["error"] };
+  if (r.status === 200 && !Array.isArray(j.data)) throw new Error(`GET /v1/models answered 200 with no list: ${JSON.stringify(j).slice(0, 300)}`);
   return { status: r.status, data: j.data ?? [], has_more: j.has_more, first_id: j.first_id, last_id: j.last_id, error: j.error };
 }
 
@@ -165,18 +169,11 @@ export async function allModels(url: string, key: string, limit = 1000): Promise
     const p = await modelsPage(url, { key, limit, after });
     if (p.status !== 200) throw new Error(`GET /v1/models answered ${p.status}: ${JSON.stringify(p.error)}`);
     rows.push(...p.data);
-    if (p.has_more !== true || typeof p.last_id !== "string") return rows;
+    if (p.has_more !== true) return rows;
+    if (typeof p.last_id !== "string") throw new Error("GET /v1/models says there are more rows and names no last_id to ask after");
     after = p.last_id;
   }
   throw new Error("GET /v1/models never stopped paging");
-}
-
-/** The id discovery gives the row of [selector] (df-models): `claude-splice-` and 12 decimal digits of the selector's
- *  SHA-256, its first 8 bytes read as one big-endian unsigned number, modulo 10^12, zero-padded. */
-export function rowId(selector: string): string {
-  const sum = new Bun.CryptoHasher("sha256").update(selector).digest();
-  const n = new DataView(sum.buffer, sum.byteOffset, 8).getBigUint64(0, false) % 1_000_000_000_000n;
-  return `claude-splice-${n.toString().padStart(12, "0")}`;
 }
 
 // Desktop's own rule for which rows a gateway lists (index.chunk-DOKiptke.js, Desktop 5.11492.5): an ID that reads as
@@ -193,51 +190,8 @@ export function desktopKeeps(row: ModelRow): boolean {
   return readsAsClaude;
 }
 
-/** A Claude account added to head `head` of splice, as a sign-in on the accounts page lands it: one owner-only folder
- *  in Claude Code's own file format. Written before the daemon starts. */
-export function addClaudeAccount(s: Splice, head: string, label: string, token: string): void {
-  const dir = join(s.state, "claude-accounts", head, label);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const far = Date.now() + 365 * 24 * 3600 * 1000;
-  writeFileSync(
-    join(dir, ".credentials.json"),
-    JSON.stringify({ claudeAiOauth: { accessToken: token, refreshToken: `${token}-refresh`, expiresAt: far, scopes: ["user:inference", "user:profile"] } }),
-    { mode: 0o600 },
-  );
-  writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: crypto.randomUUID(), emailAddress: `${label}@example.com` } }), { mode: 0o600 });
-  writeFileSync(join(dir, ".splice-account.json"), JSON.stringify({ added_at: Date.now() }), { mode: 0o600 });
-}
-
-/** The head keyed `claude` on Anthropic's Messages API, forwarding the caller's login as the `claude` head does, with
- *  Claude's models declared and its tiers named. */
-export function claudeHeadToml(o: { port: number; url: string }): string {
-  return `
-[providers.anthropic]
-dialect = "anthropic-passthrough"
-base_url = "${o.url}"
-auth = { kind = "client" }
-extra_headers = { anthropic-version = "2023-06-01" }
-model_slots = { opus = "claude-opus-5-5", sonnet = "claude-opus-5-5", haiku = "claude-haiku-5-5" }
-
-[[providers.anthropic.models]]
-id = "claude-opus-5-5"
-label = "Claude Opus 5.5"
-context_window = 200000
-
-[[providers.anthropic.models]]
-id = "claude-haiku-5-5"
-label = "Claude Haiku 5.5"
-context_window = 200000
-
-[heads.claude]
-provider = "anthropic"
-port = ${o.port}
-discovery_prefix = "claude--"
-pinned_model = "claude-opus-5-5"
-[heads.claude.claude]
-command = "claude"
-`;
-}
+// The claude head and a Claude account added to it, as the head-catalog checks write them.
+export { addClaudeAccount, claudeHeadToml } from "../../catalog/lib/heads.ts";
 
 export interface FullDesk {
   on: boolean;
@@ -246,11 +200,10 @@ export interface FullDesk {
   picker_current?: boolean | null;
   door: string;
   default_model: string | null;
-  models: { model: string; label: string; head: string; command: string }[];
-  picker?: ModelRow[];
-  left_out: { head: string; command: string; reason: string }[];
+  models: { model: string; label: string; provider: string }[];
+  picker?: { id: string; label: string }[];
+  left_out: { provider: string; reason: string }[];
   last_turn: Record<string, unknown> | null;
-  last_turns?: Record<string, Record<string, unknown> | null>;
   features?: { name: string; mode: string; state: string; reason?: string }[];
   [k: string]: unknown;
 }

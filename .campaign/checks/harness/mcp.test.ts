@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Splice, freePort } from "../server/lib/harness.ts";
-import { type Launched, launch, sessionKey } from "../speed/lib/session.ts";
+import { type Launched, launch, presentedKey } from "../speed/lib/session.ts";
 import { KEYS, type Message, Provider, type SendOptions, blocks, head, opening, rows, second, send, today } from "./lib/capability.ts";
 import { McpServer, READY, approve, claudeJson, mcpCapability, projectFolder, seat } from "./lib/mcp.ts";
 
@@ -135,7 +135,7 @@ describe("mcp-worker", () => {
     for (const k of keys) expect(["first_user_message", "model", "capability", "session", "turn"]).toContain(k);
     const whole = JSON.stringify(c.arguments);
     expect(whole).not.toContain(KEYS.MOCK_UPSTREAM_KEY);
-    expect(whole).not.toContain(sessionKey(astra));
+    expect(whole).not.toContain(presentedKey(astra));
     expect(whole).not.toContain(s.home);
 
     // the turn was held on the capability, as its record says

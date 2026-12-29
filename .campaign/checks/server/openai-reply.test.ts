@@ -3,7 +3,8 @@
 // its Retry-After, and none of the provider's own headers (a cookie it sets, its request ids); a finish chunk that
 // carries usage reaches a client that didn't ask for usage without it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { COMMAND, MODEL, Server } from "./lib/server.ts";
+import { completion } from "./lib/openai.ts";
+import { Server } from "./lib/server.ts";
 
 const OWN = { "set-cookie": "upstream_session=s3cr3t-cookie; Path=/; HttpOnly", "x-upstream-request-id": "req-upstream-77" };
 
@@ -17,12 +18,7 @@ afterAll(async () => {
   await srv?.dispose();
 }, 60_000);
 
-const chat = (body: Record<string, unknown>) =>
-  fetch(`${srv.base}/${COMMAND}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }], ...body }),
-  });
+const chat = (body: Record<string, unknown>) => fetch(completion(srv, key, body));
 
 const chunks = (text: string) =>
   text

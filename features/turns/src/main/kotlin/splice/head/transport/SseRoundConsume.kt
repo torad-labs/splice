@@ -121,7 +121,7 @@ internal class SseRoundConsume(
             // reissued attempt and skip the G2 zero-event reclassify exactly when the reissue came back
             // as a dead-head body (HTML login 200).
             val eventsBase = drive.perf.count(PerfKeys.EVENTS_IN)
-            val capture = ZeroEventCapture()
+            val capture = ZeroEventCapture(resp.sent)
             val end = RoundEnd(postedAtMs)
             val mask = FailureEventMask(resp.sent)
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
@@ -138,7 +138,7 @@ internal class SseRoundConsume(
             val classified = zeroEvent.classify(
                 drive,
                 rawOutcome,
-                resp.sent.mask(capture.snippet.toString()),
+                capture.masked(),
                 drive.perf.count(PerfKeys.EVENTS_IN) - eventsBase,
                 telemetry,
             )

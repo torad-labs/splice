@@ -15,7 +15,8 @@ const put = (file: string, text: string): void => {
 };
 
 function gate(...args: string[]): { code: number; out: string } {
-  const ran = Bun.spawnSync([process.execPath, join(repo, "tools/gate/index.ts"), ...args], { cwd: repo });
+  // Outside CI a change starts where its branch left main; these tests move main themselves.
+  const ran = Bun.spawnSync([process.execPath, join(repo, "tools/gate/index.ts"), ...args], { cwd: repo, env: { ...process.env, GITHUB_ACTIONS: "" } });
   if (ran.exitCode === null) throw new Error(`Gate process ended without an exit code (signal ${ran.signalCode}).`);
   return { code: ran.exitCode, out: ran.stdout.toString() + ran.stderr.toString() };
 }
@@ -112,10 +113,33 @@ scenario("sends", async () => { ${body} });
     expect(gate("tests").code).toBe(1);
     expect(gate("tests", "--shrink").code).toBe(1);
     rmSync(join(repo, SENDER_TEST));
-    expect(gate("tests").out).toContain("--shrink");
+    expect(gate("tests").code).toBe(0);
     expect(gate("tests", "--shrink").code).toBe(0);
     expect(readFileSync(join(repo, "quality/rules/test-worth-baseline.tsv"), "utf8")).not.toContain(SENDER_TEST);
   });
+});
+
+test("a fault that main no longer has cannot come back, whatever the stored number says", () => {
+  const git = (...args: string[]) => {
+    const ran = Bun.spawnSync(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { cwd: repo });
+    if (ran.exitCode !== 0) throw new Error(ran.stderr.toString());
+  };
+  const refusal = "web/send.js", test = (name: string): string => kotlinTest("        Sender().send(\"hello\")").replace("fun sends", `fun ${name}`);
+  put(refusal, "");
+  put(SENDER_TEST, "package demo\n");
+  put("quality/rules/test-worth-baseline.tsv", `asserts-nothing\t${SENDER_TEST}\t1\n`);
+  put("quality/rules/dead-ends-baseline.tsv", `${refusal}\t1\n`);
+  git("add", "web", "core", "quality");
+  git("commit", "-qm", "main");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  expect([gate("tests").code, gate("dead-ends").code]).toEqual([0, 0]);
+  put(SENDER_TEST, test("again"));
+  put(refusal, 'export const no = "An upgrade is already running.";\n');
+  expect([gate("tests").code, gate("dead-ends").code]).toEqual([1, 1]);
+  // Once main has them, they are older ones again.
+  git("commit", "-qam", "main has them");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  expect([gate("tests").code, gate("dead-ends").code]).toEqual([0, 0]);
 });
 
 test.each([

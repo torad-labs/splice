@@ -71,6 +71,10 @@ public fun interface SentKey {
 
     /** [text] with the exact credential this attempt sent masked out, or [text] unchanged when none is held. */
     public fun mask(text: String): String = text
+
+    /** [mask] for a [text] whose end a size limit or a torn read cut off: the part of the credential that the cut left
+     *  at its end is masked too. */
+    public fun maskCut(text: String): String = mask(text)
 }
 
 /** How much of a body a reply's own text shows: enough to tell replies apart in a failed assertion, no more. */

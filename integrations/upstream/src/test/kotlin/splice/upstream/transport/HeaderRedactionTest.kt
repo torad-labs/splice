@@ -107,7 +107,7 @@ class HeaderRedactionTest {
 
     @Test
     fun `kept matches consume overlapping members but do not block the next pass`() {
-        val kept = """"$KEPT":["x-key":"inside"],"$KEPT":"x-key":"overlap""""
+        val kept = """"$KEPT":["inside"],"$KEPT":"x-key":"overlap""""
         val quoted = """\"x-key\":\"inside\""""
         val nestedOverlap = """\"$KEPT\":\"x-key\":\"overlap\""""
         assertEquals(

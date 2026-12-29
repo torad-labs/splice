@@ -15,7 +15,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.WallClock
@@ -63,7 +62,7 @@ internal class PeerHost(
 
     /** Stops every peer and waits for each to clean up. */
     public suspend fun close() {
-        val all = hosted.values.toList()
+        val all = ArrayList(hosted.values)
         all.forEach { it.stop.complete(Unit) }
         all.map { it.done }.joinAll()
     }
@@ -90,10 +89,7 @@ internal class PeerHost(
 
         fun run() {
             loops.start()
-            own.launch {
-                runInterruptible(dispatchers.io()) { anchor.waitFor() }
-                stop.complete(Unit)
-            }
+            anchor.onExit().thenRun { stop.complete(Unit) }
             done.start()
         }
 

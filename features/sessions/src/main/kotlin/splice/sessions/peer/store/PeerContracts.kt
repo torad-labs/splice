@@ -51,6 +51,7 @@ public sealed class InboundFrame {
         val text: String,
         val sessionId: String? = null,
         val replyAddress: String? = claimedAddress,
+        val journalAck: Boolean = false,
     ) : InboundFrame()
 
     public data class Receipt(

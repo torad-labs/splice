@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { Splice, freePort } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { slottedHead, turnOn } from "../desktop/lib/desktop.ts";
-import { appOnYes, deskJson } from "./lib/full.ts";
+import { deskJson } from "./lib/full.ts";
 
 setDefaultTimeout(180_000);
 
@@ -92,10 +92,7 @@ describe("df-features", () => {
   });
 
   test("splice desktop says the features of the mode Desktop is in", () => {
-    let r = s.cli(["desktop"]);
-    expect(r.out).toMatch(/^Features \(standard mode\):/m);
-    appOnYes(s);
-    r = s.cli(["desktop"]);
+    const r = s.cli(["desktop"]);
     expect(r.out).toMatch(/^Features \(app mode\):/m);
     for (const name of NAMES) expect([name, r.out.includes(name)]).toEqual([name, true]);
   });

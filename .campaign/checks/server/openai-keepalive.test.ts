@@ -3,7 +3,8 @@
 // then the whole answer ending with [DONE]; a refusal from the upstream after the stream opened arrives as an error
 // event in OpenAI's shape. A completion that asks for no stream still answers one JSON body.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { COMMAND, MODEL, Server } from "./lib/server.ts";
+import { completion } from "./lib/openai.ts";
+import { Server } from "./lib/server.ts";
 
 let srv: Server;
 let key = "";
@@ -15,12 +16,7 @@ afterAll(async () => {
   await srv?.dispose();
 }, 60_000);
 
-const chat = (body: Record<string, unknown>) =>
-  fetch(`${srv.base}/${COMMAND}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }], ...body }),
-  });
+const chat = (body: Record<string, unknown>) => fetch(completion(srv, key, body));
 
 // A streamed completion read to its end, with when its first byte came and its longest silence.
 async function streamed(body: Record<string, unknown> = {}) {

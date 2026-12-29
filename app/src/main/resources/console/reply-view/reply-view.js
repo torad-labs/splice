@@ -1074,6 +1074,7 @@ export function mount(container, { history = [], live = [] } = {}) {
     if (!t.summary) return;
     const ended = t.state === "ended";
     if (t.compact) t.summary.textContent = ended ? "Conversation compacted" : "Compacting…";
+    else if (t.suggestion) t.summary.textContent = "Suggested next message";
     else {
       t.summary.replaceChildren(el("span", "rv-turn-name", `Subagent · ${t.model || "model"}`));
       if (!ended) {
@@ -1084,10 +1085,19 @@ export function mount(container, { history = [], live = [] } = {}) {
     }
   };
 
+  /** A suggestion of what the person might say next stands until the session's next turn. */
+  const dropSuggestions = () => {
+    for (const t of [...turns.values()].filter((one) => one.suggestion)) {
+      turns.delete(t.id);
+      t.el.remove();
+    }
+  };
+
   const newTurn = (d) => {
-    const main = !d.agent && !d.compact;
+    const main = !d.agent && !d.compact && !d.suggestion;
+    if (!d.agent) dropSuggestions();
     const t = {
-      id: String(d.turn), message: d.message ?? null, model: d.model ?? null, agent: d.agent ?? null, compact: !!d.compact,
+      id: String(d.turn), message: d.message ?? null, model: d.model ?? null, agent: d.agent ?? null, compact: !!d.compact, suggestion: !!d.suggestion,
       main, state: "live", blocks: new Map(), held: new Map(), results: new Map(), snapshot: false, endedAt: 0, el: null,
       body: null, summary: null, tail: null,
     };
@@ -1095,7 +1105,7 @@ export function mount(container, { history = [], live = [] } = {}) {
       t.el = el("div", "rv-turn");
       t.body = t.el;
     } else {
-      t.el = fold(t.compact ? "rv-turn rv-compaction" : "rv-turn rv-subagent", "");
+      t.el = fold(t.compact ? "rv-turn rv-compaction" : t.suggestion ? "rv-turn rv-suggestion" : "rv-turn rv-subagent", "");
       t.summary = t.el.querySelector("summary");
       t.body = el("div", "rv-turn-body");
       t.el.append(t.body);

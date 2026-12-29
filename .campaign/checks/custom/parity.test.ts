@@ -15,6 +15,8 @@ setDefaultTimeout(120_000);
 let cli: TeamCli;
 let gw: Gateway;
 let s: Splice;
+/** The head's own port. Its command starts a session on the gateway, and its port still answers its key. */
+let headPort = 0;
 
 /** One turn as Claude Code sends it, with an earlier step and its reasoning, a thinking budget (the /effort pick) and a
  *  header the provider forwards. */
@@ -55,6 +57,7 @@ beforeAll(async () => {
   gw.open = true;
   // the window the local server reports is the one declared, so the boot probe of a local server takes it
   gw.servedWindow = 65_536;
+  headPort = await freePort();
   s = await Splice.boot(`
 [providers.acme]
 dialect = "openai-chat"
@@ -75,7 +78,7 @@ context_window = 65536
 
 [heads.acme]
 provider = "acme"
-port = ${await freePort()}
+port = ${headPort}
 discovery_prefix = "claude-acme--"
 pinned_model = "${MODEL}"
 [heads.acme.claude]
@@ -97,7 +100,7 @@ describe("cp-parity", () => {
     const extra = { "x-acme-trace": "trace-4242" };
 
     const head = await launch(s, "claude-acme-head");
-    const viaHead = await fetch(`${head.sets.ANTHROPIC_BASE_URL}/v1/messages`, {
+    const viaHead = await fetch(`http://127.0.0.1:${headPort}/v1/messages`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -112,13 +115,13 @@ describe("cp-parity", () => {
     });
     const headText = await viaHead.text();
     expect(viaHead.status, headText).toBe(200);
+    expect(gw.turnsWith(marker).length).toBe(1);
 
     const viaDoor = await doorRaw(await session(s), { ...turnBody(marker), model: `claude-acme--${MODEL}` }, { session: session_id, headers: extra });
     expect(viaDoor.status, viaDoor.body).toBe(200);
 
+    expect(gw.turnsWith(marker).length).toBe(2);
     const [a, b] = gw.turnsWith(marker);
-    expect(a).toBeDefined();
-    expect(b).toBeDefined();
     expect(bodyOf(b!)).toBe(bodyOf(a!));
     expect(headersOf(b!)).toEqual(headersOf(a!));
     expect(a!.headers["x-acme-team"]).toBe("core");
@@ -128,7 +131,7 @@ describe("cp-parity", () => {
   test("the session sees the same answer text on both", async () => {
     const marker = `cp-parity-answer-${crypto.randomUUID()}`;
     const head = await launch(s, "claude-acme-head");
-    const viaHead = await fetch(`${head.sets.ANTHROPIC_BASE_URL}/v1/messages`, {
+    const viaHead = await fetch(`http://127.0.0.1:${headPort}/v1/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": sessionKey(head) },
       body: JSON.stringify({ ...turnBody(marker), model: head.sets.ANTHROPIC_MODEL, stream: false }),
@@ -137,6 +140,7 @@ describe("cp-parity", () => {
     const text = (body: string) => ((JSON.parse(body) as { content?: { type: string; text?: string }[] }).content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("");
     expect(viaHead.status).toBe(200);
     expect(viaDoor.status).toBe(200);
-    expect(text(viaDoor.body)).toBe(text(await viaHead.text()));
+    expect(text(await viaHead.text())).toBe(gw.model.reply());
+    expect(text(viaDoor.body)).toBe(gw.model.reply());
   });
 });

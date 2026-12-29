@@ -15,6 +15,8 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.PeerStateFiles
+import splice.sessions.peer.journal.AcknowledgedMessage
+import splice.sessions.peer.journal.AcknowledgedRange
 import splice.sessions.peer.journal.PROGRESS_LOG
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.journal.PeerOutboxLog
@@ -84,7 +86,13 @@ public class PeerMailbox(
 
     override fun counts(name: String): InboxCounts = journal(name).counts().let { InboxCounts(it.total, it.unread) }
 
-    override fun ack(name: String, through: Long): Long = journal(name).ackThrough(through)
+    override fun ack(name: String, through: Long): AcknowledgedRange = journal(name).ackThrough(through)
+
+    override fun acknowledged(name: String): List<AcknowledgedMessage> = journal(name).acknowledged()
+
+    override fun told(name: String, seq: Long) {
+        journal(name).told(seq)
+    }
 
     override fun readCursor(name: String): Long = journal(name).readCursor()
 

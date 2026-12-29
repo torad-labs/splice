@@ -640,7 +640,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/PeerRegistryRecord.kt" to mapOf(
         "writeAtomic0600(" to 2,
     ),
-    // A peer's journal, outbox log and two cursors: every write package C makes is in this one file.
+    // A peer's journal, outbox log, cursors and acknowledged.json: every write package C makes is in this one file.
     "features/sessions/src/main/kotlin/splice/sessions/peer/journal/PeerJournalFiles.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
         "Files.move(" to 1,

@@ -18,6 +18,7 @@ internal class JournalCursors(dir: Path, private val files: PeerJournalFiles) {
     private val readFile: Path = dir.resolve(PEER_READ_CURSOR_FILE)
     private val webhookFile: Path = dir.resolve(PEER_WEBHOOK_CURSOR_FILE)
     private val codexFile: Path = dir.resolve(PEER_CODEX_CURSOR_FILE)
+    private val acknowledged = AcknowledgedMessages(dir, files)
 
     /** The seq of the last message a codex peer finished handing to its thread, or 0 before the first. */
     fun codex(): Long = numberIn(codexFile) ?: 0L
@@ -34,18 +35,31 @@ internal class JournalCursors(dir: Path, private val files: PeerJournalFiles) {
     /** The last seq the reader acknowledged, or 0. */
     fun read(): Long = numberIn(readFile) ?: 0L
 
-    /** Moves the read cursor up to [to], and never back; the cursor as it then stands. Two requests can acknowledge at
-     *  once, and so can two daemons while one hands over to the next, so the read, the compare and the write are one
-     *  step under a lock they all take. */
-    fun advanceRead(to: Long): Long {
+    /** Moves the read cursor up to [to], and never back; the part it moved past, which ends where the cursor then
+     *  stands. Two requests can acknowledge at once, and so can two daemons while one hands over to the next, so the
+     *  read, the compare and the write are one step under a lock they all take. Those of [messages] that this move
+     *  passes are kept as acknowledged. */
+    fun advanceRead(to: Long, messages: List<AcknowledgedMessage> = emptyList()): AcknowledgedRange {
         val before = read()
-        if (to <= before) return before
+        if (to <= before) return AcknowledgedRange(before, before)
         files.prepare()
         return TopologyFileLock.held(readFile) {
             val held = read()
-            if (to > held) files.writeNumber(readFile, to)
-            maxOf(held, to)
+            if (to > held) {
+                acknowledged.add(held, messages.filter { it.seq > held })
+                files.writeNumber(readFile, to)
+            }
+            AcknowledgedRange(held, maxOf(held, to))
         }
+    }
+
+    /** The messages kept as acknowledged, in seq order. */
+    fun acknowledged(): List<AcknowledgedMessage> =
+        if (acknowledged.any) TopologyFileLock.held(readFile) { acknowledged.upTo(read()) } else emptyList()
+
+    /** Keeps that the writer of the acknowledged message [seq] needs no more word of it. */
+    fun told(seq: Long) {
+        TopologyFileLock.held(readFile) { acknowledged.told(read(), seq) }
     }
 
     /** The last seq the webhook finished, or null when it never pushed or its cursor was reset. */

@@ -82,19 +82,18 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
 
     /** The journal is found by name, so the principal is checked once the body has come: a peer registered under the
      *  name meanwhile keeps its mail unread. The cursor moves before the writers of a Project chat's mail are told,
-     *  which can wait for a helper, and only the mail it moved past is told of. */
+     *  which can wait for a helper, and only the mail this ack moved it past is told of. */
     private suspend fun acked(principal: PeerPrincipal, through: Long?): PeerAnswer {
         authorized(principal)?.let { return it }
         if (through == null) {
             return PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
         }
         val mail = parts.mail ?: return PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
-        val before = mail.readCursor(principal.name)
-        val read = mail.ack(principal.name, through)
+        val range = mail.ack(principal.name, through)
         if (principal.name.startsWith("dp-")) {
-            parts.desktopDelivery?.acknowledge(principal.name, after = before, through = read)
+            parts.desktopDelivery?.acknowledge(principal.name, range.after, range.through)
         }
-        return PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", read) })
+        return PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", range.through) })
     }
 
     /** GET /api/peers/self/sent/{msgId}: the send's outcome and the receipt that came back for it, if one did. A
@@ -114,18 +113,23 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         }
     }
 
+    /** A Project chat got [id] when its command started, or when the chat itself acknowledged it: the receipt says
+     *  which. */
     private fun withDesktopReceipt(sender: String, id: String, record: JsonObject): JsonObject {
         val target = record["to"] as? JsonObject
         val peer = JsonScalars.str(target, "name")?.takeIf { it.startsWith("dp-") } ?: return record
         if (JsonScalars.str(record, "status") !in setOf("accepted", "queued")) return record
-        val at = parts.desktopDelivery?.confirmedAt(peer, id, sender) ?: return record
+        val started = parts.desktopDelivery?.confirmedAt(peer, id, sender)
+        val at = started
+            ?: parts.mail?.acknowledged(peer)?.lastOrNull { it.id == id && it.from == sender }?.at
+            ?: return record
         return buildJsonObject {
             record.forEach { (key, value) -> put(key, value) }
             put("status", "delivered")
             put("reason", JsonNull)
             putJsonObject("receipt") {
                 put("status", "delivered")
-                put("source", "desktop")
+                put("source", if (started != null) "desktop" else "inbox")
                 put("at", at)
             }
         }

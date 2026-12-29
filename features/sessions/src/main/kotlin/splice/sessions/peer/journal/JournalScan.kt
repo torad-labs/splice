@@ -80,6 +80,17 @@ internal class JournalScan(private val live: Path, private val rolled: Path) {
         return 0L
     }
 
+    /** The messages after [after], up to and with [through], in seq order. */
+    fun messages(after: Long, through: Long): List<JsonObject> {
+        val found = TreeMap<Long, JsonObject>()
+        for (file in listOf(live, rolled)) {
+            each(file) { seq, record ->
+                if (seq in (after + 1)..through && JournalLines.isKind(record, PEER_KIND_MESSAGE)) found[seq] = record
+            }
+        }
+        return found.values.toList()
+    }
+
     /** The seq of the message with [id], or null when neither file holds it. */
     fun seqOfMessage(id: String): Long? {
         var found: Long? = null

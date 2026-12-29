@@ -16,7 +16,7 @@ internal const val PEER_KIND_WEBHOOK: String = "webhook"
 internal const val PEER_KIND_CODEX: String = "codex"
 internal const val PEER_OUTCOME_PUSHED: String = "pushed"
 internal const val PEER_OUTCOME_FAILED: String = "failed"
-private const val PEER_CHECK_REGISTERED = "registered"
+internal const val PEER_CHECK_REGISTERED: String = "registered"
 private const val PEER_CHECK_UNREGISTERED = "unregistered"
 
 internal object JournalRecords {

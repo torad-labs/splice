@@ -8,10 +8,8 @@ import splice.core.failure.FailureCause
 import splice.core.failure.FailureEvidence
 import splice.core.failure.Moment
 import splice.core.failure.Position
-import splice.core.failure.ProtocolFault
 import splice.core.failure.Tear
 import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.upstream.failure.CodeModeInfrastructureException
@@ -26,12 +24,7 @@ internal class CodeModeRuntimeFailures(private val registry: CodexCodeModeRegist
     fun poison(record: CodeModeRecord, message: String): TurnOutcome.Failure {
         record.live.cellStartedAt = null
         registry.lose(record, message)
-        return TurnOutcome.Failure(
-            cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE),
-            at = Position(Moment.MID_CONTENT, streamBegan = true),
-            evidence = FailureEvidence(message),
-            salvagedUsage = noRequestUsage,
-        )
+        return CodeModeRejection.state(message)
     }
 
     fun lostMessage(record: CodeModeRecord): String =

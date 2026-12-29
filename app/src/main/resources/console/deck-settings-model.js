@@ -3,7 +3,7 @@
    USER-LANGUAGE.md); every value, its source, whether it waits for a restart, and every figure are the daemon's.
 
    Reads: GET /api/config (effective values, layers, knobs with scope, disposition, editable), /api/heads (each command's
-   gate), /api/alerts, /api/upgrade, /api/sessions, /api/mcp and /api/mcp/memory, /api/kept/stores, /api/kept/labels,
+   gate), /api/alerts, /api/budgets, /api/upgrade, /api/sessions, /api/mcp and /api/mcp/memory, /api/kept/stores, /api/kept/labels,
    /api/kept/edges, /api/history, /api/projects, /api/topology, and per command one GET /api/perf/turns with its week's
    questions as asks (the counts Settings has always read) and one with peak=1 for today's peak.
    Writes: PATCH /api/config (?head=<key> for one command's own value), PUT /api/alerts, PUT /api/topology (MCP sharing),
@@ -13,7 +13,6 @@ window.SETTINGS_LIVE = (() => {
   'use strict';
   const SEC = 1000, MIN = 60000, HR = 3600000, MB = 1048576, DAY = 864e5, ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const enc = encodeURIComponent;
-  const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   const dur = ms => (ms == null ? '—' : ms >= HR ? `${+(ms / HR).toFixed(1)} h` : ms >= 2 * MIN || ms % MIN === 0 ? `${+(ms / MIN).toFixed(1)} min` : `${Math.round(ms / SEC)} s`);
   const exact = ms => { const m = Math.floor(ms / MIN), s = Math.round((ms % MIN) / SEC); return m ? `${m} min${s ? ` ${s} s` : ''}` : `${s} s`; };
   const bytes = b => (b == null ? '—' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`);
@@ -37,9 +36,10 @@ window.SETTINGS_LIVE = (() => {
   const ON = { quotaPoll: 'auto', keepTranscriptCopies: true, perfCollectionEnabled: true };
   const PENDING_KEY = 'splice-settings-at-restart';
 
-  const S = { configRead: false, fmt: { dur, bytes, exact }, knobs: [], commands: [], week: {}, mcp: { shared: true, bytesNow: null, bytesIfShared: null, servers: [], sessions: null, harnesses: null },
+  const S = { configRead: false, budgetProblems: [], fmt: { dur, bytes, exact }, knobs: [], commands: [], week: {}, mcp: { shared: true, bytesNow: null, bytesIfShared: null, servers: [], sessions: null, harnesses: null },
     data: { stores: [] }, projects: { read: false, list: [], folders: [] }, alerts: { command: null, desktop: false, webhook: null }, version: { installed: null, previous: null, latest: null },
-    paths: {}, running: { requests: 0, cutRequests: 0, sessions: 0 }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null,
+    // null: splice did not say
+    paths: {}, running: { requests: null, cutRequests: null, sessions: null }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null,
     // the modes splice carries, as GET /api/modes lists them (modes/README.md); null until read, or when splice did not answer
     modes: null };
   let K = {};
@@ -89,7 +89,7 @@ window.SETTINGS_LIVE = (() => {
   S.save = async (key, to, cmd = null) => {
     const needsRestart = K[key]?.restart;
     const res = await API.patch('/api/config' + (cmd ? '?head=' + enc(cmd) : ''), { [key]: to });
-    if (!res.ok) return { state: 'refused', why: why(res) };
+    if (!res.ok) return { state: 'refused', why: Deck.why(res) };
     const rejected = res.body && res.body.rejected && res.body.rejected[key];
     if (rejected) return { state: 'refused', why: typeof rejected === 'string' ? rejected : rejected.reason || 'Not saved' };
     const provider = res.body?.provider;
@@ -114,7 +114,7 @@ window.SETTINGS_LIVE = (() => {
     return { state: b.state === 'refused' ? 'refused' : (a && a.state === 'restart') || b.state === 'restart' ? 'restart' : 'applied', why: b.why };
   };
   const listOf = key => String(S.valueOf(key) || '').split(':').filter(Boolean);
-  S.folders = key => listOf(key);
+  S.folders = listOf;
   S.addFolder = (key, path) => (listOf(key).includes(path) ? Promise.resolve({ state: 'applied' }) : S.save(key, [...listOf(key), path].join(':')));
   S.removeFolder = (key, path) => S.save(key, listOf(key).filter(p => p !== path).join(':'));
   S.projectsUnder = path => S.projects.list.filter(p => p.root !== path && p.root.startsWith(path + '/')).length;
@@ -178,7 +178,7 @@ window.SETTINGS_LIVE = (() => {
     const m = (S.modes || []).find(x => x.name === name);
     if (!m) return { state: 'refused', why: 'No such mod' };
     const res = await API.put('/api/modes/' + encodeURIComponent(name), { heads: { [cmd]: m.on && on === m.on.value ? null : on } });
-    if (!res.ok || !res.body || res.body.name !== name) return { state: 'refused', why: why(res) };
+    if (!res.ok || !res.body || res.body.name !== name) return { state: 'refused', why: Deck.why(res) };
     S.modes = S.modes.map(x => (x.name === name ? res.body : x));
     return { state: 'applied' };
   };
@@ -195,7 +195,7 @@ window.SETTINGS_LIVE = (() => {
       if (Object.keys(clear).length) body.heads = clear;
     }
     const res = await API.put('/api/modes/' + encodeURIComponent(name), body);
-    if (!res.ok || !res.body || res.body.name !== name) return { state: 'refused', why: why(res) };
+    if (!res.ok || !res.body || res.body.name !== name) return { state: 'refused', why: Deck.why(res) };
     S.modes = S.modes.map(x => (x.name === name ? res.body : x));
     return { state: 'applied' };
   };
@@ -215,11 +215,14 @@ window.SETTINGS_LIVE = (() => {
     if (failures.length) return { state: 'refused', why: failures.join('; ') };
     return { state: 'applied', word: want ? 'All on' : 'All off' };
   };
-  /** MCP servers shared (one instance for all sessions) or one per session: [daemon] mcp_share, mcp_hosting cleared when on */
+  /** MCP servers shared (one instance for all sessions) or one per session: [daemon] mcp_share, mcp_hosting cleared when on.
+   *  The PUT writes the whole of splice.toml, so it starts from the file as it is now, never from this page's last read. */
   S.setShare = async on => {
-    const t = structuredClone(S.topology || {}); t.daemon = { ...(t.daemon || {}), mcp_share: on }; if (on) delete t.daemon.mcp_hosting;
+    const now = await API.get('/api/topology');
+    if (!now.ok) return { state: 'refused', why: Deck.why(now) };
+    const t = now.body.topology; t.daemon = { ...t.daemon, mcp_share: on }; if (on) delete t.daemon.mcp_hosting;
     const res = await API.put('/api/topology', { topology: t });
-    if (!res.ok || (res.body && res.body.ok === false)) return { state: 'refused', why: (res.body && res.body.findings && res.body.findings.length) ? 'Config error' : why(res) };
+    if (!res.ok || (res.body && res.body.ok === false)) return { state: 'refused', why: (res.body && res.body.findings && res.body.findings.length) ? 'Config error' : Deck.why(res) };
     S.topology = t; S.mcp.shared = on;
     return { state: res.body && res.body.restart_required ? 'restart' : 'applied' };
   };
@@ -229,7 +232,7 @@ window.SETTINGS_LIVE = (() => {
     if (Array.isArray(sources) && sources.length) body.sources = sources;
     if (Array.isArray(servers) && servers.length) body.servers = servers;
     const res = await API.post('/api/mcp/harnesses/import', body);
-    if (!res.ok || !res.body || res.body.ok === false) return { state: 'refused', why: why(res) };
+    if (!res.ok || !res.body || res.body.ok === false) return { state: 'refused', why: Deck.why(res) };
     if (res.body.state) S.mcp.harnesses = res.body.state;
     S.deck = deck();
     const n = res.body.imported || 0;
@@ -261,7 +264,7 @@ window.SETTINGS_LIVE = (() => {
     if (res.body && res.body.state) { S.mcp.harnesses = res.body.state; S.deck = deck(); }
     if (!res.ok || !res.body || res.body.ok === false) {
       const bad = res.body && Array.isArray(res.body.outcomes) ? res.body.outcomes.find(o => !o.ok) : null;
-      return { state: 'refused', why: (bad && bad.detail) || why(res) };
+      return { state: 'refused', why: (bad && bad.detail) || Deck.why(res) };
     }
     const outcomes = Array.isArray(res.body.outcomes) ? res.body.outcomes : [];
     const kept = outcomes.filter(o => Array.isArray(o.kept) && o.kept.length).map(o => ({ harness: o.harness, names: o.kept }));
@@ -271,11 +274,11 @@ window.SETTINGS_LIVE = (() => {
   S.setAlert = async (outlet, value) => {
     const next = { desktop: outlet === 'desktop' ? !!value : !!S.alerts.desktop, webhook_url: outlet === 'webhook' ? value || null : S.alerts.webhook || null };
     const res = await API.put('/api/alerts', next);
-    if (!res.ok) return { state: 'refused', why: why(res) };
+    if (!res.ok) return { state: 'refused', why: Deck.why(res) };
     S.alerts.desktop = !!res.body.desktop; S.alerts.webhook = res.body.webhook_url || null;
     return { state: 'applied' };
   };
-  S.testAlert = async () => { const res = await API.post('/api/alerts/test', {}); return res.ok ? { state: 'applied', word: 'Sent' } : { state: 'refused', why: why(res) }; };
+  S.testAlert = async () => { const res = await API.post('/api/alerts/test', {}); return res.ok ? { state: 'applied', word: 'Sent' } : { state: 'refused', why: Deck.why(res) }; };
   /** what a shorter keep deletes: usage history asks splice (GET /api/history?days=), the others are read from what the store holds */
   S.wouldDelete = async (key, v) => {
     if (key === 'historyRetentionDays') {
@@ -301,18 +304,18 @@ window.SETTINGS_LIVE = (() => {
       do { res = await API.get(path); } while (res.status === 202 && res.body?.deletion === receipt);
     }
     if (cutoff != null || receipt) await S.read();
-    if (!res.ok || res.status === 202) return { state: 'refused', why: why(res) };
+    if (!res.ok || res.status === 202) return { state: 'refused', why: Deck.why(res) };
     if (other) return { state: 'refused', why: 'Another change finished. Review the refreshed count and confirm your window.' };
     if (res.body?.not_deleted) return { state: 'saved', word: 'Saved. Could not trim ' + res.body.not_deleted };
     confirm({ key: 'historyRetentionDays', to: v });
     S.knobs = Object.values(K);
     return { state: 'applied' };
   };
-  S.checkVersion = async () => { const res = await API.post('/api/upgrade/check', {}); if (res.ok) readVersion(res.body); return res.ok ? { state: 'applied' } : { state: 'refused', why: why(res) }; };
+  S.checkVersion = async () => { const res = await API.post('/api/upgrade/check', {}); if (res.ok) readVersion(res.body); return res.ok ? { state: 'applied' } : { state: 'refused', why: Deck.why(res) }; };
 
   S.startUpgrade = async body => {
     const res = await API.post('/api/upgrade', body);
-    return res.ok ? { state: 'applied', word: body.rollback ? 'Rolling back' : 'Upgrading' } : { state: 'refused', why: why(res) };
+    return res.ok ? { state: 'applied', word: body.rollback ? 'Rolling back' : 'Upgrading' } : { state: 'refused', why: Deck.why(res) };
   };
   S.upgrade = () => S.startUpgrade({ to: S.version.latest });
   S.goBack = () => S.startUpgrade({ rollback: true });
@@ -329,7 +332,7 @@ window.SETTINGS_LIVE = (() => {
     else if (mode === true || mode === 'now') query.set('now', '1');
     for (const name of leave) query.append('leave_out', name);
     const res = await API.post('/api/daemon/restart' + (query.size ? '?' + query : ''), {});
-    if (!res.ok) return { state: 'refused', why: why(res), losing: res.body?.would_switch_off };
+    if (!res.ok) return { state: 'refused', why: Deck.why(res), losing: res.body?.would_switch_off };
     if (res.body && typeof res.body.hands_over === 'boolean') S.restartState.handsOver = res.body.hands_over;
     for (let i = 0; i < 90; i++) {
       await new Promise(r => setTimeout(r, 2000));
@@ -340,6 +343,8 @@ window.SETTINGS_LIVE = (() => {
   };
 
   /* ---------- the page's deck: every word it shows, and how settings group (prototype settings/deck.ts) ---------- */
+  // the busiest first; a peak splice did not give stands before the commands that had no request
+  const gateRank = r => r.peak ?? 0.5;
   function deck() {
     const wk = Object.values(S.week), sum = f => (wk.length && wk.every(w => f(w) != null) ? wk.reduce((n, w) => n + f(w), 0) : null);
     const longest = wk.length ? Math.max(0, ...wk.map(w => w.longestSilenceMs || 0)) : null;
@@ -370,7 +375,7 @@ window.SETTINGS_LIVE = (() => {
       { id: 'capacity', title: 'Agent settings', items: [
         { id: 'maxInflight', kind: 'perCommandLimit', key: 'maxInflight', label: 'Concurrent requests',
           stops: steps([4, 8, 12, 16, 24, 32, 64, 100, 0], v => (v === 0 ? 'No limit' : String(v))),
-          rows: S.commands.map(c => ({ cmd: c.key, peak: (S.week[c.key] || {}).peakToday || 0 })).sort((a, b) => b.peak - a.peak), busy },
+          rows: S.commands.map(c => ({ cmd: c.key, peak: S.week[c.key]?.peakToday ?? null })).sort((a, b) => gateRank(b) - gateRank(a)), busy },
         { id: 'maxQueued', kind: 'steps', key: 'maxQueued', label: 'Queue size', hint: 'Requests waiting for a free slot; extra are rejected', stops: steps([128, 256, 512, 1024, 0], v => (v === 0 ? 'No limit' : String(v))) },
         { id: 'maxRequestBytes', kind: 'steps', key: 'maxRequestBytes', label: 'Max request size', stops: steps([8 * MB, 16 * MB, 32 * MB, 64 * MB], v => `${v / MB} MB`) },
         { id: 'requestReadTimeoutMs', kind: 'steps', key: 'requestReadTimeoutMs', label: 'Upload timeout', adv: true, stops: steps([10 * SEC, 30 * SEC, 60 * SEC, 2 * MIN, 5 * MIN], dur) },
@@ -380,7 +385,7 @@ window.SETTINGS_LIVE = (() => {
       { id: 'limits', title: 'Usage alerts', items: [
         { id: 'planPoll', kind: 'combo', label: 'Plan usage refresh', keys: ['quotaPoll', 'quotaPollIntervalMs'], stops: [{ v: 'off', label: 'Off' }, ...steps([MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN], v => `Every ${dur(v)}`)] },
         { id: 'usageWarnPct', kind: 'steps', key: 'usageWarnPct', label: 'Alert threshold', stops: steps([50, 70, 80, 90, 95], v => `${v}%`) },
-        { id: 'budgetDefaultAction', kind: 'pick', key: 'budgetDefaultAction', label: 'When a budget runs out', options: [{ v: 'warn', label: 'Alert only' }, { v: 'block', label: 'Block requests' }] },
+        { id: 'budgetDefaultAction', kind: 'pick', key: 'budgetDefaultAction', label: 'When a budget runs out', options: [{ v: 'warn', label: 'Alert only' }, { v: 'block', label: 'Block requests' }], problems: S.budgetProblems },
         { id: 'sessionWake', kind: 'pick', key: 'sessionWake', label: 'Sessions stopped by a limit', hint: 'They go on at a new login or their stated reset. Wake adds: another login has room', options: [{ v: 'list', label: 'Only list the rest' }, { v: 'on', label: 'Wake' }, { v: 'off', label: 'Off' }] },
         { id: 'alerts', kind: 'outlets', label: 'Send alerts to', outlets: [
           { id: 'command', label: 'Command', value: S.alerts.command ? 'On' : 'Not set', source: 'splice.toml', readOnly: true },
@@ -506,11 +511,22 @@ window.SETTINGS_LIVE = (() => {
     }
     return next;
   }
+  /** what is running now, from /api/heads and /api/daemon/restart: null where splice did not answer, never zero */
+  function setRunning(hd, rst) {
+    S.restartState = { status: (rst && rst.status) || 'idle', handsOver: !!(rst && rst.hands_over), drainMs: (rst && rst.drain_ms) ?? null, compactions: (rst && rst.compactions) || 0 };
+    // A listener and a gateway route can share a key but have independent in-flight requests.
+    const routes = hd && [...(hd.heads || []), ...(hd.providers || [])];
+    const count = rows => rows.reduce((n, r) => n + (r.gate?.inflight || 0), 0);
+    S.running.requests = routes && count(routes);
+    S.running.cutRequests = routes && (S.restartState.handsOver ? count(routes.filter(r => r.hands_over === false)) : S.running.requests);
+  }
+  /** reads what is running again, for a question that is about this moment */
+  S.readRunning = async () => setRunning(...await Promise.all(['/api/heads', '/api/daemon/restart'].map(get)));
   S.read = async () => {
     const changes = duringRead = [];
-    const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, hrRes] = await Promise.all([
+    const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, bud, hrRes] = await Promise.all([
       ...['/api/config', '/api/heads', '/api/alerts', '/api/upgrade', '/api/sessions',
-        '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run'].map(get),
+        '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run', '/api/budgets'].map(get),
       API.get('/api/mcp/harnesses'),
     ]);
     const topology = topo?.stale ? null : topo?.topology;
@@ -525,15 +541,12 @@ window.SETTINGS_LIVE = (() => {
     S.knobs = Object.values(K);
     S.configRead = cfg && S.knobs.some(k => k.key !== 'historyRetentionDays');
     const cfgOf = (key, cmd) => S.valueOf(key, cmd);
-    S.restartState = { status: (rst && rst.status) || 'idle', handsOver: !!(rst && rst.hands_over), drainMs: (rst && rst.drain_ms) ?? null, compactions: (rst && rst.compactions) || 0 };
     S.upgradeRun = (upr && upr.run) || null;
-    // A listener and a gateway route can share a key but have independent in-flight requests.
-    const routes = [...(hd?.heads || []), ...(hd?.providers || [])];
-    const count = rows => rows.reduce((n, r) => n + (r.gate?.inflight || 0), 0);
-    S.running.requests = count(routes);
-    S.running.cutRequests = S.restartState.handsOver ? count(routes.filter(r => r.hands_over === false)) : S.running.requests;
-    S.running.sessions = ((ss && ss.sessions) || []).filter(s => s.availability === 'live').length;
+    setRunning(hd, rst);
+    S.running.sessions = ss && (ss.sessions || []).filter(s => s.availability === 'live').length;
     if (al) S.alerts = { command: S.alerts.command, desktop: !!al.desktop, webhook: al.webhook_url || null };
+    // budgets.json as splice read it: that no budget applies (unreadable is the log's sentence, which doctor prints), or each row that is not in force
+    if (bud) S.budgetProblems = [bud.unreadable && "splice can't read budgets.json, so no budget applies until the file is fixed. Run splice doctor to see why.", ...(bud.wrong_rows || []).map(w => `budgets.json, ${w.reason}`)].filter(Boolean);
     S.topology = topo && topo.topology ? topo.topology : S.topology;
     const daemon = (S.topology && S.topology.daemon) || {};
     S.alerts.command = daemon.alert_command ? true : null;
@@ -565,9 +578,14 @@ window.SETTINGS_LIVE = (() => {
   };
   let onWeek = () => {};
   S.onWeek = fn => { onWeek = fn; };
+  let weekAsked = 0, weekShown = 0;
   async function readWeekAll(cfgOf) {
-    const got = await Promise.all(S.commands.map(c => readWeek(c, cfgOf)));
-    S.week = Object.fromEntries(S.commands.map((c, i) => [c.key, got[i]]));
+    // the commands as they were asked about: the list can change while the answers are on their way
+    const ask = ++weekAsked, asked = S.commands;
+    const got = await Promise.all(asked.map(c => readWeek(c, cfgOf)));
+    if (ask < weekShown) return; // a later read has landed already
+    weekShown = ask;
+    S.week = Object.fromEntries(asked.map((c, i) => [c.key, got[i]]).filter(([key]) => S.commands.some(c => c.key === key)));
     S.deck = deck();
     onWeek();
   }

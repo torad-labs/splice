@@ -29,14 +29,14 @@ class StatuslineGitRootTest {
 
     @Test
     fun `a symlink under a trusted root pointing outside the roots is rejected`(@TempDir tmpDir: Path) {
-        // /usr exists on every Linux host and is NOT under $HOME or /tmp — the review's concrete
-        // "/tmp/link -> /outside/roots" escape. The link itself lexically sits under /tmp (trusted),
-        // so only realpath resolution reveals the escape: the old startsWith check passed this.
+        // The link's own path sits under the one trusted root and only its target, /usr, is outside, so nothing but
+        // realpath resolution can turn it away.
         val outside = Paths.get("/usr")
         assumeTrue(Files.isDirectory(outside), "/usr must exist to serve as an outside-roots target")
         val link = tmpDir.resolve("repo-link")
         Files.createSymbolicLink(link, outside)
-        assertNull(untrusting.safeCwd(link.toString()), "a symlink escaping the trusted roots must not run git")
+        val trusting = StatuslineGit(listOf(tmpDir.toString()))
+        assertNull(trusting.safeCwd(link.toString()), "a symlink escaping the trusted roots must not run git")
     }
 
     @Test

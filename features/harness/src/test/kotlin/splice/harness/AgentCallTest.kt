@@ -45,6 +45,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -162,6 +163,86 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a client that brings its own tool of a kept call's name gets the model's calls of it`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        model()
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        rig.messages = { stream(call("toolu_own")) }
+
+        val copy = """{"role":"assistant","content":[${text(ASKING).block},${text(ANSWER).block}]}"""
+        val held = opening("Fix the bug").dropLast(1) + ",$copy,$GO_ON]"
+        val stream = rig.send(head, Turn("s1", held, toolNames = listOf("Read", TOOL)))
+
+        assertTrue("toolu_own" in stream, stream)
+        assertEquals(listOf("s1"), rig.asked.map { it.session }, "the worker answered the client's own tool")
+        assertTrue(CALL_ID in rig.provider.last(), "the answered call goes back: ${rig.provider.last()}")
+    }
+
+    @Test
+    fun `a port that offers only guidance still has it placed`() = runBlocking {
+        val port = object : AgentToolPort {
+            override suspend fun offer(session: AgentSession) = AgentOffer(prompts = listOf("Follow the house style."))
+
+            override suspend fun answer(tool: String, input: JsonObject, session: AgentSession) =
+                AgentToolAnswer("no such tool", error = true)
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(tools = port))
+
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        val sent = Json.parseToJsonElement(rig.provider.single()).jsonObject
+        assertTrue("Follow the house style." in sent["system"].toString(), sent.toString())
+    }
+
+    @Test
+    fun `a turn that fails after an answered call still counts what the call's round wrote`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        val failed = """{"type":"error","error":{"type":"invalid_request_error","message":"no"}}"""
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) "event: error\ndata: $failed\n\n" else stream(text(ASKING), call())
+        }
+
+        val reply = rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        assertTrue("event: error" in reply, reply)
+        rig.awaitUntil("the turn's row is written") { rig.perfRows(head).isNotEmpty() }
+        assertEquals(JsonPrimitive(2), rig.perfRows(head).single()["out_tokens"], "the first round wrote 2 tokens")
+    }
+
+    @Test
+    fun `two messages that both read as the answer get neither of them its calls back`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        model()
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        rig.messages = { null }
+
+        val copy = """{"role":"assistant","content":[${text(ASKING).block},${text(ANSWER).block}]}"""
+        rig.send(head, Turn("s1", opening("Fix the bug").dropLast(1) + ",$copy,$GO_ON,$copy,$GO_ON]"))
+
+        assertFalse(CALL_ID in rig.provider.last(), rig.provider.last())
+    }
+
+    @Test
+    fun `a session's kept calls survive a daemon that could not read them`() = runBlocking {
+        rig.head(listOf(advisor())).also { model() }.let { rig.send(it, Turn("s1", opening("Fix the bug"))) }
+        val record = Files.list(tmp.resolve("records/agent-calls")).use { all ->
+            all.filter { it.toString().endsWith(".json") }.toList().single()
+        }
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("-w-------"))
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) stream(text("Another answer.")) else stream(call("toolu_second"))
+        }
+        rig.send(rig.head(listOf(advisor())), Turn("s1", opening("Add a flag")))
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("rw-------"))
+
+        rig.messages = { null }
+        val copy = """{"role":"assistant","content":[${text(ASKING).block},${text(ANSWER).block}]}"""
+        rig.send(rig.head(listOf(advisor())), Turn("s1", opening("Fix the bug").dropLast(1) + ",$copy,$GO_ON]"))
+
+        assertTrue(CALL_ID in rig.provider.last(), rig.provider.last())
+    }
+
+    @Test
     fun `a worker that fails gives the model a result saying so, and the turn goes on`() = runBlocking {
         val head = rig.head(listOf(advisor()))
         model()
@@ -196,9 +277,9 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
 
         val sent = rig.lastMessages()
         assertEquals(made, sent.take(made.size), "the answered call and its result are put back")
-        val (last, next) = sent.drop(made.size)
-        assertEquals(listOf(Json.parseToJsonElement(text(ANSWER).block)), last.getValue("content").jsonArray.toList())
-        assertEquals("user", next.string("role"))
+        val answer = """{"role":"assistant","content":[${text(ANSWER).block}]}"""
+        val after = listOf(answer, GO_ON).map { Json.parseToJsonElement(it) }
+        assertEquals(after, sent.drop(made.size), "the cut call is left out")
     }
 
     @Test

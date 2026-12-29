@@ -1,7 +1,6 @@
 package splice.dialect.responses.reasoning
 
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.turn.GatewayCustomCall
@@ -17,6 +16,7 @@ internal class ResponsesNativePrefix(body: CharSequence) {
     val ownership = ResponsesNativeOwnership(textOwner)
     val delivered = ResponsesDeliveredHistory(textOwner)
     private val terminalTail = ResponsesNativeTail()
+    private val matching = ResponsesNativeMatching()
     private val items = mutableListOf<NativePrefixItem>()
     private val completedIds = hashSetOf<String>()
     private val pending = sortedMapOf<Int, ResponsesTextRanges>()
@@ -29,12 +29,12 @@ internal class ResponsesNativePrefix(body: CharSequence) {
     fun delta(index: Int, text: String) {
         bufferedDelta(index, text)
         delivered.text(index, text)
-        checkCapacity()
+        ownership.checkCapacity()
     }
 
     fun bufferedDelta(index: Int, text: String) {
         pending.getOrPut(index, textOwner::borrow).append(text.length)
-        checkCapacity()
+        ownership.checkCapacity()
     }
 
     /** Keep complete upstream snapshots separately from the text the client actually received. */
@@ -55,7 +55,7 @@ internal class ResponsesNativePrefix(body: CharSequence) {
         }
         val fresh = retain(captured, index, streamed)
         if (fresh) delivered.item(captured, index)
-        checkCapacity()
+        ownership.checkCapacity()
         return knownSuffix(captured, streamed, fresh)
     }
 
@@ -63,7 +63,7 @@ internal class ResponsesNativePrefix(body: CharSequence) {
         val id = JsonScalars.str(item, "id")
         if (id != null && !completedIds.add(id)) return false
         ownership.retain(item, index, observed)
-        checkCapacity()
+        ownership.checkCapacity()
         items.add(NativePrefixItem(index, item))
         return true
     }
@@ -95,14 +95,14 @@ internal class ResponsesNativePrefix(body: CharSequence) {
         if (callAt < 0) return
         val terminal = complete.take(callAt).filter(::replayable)
         val before = sealed ?: snapshot()
-        val known = before.associateBy(::identity)
-        val anonymous = anonymousMatches(before, terminal)
-        val matched = terminal.mapNotNull { known[identity(it)] ?: anonymous[it] }
+        val known = before.associateBy(matching::identity)
+        val anonymous = matching.anonymous(before, terminal)
+        val matched = terminal.mapNotNull { known[matching.identity(it)] ?: anonymous[it] }
         if (matched == before) {
-            val reconciled = terminal.map { candidate -> known[identity(candidate)] ?: candidate }
-            val added = terminal.filter { identity(it) !in known }
+            val reconciled = terminal.map { candidate -> known[matching.identity(candidate)] ?: candidate }
+            val added = terminal.filter { matching.identity(it) !in known }
             added.forEachIndexed { index, item -> ownership.retain(item, index, null) }
-            checkCapacity()
+            ownership.checkCapacity()
             boundary = boundary ?: callAt
             sealed = reconciled
         }
@@ -112,22 +112,6 @@ internal class ResponsesNativePrefix(body: CharSequence) {
         }
     }
 
-    /** Exact text is an anchor only when unique on both sides; known anchors must retain their order. */
-    private fun anonymousMatches(before: List<JsonObject>, terminal: List<JsonObject>): Map<JsonObject, JsonObject> {
-        val anonymous = before.filter { JsonScalars.str(it, "id") == null }.groupBy(::messageKey)
-        val candidates = terminal.groupBy(::messageKey)
-        return anonymous.filterKeys { it != null }.filterValues { it.size == 1 }.mapNotNull { (key, entries) ->
-            candidates[key]?.singleOrNull()?.let { it to entries.single() }
-        }.toMap()
-    }
-
-    private fun messageKey(item: JsonObject): String? =
-        if (JsonScalars.str(item, "type") == NATIVE_MESSAGE_TYPE && JsonScalars.str(item, "role") == "assistant") {
-            ResponsesMessageText.text(item).takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-
     fun snapshot(): List<JsonObject> = sealed ?: buildList {
         val end = boundary ?: Int.MAX_VALUE
         val completed = items.filter { it.index < end }
@@ -135,12 +119,6 @@ internal class ResponsesNativePrefix(body: CharSequence) {
             it < end
         }.map { (index, text) -> NativePrefixItem(index, message(text.materialize())) }
         addAll((completed + unfinished).sortedBy { it.index }.map { it.item })
-    }
-
-    private fun identity(item: JsonObject): JsonElement = item["id"] ?: item
-
-    private fun checkCapacity() {
-        ownership.checkCapacity()
     }
 
     private fun replayable(item: JsonObject): Boolean = when (JsonScalars.str(item, "type")) {

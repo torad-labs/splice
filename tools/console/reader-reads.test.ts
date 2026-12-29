@@ -77,7 +77,7 @@ async function reads(path: string, root: string, theme: "night" | "day"): Promis
         if (kind in out) continue;
         const g = ground(el), f = over(rgba(getComputedStyle(el).color), g);
         const [hi, lo] = [lum(f), lum(g)].sort((p, q) => q - p);
-        out[kind] = Math.round(((hi! + 0.05) / (lo! + 0.05)) * 100) / 100;
+        out[kind] = (hi! + 0.05) / (lo! + 0.05);
       }
       return out;
     }, root);
@@ -95,7 +95,7 @@ for (const [name, path, root] of [
       const got = await reads(path, root, theme);
       // the code this draws has a keyword, a string, a number, a type and a comment in it
       for (const kind of ["hljs-keyword", "hljs-string", "hljs-number", "hljs-title class_", "hljs-comment"]) bunExpect(Object.keys(got)).toContain(kind);
-      const faint = Object.entries(got).filter(([, ratio]) => ratio < 4.5);
+      const faint = Object.entries(got).filter(([, ratio]) => ratio < 4.5).map(([kind, ratio]) => `${kind} ${ratio.toFixed(3)}`);
       bunExpect(faint).toEqual([]);
     }, 40_000);
   }

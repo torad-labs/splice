@@ -1,4 +1,5 @@
 // User-visible contract checks. The orchestrator runs this with integrated validation.
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { response, summary, settings } from './fixtures.mjs';
 async function open(page, state = 'partial') {
@@ -71,23 +72,37 @@ test('snapshots are bounded, content-free and visibly insufficient for matched c
   await expect(page.locator('.pc-message')).toContainText('imported');
   const stored = await page.evaluate(() => localStorage.getItem('splice-performance-baselines-v1'));
   expect(stored).not.toContain('SECRET-FIXTURE');
+  const importedDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export JSON' }).click();
+  const exported = await readFile(await (await importedDownload).path(), 'utf8');
+  expect(exported).not.toContain('SECRET-FIXTURE');
+  expect(JSON.parse(exported)).toMatchObject({ format: 'splice-performance-baseline', version: 2, name: 'Imported', summary: { counts: { known_arrivals: 138 }, query: { objective_id: 'interactive' } } });
   await page.getByRole('button', { name: 'Apply saved cohort' }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
 });
 test('profile start, stop, status and authenticated artifact controls show returned states', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('splice-console-access-key', 'fixture-access-key'));
   await open(page);
+  await page.route('**/api/perf/profiles/fixture-profile/artifact', (route) => route.fulfill({ contentType: 'application/octet-stream', body: 'fixture-artifact' }));
   await page.getByRole('button', { name: 'Profiles', exact: true }).click();
   await expect(page.locator('.pc-content')).toContainText('jfr wall sampling unavailable');
+  const artifactRequest = page.waitForRequest('**/api/perf/profiles/fixture-profile/artifact');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download artifact' }).click();
-  await download;
+  expect((await artifactRequest).method()).toBe('GET');
+  expect(await (await artifactRequest).headerValue('authorization')).toBe('Bearer fixture-access-key');
+  expect((await download).suggestedFilename()).toBe('splice-profile-fixture-profile.jfr');
+  expect(await readFile(await (await download).path(), 'utf8')).toBe('fixture-artifact');
+  let started = null;
   await page.route('**/api/perf/profiles', async (route) => {
     const req = route.request();
-    if (req.method() === 'POST') expect(req.postDataJSON()).toEqual({ profiler: 'jfr', mode: 'cpu', durationSeconds: 60 });
+    if (req.method() === 'POST') started = req.postDataJSON();
+    if (!started) return route.fallback();
     await route.fulfill({ json: { status: 'running', profile_id: 'fixture-profile', artifact_available: false } });
   });
   await page.getByRole('button', { name: 'Start capture' }).click();
   await expect(page.getByRole('button', { name: 'Stop capture' })).toBeVisible();
+  expect(started).toEqual({ profiler: 'jfr', mode: 'cpu', durationSeconds: 60 });
   await page.route('**/api/perf/profiles/fixture-profile/stop', (route) => route.fulfill({ json: { status: 'aborted', profile_id: 'fixture-profile', artifact_available: false, issues: ['explicit_stop'] } }));
   await page.getByRole('button', { name: 'Stop capture' }).click();
   await expect(page.locator('.pc-content')).toContainText('aborted');
@@ -103,14 +118,17 @@ test('objective draft publishes whole settings, shows canonical revision, and al
   await form.locator('[name="first_content_ms"]').fill('3000');
   await form.getByRole('button', { name: 'Add to draft' }).click();
   await expect(page.locator('[name="settings"]')).toHaveValue(/new-objective/);
+  let saved = null;
   await page.route('**/api/perf/objectives', async (route) => {
     if (route.request().method() === 'PUT') {
-      expect(route.request().postDataJSON().rules).toEqual([]);
-      await route.fulfill({ json: { status: 'ok', revision: 'canonical-new-revision' } });
-    } else await route.fulfill({ json: { ...settings, revision: 'canonical-new-revision' } });
+      saved = { ...route.request().postDataJSON(), revision: 'canonical-new-revision' };
+      await route.fulfill({ json: { status: 'ok', revision: saved.revision } });
+    } else await route.fulfill({ json: saved ?? settings });
   });
   await page.getByRole('button', { name: 'Save objectives and rules' }).click();
   await expect(page.locator('.pc-message')).toContainText('Settings saved.');
+  expect(saved.objectives).toEqual([...settings.objectives, expect.objectContaining({ id: 'new-objective', first_content_ms: 3000 })]);
+  expect(saved.rules).toEqual([]);
   await page.getByText('Settings revision', { exact: true }).click();
   await expect(page.locator('.pc-content')).toContainText('canonical-new-revision');
   await page.getByText('Edit settings JSON', { exact: true }).click();

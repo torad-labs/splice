@@ -24,6 +24,9 @@ test("an assistant turn sent without its reasoning fails, naming the field", () 
 test("reasoning that arrived as the turn's visible text fails, saying where it went", () => {
   const body = chat({ role: "user", content: "CONF-U1" }, { role: "assistant", content: `${THINK}\n${ANSWER}` }, { role: "user", content: "CONF-U2" });
   expect(gradeCheck("openai-chat", body, check)).toContain("visible text");
+  // A copy in the text is a leak even beside the right field.
+  const both = chat({ role: "assistant", content: ANSWER, reasoning_content: THINK }, { role: "user", content: `${THINK}\nCONF-U2` });
+  expect(gradeCheck("openai-chat", both, check)).toContain("visible text");
 });
 
 test("reasoning carried on another role, or cut short, fails", () => {
@@ -31,6 +34,8 @@ test("reasoning carried on another role, or cut short, fails", () => {
   const cut = chat({ role: "user", content: "CONF-U1" }, { role: "assistant", content: ANSWER, reasoning_content: THINK.slice(0, 20) });
   expect(typeof gradeCheck("openai-chat", onUser, check)).toBe("string");
   expect(typeof gradeCheck("openai-chat", cut, check)).toBe("string");
+  const onBoth = chat({ role: "user", content: "CONF-U1", reasoning_content: THINK }, { role: "assistant", content: ANSWER, reasoning_content: THINK });
+  expect(gradeCheck("openai-chat", onBoth, check)).toContain("on role user");
 });
 
 test("the reasoning on two assistant turns fails, since one earlier turn carried it", () => {

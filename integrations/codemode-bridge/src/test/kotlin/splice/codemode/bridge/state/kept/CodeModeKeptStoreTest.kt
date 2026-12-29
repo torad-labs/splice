@@ -184,6 +184,9 @@ class CodeModeKeptStoreTest {
                     "locked store must refuse removal: $refusedLocked",
                 )
                 assertTrue(Files.exists(db) && Files.exists(wal) && Files.exists(legacy))
+                closed.clear()
+                assertTrue(Files.exists(db) && Files.exists(wal), "clear took a locked store's files")
+                assertTrue(Files.exists(legacy), "clear took a locked store's older state")
             } finally {
                 lock.release()
             }

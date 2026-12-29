@@ -27,7 +27,7 @@ export function findProjectRoot(...starts: (string | null | undefined)[]): strin
     for (let cur = p; ; cur = dirname(cur)) {
       // splice adaptation 2026-07-16: root marker is sgconfig.yml
       // (it sits at the repository root, where ast-grep resolves every glob from)
-      if (existsSync(join(cur, "sgconfig.yml")) && statSync(join(cur, ".claude")).isDirectory()) {
+      if (existsSync(join(cur, "sgconfig.yml")) && statSync(join(cur, ".claude"), { throwIfNoEntry: false })?.isDirectory()) {
         return cur;
       }
       const parent = dirname(cur);

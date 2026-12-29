@@ -108,7 +108,7 @@ internal class StatuslineBars(private val zone: ZoneId = ZoneId.systemDefault())
     private fun segment(label: String, window: Pair<Int, Long?>?): String? {
         val (pct, resetsAt) = window ?: return null
         val c = color(pct)
-        val reset = resetsAt?.takeIf { pct >= WARN_PCT }?.let { at ->
+        val reset = resetsAt?.takeIf { pct >= WARN_PCT && it <= LAST_DATED_SECOND }?.let { at ->
             "$DIM→${resetFormat.format(Instant.ofEpochSecond(at).atZone(zone))}$RESET"
         }.orEmpty()
         return "$DIM$label$RESET $c${bar(pct)}$RESET $c$pct%$RESET$reset"
@@ -146,4 +146,7 @@ private const val BOLD_RED = "[1;31m"
 private const val BAR_WIDTH = 8
 private const val PERCENT = 100
 private const val WARN_PCT = 60
+
+// why: 9999-12-31T23:59:59Z in epoch seconds; the client may send any number, and java.time throws far past it.
+private const val LAST_DATED_SECOND = 253_402_300_799L
 private const val CRITICAL_PCT = 85

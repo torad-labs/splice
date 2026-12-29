@@ -22,13 +22,7 @@ import splice.head.perf.PerfAccount
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
 import splice.storage.io.AsyncFileIo
-import splice.usage.UsageHead
-import splice.usage.UsageHeadSinks
-import splice.usage.UsageHeadWarn
 import splice.usage.perf.PerfProjectedKeys
-import splice.usage.perf.PerfRowsSource
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -68,7 +62,7 @@ class PerfArchiveCopyTest {
         val tokens = (1L..8L).map { 1_000L + it }
         Files.write(rotated, (0 until 5).map { line(it, tokens[it]) })
         Files.write(file, (5 until 8).map { line(it, tokens[it]) })
-        val route = PerfTurnsRoute(head(PerfRowsFileSource(file, archive, compact = compact())))
+        val route = PerfTurnsRoute(syntheticHead(PerfRowsFileSource(file, archive, compact = compact())))
         assertEquals(8L, route.turns(START_MS, n = 20).getValue("count").jsonPrimitive.long, "`.1` and live are held")
 
         // The rotation by hand: an archive of `.1`'s size whose third row reads 1903 where `.1` reads 1003, then the
@@ -81,7 +75,8 @@ class PerfArchiveCopyTest {
         Files.write(file, listOf(line(8, 1_009L)))
 
         val answer = route.turns(START_MS, n = 20)
-        val cold = PerfTurnsRoute(head(PerfRowsFileSource(file, archive, compact = compact()))).turns(START_MS, n = 20)
+        val fresh = PerfRowsFileSource(file, archive, compact = compact())
+        val cold = PerfTurnsRoute(syntheticHead(fresh)).turns(START_MS, n = 20)
         assertEquals(cold.toString(), answer.toString(), "the long-lived source answers what a cold read does")
         val shown = answer.getValue("rows").jsonArray.map { it.jsonObject.getValue("in_tokens").jsonPrimitive.long }
         assertEquals(changed + 1_009L, shown, "the archive's rows are the ones it holds")
@@ -106,13 +101,13 @@ class PerfArchiveCopyTest {
             maxBytes = GENERATION_BYTES,
         )
         val held = compact()
-        val route = PerfTurnsRoute(head(PerfRowsFileSource(file, archive, compact = held)))
+        val route = PerfTurnsRoute(syntheticHead(PerfRowsFileSource(file, archive, compact = held)))
         var written = 0
         repeat(STEPS) { step ->
             repeat(random.nextInt(1, MOST_ROWS_PER_STEP + 1)) { stats.record(meta(written++), perf(random)) }
             assertTrue(AsyncFileIo.drain(), "the step's rows are on disk")
             val coldTier = compact()
-            val cold = PerfTurnsRoute(head(PerfRowsFileSource(file, archive, compact = coldTier)))
+            val cold = PerfTurnsRoute(syntheticHead(PerfRowsFileSource(file, archive, compact = coldTier)))
                 .turns(START_MS + ROW_MS, SHOWN)
             val answer = route.turns(START_MS + ROW_MS, SHOWN)
             val at = "seed $seed, step $step: $written rows, ${archived(archive)} archived generations"
@@ -152,13 +147,5 @@ class PerfArchiveCopyTest {
         limitRows = Int.MAX_VALUE,
         numeric = PerfProjectedKeys.numeric,
         dense = true,
-    )
-
-    private fun head(source: PerfRowsSource) = UsageHead(
-        "synthetic",
-        "claude-synthetic",
-        HeadUsageSource { UsageView(0, 0, null) },
-        warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-        sinks = UsageHeadSinks(perfRows = source),
     )
 }

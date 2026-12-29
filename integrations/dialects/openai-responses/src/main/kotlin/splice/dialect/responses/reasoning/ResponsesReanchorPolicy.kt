@@ -106,7 +106,7 @@ internal class ResponsesReanchorPolicy(
         val items = buildList {
             for (item in prefix) {
                 if (isMessage(item)) {
-                    val model = messageText(item)
+                    val model = ResponsesMessageText.text(item)
                     val text = deliveredPrefix(model, delivered, offset)
                     offset += text.length
                     if (text.isNotEmpty()) add(assistantText(text, replayPhase(item)))
@@ -139,8 +139,6 @@ internal class ResponsesReanchorPolicy(
         null -> JsonScalars.str(item, "role") == "assistant"
         else -> false
     }
-
-    private fun messageText(item: JsonObject): String = ResponsesMessageText.text(item)
 
     /** The partial prose the client already saw, replayed as context so the model resumes it. */
     private fun assistantText(text: String, phase: AssistantPhase? = prosePhase): JsonObject =

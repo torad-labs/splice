@@ -44,7 +44,7 @@ internal class VisibleDeltaSlices private constructor(
     private fun frame(end: Int): String = renderSlice(value.substring(offset, end))
 
     internal class Builder {
-        private val escaper = JsonStringEscaper()
+        private val deltas = DeltaFrameRenderer()
 
         fun fromPayload(payload: JsonObject, delta: JsonObject, field: String, value: String): VisibleDeltaSlices =
             VisibleDeltaSlices(value) { chunk ->
@@ -56,16 +56,7 @@ internal class VisibleDeltaSlices private constructor(
         fun direct(blockIndex: Int, deltaType: String, field: String, value: String): VisibleDeltaSlices =
             VisibleDeltaSlices(value) { chunk ->
                 buildString(chunk.length + SLICE_OVERHEAD_CHARS) {
-                    append(VISIBLE_DELTA_EVENT)
-                    append("data: {\"type\":\"content_block_delta\",\"index\":")
-                    append(blockIndex)
-                    append(",\"delta\":{\"type\":\"")
-                    append(deltaType)
-                    append("\",\"")
-                    append(field)
-                    append("\":\"")
-                    escaper.appendJsonEscaped(this, chunk)
-                    append("\"}}\n\n")
+                    deltas.appendFrame(this, blockIndex, deltaType, field, chunk)
                 }
             }
     }

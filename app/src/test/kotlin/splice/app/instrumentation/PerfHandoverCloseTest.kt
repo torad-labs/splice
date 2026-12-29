@@ -5,16 +5,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.observation.PerfHistoryRead
-import splice.core.util.EnvReader
-import splice.core.util.LogSink
 import splice.observability.runtime.PerfWorkPhase
-import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
-import splice.usage.alerts.AlertStore
 import splice.usage.observability.PerfTelemetry
-import splice.usage.sources.PerfSourceFiles
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -32,6 +27,10 @@ private const val HISTORY_WAIT_MS = 20_000L
 // why: the pause between two reads while the budget is busy; other work gives its room back within milliseconds.
 private const val HISTORY_POLL_MS = 50L
 
+// why: the write frees itself after this, well past the queue's wait and the 4 s a hand-over may take, so a hand-over
+// that waits for the disk fails the test instead of hanging it.
+private const val STUCK_AT_MOST_S = 60L
+
 class PerfHandoverCloseTest {
     @Test
     fun `a stuck disk neither delays nor fails a hand-over, and what was already queued is saved after it`(
@@ -39,15 +38,15 @@ class PerfHandoverCloseTest {
     ) {
         val stuck = CountDownLatch(1)
         val writing = CountDownLatch(1)
-        val retiring = telemetry(directory)
+        val retiring = TestPerfTelemetry.over(directory)
         val tookMs = try {
             assertTrue(
                 AsyncFileIo.submit {
                     writing.countDown()
-                    stuck.await()
+                    val _ = stuck.await(STUCK_AT_MOST_S, TimeUnit.SECONDS)
                 },
             )
-            writing.await()
+            assertTrue(writing.await(QUEUED_WAIT_MS, TimeUnit.MILLISECONDS), "the stuck write never began")
             retiring.start()
             awaitQueuedCheckpoint()
             val began = System.nanoTime()
@@ -60,7 +59,7 @@ class PerfHandoverCloseTest {
 
         val saved = StatePaths(baseOverride = directory).perfAggregatesDir.resolve("checkpoint.json")
         assertTrue(AsyncFileIo.awaitFile(saved), "the queued records were lost")
-        val next = telemetry(directory)
+        val next = TestPerfTelemetry.over(directory)
         next.start()
         try {
             val kept = history(next)
@@ -98,16 +97,5 @@ class PerfHandoverCloseTest {
             read = files.read(now - 120_000L, now + 60_000L)
         }
         return read
-    }
-
-    private fun telemetry(directory: Path): PerfTelemetry {
-        val paths = StatePaths(baseOverride = directory)
-        return PerfTelemetry(
-            ConfigService(paths, envReader = EnvReader { null }),
-            setOf("one"),
-            PerfSourceFiles(paths),
-            AlertStore(directory.resolve("alerts.json")),
-            LogSink {},
-        )
     }
 }

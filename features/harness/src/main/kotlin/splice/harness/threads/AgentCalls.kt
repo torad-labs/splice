@@ -45,7 +45,6 @@ internal class AgentCalls(
     private val wire = AgentWire()
     private val system = AgentSystem()
     private val history = AgentHistory()
-    private val keep = AgentKeep(records, besides)
 
     /** The capabilities on for this head the model may call, with the tool each is offered as, the same bytes on every
      *  request. Two heads' capabilities may offer one tool name; each head answers it with its own. */
@@ -85,23 +84,24 @@ internal class AgentCalls(
         }
         val clients = wire.toolNames(sent)
         val offering = agents.filter { (capability, tool) ->
-            rules.offers(capability, head, request) && name(tool) !in clients
+            rules.offers(capability, head, request) && wire.callName(tool) !in clients
         }
         // The schema and handler must have the same owner. Configured capabilities reserve their names.
-        val reserved = agents.mapNotNullTo(clients.toMutableSet()) { name(it.second) }
+        val reserved = agents.mapNotNullTo(clients.toMutableSet()) { wire.callName(it.second) }
         val ports = ported.tools.filterNot { it.name in reserved }.distinctBy { it.name }
-        val carried = (offering.map { it.second } + ports.map { it.tool } + kept.flatMap { it.call.tools })
-            .filter { tool -> turn.toolPolicy?.isToolAllowed(name(tool).orEmpty()) != false }
-            .distinctBy(::name)
+        val keptTools = kept.flatMap { it.call.tools }.filterNot { wire.callName(it) in clients }
+        val carried = (offering.map { it.second } + ports.map { it.tool } + keptTools)
+            .filter { tool -> turn.toolPolicy?.isToolAllowed(wire.callName(tool).orEmpty()) != false }
+            .distinctBy(wire::callName)
         val body = system.placed(wire.withTools(history.restored(sent, kept), carried), ported.prompts)
-        val names = carried.mapNotNull(::name).toSet()
+        val names = carried.mapNotNull(wire::callName).toSet()
         val answering = agents.mapNotNull { (capability, tool) ->
-            name(tool)?.takeIf { it in names }?.let { it to AgentTool.OfCapability(capability) }
+            wire.callName(tool)?.takeIf { it in names }?.let { it to AgentTool.OfCapability(capability) }
         }.toMap() + ports.filter { it.name in names }.associateBy { it.name }
         val scoped = ports.filter { it.offered.requestScoped }.mapTo(mutableSetOf()) { it.name }
-        val retained = carried.filterNot { name(it) in scoped }
+        val retained = carried.filterNot { wire.callName(it) in scoped }
         val rounds = answering.takeIf { it.isNotEmpty() }?.let {
-            AgentRounds(session, it, retained, on, answers, keep, AgentAsk(body, turn))
+            AgentRounds(session, it, retained, on, answers, besides, AgentAsk(body, turn))
         }
         return AgentEnd.Go(body.takeUnless { it === sent }, rounds)
     }
@@ -109,7 +109,7 @@ internal class AgentCalls(
     /** Whether [request] is offered nothing and owed nothing. The calls [session] keeps go back on a request that is
      *  offered no tool too. */
     private fun idle(session: String, request: HarnessRequest, ported: Ported): Boolean {
-        if (agents.isNotEmpty() || ported.tools.isNotEmpty()) return false
+        if (agents.isNotEmpty() || !ported.isEmpty()) return false
         return !request.shape.tools || records.of(session).isEmpty()
     }
 
@@ -126,9 +126,12 @@ internal class AgentCalls(
     private fun offered(shape: HarnessShape): Boolean = shape.tools && !shape.review && shape.workedFor == null
 
     /** What the port offers one request. */
-    private data class Ported(val tools: List<AgentTool.OfPort> = emptyList(), val prompts: List<String> = emptyList())
-
-    private fun name(tool: JsonObject): String? = wire.callName(tool)
+    private data class Ported(
+        val tools: List<AgentTool.OfPort> = emptyList(),
+        val prompts: List<String> = emptyList(),
+    ) {
+        fun isEmpty(): Boolean = tools.isEmpty() && prompts.isEmpty()
+    }
 
     /** The tool as the Messages API takes it: the declaration's name, description and input as its schema. */
     private fun offered(tool: CapabilityTool): JsonObject = buildJsonObject {

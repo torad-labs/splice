@@ -29,7 +29,7 @@ internal class DesktopChatAuditCheck(
 ) {
     private val chat = cwd?.let(Path::of)?.let { if (it.fileName.toString() == "host-cwd") it.parent else it }
     private val log = DesktopAuditLines(chat?.resolve("audit.jsonl"), recovering)
-    private val transcripts = transcripts(recovering)
+    private val transcripts = transcriptFiles().associateWith { DesktopAuditLines(it, recovering) }.toMutableMap()
     private val eventMarkers = listOf("command_lifecycle", mail.id, "plugin_prompt", "queued_command")
     private var priorPrompts = 0
     private val seenPrompts = mutableSetOf<String>()
@@ -78,12 +78,12 @@ internal class DesktopChatAuditCheck(
     }
 
     /** Look only in the selected chat's CLI projects, not nested subagent logs or another profile. */
-    private fun transcripts(recovering: Boolean): List<DesktopAuditLines> {
+    private fun transcriptFiles(): List<Path> {
         val root = chat?.resolve(UserHome.CLAUDE_DIR)?.resolve("projects") ?: return emptyList()
         if (!Files.isDirectory(root, NOFOLLOW_LINKS)) return emptyList()
         return Files.walk(root, 2).use { paths ->
             paths.filter { it.fileName.toString().endsWith(".jsonl") && Files.isRegularFile(it, NOFOLLOW_LINKS) }
-                .map { DesktopAuditLines(it, recovering) }.toList()
+                .toList()
         }
     }
 
@@ -99,6 +99,12 @@ internal class DesktopChatAuditCheck(
         return commandState()
     }
 
+    /** When the newest command that carried the message started, or null while the chat's own files show no start. */
+    fun startedAt(handoff: ProjectSteerHandoff?): Long? {
+        check(handoff)
+        return commands.mapNotNull { started[it] }.maxOrNull()
+    }
+
     private fun commandState(): MailCommand {
         return when {
             commands.any(started::containsKey) -> MailCommand.STARTED
@@ -108,10 +114,11 @@ internal class DesktopChatAuditCheck(
         }
     }
 
-    /** A plugin turn need not have a non-replayed user row. Check the actual queued command. */
+    /** A plugin turn need not have a non-replayed user row. Check the actual queued command. A transcript the chat
+     *  started after this check was made is read from its first line. */
     private fun readQueuedCommands(acceptedText: String) {
-        transcripts.forEach { transcript ->
-            transcript.read { line ->
+        transcriptFiles().forEach { file ->
+            transcripts.getOrPut(file) { DesktopAuditLines(file, recovering = true) }.read { line ->
                 if ("queued_command" in line) {
                     JsonScalars.strictObjectOrNull(Json, line)?.let { observeAttachment(it, acceptedText) }
                 }

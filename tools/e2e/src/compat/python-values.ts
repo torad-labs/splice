@@ -19,7 +19,6 @@
  *  It also carries the Python exception hierarchy (by the NAMES receipts record) and an argparse
  *  subset. tools/e2e/test/python-compat-values.test.ts pins the semantics with golden cases.
  */
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { isPyNum, isPyObj, type PyObj, type PyValue } from "./python-json.ts";
 
@@ -207,7 +206,7 @@ export function pyEq(a: PyValue, b: PyValue): boolean {
   if (isNumeric(a) && isNumeric(b)) {
     const x = exact(a);
     const y = exact(b);
-    return typeof x === typeof y ? x === y : false;
+    return x === y;
   }
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -236,22 +235,24 @@ export function hashKey(v: PyValue): string {
   throw new TypeError(`unhashable type: '${typeName(v)}'`);
 }
 
-/** repr() of a str. */
-export function pyRepr(s: string): string {
+/** repr() of a str as the probes' messages carry it: the delimiter chosen as Python chooses it, and the backslash, the
+ *  delimiter, LF, CR and tab escaped. Other control characters stay as they are; pyRepr escapes those too. */
+export function pyReprPlain(s: string): string {
   const q = s.includes("'") && !s.includes('"') ? '"' : "'";
   let body = "";
   for (const ch of s) {
-    const cp = ch.codePointAt(0) as number;
     if (ch === "\\") body += "\\\\";
     else if (ch === q) body += "\\" + q;
     else if (ch === "\n") body += "\\n";
     else if (ch === "\r") body += "\\r";
     else if (ch === "\t") body += "\\t";
-    else if (cp < 0x20 || cp === 0x7f) body += "\\x" + cp.toString(16).padStart(2, "0");
     else body += ch;
   }
   return q + body + q;
 }
+/** repr() of a str. */
+export const pyRepr = (s: string): string =>
+  pyReprPlain(s).replace(/[\x00-\x1f\x7f]/g, (ch) => "\\x" + ch.charCodeAt(0).toString(16).padStart(2, "0"));
 /** repr() of a list of str. */
 export const pyReprList = (xs: string[]): string => "[" + xs.map(pyRepr).join(", ") + "]";
 
@@ -296,13 +297,7 @@ export function pyInt(s: string): number {
   const t = s.replace(new RegExp(`^[${PY_WS}]+|[${PY_WS}]+$`, "gu"), "");
   if (!/^[+-]?\p{Nd}+(?:_\p{Nd}+)*$/u.test(t)) throw new ValueError(`invalid literal for int() with base 10: ${pyRepr(s)}`);
   let v = 0;
-  for (const ch of t.replace(/^[+-]/, "").replaceAll("_", "")) {
-    const cp = ch.codePointAt(0) as number;
-    let start = cp;
-    // Every Nd run is a contiguous 0-9 block, so a digit's value is its offset in the run, mod 10.
-    while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
-    v = v * 10 + ((cp - start) % 10);
-  }
+  for (const ch of t.replace(/^[+-]/, "").replaceAll("_", "")) v = v * 10 + ndValue(ch);
   return t.startsWith("-") ? -v : v;
 }
 /** A Unicode decimal digit's value: every Nd run is a contiguous 0-9 block, so it is the offset in
@@ -349,40 +344,48 @@ export interface Proc {
   wait(timeout?: number): Promise<number | null> | number | null;
 }
 
-export function popen(argv: string[], opts: { env: Record<string, string>; cwd: string; stdoutFd: number }): Proc {
-  const child: ChildProcess = nodeSpawn(argv[0] as string, argv.slice(1), {
-    cwd: opts.cwd,
-    env: opts.env,
-    stdio: ["inherit", opts.stdoutFd, opts.stdoutFd],
-  });
-  if (child.pid === undefined) {
-    // Popen raises synchronously; node reports a missing binary only through an async event.
-    child.on("error", () => {});
-    throw new FileNotFoundError(`[Errno 2] No such file or directory: ${pyRepr(argv[0] as string)}`);
-  }
-  let returncode: number | null = null;
-  const exited = new Promise<number>((res) => {
-    child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-      returncode = code ?? -(osConstants.signals[signal as NodeJS.Signals] ?? 0);
-      res(returncode as number);
-    });
-  });
+export interface PopenOpts {
+  env: Record<string, string>;
+  cwd: string;
+  stdoutFd: number;
+  /** start_new_session: the child leads its own process group. */
+  detached?: boolean;
+}
+
+export function popen(argv: string[], opts: PopenOpts): Proc {
+  // Bun.spawn raises where Popen does, with the error the launch really met; node:child_process reports it later.
+  const child = (() => {
+    try {
+      return Bun.spawn(argv, {
+        cwd: opts.cwd,
+        env: opts.env,
+        stdio: ["inherit", opts.stdoutFd, opts.stdoutFd],
+        detached: opts.detached ?? false,
+      });
+    } catch (e) {
+      throw osError(e, argv[0]);
+    }
+  })();
+  const returncode = (): number | null =>
+    child.exitCode ?? (child.signalCode === null ? null : -osConstants.signals[child.signalCode as NodeJS.Signals]);
+  const exited = child.exited.then(() => returncode() as number);
   const signal = (sig: NodeJS.Signals) => {
     // Popen.send_signal: a reaped child is left alone, a vanished one is not an error.
-    if (returncode !== null) return;
+    if (returncode() !== null) return;
     try {
-      process.kill(child.pid as number, sig);
+      process.kill(child.pid, sig);
     } catch (e) {
       if ((e as { code?: string }).code !== "ESRCH") throw osError(e);
     }
   };
   return {
     pid: child.pid,
-    poll: () => returncode,
+    poll: returncode,
     terminate: () => signal("SIGTERM"),
     kill: () => signal("SIGKILL"),
     wait: (timeout?: number) => {
-      if (returncode !== null) return returncode;
+      const ended = returncode();
+      if (ended !== null) return ended;
       if (timeout === undefined) return exited;
       return new Promise<number>((res, rej) => {
         const t = setTimeout(() => rej(new TimeoutExpired(argv, timeout)), timeout * 1000);

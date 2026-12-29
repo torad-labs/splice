@@ -1,7 +1,6 @@
 package splice.setup.mcp
 
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -27,7 +26,9 @@ internal class McpServiceRegistration(private val env: EnvReader) {
     fun persist(source: McpServiceRegistry, wanted: McpServiceRequestParser.Request) {
         val previous = source.registration(wanted.name)
         val body = body(previous, wanted)
-        if (!valid(body)) throw java.io.IOException("MCP registration has invalid process strings")
+        if (wanted is McpServiceRequestParser.Request.Process && !valid(previous, wanted)) {
+            throw java.io.IOException("MCP registration has invalid process strings")
+        }
         if (previous == body) return
         val file = source.file(wanted.name)
         Files.createDirectories(file.parent)
@@ -82,43 +83,12 @@ internal class McpServiceRegistration(private val env: EnvReader) {
         wanted.env.forEach { (key, value) -> put(key, value) }
     }
 
-    private fun valid(body: JsonObject): Boolean = (body[SERVER_KEY] as? JsonObject)?.let { server ->
-        endpoint(server) || fields(server)?.let { process.valid(it.command, it.args, it.environment) } == true
-    } == true
-
-    /** An endpoint entry holds an address and nothing to launch; the address was judged when it was parsed. */
-    private fun endpoint(server: JsonObject): Boolean =
-        JsonScalars.str(server, "type") == "http" && server.keys == setOf("type", "url")
-
-    private fun fields(server: JsonObject): ProcessFields? {
-        val command = JsonScalars.str(server, "command")
-        val args = strings(server["args"])
-        val environment = environment(server["env"])
-        return when {
-            command == null -> null
-            args == null -> null
-            environment == null -> null
-            else -> ProcessFields(command, args, environment)
-        }
+    /** The environment kept from the registration before is the one part of a launch that no parser has judged. */
+    private fun valid(previous: JsonObject, wanted: McpServiceRequestParser.Request.Process): Boolean {
+        val merged = environment(previous[SERVER_KEY] as? JsonObject, wanted)
+        val texts = merged.mapNotNull { (key, entry) -> JsonScalars.str(entry)?.let { key to it } }.toMap()
+        return texts.size == merged.size && process.valid(wanted.command, wanted.args, texts)
     }
-
-    private fun strings(value: JsonElement?): List<String>? {
-        val values = value as? JsonArray ?: return null
-        return values.mapNotNull(JsonScalars::str).takeIf { it.size == values.size }
-    }
-
-    private fun environment(value: JsonElement?): Map<String, String>? {
-        val values = value as? JsonObject ?: return null
-        return values.mapNotNull { (key, entry) ->
-            JsonScalars.str(entry)?.let { key to it }
-        }.takeIf { it.size == values.size }?.toMap()
-    }
-
-    private data class ProcessFields(
-        val command: String,
-        val args: List<String>,
-        val environment: Map<String, String>,
-    )
 
     private fun backup(file: Path) {
         val old = Files.readString(file)

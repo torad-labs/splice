@@ -25,6 +25,13 @@ internal class OAuthNames {
         return AccountDisplayName().stored(Files.readString(alias))
     }
 
+    fun move(dir: Path, label: String, newLabel: String) {
+        val alias = file(dir, label)
+        if (label != newLabel && Files.isRegularFile(alias, LinkOption.NOFOLLOW_LINKS)) {
+            Files.move(alias, file(dir, newLabel))
+        }
+    }
+
     fun write(dir: Path, label: String, name: String, selectors: Set<String>) {
         val display = AccountDisplayName().stored(name) ?: throw OAuthAccountRefused("invalid OAuth account name")
         // Compare against selectors already on disk. Display text never supplies a path, even for a lookup.

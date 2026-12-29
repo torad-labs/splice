@@ -12,7 +12,6 @@ import splice.core.client.AgentConversationKey
 import splice.core.perf.InputDigest
 import splice.core.util.JsonScalars
 import splice.upstream.RoundBody
-import java.security.MessageDigest
 
 /** Full upstream drives share a mutex only when they are the same branch of one conversation, the way codex runs
  *  a forked thread beside its parent: two branches of a conversation never wait on each other. Each drive counts
@@ -29,7 +28,7 @@ internal class CodeModeTurnLocks {
     private val drives = mutableMapOf<String, Int>()
 
     /** #525: set when the head retires; told of each conversation whose last drive here ends from then on. */
-    @Volatile private var lastDrive: CodeModeSessionEnd? = null
+    private var lastDrive: CodeModeSessionEnd? = null
 
     suspend fun acquire(branch: String, conversation: String): Entry {
         val entry = synchronized(monitor) {
@@ -68,15 +67,16 @@ internal class CodeModeTurnLocks {
     }
 
     private fun unreference(branch: String, conversation: String, entry: Entry) {
-        val last = synchronized(monitor) {
+        // Read with the count: a turn that starts next may meet a retire, whose callback is that turn's, not this one's.
+        val ended = synchronized(monitor) {
             entry.users--
             if (entry.users == 0) keys.remove(branch)
             val left = (drives[conversation] ?: 1) - 1
             if (left == 0) drives.remove(conversation) else drives[conversation] = left
-            left == 0
+            lastDrive.takeIf { left == 0 }
         }
         // #525: outside the monitor, since letting a conversation go saves it.
-        if (last) lastDrive?.invoke(conversation)
+        ended?.invoke(conversation)
     }
 }
 
@@ -112,9 +112,7 @@ internal class CodeModeTurnIdentity {
         return digest("$turnKey${0.toChar()}${newest ?: ""}")
     }
 
-    fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray())
-        .joinToString("") { "%02x".format(it) }
+    fun digest(value: String): String = InputDigest.hex(value)
 
     /** The request digest records persist, without rendering a tree to reach it. A tree streams the
      *  bytes JsonWire writes, which are its rendered text's UTF-8, so a record written from a round's

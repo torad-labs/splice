@@ -17,8 +17,8 @@ internal object PerfObjectiveQuery {
         }
     }
 
-    private fun filters(query: PerfQuery, cohort: Map<String, String>?): Map<String, String>? {
-        if (cohort == null || cohort.size > allowed.size) return null
+    private fun filters(query: PerfQuery, cohort: Map<String, String>): Map<String, String>? {
+        if (cohort.size > allowed.size) return null
         val valid = cohort.keys.all { it in allowed } &&
             PerfQueryParser.parse(cohort + mapOf("from" to "0", "until" to "1"), 1).error == null
         val conflict = cohort.any { (key, value) ->

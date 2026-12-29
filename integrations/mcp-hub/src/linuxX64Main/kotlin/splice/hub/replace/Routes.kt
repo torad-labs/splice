@@ -5,13 +5,14 @@ package splice.hub.replace
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.hub.handshake.CANDIDATE_SHARED
 import splice.hub.http.JsonText
 import splice.hub.http.NOT_FOUND
 import splice.hub.http.OK
 import splice.hub.http.Rpc
-import splice.hub.http.UNAVAILABLE
 import splice.hub.io.Clock
 import splice.hub.io.Ids
 import splice.hub.lifecycle.Daemon
@@ -29,7 +30,15 @@ data class Route(val server: String, val launch: String) {
 }
 
 /** Candidate holder supplied by the daemon from its current canonical configured tuple. */
-data class ReplacementCandidate(val socket: String, val tuple: String, val generation: String, val shared: Boolean)
+data class ReplacementCandidate(val socket: String, val tuple: String, val generation: String, val shared: Boolean) {
+    /** Writes the fields the saved drain and the management view both name a candidate by. */
+    internal fun write(out: JsonObjectBuilder) {
+        out.put(CANDIDATE_SOCKET, socket)
+        out.put(CANDIDATE_TUPLE, tuple)
+        out.put(CANDIDATE_GENERATION, generation)
+        out.put(CANDIDATE_SHARED, shared)
+    }
+}
 
 class Routes(
     private val daemon: Daemon,
@@ -40,10 +49,13 @@ class Routes(
     private val known = HashMap<RouteKey, Route>()
     private val toldRoots = HashSet<RouteKey>()
     private val keyCodec = RouteKeyCodec()
-    private val generations = RouteGenerations(daemon, timers, clock, changed)
-    internal val attestations = RouteAttestations(generations)
+    private val requests = RouteRequests(daemon, timers, clock)
+    private val generations = RouteGenerations(requests, changed)
+
+    /** Asks the daemon which holder generation serves a socket. */
+    internal val attest: (String, (String?) -> Unit) -> Unit = generations::attest
     internal val ownership = RouteOwnership(known)
-    internal val replacements = RouteReplacements(known, daemon, timers, clock)
+    internal val replacements = RouteReplacements(known, requests, daemon, timers, clock)
     internal val pins = RoutePins(daemon)
 
     fun of(server: String, launch: String): Route =
@@ -54,11 +66,13 @@ class Routes(
     fun generation(socket: String): String? = known.values.firstOrNull { it.socket == socket }?.generation
 
     /** Forgets where the holder at [socket] was, once it is gone: the next call asks the daemon again, so a launch
-     *  follows a changed plan (a new sharing choice, a new server version) instead of the socket it resolved first. */
+     *  follows a changed plan (a new sharing choice, a new server version) instead of the socket it resolved first.
+     *  The kept tool list goes too: the daemon names it again, or another when the plan changed. */
     fun forget(socket: String) {
         known.values.filter { it.socket == socket }.forEach {
             it.socket = null
             it.generation = null
+            it.listing = null
         }
         changed()
     }
@@ -80,7 +94,7 @@ class Routes(
         if (route.socket != null) return then(null)
         route.waiters += then
         if (route.waiters.size > 1) return
-        ask(route, "/api/mcp/hub/resolve", clock.now() + RESOLVE_BUDGET) { status, body ->
+        requests.ask(route, "/api/mcp/hub/resolve", RESOLVE_BUDGET) { status, body ->
             val words = resolved(route, status, body)
             val waiting = route.waiters.toList()
             route.waiters.clear()
@@ -98,7 +112,7 @@ class Routes(
 
     /** Asks the daemon to start [route]'s holder: [then] gets null once it listens, else the daemon's words. */
     fun start(route: Route, then: (String?) -> Unit) {
-        ask(route, "/api/mcp/hub/start", clock.now() + START_BUDGET) { status, body ->
+        requests.ask(route, "/api/mcp/hub/start", START_BUDGET) { status, body ->
             if (status == OK) {
                 place(route, body)
                 then(null)
@@ -165,29 +179,6 @@ class Routes(
                 }
             },
         )
-
-    /** A daemon call retried while the daemon cannot be reached, until [until]. */
-    private fun ask(
-        route: Route,
-        path: String,
-        until: Long,
-        extra: JsonObject = JsonObject(emptyMap()),
-        then: (Int, String) -> Unit,
-    ) {
-        val body = buildJsonObject {
-            put(SERVER, route.server)
-            put(LAUNCH, route.launch)
-            extra.forEach { (key, value) -> put(key, value) }
-        }
-        daemon.call(path, Rpc.encode(body)) { status, text ->
-            val unreachable = status == 0 || status == UNAVAILABLE
-            if (unreachable && clock.now() < until) {
-                timers.at(clock.now() + RETRY) { ask(route, path, until, extra, then) }
-            } else {
-                then(status, text)
-            }
-        }
-    }
 
     private fun place(route: Route, body: String) {
         val parsed = JsonText.objectOrNull(body) ?: return

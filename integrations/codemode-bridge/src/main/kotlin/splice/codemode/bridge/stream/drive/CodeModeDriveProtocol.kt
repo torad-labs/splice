@@ -3,14 +3,8 @@ package splice.codemode.bridge.stream.drive
 import splice.codemode.bridge.CodeModeBody
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeRunContext
-import splice.core.failure.FailureCause
-import splice.core.failure.FailureEvidence
-import splice.core.failure.Moment
-import splice.core.failure.Position
-import splice.core.failure.ProtocolFault
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 
 /** One iteration's model input, outcome and optional admitted outer call. */
 internal data class CodeModeDriveState(
@@ -19,7 +13,7 @@ internal data class CodeModeDriveState(
     var suppliedOuter: GatewayCustomCall?,
 )
 
-/** Bounded outer-call admission and the local protocol failures it reports. */
+/** Bounded outer-call admission. */
 internal class CodeModeDriveProtocol(private val config: CodeModeBridgeConfig) {
     fun problem(
         context: CodeModeRunContext,
@@ -37,17 +31,4 @@ internal class CodeModeDriveProtocol(private val config: CodeModeBridgeConfig) {
             else -> null
         }
     }
-
-    fun failure(message: String): TurnOutcome.Failure =
-        TurnOutcome.Failure(
-            // V4-117: every path through this helper is the code-mode machine reporting its own
-            // protocol state, so they share ONE cause rather than each borrowing an upstream one.
-            // The type PARAMETER this used to take is gone with the hand-picked type itself: the
-            // callers were choosing between INVALID_REQUEST and API_ERROR for the same cause, which
-            // is exactly the second author the derived type removes.
-            cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE),
-            at = Position(Moment.MID_CONTENT, streamBegan = true),
-            evidence = FailureEvidence(message),
-            salvagedUsage = noRequestUsage,
-        )
 }

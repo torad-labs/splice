@@ -97,6 +97,21 @@ test('analysis requires baseline/candidate roles and validated artifact/process/
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a cold run needs a process of its own for every repetition', async () => {
+  const root = await mkdtemp('/tmp/splice-instrumentation-cold-test-');
+  try {
+    const baseline = await receiptFixture(root, 'baseline'), candidate = await receiptFixture(root, 'candidate');
+    const [identity] = (candidate.manifest.provenance as { process_identities: DeskIdentity[] }).process_identities;
+    const reasons = async (owners: DeskIdentity[]) => {
+      await candidate.save({ ...candidate.manifest, cache_state: 'cold', provenance: { harness_sha256: hash('same test harness'), process_identities: owners } });
+      const cli = Bun.spawn([process.execPath, join(import.meta.dir, 'run.ts'), 'analyze', '--baseline', baseline.directory, '--candidate', candidate.directory], { stdout: 'pipe', stderr: 'ignore' });
+      return JSON.parse(await new Response(cli.stdout).text()).reasons;
+    };
+    expect(await reasons(Array.from({ length: 5 }, (_, boot) => ({ ...identity!, start_ticks: `${boot}` })))).not.toContain('candidate_identity_unverified');
+    expect(await reasons(Array.from({ length: 5 }, () => identity!))).toContain('candidate_identity_unverified');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('delayed dispatch without dropped iterations makes the run CLI nonzero', async () => {
   const root = await mkdtemp('/tmp/splice-instrumentation-delay-test-');
   try {
@@ -125,12 +140,21 @@ test.skipIf(process.platform !== 'linux')('a foreign healthy server cannot satis
   } finally { idle.kill(); await idle.exited; await foreign.stop(true); }
 });
 
-test.skipIf(process.platform !== 'linux')('readiness binds both live child sockets and rejects an exited owner', async () => {
-  const child = Bun.spawn([process.execPath, '-e', 'const a = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>Response.json({ok:true})}); const b = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>Response.json({ok:true})}); console.log(JSON.stringify([a.port,b.port]));'], { stdout: 'pipe', stderr: 'pipe' });
-  try {
+/** A child with two healthy servers, the first on [firstHost]; it prints their ports as one line. */
+function twoServerChild(firstHost: string) {
+  const child = Bun.spawn([process.execPath, '-e', `const a = Bun.serve({hostname:"${firstHost}",port:0,fetch:()=>Response.json({ok:true})}); const b = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>Response.json({ok:true})}); console.log(JSON.stringify([a.port,b.port]));`], { stdout: 'pipe', stderr: 'pipe' });
+  const readPorts = async (): Promise<number[]> => {
     const reader = child.stdout.getReader(); let text = '';
     while (!text.includes('\n')) { const item = await reader.read(); if (item.done) throw new Error('child_server_failed'); text += new TextDecoder().decode(item.value); }
-    reader.releaseLock(); const ports: number[] = JSON.parse(text.trim());
+    reader.releaseLock(); return JSON.parse(text.trim());
+  };
+  return { child, readPorts };
+}
+
+test.skipIf(process.platform !== 'linux')('readiness binds both live child sockets and rejects an exited owner', async () => {
+  const { child, readPorts } = twoServerChild('127.0.0.1');
+  try {
+    const ports = await readPorts();
     const identity = await waitForOwnedHealth(child.pid, ports[0]!, ports[1]!, () => child.exitCode === null && child.signalCode === null, 2000);
     expect(identity.pid).toBe(child.pid); expect(identity.listeners.map(item => item.port)).toEqual(ports);
     await assertProcessIdentity(identity, () => child.exitCode === null && child.signalCode === null);
@@ -140,11 +164,9 @@ test.skipIf(process.platform !== 'linux')('readiness binds both live child socke
 });
 
 test.skipIf(process.platform !== 'linux')('task-owned wildcard listeners cannot qualify as loopback isolation', async () => {
-  const child = Bun.spawn([process.execPath, '-e', 'const a = Bun.serve({hostname:"0.0.0.0",port:0,fetch:()=>Response.json({ok:true})}); const b = Bun.serve({hostname:"127.0.0.1",port:0,fetch:()=>Response.json({ok:true})}); console.log(JSON.stringify([a.port,b.port]));'], { stdout: 'pipe', stderr: 'pipe' });
+  const { child, readPorts } = twoServerChild('0.0.0.0');
   try {
-    const reader = child.stdout.getReader(); let text = '';
-    while (!text.includes('\n')) { const item = await reader.read(); if (item.done) throw new Error('child_server_failed'); text += new TextDecoder().decode(item.value); }
-    reader.releaseLock(); const ports: number[] = JSON.parse(text.trim());
+    const ports = await readPorts();
     await expect(waitForOwnedHealth(child.pid, ports[0]!, ports[1]!, () => child.exitCode === null && child.signalCode === null, 2000)).rejects.toThrow('process_listener_not_loopback');
   } finally { if (child.exitCode === null && child.signalCode === null) child.kill(); await child.exited; }
 });

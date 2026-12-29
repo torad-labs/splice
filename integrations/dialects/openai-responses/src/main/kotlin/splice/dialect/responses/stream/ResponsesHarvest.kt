@@ -107,14 +107,11 @@ internal class ResponsesHarvest {
      *  render (agent_message, custom_tool_call, context_compaction, ...) is invisible everywhere
      *  else, and "model returned no content" was asserting an absence nobody could grep. */
     public fun describeOutput(resp: JsonObject?, streamedTypes: List<String> = emptyList()): String {
-        if (resp == null) {
-            val streamed = if (streamedTypes.isEmpty()) "" else " streamed=[${streamedTypes.joinToString(",")}]"
-            return "status=<no terminal response>$streamed"
-        }
-        val status = JsonScalars.strOrEmpty(resp["status"]).ifEmpty { "?" }
-        val output = resp["output"] as? JsonArray ?: return "status=$status items=<none>"
-        val items = output.mapNotNull { el -> (el as? JsonObject)?.let(::describeItem) }
         val streamed = if (streamedTypes.isEmpty()) "" else " streamed=[${streamedTypes.joinToString(",")}]"
+        if (resp == null) return "status=<no terminal response>$streamed"
+        val status = JsonScalars.strOrEmpty(resp["status"]).ifEmpty { "?" }
+        val output = resp["output"] as? JsonArray ?: return "status=$status items=<none>$streamed"
+        val items = output.mapNotNull { el -> (el as? JsonObject)?.let(::describeItem) }
         return "status=$status items=[${items.joinToString(" ")}]$streamed"
     }
 

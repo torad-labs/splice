@@ -65,9 +65,7 @@ public interface HubMaintenanceCalls {
 public interface McpHubCalls : HubRequestCalls, HubReplacementCalls, HubMaintenanceCalls
 
 /** The hub on a machine it cannot run on: the daemon keeps hosting MCP in process. */
-public class McpHubOff(reason: String) : McpHubCalls by HubOffCalls(reason)
-
-private class HubOffCalls(reason: String) :
+public class McpHubOff(reason: String) :
     McpHubCalls,
     HubRequestCalls by HubOffRequests(reason),
     HubReplacementCalls by HubOffReplacements(reason),

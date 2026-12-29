@@ -1,6 +1,6 @@
-// A child that dies while a replacement is already in the process slot. The old child's exit is held open (the
-// ChildReaped seam) so the swap happens inside that window, and a session that lists tools afterwards must get the
-// new child's list, not the answer the old child gave.
+// What the host may do while an old child's exit is still being handled, held open here through the ChildReaped seam.
+// A session that lists tools after a replacement took the process slot must get the new child's list, not the answer
+// the old child gave; and no second copy of a server may start while its first is still closing.
 package splice.control.mcp
 
 import kotlinx.coroutines.Dispatchers
@@ -26,10 +26,8 @@ private const val WAIT_MS = 10_000L
 
 class HostedServerSwapTest {
     private val json = Json { ignoreUnknownKeys = true }
-    private val global = buildGlobal()
-
-    private fun buildGlobal(): JsonObject =
-        json.parseToJsonElement("""{"fake":${FakeMcpServer.entry()}}""").jsonObject
+    private val old = FakeMcpServer.entry()
+    private var global = JsonObject(mapOf("fake" to old))
 
     private val exitEntered = CountDownLatch(1)
     private val exitMayFinish = CountDownLatch(1)
@@ -40,7 +38,7 @@ class HostedServerSwapTest {
      *  listing in that beat would still find the old child alive and be written to it. */
     private val holdFirstExit = ChildReaped { child ->
         if (exits.getAndIncrement() == 0) {
-            child.waitFor(WAIT_MS, TimeUnit.MILLISECONDS)
+            check(child.waitFor(WAIT_MS, TimeUnit.MILLISECONDS)) { "the old child never exited" }
             exitEntered.countDown()
             check(exitMayFinish.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "the test never released the old child" }
         }
@@ -68,7 +66,7 @@ class HostedServerSwapTest {
         request(id, "tools/call", """{"name":"echo","arguments":{"op":"$name"}}""")
 
     private suspend fun HostedServer.listing(id: Int): String {
-        val reply = call("s", JsonPrimitive(id) as JsonElement, request(id, "tools/list"))
+        val reply = call("fake", "s", JsonPrimitive(id) as JsonElement, request(id, "tools/list"))
         return reply["result"]!!.jsonObject["listing"]!!.jsonPrimitive.content
     }
 
@@ -79,10 +77,12 @@ class HostedServerSwapTest {
             val server = (servers.acquire("fake") as McpResult.Served).value
             try {
                 assertEquals("1", server.listing(1))
-                server.call("s", JsonPrimitive(2), op(2, "notify"))
+                server.call("fake", "s", JsonPrimitive(2), op(2, "notify"))
                 assertEquals("2", server.listing(3), "the old child's second listing, now cached")
 
-                val crashed = async(Dispatchers.Default) { server.call("s", JsonPrimitive(4), op(4, "crash")) }
+                val crashed = async(Dispatchers.Default) {
+                    server.call("fake", "s", JsonPrimitive(4), op(4, "crash"))
+                }
                 assertTrue(exitEntered.await(WAIT_MS, TimeUnit.MILLISECONDS), "the old child's exit was reached")
 
                 val afterSwap = withTimeout(WAIT_MS) { server.listing(5) }
@@ -96,4 +96,40 @@ class HostedServerSwapTest {
                 servers.closeAll("test")
             }
         }
+
+    @Test
+    fun `a changed configuration keeps the old launch from starting again until its child is gone`() =
+        oldLaunchStaysTaken { servers -> servers.acquire("fake") }
+
+    @Test
+    fun `a replacement keeps the old launch from starting again until its child is gone`() =
+        oldLaunchStaysTaken { servers ->
+            assertTrue(servers.replacements.pause("fake"))
+            servers.replacements.replace("fake")
+        }
+
+    /** [move] takes `fake` to a new launch, and `alias` still asks for the one it left. */
+    private fun oldLaunchStaysTaken(move: suspend (HostedServers) -> McpResult<Any>) = runBlocking {
+        val servers = registry()
+        try {
+            val server = (servers.acquire("fake") as McpResult.Served).value
+            server.listing(1)
+            servers.release("fake", server)
+            global = JsonObject(mapOf("fake" to FakeMcpServer.entry(mapOf("MOVED" to "1")), "alias" to old))
+
+            val moving = async(Dispatchers.Default) { move(servers) }
+            assertTrue(exitEntered.await(WAIT_MS, TimeUnit.MILLISECONDS), "the old child's exit was reached")
+
+            assertEquals(
+                McpResult.Refused("previous hosted MCP generation is still stopping"),
+                servers.acquire("alias"),
+            )
+            exitMayFinish.countDown()
+            assertTrue(withTimeout(WAIT_MS) { moving.await() } is McpResult.Served)
+            assertTrue(servers.acquire("alias") is McpResult.Served, "the launch is free once its child is gone")
+        } finally {
+            exitMayFinish.countDown()
+            servers.closeAll("test")
+        }
+    }
 }

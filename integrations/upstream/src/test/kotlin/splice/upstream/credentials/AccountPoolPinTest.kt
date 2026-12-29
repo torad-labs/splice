@@ -26,13 +26,6 @@ import splice.upstream.retry.RateLimitCooldown
 import java.util.concurrent.atomic.AtomicReference
 
 class AccountPoolPinTest {
-
-    private fun AccountPool.chosen(sessionId: String?): AccountSelection =
-        when (val selection = select(sessionId)) {
-            is Selection.Chosen -> selection.account
-            is Selection.Exhausted -> throw AssertionError("expected a chosen account, got exhausted")
-        }
-
     @Test
     fun `a changed caller login never overrides an explicit pin`() {
         val fixture = Fixture()
@@ -113,13 +106,17 @@ class AccountPoolPinTest {
     fun `each account's view carries its window's own reported length, not a fixed weekly assumption`() {
         val fixture = Fixture()
         val primary = fixture.account("primary", primary = true)
-        val backup = fixture.account("plus-a")
+        val reported = QuotaSnapshot(
+            fiveHour = QuotaWindow(0.0, 2_000L, 7_200L),
+            sevenDay = QuotaWindow(0.0, 2_000L, 2_592_000L),
+        )
+        val backup = fixture.account("plus-a", quota = reported)
         val pool = fixture.pool(primary, backup)
 
         val account = pool.view(null).accounts.single { it.label == "plus-a" }
 
-        assertEquals(18_000L, account.quota.fiveHour.windowSeconds)
-        assertEquals(604_800L, account.quota.sevenDay.windowSeconds)
+        assertEquals(7_200L, account.quota.fiveHour.windowSeconds)
+        assertEquals(2_592_000L, account.quota.sevenDay.windowSeconds)
     }
 
     @Test
@@ -209,8 +206,11 @@ class AccountPoolPinTest {
 
         fun pool(vararg accounts: PoolAccount): AccountPool = AccountPool(accounts.toList(), WallClock(now::get))
 
-        fun account(label: String, primary: Boolean = false): PoolAccount {
-            val quota = AtomicReference(quota())
+        fun account(
+            label: String,
+            primary: Boolean = false,
+            quota: QuotaSnapshot = quotaReading(),
+        ): PoolAccount {
             val auth = object : RefreshableAuthProvider {
                 override suspend fun credentials(): Credentials = Credentials.Bearer("secret", "private-account-id")
                 override suspend fun describe(): AuthDescription =
@@ -222,15 +222,10 @@ class AccountPoolPinTest {
                 label = label,
                 primary = primary,
                 auth = auth,
-                quota = AccountQuotaSource(quota::get),
+                quota = AccountQuotaSource { quota },
                 cooldown = RateLimitCooldown(ElapsedClock { elapsed }),
                 credentialPresent = true,
             )
         }
-
-        fun quota(five: Double = 0.0, weekly: Double = 0.0, reset: Long? = 2_000L): QuotaSnapshot = QuotaSnapshot(
-            fiveHour = QuotaWindow(five, reset, 18_000L),
-            sevenDay = QuotaWindow(weekly, reset, 604_800L),
-        )
     }
 }

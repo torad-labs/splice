@@ -26,13 +26,6 @@ import splice.upstream.retry.RateLimitCooldown
 import java.util.concurrent.atomic.AtomicReference
 
 class AccountPoolTest {
-    /** [AccountPool.select] returns a sealed [Selection]; the chosen-case tests read the account. */
-    private fun AccountPool.chosen(sessionId: String?): AccountSelection =
-        when (val selection = select(sessionId)) {
-            is Selection.Chosen -> selection.account
-            is Selection.Exhausted -> throw AssertionError("expected a chosen account, got exhausted")
-        }
-
     /** The exhaustion refusal is a value now, not a thrown exception. */
     private fun AccountPool.exhausted(sessionId: String?): Selection.Exhausted =
         when (val selection = select(sessionId)) {
@@ -139,7 +132,8 @@ class AccountPoolTest {
             val pool = fixture.pool(primary)
             assertSame(primary, pool.chosen("session").account)
 
-            assertEquals(at / 1_000L + 604_800L, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
+            val heldUntil = Math.ceilDiv(at, 1_000L) + 604_800L
+            assertEquals(heldUntil, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
         }
     }
 
@@ -272,10 +266,15 @@ class AccountPoolTest {
         pool.chosen("session-0")
         for (i in 2 until 4_096) pool.chosen("session-$i")
         assertFalse(pool.chosen("session-1").cacheCold)
+        val listed = pool.listed.choices(listOf("session-0", "never-seen"))
+        assertEquals(
+            listOf("session-0" to "plus-a", "never-seen" to null),
+            listed.map { (id, choice) -> id to choice.selectedLabel },
+        )
 
         pool.chosen("overflow")
 
-        assertEquals(null, pool.view("session-0").selectedLabel)
+        assertEquals(null, pool.view("session-0").selectedLabel, "a listing is no turn, so it keeps no session")
         assertEquals("plus-a", pool.view("session-1").selectedLabel)
         assertSame(backup, issued.account)
         assertTrue(pool.chosen("session-0").cacheCold, "an evicted session starts relative to primary again")
@@ -524,10 +523,8 @@ class AccountPoolTest {
             presences.getValue(account).set(CredentialPresence.PRESENT)
         }
 
-        fun quota(five: Double = 0.0, weekly: Double = 0.0, reset: Long? = 2_000L): QuotaSnapshot = QuotaSnapshot(
-            fiveHour = QuotaWindow(five, reset, 18_000L),
-            sevenDay = QuotaWindow(weekly, reset, 604_800L),
-        )
+        fun quota(five: Double = 0.0, weekly: Double = 0.0, reset: Long? = 2_000L): QuotaSnapshot =
+            quotaReading(five, weekly, reset)
     }
 }
 
@@ -549,9 +546,9 @@ class AccountPoolTestAuthOnly {
             )
             val pool = fixture.pool(account)
             assertEquals(433000L, pool.view(null).blockedUntilEpochSecondsByLabel["primary"])
-            val published = pool.view(null).blockedUntilEpochSecondsByLabel["primary"]
             assertSame(account, (pool.select(null) as Selection.Chosen).account.account)
-            assertEquals(433000L, published)
+            val afterSelection = pool.view(null).blockedUntilEpochSecondsByLabel["primary"]
+            assertEquals(433000L, afterSelection, "a turn that asks a held login does not clear its horizon")
             fixture.advanceWall(433000000L)
             assertEquals(emptyMap<String, Long>(), pool.view(null).blockedUntilEpochSecondsByLabel)
             assertTrue(pool.view(null).accounts.single().available)

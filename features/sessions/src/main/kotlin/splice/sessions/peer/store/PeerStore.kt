@@ -286,6 +286,18 @@ public class PeerStore(
         snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
         true
     }
+
+    /** Runs [work] while no peer is named [name] and none can be registered; false, with nothing run, when one is. */
+    internal suspend fun whileUnregistered(name: String, work: UnregisteredWork): Boolean = mutation.withLock {
+        val free = name !in snapshot.peers
+        if (free) work()
+        free
+    }
+}
+
+/** What must not meet a registration: it runs while no peer has the name and none can take it. */
+internal fun interface UnregisteredWork {
+    operator fun invoke()
 }
 
 /** The files under `peers/`: each peer's folder, its peer.json, its key and its webhook files. */

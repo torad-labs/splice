@@ -134,10 +134,10 @@ class DesktopInboxAckReceiptTest {
 
     /** The mailbox as an ack finds it when [other] gets in just before the ack moves the read cursor. */
     private class Overtaken(private val inner: PeerMail, private val other: During) : PeerMail by inner {
-        private val overtaken = AtomicBoolean()
+        private val happened = AtomicBoolean()
 
         override fun ack(name: String, through: Long) = run {
-            if (overtaken.compareAndSet(false, true)) runBlocking { other.happens() }
+            if (happened.compareAndSet(false, true)) runBlocking { other.happens() }
             inner.ack(name, through)
         }
     }

@@ -12,8 +12,10 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.sessions.peer.store.PeerLabel
+import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.RegisterOutcome
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -46,24 +48,32 @@ public class DesktopProjectChatDiscovery(
 
     /**
      * Looks up a single unarchived Desktop project chat matching [peerName] on disk and registers it in [store].
-     * Returns true if registered (or already present), false when no unarchived chat has that name.
+     * Returns the registration, the one already there included, or why the store refused it; null when no unarchived
+     * chat has that name.
      */
-    public suspend fun registerIfPresent(store: PeerStore, peerName: String): Boolean {
-        if (!peerName.startsWith("dp-")) return false
-        if (store.get(peerName) != null) return true
+    public suspend fun registerIfPresent(store: PeerStore, peerName: String): PeerRegistration? {
+        if (!peerName.startsWith("dp-")) return null
+        store.get(peerName)?.let {
+            return PeerRegistration.Registered(it, store.keyFile(peerName), RegisterOutcome.SAME)
+        }
         val match = profiles().asSequence()
             .flatMap { scanProfile(it).asSequence() }
             .firstOrNull { it.name == peerName }
-            ?: return false
+            ?: return null
         val request = PeerRequest(
             name = match.name,
             cwd = match.cwd.toString(),
             sendTo = listOf("*"),
             label = PeerLabel(displayName = match.label),
         )
-        store.register(request, emptySet())
-        log("[peers] registered Desktop project chat ${LogSafe.str(match.name)} on demand\n")
-        return true
+        val outcome = store.register(request, emptySet())
+        val name = LogSafe.str(match.name)
+        when (outcome) {
+            is PeerRegistration.Registered -> log("[peers] registered Desktop project chat $name on demand\n")
+            is PeerRegistration.Refused ->
+                log("[peers] Desktop project chat $name not registered (${LogSafe.str(outcome.reason)})\n")
+        }
+        return outcome
     }
 
     private fun profiles(): List<Path> {

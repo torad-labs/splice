@@ -96,7 +96,7 @@ class AlertDeliveryTest {
     fun `a webhook that never answers is logged a timeout without its path`(@TempDir tmp: Path) =
         runBlocking {
             val logged = CompletableDeferred<String>()
-            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { silent ->
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { silent ->
                 val store = AlertStore(tmp.resolve("alerts.json"))
                 store.replace(AlertSettings(webhookUrl = "http://127.0.0.1:${silent.localPort}/hook/s3cr3t-T0KEN"))
                 WebhookClient(HttpClient(Java) { install(HttpTimeout) { requestTimeoutMillis = 300 } }).use { webhook ->

@@ -36,7 +36,7 @@ public class TopologyBackup(private val backups: Path) {
         val hash = TopologyLoader.sha256Hex(bytes).take(HASH_PREFIX)
         val _ = SecureFile.ownerOnlyDirectory(backups)
         val copy = backups.resolve(TopologyBackupName.of(source, Instant.now(), hash))
-        SecureFile.writeAtomic0600(copy, bytes.toString(Charsets.UTF_8))
+        SecureFile.writeAtomic0600(copy, bytes)
         return copy
     }
 }

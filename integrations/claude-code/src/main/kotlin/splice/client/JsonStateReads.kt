@@ -1,7 +1,3 @@
-// NEW: the two strictness modes for reading .claude* JSON state, moved out of
-// ClaudeConfigMaterializer.kt (concentration, 2026-09-05) as a pure relocation: the class keeps its
-// name, members and argument lists; only its visibility widened from file-private to internal so
-// the materializer can still construct it. Behaviour is unchanged.
 package splice.client
 
 import kotlinx.serialization.json.Json

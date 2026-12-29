@@ -116,14 +116,8 @@ class KeyStoreTest {
         // persist() rebuilt a ONE-key file, silently deleting every sibling key.
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("-wx------"))
         try {
-            val thrown = try {
-                store.write("MOONSHOT_API_KEY", "sk-c")
-                null
-            } catch (e: IllegalStateException) {
-                e
-            }
-            assertTrue(thrown != null, "an unreadable store must abort the write loudly")
-            assertTrue(thrown!!.message!!.contains("refusing to write"), "got: " + thrown.message)
+            val thrown = assertThrows(IllegalStateException::class.java) { store.write("MOONSHOT_API_KEY", "sk-c") }
+            assertTrue("refusing to write" in thrown.message.orEmpty(), "got: ${thrown.message}")
         } finally {
             Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
         }

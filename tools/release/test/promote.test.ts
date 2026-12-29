@@ -4,7 +4,7 @@
 // from ONE pinned SHA, so a main that advances during the confirmation prompt aborts instead of
 // promoting something the operator never saw; and every gh failure is named rather than exiting in
 // silence (a broken gh made promote.sh exit 1 with no output at all).
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +28,7 @@ const GIT_ENV = {
 
 function git(cwd: string, ...argv: string[]): string {
   const proc = Bun.spawnSync(["git", ...argv], { cwd, env: { ...Bun.env, ...GIT_ENV }, stdout: "pipe", stderr: "pipe" });
-  if (proc.exitCode !== 0 && !argv.includes("ls-remote")) {
+  if (proc.exitCode !== 0) {
     throw new Error(`git ${argv.join(" ")} failed: ${proc.stderr.toString()}`);
   }
   return proc.stdout.toString().trim();
@@ -79,7 +79,7 @@ function fixture(shim = `#!/bin/sh\nSPLICE_GATEWAY_VERSION="${VERSION}"\nSPLICE_
 /** promote(), with its console output captured and gh resolvable only from `stubs`. */
 async function run(f: Fixture, options: { prompt?: (text: string) => string; gh?: boolean; env?: Record<string, string> } = {}) {
   const lines: string[] = [];
-  const before = { log: console.log, error: console.error, path: process.env.PATH, yes: process.env.PROMOTE_YES };
+  const before = { log: console.log, error: console.error, path: process.env.PATH };
   console.log = (...parts: unknown[]) => void lines.push(parts.join(" "));
   console.error = (...parts: unknown[]) => void lines.push(parts.join(" "));
   // `gh: false` is a PATH with git on it and no gh — the box that has never installed the CLI.
@@ -92,8 +92,6 @@ async function run(f: Fixture, options: { prompt?: (text: string) => string; gh?
     console.log = before.log;
     console.error = before.error;
     process.env.PATH = before.path;
-    if (before.yes === undefined) delete process.env.PROMOTE_YES;
-    else process.env.PROMOTE_YES = before.yes;
     for (const key of Object.keys(options.env ?? {})) delete process.env[key];
   }
 }
@@ -111,10 +109,19 @@ function gitOnlyPath(): string {
 }
 
 describe("release promote", () => {
+  // What the caller's own shell set comes back after each test, set or absent as it was.
+  const SWITCHES = ["PROMOTE_YES", "GH_EXIT", "GH_PR_LIST"] as const;
+  let callers: (string | undefined)[] = [];
   beforeEach(() => {
-    delete process.env.PROMOTE_YES;
-    delete process.env.GH_EXIT;
-    delete process.env.GH_PR_LIST;
+    callers = SWITCHES.map((key) => process.env[key]);
+    for (const key of SWITCHES) delete process.env[key];
+  });
+  afterEach(() => {
+    SWITCHES.forEach((key, at) => {
+      const value = callers[at];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
   });
 
   test("the first promotion creates prod at the pinned SHA and says release.yml publishes directly", async () => {

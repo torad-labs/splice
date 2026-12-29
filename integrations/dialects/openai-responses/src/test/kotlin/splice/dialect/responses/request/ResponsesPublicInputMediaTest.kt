@@ -7,11 +7,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 class ResponsesPublicInputMediaTest {
     @Test
@@ -40,7 +35,7 @@ class ResponsesPublicInputMediaTest {
                     """.trimIndent()
                 }
             }.joinToString(",")
-            val request = build(
+            val request = openAiRequest(
                 """{"model":"m","max_tokens":100,"messages":[{"role":"user","content":[$blocks]}]}""",
             )
             val actual = request.getValue("input").jsonArray.map { item -> inputKind(item as JsonObject) }
@@ -57,21 +52,5 @@ class ResponsesPublicInputMediaTest {
             "input_file" -> "document"
             else -> error("unexpected content part $part")
         }
-    }
-
-    private fun build(body: String): JsonObject {
-        val parsed = AnthropicParse.parseAnthropicBody(body)
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(original = "claude-openai--gpt-test", upstream = "gpt-test"),
-            reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-            handoff = ReasoningHandoff(
-                replay = InjectPriorReasoning(false),
-                decode = { null },
-            ),
-        )
-        return ResponsesRequestBuilder(
-            ResponsesQuirks(providerTag = "openai", lite = ResponsesLiteQuirks()),
-        ).build(parsed.typed, parsed.raw, options).req
     }
 }

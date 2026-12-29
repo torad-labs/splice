@@ -9,7 +9,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -46,7 +45,6 @@ import splice.head.round.RunnerSignals
 import splice.head.round.testRoundSteps
 import splice.head.testVoice
 import splice.head.wire.SseEmitterFactory
-import splice.upstream.ReanchorRound
 import splice.upstream.RoundBody
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCall
@@ -305,7 +303,6 @@ class CodexCodeModeReanchorTest {
             ),
         )
         val controller = responsesTestReanchor(decode = { ReasoningReplay.decodeReasoningEnvelope(it) })
-        private var failure: TurnOutcome.Failure? = null
 
         suspend fun post(request: RoundBody, target: WireSink): TurnOutcome {
             if (posted.size > cuts) {
@@ -328,15 +325,16 @@ class CodexCodeModeReanchorTest {
                 return TurnOutcome.Success(false, false, Usage(), shape = ResponseShape(messageClosed = true))
             }
             if (posted.isNotEmpty()) {
-                val expected = controller.continuationForFailure(
-                    ReanchorRound(event(posted.last()), checkNotNull(failure), posted.size - 1),
-                )
-                assertArrayEquals(RoundBody.Tree(checkNotNull(expected)).bytes(), request.bytes())
+                val previous = event(posted.last())
+                val input = JsonArray(previous.getValue("input").jsonArray + continuedItems(events))
+                val sent = event(request.text)
+                assertEquals(JsonObject(previous + ("input" to input)), sent, "a cut adds to the input alone")
+                assertEquals(input.toString(), sent.getValue("input").toString(), "each item keeps its key order")
             }
             assertEquals("synthetic-cache-key", JsonScalars.str(event(request.text), "prompt_cache_key"))
             posted += request.text
             return if (posted.size <= cuts) {
-                tornRound(events, target).also { failure = it as TurnOutcome.Failure }
+                tornRound(events, target)
             } else {
                 recoveredRound(streamed, target)
             }
@@ -362,6 +360,19 @@ class CodexCodeModeReanchorTest {
             return JsonObject(original + ("input" to JsonArray(baseline + received + output)))
         }
     }
+
+    /** What a cut after [events] text events adds to the request, written out here rather than asked of the rule under
+     *  test: what the client already has, then the marker that asks GPT to go on from there. */
+    private fun continuedItems(events: Int): List<JsonObject> = listOf(
+        if (events == 0) {
+            """{"type":"reasoning","id":"synthetic","encrypted_content":"synthetic"}"""
+        } else {
+            """{"role":"assistant","phase":"commentary","content":"${"prefix ".repeat(events)}"}"""
+        },
+        """{"role":"assistant","phase":"commentary","content":"Your previous stream was interrupted mid-answer. """ +
+            "Continue EXACTLY where the text above stops. Do not repeat or restate anything already written, and do " +
+            """not restate reasoning you have already given."}""",
+    ).map(::event)
 
     private suspend fun tornRound(events: Int, sink: WireSink): TurnOutcome {
         // Zero text events covers a tear after an opaque reasoning item, before any prose.

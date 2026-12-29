@@ -121,6 +121,9 @@ internal class HandoverExecutor(
                 }
             }
 
+            // a question can come up after [asking] let the pane go, before the registry names it
+            override fun blocked(): JsonReply? = question().takeIf { drive.asks(driving, pane) }
+
             override fun keys(): JsonReply? = Cancellables.runCatchingCleanup {
                 if (clear) driving.terminal.press(pane, SessionKey.CLEAR)
                 driving.terminal.send(pane, EXIT_COMMAND)

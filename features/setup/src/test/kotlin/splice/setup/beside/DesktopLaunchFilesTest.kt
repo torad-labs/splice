@@ -20,18 +20,21 @@ class DesktopLaunchFilesTest {
     @TempDir
     lateinit var home: Path
 
+    /** What the launcher puts before Claude Code's own words when seatd's companion holds the session. */
+    private fun companionWords(f: DesktopFileRig) = listOf(
+        "--program",
+        "desktop",
+        "--harness-map",
+        "${f.state}/desktop-harnesses.json",
+        "--extra-settings",
+        "${f.state}/desktop-hooks.json",
+    )
+
     @Test
     fun `managed local doors alone receive the rotated key in the selected variable`() = UserHome.within(home) {
         val f = DesktopFileRig(home)
         f.putIn(4567)
-        val prefix = listOf(
-            "--program",
-            "desktop",
-            "--harness-map",
-            "${f.state}/desktop-harnesses.json",
-            "--extra-settings",
-            "${f.state}/desktop-hooks.json",
-        )
+        val prefix = companionWords(f)
         val doorUrls = setOf(
             "http://localhost:4567/door",
             "http://[::1]:4567/desktop/",
@@ -77,14 +80,7 @@ class DesktopLaunchFilesTest {
         UserHome.within(home) {
             val f = DesktopFileRig(home)
             f.putIn(4567)
-            val prefix = listOf(
-                "--program",
-                "desktop",
-                "--harness-map",
-                "${f.state}/desktop-harnesses.json",
-                "--extra-settings",
-                "${f.state}/desktop-hooks.json",
-            )
+            val prefix = companionWords(f)
             val managed = mapOf("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to "1")
             f.run(managed + ("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/remote-door"))
             assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
@@ -135,17 +131,7 @@ class DesktopLaunchFilesTest {
         check(fakePerl.toFile().setExecutable(true))
         val door = mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door", "PATH" to "$noJsonBin:/usr/bin:/bin")
         f.run(door)
-        assertEquals(
-            listOf(
-                "--program",
-                "desktop",
-                "--harness-map",
-                "${f.state}/desktop-harnesses.json",
-                "--extra-settings",
-                "${f.state}/desktop-hooks.json",
-            ) + f.doorWords,
-            f.args(),
-        )
+        assertEquals(companionWords(f) + f.doorWords, f.args())
         Files.delete(f.pipe)
         f.run(door)
         assertEquals(f.doorWords.drop(1), f.args())

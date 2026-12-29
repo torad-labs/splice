@@ -1,5 +1,5 @@
 // NEW: normalized full-page pins, explicit verdicts, and serialized local autosave for screen review.
-import type { Feedback, Mutation, Pin, Screen, ScreenFeedback, Verdict } from "./types.ts";
+import { applyMutation, type Feedback, type Mutation, type Screen, type ScreenFeedback, type Verdict } from "./types.ts";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -14,6 +14,8 @@ const note = element<HTMLTextAreaElement>("note");
 const labels: Record<Verdict, string> = { pending: "Not reviewed", approved: "Approved", declined: "Declined" };
 let screens: Screen[] = [];
 let feedback: Feedback = { version: 1, screens: {} };
+/** What the server has kept, to go back to when an edit it refused is discarded. */
+let kept: Feedback = { version: 1, screens: {} };
 let current = "";
 let active = "";
 let pageHeight = 1889;
@@ -21,20 +23,33 @@ let layoutWidth = window.innerWidth;
 let fitWidth = false;
 let saving = false;
 let shouldScroll = false;
-const pending: Mutation[] = [];
+let pending: Mutation[] = [];
+/** The screens whose edits the server refused in the last save, with its reason. */
+let refused = new Map<string, string>();
 const media = matchMedia("(prefers-color-scheme: dark)");
 function theme(value: string) {
   document.documentElement.dataset.theme = value;
   element("theme").textContent = value === "dark" ? "Light mode" : "Dark mode";
 }
-theme(localStorage.getItem("screen-review-theme") ?? (media.matches ? "dark" : "light"));
+// A browser can refuse storage, or have no room left in it; the choice then lasts as long as the page.
+let chosenTheme: string | null = null;
+try {
+  chosenTheme = localStorage.getItem("screen-review-theme");
+} catch (error) {
+  console.warn("Could not read the saved color theme.", error);
+}
+theme(chosenTheme ?? (media.matches ? "dark" : "light"));
 media.addEventListener("change", () => {
-  if (!localStorage.getItem("screen-review-theme")) theme(media.matches ? "dark" : "light");
+  if (!chosenTheme) theme(media.matches ? "dark" : "light");
 });
 element("theme").onclick = () => {
-  const value = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  localStorage.setItem("screen-review-theme", value);
-  theme(value);
+  chosenTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  theme(chosenTheme);
+  try {
+    localStorage.setItem("screen-review-theme", chosenTheme);
+  } catch (error) {
+    console.warn("Could not save the color theme.", error);
+  }
 };
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 const review = (): ScreenFeedback => feedback.screens[current] ?? { verdict: "pending", at: "", pins: [] };
@@ -42,6 +57,7 @@ const review = (): ScreenFeedback => feedback.screens[current] ?? { verdict: "pe
 function status(message: string, retry = false) {
   element("save-status").textContent = message;
   element("retry").hidden = !retry;
+  element("discard").hidden = !retry || refused.size === 0;
 }
 function location() {
   const url = new URL(window.location.href);
@@ -51,38 +67,38 @@ function location() {
   history.replaceState(null, "", url);
 }
 function mutate(command: Mutation) {
-  const data = feedback.screens[command.screen] ?? { verdict: "pending", at: "", pins: [] };
-  feedback.screens[command.screen] = data;
-  if (command.action === "verdict") data.verdict = command.verdict;
-  if (command.action === "delete-pin") data.pins = data.pins.filter((pin) => pin.id !== command.id);
-  if (command.action === "pin") {
-    const pin: Pin = { screen: command.screen, id: command.id, x: command.x, y: command.y, width: command.width, text: command.text, at: "" };
-    const index = data.pins.findIndex((p) => p.id === command.id);
-    if (index === -1) data.pins.push(pin);
-    else data.pins[index] = pin;
-  }
+  applyMutation(feedback, command, "");
   pending.push(command);
   void flush();
 }
+/** Saves the pending edits in order. A refused one holds back the later edits of its own screen, not of the others. */
 async function flush() {
   if (saving) return;
   saving = true;
+  refused = new Map();
   try {
-    while (pending.length) {
+    for (;;) {
+      const command = pending.find((edit) => !refused.has(edit.screen));
+      if (!command) break;
       status("Saving");
-      const command = pending[0]!;
       const response = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command) });
       const answer = await response.json();
-      if (!response.ok) throw new Error(answer.error ?? "Save failed.");
+      if (!response.ok) {
+        refused.set(command.screen, answer.error ?? "Save failed.");
+        continue;
+      }
+      applyMutation(kept, command, answer.at).at = answer.at;
       feedback.screens[command.screen]!.at = answer.at;
       if (command.action === "pin") {
         const pin = feedback.screens[command.screen]!.pins.find((p) => p.id === command.id);
         if (pin) pin.at = answer.at;
       }
-      pending.shift();
+      pending.splice(pending.indexOf(command), 1);
     }
-    status("Saved");
-    element("error").hidden = true;
+    status(refused.size ? "Not saved" : "Saved", refused.size > 0);
+    const reasons = [...refused].map(([id, reason]) => `${screens.find((screen) => screen.id === id)?.title ?? id}: ${reason}`);
+    element("error").textContent = `${reasons.join(" ")} Your edits are still here. Retry the save, or discard them.`;
+    element("error").hidden = !refused.size;
   } catch (error) {
     status("Not saved", true);
     element("error").textContent = `${error instanceof Error ? error.message : "Save failed."} Keep this page open and retry. Your note is still here.`;
@@ -147,7 +163,7 @@ function renderPins(resetEditor = true) {
     excerpt.className = "note-excerpt";
     excerpt.textContent = pin.text || "New note";
     button.append(number, excerpt);
-    button.onclick = () => { shouldScroll = true; openPin(pin.id); fit(); };
+    button.onclick = () => openPin(pin.id);
     item.append(button);
     notes.append(item);
   });
@@ -247,6 +263,7 @@ function renderScreen() {
   element("inspector").hidden = !screen;
   if (!screen) {
     element("screen-title").textContent = "No ready screens";
+    for (const id of ["previous", "next"]) element<HTMLButtonElement>(id).disabled = true;
     renderRail();
     return;
   }
@@ -323,9 +340,25 @@ element("zoom").onclick = () => {
   fit();
 };
 element("retry").onclick = () => void flush();
+element("discard").onclick = () => {
+  pending = pending.filter((edit) => !refused.has(edit.screen));
+  for (const id of refused.keys()) {
+    const last = kept.screens[id];
+    if (last) feedback.screens[id] = structuredClone(last);
+    else delete feedback.screens[id];
+  }
+  if (!review().pins.some((pin) => pin.id === active)) active = "";
+  location();
+  fit();
+  renderVerdict();
+  renderPins();
+  renderRail();
+  void flush();
+};
 new ResizeObserver(() => { shouldScroll = !!active; fit(); }).observe(canvas);
 new ResizeObserver(positionEditor).observe(element("editor"));
 canvas.addEventListener("scroll", positionEditor, { passive: true });
+window.addEventListener("scroll", positionEditor, { passive: true });
 window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow || event.data?.type !== "screen-review:size") return;
   const height = event.data.height;
@@ -339,6 +372,7 @@ try {
   if (!proposalResponse.ok || !feedbackResponse.ok) throw new Error("Could not load the local review files.");
   screens = await proposalResponse.json();
   feedback = await feedbackResponse.json();
+  kept = structuredClone(feedback);
   const url = new URL(window.location.href);
   current = screens.find((s) => s.ready && s.id === url.searchParams.get("screen"))?.id ?? screens.find((s) => s.ready)?.id ?? "";
   active = url.searchParams.get("pin") ?? "";

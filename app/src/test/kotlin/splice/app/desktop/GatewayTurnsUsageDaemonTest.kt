@@ -137,6 +137,28 @@ class GatewayTurnsUsageDaemonTest {
         }
     }
 
+    @Test
+    fun `a typo in one budget leaves the block cap beside it refusing its turns`() = runBlocking {
+        try {
+            Files.createDirectories(statePaths.stateDir)
+            Files.writeString(
+                statePaths.stateDir.resolve("budgets.json"),
+                """{"budgets":[{"head":"acme","daily_usd":0.0,"action":"blok"},""" +
+                    """{"head":"solo","daily_usd":0.0,"action":"block"}]}""",
+            )
+            running {
+                val before = solo.turns.size
+                val refused = post("claude-solo--solo-1")
+                assertTrue(refused.first != 200, "the correct block budget refuses its turn: ${refused.second}")
+                assertEquals(before, solo.turns.size, "a refused turn never reaches the provider")
+                turn("claude-acme--acme-1", "acme-ok")
+            }
+        } finally {
+            listOf(acme, solo, idle).forEach(FormatProvider::stop)
+            client.close()
+        }
+    }
+
     /** Each row of a route's `heads`, by key: its turn count, and the provider it says. */
     private class Rows(val counts: Map<String, Long?>, val providers: Map<String, String?>) {
         val values: Collection<Long> get() = counts.values.map { it ?: 0L }

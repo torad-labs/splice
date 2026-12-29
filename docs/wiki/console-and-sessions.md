@@ -867,9 +867,8 @@ The budgets are kept in `budgets.json` in the state directory (`~/.splice/state/
 `head` is the command's key. `daily_usd` is the cap in dollars (no row, or `null`, means no budget; a negative number
 is refused). `action` is `warn` or `block`; a row from the API with none takes Settings, **Usage alerts**, **When a
 budget runs out** (`budgetDefaultAction`, **Alert only** or **Block requests**, `warn` by default). An edit to the file
-takes effect within a second, with no restart. A `budgets.json` that does not parse, or that holds a row splice can't
-enforce (another `action`, a negative cap, two rows for one command), is reported in `unreadable` by the API and in the
-daemon's log, and until it is corrected every command runs with no budget, block and warn alike.
+takes effect within a second, with no restart. A `budgets.json` that does not parse is reported in `unreadable` by the
+API, and until it parses again every command runs with no budget, block and warn alike.
 
 `GET /api/budgets` lists every budget with what the command has spent today (`used_usd`, `unpriced_turns`) and when the
 budget day rolls over; `PUT /api/budgets` replaces the whole list in the same shape, keeps the previous file as

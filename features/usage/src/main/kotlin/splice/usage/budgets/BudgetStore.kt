@@ -7,10 +7,10 @@
 // operator-edited list: a backup copy taken first, reads served from a memory cache and re-read
 // only when the file's mtime moves (a hand edit is seen without a restart). Unlike TeamStore this
 // route is a WHOLE-SET REPLACE (the console always PUTs the complete list it wants), so there is
-// no delta to protect: a read degrades to empty on a file that will not parse, or that holds a row a
-// write would refuse (GET must always answer something, and names why beside it; the daemon's log says
-// it once per version, V4-296) and a write always lands the validated set handed to it, which is the
-// recovery path for that same broken file, not a second way to lose data.
+// no delta to protect: a read degrades to empty on a file that will not parse (GET must always
+// answer something, and names why beside it; the daemon's log says it once per version, V4-296) and
+// a write always lands the validated set handed to it, which is the recovery path for that same
+// broken file, not a second way to lose data.
 //
 // NO BUDGET IS THE STATE EVERY HEAD STARTS IN. [Budget.dailyUsd] null is not zero: a head with a
 // zero-dollar budget would block its first turn, so "no row for this head" is what "unbudgeted"
@@ -40,23 +40,22 @@ public data class Budget(
     val head: String,
     /** USD per day, or null for "no budget" — see the file header. */
     @SerialName("daily_usd") val dailyUsd: Double? = null,
-    /** "warn" or "block": [BudgetStore] refuses any other word, in a write and in the file. */
+    /** "warn" or "block", validated by [BudgetStore.replace]; never a third spelling on disk. */
     val action: String,
 )
 
 @Serializable
 private data class BudgetsDocument(val budgets: List<Budget> = emptyList())
 
-/** Budgets [BudgetStore] can't enforce, with the [reason]: the route's 400 for a write, and why a hand-edited file
- *  isn't used. */
-internal class BudgetRefusal(val reason: String) : IllegalArgumentException(reason)
+/** A write [BudgetStore] refused, with the reason the route reports as a 400. */
+internal class BudgetRefusal(message: String) : IllegalArgumentException(message)
 
-/** The budgets as read, and why there are none when the file can't be used ([unreadable], else null). */
+/** The budgets as read, and why there are none when the file does not parse ([unreadable], else null). */
 public data class BudgetsRead(val budgets: List<Budget>, val unreadable: String?)
 
 public class BudgetStore(
     private val file: Path,
-    /** Where a file that can't be used is said; the daemon's log unless the caller catches it. */
+    /** Where a file that does not parse is said; the daemon's log unless the caller catches it. */
     private val log: LogSink = LogSink(DaemonLog::write),
 ) {
     private val json = Json {
@@ -86,7 +85,7 @@ public class BudgetStore(
     @Synchronized
     public fun budgets(): List<Budget> = read().budgets
 
-    /** [budgets], with the reason there are none when the file can't be used. Enforcement then runs
+    /** [budgets], with the reason there are none when the file does not parse. Enforcement then runs
      *  every head with no budget, so the first read of each such version logs it (V4-296); GET
      *  /api/budgets answers the reason beside the empty list. */
     @Synchronized
@@ -96,9 +95,8 @@ public class BudgetStore(
     ).also { current = it }
 
     private fun unreadable(failure: Throwable): String {
-        val reason = if (failure is BudgetRefusal) failure.reason else SafeFailureText.render(failure)
-        val why = "$file could not be read ($reason); every head runs with no " +
-            "budget, block and warn alike, until it is corrected or PUT /api/budgets replaces it"
+        val why = "$file could not be read (${SafeFailureText.render(failure)}); every head runs with no " +
+            "budget, block and warn alike, until it parses again or PUT /api/budgets replaces it"
         val stamp = stamp()
         if (stamp != saidStamp) {
             saidStamp = stamp
@@ -161,14 +159,14 @@ public class BudgetStore(
         current = BudgetsRead(cached, null)
     }
 
-    /** The current budgets, or a refusal when the file exists and does not parse or holds a row [replace] would
-     *  refuse — never silently replaced by an empty list, the same law splice.sessions.teams.TeamStore keeps. */
+    /** The current budgets, or a refusal when the file exists and does not parse — never silently
+     *  replaced by an empty list, the same law splice.sessions.teams.TeamStore keeps. */
     private fun load(): Result<List<Budget>> {
         val now = stamp()
         if (now == null) return Result.success(emptyList())
         if (now == cachedStamp) return Result.success(cached)
         return Cancellables.runCatchingCancellable {
-            json.decodeFromString(BudgetsDocument.serializer(), Files.readString(file)).budgets.also(::validate)
+            json.decodeFromString(BudgetsDocument.serializer(), Files.readString(file)).budgets
         }.onSuccess {
             cached = it
             cachedStamp = now

@@ -29,6 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import splice.core.capability.TomlValueRead
+import splice.core.config.UserHome
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.topology.TopologyFinding
 import splice.core.topology.toml.TomlEntry
@@ -91,8 +92,14 @@ public object DesktopToml {
         return DesktopText(String(blanked), check.read())
     }
 
-    private fun value(text: String, entry: TomlEntry): JsonElement =
-        TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() ?: JsonNull
+    /** The value as written; null, which every key refuses, for one this reader cannot read or with more than a comment
+     *  after it. */
+    private fun value(text: String, entry: TomlEntry): JsonElement {
+        val trailing = text.substring(entry.valueEnd, entry.end).trim()
+        val clean = trailing.isEmpty() || trailing.startsWith('#')
+        val read = if (clean) TomlValueRead(text.substring(entry.valueStart, entry.valueEnd)).read() else null
+        return read ?: JsonNull
+    }
 }
 
 /** One `[desktop]` table's reading: its keys as written, then the windows they state with a finding for each
@@ -183,7 +190,7 @@ private class DesktopTableCheck {
         val written = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
         val fault = when {
             written.isNullOrEmpty() -> FOLDER_PATH
-            !isAnchored(written) -> ANCHORED_PATH
+            !UserHome.rooted(written) -> ANCHORED_PATH
             else -> return written
         }
         fault(listOf(CODE_CONFIG_DIR_KEY), fault, lines[CODE_CONFIG_DIR_KEY])
@@ -209,10 +216,6 @@ private class DesktopTableCheck {
         fault(listOf(MCP_EXCLUDE_KEY), SERVER_NAMES, lines[MCP_EXCLUDE_KEY])
         return emptyList()
     }
-
-    // The launcher is a POSIX shell script, so an absolute path is one from the root; `~` is the person's home.
-    private fun isAnchored(written: String): Boolean =
-        written == "~" || written.startsWith("~/") || written.startsWith("/")
 
     private fun isSmallerMillion(standard: Long?, million: Long?): Boolean {
         if (standard == null || million == null) return false

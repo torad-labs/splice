@@ -14,9 +14,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -25,45 +23,24 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.compaction.CompactionConfig
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.turn.WatchdogBudget
-import splice.dialect.anthropic.PassthroughProvider
-import splice.dialect.anthropic.PassthroughQuirks
 import splice.head.compact.CompactionTail
 import splice.storage.compaction.CompactionInstructions
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.time.Duration.Companion.seconds
 
 private const val OPERATOR_TEXT = "KEEP EVERY OPEN CONSTRAINT VERBATIM"
 private const val SUMMARIZER = "You are tasked with summarizing conversations for another agent."
 
-private const val STREAM =
-    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n" +
-        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0," +
-        "\"content_block\":{\"type\":\"text\"}}\n\n" +
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0," +
-        "\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n" +
-        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
-        "event: message_delta\ndata: {\"type\":\"message_delta\"," +
-        "\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n" +
-        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
-
-private class PassthroughKeyAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.ApiKey("held-secret", "x-api-key", "")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
+// What the client sent before its last message, that message as it sent it, and as a compaction carries it.
+private const val EARLIER = """{"role":"user","content":[{"type":"text","text":"first"}]},""" +
+    """{"role":"assistant","content":[{"type":"text","text":"reply"}]}"""
+private const val LAST_BLOCK = """{"type":"text","text":"carry on"}"""
+private const val CLIENT_MESSAGES = """[$EARLIER,{"role":"user","content":[$LAST_BLOCK]}]"""
+private const val COMPACTION_MESSAGES =
+    """[$EARLIER,{"role":"user","content":[$LAST_BLOCK,{"type":"text","text":"$OPERATOR_TEXT"}]}]"""
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadServerPassthroughCompactionTailTest {
@@ -75,29 +52,9 @@ class HeadServerPassthroughCompactionTailTest {
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
-        upstream.createContext("/v1/messages") { ex ->
-            received += ex.requestBody.readAllBytes().decodeToString()
-            val body = STREAM.toByteArray()
-            ex.responseHeaders.add("Content-Type", "text/event-stream")
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
+        upstream.answerMessages(received, messagesStream())
         upstream.start()
-        val provider = PassthroughProvider(
-            tuning = ProviderTuning(
-                name = ProviderName(key = "anthropic", label = "claude-splice"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-splice--",
-                    models = listOf(ModelEntry("claude-fable-5", "Claude Fable 5", contextWindow = 200_000)),
-                    defaultContextWindow = 200_000,
-                ),
-                pinnedModel = "claude-fable-5",
-                auth = PassthroughKeyAuth(),
-                locations = ProviderLocations(baseUrl = "http://127.0.0.1:${upstream.address.port}"),
-                watchdog = WatchdogBudget(5.seconds, 3.seconds, 30.seconds),
-            ),
-            quirks = PassthroughQuirks(providerTag = "claude-splice"),
-        )
+        val provider = fableProvider(fableCatalog(), HeldKeyAuth(), "http://127.0.0.1:${upstream.address.port}")
         val tail = CompactionTail(CompactionInstructions(CompactionConfig(instructions = OPERATOR_TEXT), tmp))
         head = HeadServer(
             provider = provider,
@@ -125,24 +82,22 @@ class HeadServerPassthroughCompactionTailTest {
             header("x-claude-code-session-id", "sess-passthrough")
             setBody(
                 """{"model":"claude-splice--claude-fable-5","stream":true,"max_tokens":64,"system":"$system",""" +
-                    """"messages":[{"role":"user","content":[{"type":"text","text":"first"}]},""" +
-                    """{"role":"assistant","content":[{"type":"text","text":"reply"}]},""" +
-                    """{"role":"user","content":[{"type":"text","text":"carry on"}]}]}""",
+                    """"messages":$CLIENT_MESSAGES}""",
             )
         }.bodyAsText()
         assertTrue(reply.contains("message_stop"), "the turn completed: $reply")
         return received.drop(before).single()
     }
 
+    private fun messagesOf(wire: String) = Json.parseToJsonElement(wire).jsonObject.getValue("messages")
+
     @Test
     fun `a compaction carries the text after the last user message, an ordinary turn goes untouched`() = runBlocking {
-        val compaction = Json.parseToJsonElement(send(SUMMARIZER)).jsonObject
+        val compaction = send(SUMMARIZER)
         val ordinary = send("You are a test.")
 
-        val last = compaction.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonArray
-        val texts = last.map { it.jsonObject.getValue("text").jsonPrimitive.content }
-        assertEquals(listOf("carry on", OPERATOR_TEXT), texts)
-        assertEquals(3, compaction.getValue("messages").jsonArray.size, "no message was added or dropped")
+        assertEquals(Json.parseToJsonElement(COMPACTION_MESSAGES), messagesOf(compaction))
+        assertEquals(Json.parseToJsonElement(CLIENT_MESSAGES), messagesOf(ordinary))
         assertFalse(ordinary.contains(OPERATOR_TEXT), "an ordinary turn never carries it")
     }
 }

@@ -11,10 +11,6 @@
 // Same build-a-head-per-test idiom as HeadServerReviewTest.
 package splice.head
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.defaultRequest
-import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -27,9 +23,6 @@ import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -45,8 +38,6 @@ import splice.core.failure.FailureCause
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.RequestFacts
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
@@ -115,34 +106,21 @@ private class ConfigParseThrowingProvider(delegate: Provider) : Provider by dele
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class HeadServerFailureBranchTest {
 
-    private val mock = MockChatGptUpstream()
-    private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private val logs = mutableListOf<String>()
-    private lateinit var tmp: Path
-
-    private val catalog = ModelCatalog(
-        discoveryPrefix = "claude-codex--",
-        models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-        defaultContextWindow = 272_000,
-    )
+    private lateinit var rig: MockHeadRig
+    private val mock get() = rig.mock
+    private val client get() = rig.client
 
     @BeforeAll
-    fun setUp(@TempDir tempDir: Path) {
-        tmp = tempDir
+    fun setUp(@TempDir tmp: Path) {
+        rig = MockHeadRig(tmp)
     }
 
     @AfterAll
-    fun tearDown() {
-        client.close()
-        mock.stop()
-    }
-
-    /** Heads built so far: each one's store files are keyed by it, since the port it binds (0, so
-     *  the OS assigns one with no lease-then-bind window) is not known until it starts. */
-    private var built = 0
+    fun tearDown() = rig.close()
 
     /** The perf JSONL of the head built last: the row each test reads for the turn's outcome. */
-    private fun perfFile(): Path = tmp.resolve("perf-$built.jsonl")
+    private fun perfFile(): Path = rig.tmp.resolve("perf-${rig.built}.jsonl")
 
     /** That head's row carrying [tag], once it has landed. */
     private fun outcomeRow(tag: String): String? = awaitPerfRow(perfFile()) { it.contains("\"outcome\":\"$tag\"") }
@@ -155,7 +133,7 @@ class HeadServerFailureBranchTest {
         val provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = catalog,
+                catalog = rig.catalog,
                 pinnedModel = "gpt-5.6-sol",
                 auth = auth,
                 locations = ProviderLocations(baseUrl = mock.baseUrl),
@@ -168,7 +146,7 @@ class HeadServerFailureBranchTest {
             provider = wrap(provider),
             listenPort = 0,
             deps = headDeps(
-                tmp = tmp,
+                tmp = rig.tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),
                 log = { logs.add(it) },
             ).copy(
@@ -176,7 +154,7 @@ class HeadServerFailureBranchTest {
             ).copy(
                 // This rig keys its store files per head AND captures the shadow classifier's own log
                 // into the same sink the assertions read, so neither can come from the default.
-                stores = headStores(tmp, suffix = "-${++built}")
+                stores = headStores(rig.tmp, suffix = "-${rig.nextHead()}")
                     .copy(shadow = ShadowClassifier(log = { logs.add(it) })),
             ),
         )
@@ -194,29 +172,13 @@ class HeadServerFailureBranchTest {
             )
         }
 
-    private suspend fun turn(headPort: Int, scenario: String): String =
-        client.post("http://127.0.0.1:$headPort/v1/messages") {
-            header("Content-Type", "application/json")
-            setBody(
-                """{"model":"claude-codex--gpt-5.6-sol","stream":true,"max_tokens":8000,
-                    "system":"You are a test. SCENARIO:$scenario",
-                    "messages":[{"role":"user","content":"go"}]}""",
-            )
-        }.bodyAsText()
+    private suspend fun turn(headPort: Int, scenario: String): String = answered(headPort, scenario).bodyAsText()
 
     /** The line [head]'s voice ends this rig's one-message turn with for [cause], before content reached the client
      *  (failure-handling slice 2: the client reads the head's line for the cause, never a surface's own words). */
     private fun lineBeforeContent(head: HeadServer, cause: FailureCause): String =
         head.voice.turn(RequestFacts(compaction = false, firstExchange = true))
             .ending(cause, Position(Moment.COMMITTED, streamBegan = false)).text
-
-    /** The words of the error event in [sse], or null when it has none. */
-    private fun errorWords(sse: String): String? = sse.lineSequence()
-        .dropWhile { it != "event: error" }
-        .drop(1)
-        .firstOrNull()
-        ?.removePrefix("data: ")
-        ?.let { Json.parseToJsonElement(it).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content }
 
     /** Failure-handling slice 4, replacing `a head with no credential emits an authentication error carrying the
      *  login hint`: a login splice holds and does not have is a permanent ending, so the turn is refused by status
@@ -258,7 +220,7 @@ class HeadServerFailureBranchTest {
         awaitListening(headPort)
         try {
             val sse = turn(headPort, "basic")
-            assertTrue(sse.contains("event: error"), "expected an error event in: $sse")
+            assertEquals(1, sse.lineSequence().count { it == "event: error" }, "exactly one error event in: $sse")
             // V4-81: THE GENERIC ARM STAYS RETRYABLE, and this cell is the one that says so. The
             // orchestrator's ruling narrowed permanence here to the config-parse case alone: the
             // operator law (V4-62) is retry on any error, and a generic RuntimeException at the turn
@@ -269,7 +231,7 @@ class HeadServerFailureBranchTest {
             // The config-parse case has its own cell below, on a REAL URLParserException.
             assertTrue(sse.contains("\"type\":\"overloaded_error\""), sse)
             assertFalse(sse.contains("\"type\":\"api_error\""), "the client-terminal type must not ride: $sse")
-            assertEquals(lineBeforeContent(head, FailureCause.Splice.Internal(escaped = true)), errorWords(sse), sse)
+            assertEquals(lineBeforeContent(head, FailureCause.Splice.Internal(escaped = true)), sseErrorWords(sse), sse)
             assertFalse(sse.contains("event: message_stop"), "never a clean stop after failure: $sse")
             assertTrue(
                 outcomeRow("error:unexpected") != null,
@@ -286,8 +248,7 @@ class HeadServerFailureBranchTest {
     // unparseable base_url is a property of STATIC CONFIGURATION, not of any response, so the same
     // broken config throws it identically on every re-send — which makes advertising it as
     // transient a bill rather than a heal (up to 300 client re-sends at six upstream attempts
-    // each, with RetryPolicy arming a cooldown only for RATE_LIMITED). It keeps api_error and the
-    // client ends the session on the honest verdict.
+    // each, with RetryPolicy arming a cooldown only for RATE_LIMITED).
     //
     // MUTATION PROOF (recorded in the ledger): change `e is URLParserException` to `false` at
     // TurnEnding.kt and THIS cell goes red BY NAME while the generic-arm cell above stays green —

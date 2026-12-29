@@ -8,7 +8,6 @@
 package splice.app.failure
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import splice.core.failure.FailureCause
 import splice.core.failure.LoginOwner
@@ -113,7 +112,6 @@ class ReadOnceD1PropertyTest {
 
             API_TYPES.forEach { (name, standard) ->
                 val read = Replies(standard).http(reply)
-                assertNotEquals(ServerFault.FOREIGN_KEY, (read as? FailureCause.Provider.ServerError)?.fault, name)
                 assertEquals(FailureCause.Provider.AuthRejected(LoginOwner.CLIENT, read.said), read, name)
             }
         }

@@ -55,9 +55,7 @@ public class ClaudeNativeAuth(
     private val identities: ClaudeIdentityRefresh? = null,
 ) : RefreshableAuthProvider, AccountCredentialIdentitySource {
     public val credentialKey: String?
-        get() = observe()?.accessToken?.let {
-            CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $it"))
-        }
+        get() = file.read()?.let(::keyOf)
 
     override fun observedCredentialKey(): String? = credentialKey
 
@@ -65,7 +63,7 @@ public class ClaudeNativeAuth(
     override fun credentialAccount(): String? = credentialKey?.let(profiles::read)?.uuid
 
     override suspend fun credentials(): Credentials? {
-        val observed = observe()
+        val observed = file.read()
         return observed?.takeIf(::usable)?.accessToken?.let(Credentials::Bearer)
     }
 
@@ -77,7 +75,7 @@ public class ClaudeNativeAuth(
     override fun credentialIdentity(): CredentialFileIdentity? = credentialEvidence().identity
 
     override fun credentialEvidence(): CredentialEvidence {
-        val observed = observe()
+        val observed = file.read()
         return if (observed?.let(::usable) == true) {
             CredentialFileEvidenceReader.read(directory.resolve(CREDENTIALS_JSON))
         } else {
@@ -86,13 +84,14 @@ public class ClaudeNativeAuth(
     }
 
     override suspend fun describe(): AuthDescription {
-        val observed = observe()
+        val observed = file.read()
         val present = observed?.let(::usable) == true
         val fields = mutableMapOf(
             "auth_path" to directory.resolve(CREDENTIALS_JSON).toString(),
             "native_place" to place.wire,
         )
-        credentialKey?.let(profiles::read)?.let { account ->
+        // The account of the token described here, not of one Claude Code has written since.
+        observed?.let(::keyOf)?.let(profiles::read)?.let { account ->
             fields[ACCOUNT_REF_FIELD] = AccountRef.of(account.uuid)
         }
         if (!present) fields[REFUSAL_FIELD] = refusal(observed)
@@ -118,14 +117,16 @@ public class ClaudeNativeAuth(
 
     private val file = NativeCredentialFile(directory.resolve(CREDENTIALS_JSON), log, NativeTokenLanded(::prove))
 
-    private fun observe(): NativeAccessToken? = file.read()
+    private fun keyOf(token: NativeAccessToken): String? = token.accessToken?.let {
+        CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $it"))
+    }
 
     /** Claude Code renews this login, never splice, so splice cannot carry its account across the renewal. It proves
      *  the new token the moment it first reads it instead (a pool pick, a quota read, a turn), not when a page next
      *  reads the card, so the card shows its email on that first read (Nov 3, 2026). */
     private fun prove(token: NativeAccessToken?) {
         val access = token?.takeIf(::usable)?.accessToken ?: return
-        val key = CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $access")) ?: return
+        val key = keyOf(token) ?: return
         identities?.request(key, access)
     }
 }

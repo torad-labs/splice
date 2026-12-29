@@ -15,8 +15,8 @@ import java.util.concurrent.TimeUnit
  * Convergence needs every path to the gate honoring it: the front-door acceptingOrRespond check
  * AND the post-acquire re-check inside acquireSlotOrRespond, so a waiter the InflightGate promotes
  * mid-drain is bounced too rather than starting a turn the engine stop would kill (review
- * 2026-07-22 round 3). Rejected turns get the 529 capacity shape, so clients retry and land after
- * the restart.
+ * 2026-07-22 round 3). A rejected turn's connection is closed with no answer, which clients retry and land after
+ * the restart (AdmissionResponses.respondStopping).
  *
  * Compactions can also be HELD (Head.compactionHold), before the drain: a restart reads the compactions in flight and
  * waits for them, and a compaction that started after that read would get only the drain's 45 s. A held one waits in

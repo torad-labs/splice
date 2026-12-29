@@ -115,6 +115,11 @@ public class SessionTotals(
 
     @Volatile
     private var persistedVersion = -1L
+
+    /** The version at which a trim last dropped a session. The file owes the person that cut until a write at or
+     *  past it lands. It starts where [persistedVersion] does, so a store that never trimmed owes nothing.
+     *  Guarded by [lock]. */
+    private var trimmedVersion = -1L
     private val writeScheduled = AtomicBoolean(false)
 
     /** Guarded by [ioLock]: the last write failed. The flush retries itself, so only the first failure of
@@ -196,20 +201,33 @@ public class SessionTotals(
      * for someone who chose "Today only". An old session resumed later starts its total again from
      * the resume, which is what [since] is for. [dropIdleUnderLock]'s thirty days still applies on
      * every append, so the SHORTER of the two cuts wins and nothing is left behind either way.
+     *
+     * The promise is about the FILE, as EconomicsStore.trimBefore's is: the next start reads it. A cut the file
+     * could not take is thrown with the write's own failure, so the save names this store, and the ordinary flush
+     * goes on retrying it. Until one lands, a later call finishes the cut even when it drops nothing itself.
      */
     public fun trimBefore(momentMs: Long): Int {
-        val dropped = synchronized(lock) {
+        val (dropped, owed) = synchronized(lock) {
             loadUnderLock()
             val going = sessions.filterValues { it.lastMs < momentMs }.keys.toList()
             going.forEach(::dropUnderLock)
-            if (going.isNotEmpty()) version += 1
-            going.size
+            if (going.isNotEmpty()) {
+                version += 1
+                trimmedVersion = version
+            }
+            going.size to trimmedVersion
         }
         // persist(clean = false), never flushNow: `clean` is the mark a head STOP leaves, and writing
         // it from a running daemon would tell the next boot this file was closed properly when it
         // was not. The write is immediate because a page reading straight after the yes must not be
-        // served the old file.
-        if (dropped > 0) persist(clean = false)
+        // served the old file. A turn appended meanwhile makes this snapshot stale and persist passes
+        // it over, so the write is taken again from the newer totals.
+        while (owed > persistedVersion) {
+            persist(clean = false)?.let { failure ->
+                schedule()
+                throw failure
+            }
+        }
         return dropped
     }
 
@@ -291,19 +309,20 @@ public class SessionTotals(
         if (synchronized(lock) { version > persistedVersion }) schedule()
     }
 
-    private fun persist(clean: Boolean) {
+    /** Why this write failed, or null: it landed, or it had nothing newer than the file to write. */
+    private fun persist(clean: Boolean): Throwable? {
         val (encoded, v) = synchronized(lock) { TotalsFile.encode(clean, since, sessions) to version }
-        synchronized(ioLock) {
+        return synchronized(ioLock) {
             // A snapshot captured before deletion is stale even if a head stop asked for clean.
-            if (synchronized(lock) { deleted || v < version }) return
+            if (synchronized(lock) { deleted || v < version }) return null
             // A clean write goes out even at a version already written, because its mark is the news.
-            if (v <= persistedVersion && !clean) return
-            Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(file, encoded) }.fold(
-                onSuccess = {
+            if (v <= persistedVersion && !clean) return null
+            Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(file, encoded) }
+                .onSuccess {
                     persistedVersion = maxOf(persistedVersion, v)
                     failing = false
-                },
-                onFailure = { failure ->
+                }
+                .onFailure { failure ->
                     if (!failing) {
                         log(
                             "[session-totals] $file could not be written (${SafeFailureText.render(failure)}); the " +
@@ -312,8 +331,8 @@ public class SessionTotals(
                         )
                     }
                     failing = true
-                },
-            )
+                }
+                .exceptionOrNull()
         }
     }
 }

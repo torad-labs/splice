@@ -134,7 +134,7 @@ describe("python-http golden parity", () => {
       expect(response.getheader("Content-Type")).toBe("text/plain");
       expect(response.getheader("Missing", "fallback")).toBe("fallback");
       expect(Buffer.from(await response.read(100)).toString("utf8")).toBe("abc");
-      expect(response.read1(10)).resolves.toEqual(new Uint8Array(0));
+      expect(await response.read1(10)).toEqual(new Uint8Array(0));
       close();
       expect(observed).toEqual({
         host: `127.0.0.1:${server.serverPort}`,
@@ -251,13 +251,16 @@ describe("python-http golden parity", () => {
           socket.write("GET /1 HTTP/1.1\r\nHost: x\r\n\r\n");
         });
         let collected = "";
+        let askedAgain = false;
         const timer = setTimeout(() => {
           socket.destroy();
           reject(new Error("keep-alive timeout"));
         }, 2000);
         socket.on("data", (chunk) => {
           collected += chunk.toString("latin1");
-          if (collected.includes("hi1") && !collected.includes("hi2")) {
+          // Once: the second answer's headers can arrive before its body.
+          if (collected.includes("hi1") && !askedAgain) {
+            askedAgain = true;
             socket.write("GET /2 HTTP/1.1\r\nHost: x\r\n\r\n");
           }
           if (collected.includes("hi2")) {

@@ -10,11 +10,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -24,33 +22,16 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.failure.FailureCause
-import splice.core.perf.TurnPerf
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
-import splice.core.turn.TurnReasoning
-import splice.core.turn.TurnRoute
-import splice.core.turn.Usage
 import splice.core.turn.WatchdogBudget
 import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
-import splice.head.admission.admittedSlot
-import splice.head.compact.CompactStats
-import splice.head.pipeline.TurnPipeline
-import splice.head.round.RunnerSignals
 import splice.head.transport.WsRoundDrive
 import splice.head.transport.WsRoundInputs
 import splice.head.transport.WsRoundResult
-import splice.head.turn.TurnDrive
-import splice.head.turn.TurnInputs
-import splice.head.turn.TurnSlot
 import splice.head.turn.ZeroEventClassifier
-import splice.head.usage.OutputClamp
-import splice.head.wire.ClientChannel
-import splice.head.wire.ImmediateSseWriter
-import splice.head.wire.TurnTerminal
-import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -58,29 +39,14 @@ import splice.upstream.ProviderTuning
 import splice.upstream.RoundBody
 import splice.upstream.WsRound
 import splice.upstream.WsRoundRunner
-import splice.upstream.retry.InflightGate
-import splice.upstream.retry.LiveLimit
-import splice.upstream.retry.TurnWatchdog
-import splice.upstream.sse.WireSink
 import java.io.IOException
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
 private class NoAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("tok")
     override suspend fun refresh(): Credentials = credentials()
     override suspend fun describe(): AuthDescription = AuthDescription(true, "fixed")
-}
-
-/** A terminal that records nothing and never throws, so the round runs to its translator's verdict. */
-private class RecordingTerminal : TurnTerminal, WireSink by RecordingSink2() {
-    override val hasEnded: Boolean = false
-
-    override suspend fun ensureStarted() = Unit
-    override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) = Unit
-    override suspend fun emitError(cause: FailureCause) = Unit
-    override fun abandon() = Unit
 }
 
 /** Only [isFailureTerminal] is read by WsRoundDrive; the round's events are handed to it directly. */
@@ -125,56 +91,13 @@ class WsTearReserveTest(@param:TempDir private val tmp: Path) {
         throw failure
     }
 
-    private val codexMeta = TurnMeta(
-        compact = false,
-        reasoning = TurnReasoning(
-            showReasoning = ReasoningDisplay.TEXT,
-            effort = "high",
-            summary = "detailed",
-            budgetTokens = null,
-        ),
-        route = TurnRoute(
-            stream = true,
-            originalModel = "claude-codex--gpt-5.6-sol",
-            upstreamModel = "gpt-5.6-sol",
-            clientMaxTokens = 100,
-        ),
-    )
-
     private suspend fun inputs(
         scope: CoroutineScope,
         clientGone: Boolean = false,
         frameEmitted: Boolean = false,
         turnJob: Job = Job(),
     ): WsRoundInputs {
-        val turn = TurnDrive(
-            inputs = TurnInputs(
-                built = BuiltTurn(
-                    requestBody = buildJsonObject { },
-                    meta = codexMeta,
-                    extraHeaders = emptyMap(),
-                    toolSearch = null,
-                ),
-                slot = TurnSlot(InflightGate(LiveLimit { 1 }).admittedSlot()) {},
-                t0 = 0,
-                perf = TurnPerf(),
-                trace = null,
-                voice = testVoice,
-            ),
-            emitter = RecordingTerminal(),
-            watchdog = TurnWatchdog(WatchdogBudget(10.seconds, 10.seconds, 30.seconds)),
-            pipeline = TurnPipeline(
-                CompactStats(tmp.resolve("compact.jsonl")),
-                log = {},
-                clampOutput = OutputClamp { it },
-            ),
-            signals = RunnerSignals(),
-            channel = ClientChannel(
-                ImmediateSseWriter(writeRaw = { _ -> }, flushRaw = {}),
-                Mutex(),
-                AtomicBoolean(clientGone),
-            ),
-        )
+        val turn = solDrive(NoopTerminal(), tmp.resolve("compact.jsonl"), clientGone = clientGone)
         return WsRoundInputs(
             drive = turn,
             body = RoundBody.Text("{}"),

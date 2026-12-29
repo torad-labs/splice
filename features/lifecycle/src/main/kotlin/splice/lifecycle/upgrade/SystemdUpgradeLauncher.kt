@@ -81,7 +81,9 @@ internal class SystemdScope(
         val scope = listOf("systemd-run", "--user", "--scope", "--collect", "--quiet")
         val scoped = scope + "--unit=splice-upgrade-${dir.fileName}" + "--" + run
         // systemd-run speaks to its own log, so a bus that is not there never reaches the run's output the page shows
-        val fallback = { why: String -> attempt(dir, run, dir.resolve(RUN_OUTPUT))?.let { why } }
+        val fallback = { why: String ->
+            attempt(dir, run, dir.resolve(RUN_OUTPUT))?.let { "$why; run without it, $it" }
+        }
         return attempt(dir, scoped, dir.resolve(SCOPE_LOG))?.let(fallback)
     }
 

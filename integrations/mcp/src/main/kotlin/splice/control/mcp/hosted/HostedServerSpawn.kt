@@ -137,7 +137,7 @@ internal class HostedServerSpawn(
         private val log: LogSink,
     ) {
         fun pump(process: Process) {
-            val reader = McpChildLines(process.inputStream.reader())
+            val reader = McpChildLines(process.inputStream)
             val reason = try {
                 generateSequence { reader.next() }
                     .mapNotNull(::message)

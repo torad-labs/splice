@@ -19,16 +19,9 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.Daemon
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.EnvReader
-import splice.head.awaitListening
-import splice.server.command.ServerCommand
-import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -44,43 +37,28 @@ class TeamDoorDaemonTest {
     private val json = Json { ignoreUnknownKeys = true }
     private val alpha = FormatProvider(Format.MESSAGES, "alpha-1", "alpha-ok")
     private val beta = FormatProvider(Format.CHAT, "beta-1", "beta-ok")
-    private lateinit var daemon: Daemon
+    private lateinit var daemon: ServerModeDaemon
     private lateinit var everything: String
     private lateinit var alphaOnly: String
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
-        val toml = toml(tmp)
-        val config = Files.writeString(tmp.resolve("splice.toml"), toml)
-        val state = tmp.resolve("state")
-        daemon = Daemon(
-            topology = TopologyLoader.parse(toml),
-            statePaths = StatePaths(baseOverride = state),
-            log = {},
-            topologyPath = config,
-        )
+        daemon = ServerModeDaemon(tmp, toml(tmp), control, listen)
         runBlocking { daemon.start() }
-        awaitListening(control, listen)
-        val vars = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$state", "HOME" to "$tmp")
-        everything = serve(vars, listOf("key", "create", "--person", "ola@example.com"))
-        alphaOnly = serve(vars, listOf("key", "create", "--person", "kim@example.com"))
-        serve(vars, listOf("person", "set", "kim@example.com", "--commands", "alpha"))
+        everything = daemon.command("key", "create", "--person", "ola@example.com")
+        alphaOnly = daemon.command("key", "create", "--person", "kim@example.com")
+        daemon.command("person", "set", "kim@example.com", "--commands", "alpha")
     }
 
     @AfterAll
     fun tearDown() {
-        runBlocking { daemon.stop() }
-        alpha.stop()
-        beta.stop()
-    }
-
-    /** One `splice server ...` verb on this daemon's state: its first line, which for `key create` is the key. */
-    private fun serve(vars: Map<String, String>, args: List<String>): String {
-        val printed = StringBuilder()
-        val said = ServerCommand(TerminalOutput { printed.appendLine(it) }, TerminalOutput { }, EnvReader { vars[it] })
-            .run(args)
-        assertEquals(0, said, printed.toString())
-        return printed.lines().first()
+        try {
+            if (::daemon.isInitialized) runBlocking { daemon.stop() }
+        } finally {
+            alpha.stop()
+            beta.stop()
+            http.close()
+        }
     }
 
     private fun door(path: String, body: String?, key: String?, tag: String? = null): HttpResponse<String> {

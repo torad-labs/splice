@@ -13,8 +13,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.failure.ClientLines.assertLineWithoutAttempts
+import splice.app.failure.ClientLines.assertSpliceLine
+import splice.app.failure.ClientLines.lineOf
 import splice.app.provider.HeadReplies
-import splice.core.auth.RefreshCall
 import splice.core.turn.ReasoningDisplay
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
@@ -26,17 +28,11 @@ import splice.head.scripted.ProviderRequest
 import splice.head.scripted.ScriptedReply
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
-import splice.oauth.codex.CodexRefresh
 import splice.provider.codex.CodexProvider
-import splice.provider.codex.auth.CodexAuthProvider
 import java.nio.file.Path
-import kotlin.io.path.writeText
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-
-/** The prefix every line a person reads opens with. */
-private const val PREFIX = "[splice] "
 
 /** What a line says where Claude Code sends the turn again itself. */
 private const val RESENDS = "Claude Code sends this turn again."
@@ -53,13 +49,6 @@ private const val UNNAMED_SERVER_ERROR = 520
 
 /** llama-server's answer while it loads a model (its unavailable_error), as LocalRuntimeReplies reads it. */
 private const val LLAMA_LOADING = """{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"""
-
-/** Where the renewing head's login exchanges its refresh token: the scripted provider answers any path. */
-private const val TOKEN_PATH = "/oauth/token"
-
-/** A signed-in codex login whose opaque access token serves as it is until a refusal asks for a renewal. */
-private const val CODEX_LOGIN =
-    """{"tokens":{"access_token":"scripted-access","refresh_token":"scripted-refresh","account_id":"scripted"}}"""
 
 /** A Responses stream's own failure event for an overload, with no time stated. */
 private const val RESPONSES_OVERLOADED =
@@ -176,7 +165,7 @@ class OneEngineThroughHeadsTest {
 
             val answer = head.client.send()
 
-            assertLine(answer, "model server is not running")
+            assertLineWithoutAttempts(answer, "model server is not running")
             assertEquals(0, provider.requests.size)
             // 1, 2, 4, 8, 16, 30, 30 and 30 s of waiting: the eight waits a path that does not answer is given.
             assertEquals(121.seconds, time.passed())
@@ -216,7 +205,7 @@ class OneEngineThroughHeadsTest {
             val answer = head.client.send()
 
             assertEquals(2, provider.requests.size, "tried once more")
-            assertLine(answer, "Something odd happened on our side.")
+            assertLineWithoutAttempts(answer, "Something odd happened on our side.")
         }
     }
 
@@ -251,8 +240,8 @@ class OneEngineThroughHeadsTest {
             val first = head.client.send(turn)
             val again = head.client.send(turn)
 
-            assertLine(first, RESENDS)
-            assertLine(again, STOPPED)
+            assertLineWithoutAttempts(first, RESENDS)
+            assertLineWithoutAttempts(again, STOPPED)
             assertFalse(RESENDS in lineOf(again), "the re-send ends with an answer Claude Code does not send again")
         }
     }
@@ -282,7 +271,7 @@ class OneEngineThroughHeadsTest {
                 assertTrue("partial words" in request.body, "recovery ${i + 1} carries what arrived: ${request.body}")
             }
             assertTrue(answer.contentBeforeError, answer.describe())
-            assertTrue(lineOf(answer).startsWith(PREFIX), answer.describe())
+            assertSpliceLine(answer)
         }
     }
 
@@ -302,7 +291,7 @@ class OneEngineThroughHeadsTest {
 
             assertEquals(1, provider.requests.size, "no re-anchor reached the provider: ${answer.describe()}")
             assertEquals("partial words", answer.text, answer.describe())
-            assertLine(answer, "cut off")
+            assertLineWithoutAttempts(answer, "cut off")
         }
     }
 
@@ -381,7 +370,7 @@ class OneEngineThroughHeadsTest {
 
             // A 200 that carried no event, which no reader names: the send and two fresh re-sends, on one budget.
             assertEquals(1 + 2, provider.requests.size, answer.describe())
-            assertLine(answer, RESENDS)
+            assertLineWithoutAttempts(answer, RESENDS)
         }
     }
 
@@ -398,7 +387,7 @@ class OneEngineThroughHeadsTest {
 
             // A recovery, the turn's one empty re-send, a second recovery, and the second empty answer ends the turn.
             assertEquals(4, provider.requests.size, answer.describe())
-            assertTrue(lineOf(answer).startsWith(PREFIX), answer.describe())
+            assertSpliceLine(answer)
         }
     }
 
@@ -411,23 +400,13 @@ class OneEngineThroughHeadsTest {
                 reply { status(UNAUTHORIZED); anthropicErrorBody("authentication_error", "The access token expired.") },
                 reply { status(SERVICE_UNAVAILABLE); body("""{"error":"temporarily_unavailable"}""") },
             )
-            val login = tmp.resolve("auth.json").also { it.writeText(CODEX_LOGIN) }
-            val head = custom("renewing") { tuning, log ->
-                val tokenUrl = provider.baseUrl + TOKEN_PATH
-                val auth = CodexAuthProvider(
-                    authPath = login,
-                    authCacheMs = 0,
-                    refreshCall = RefreshCall { CodexRefresh(log).refresh(tokenUrl, it) },
-                    log = log,
-                )
-                PassthroughProvider(tuning.copy(auth = auth), PassthroughQuirks(tuning.key))
-            }
+            val head = RenewingHead.start(this, tmp)
 
             val answer = head.client.send()
 
             val exchanges = provider.requests.filter { it.path == TOKEN_PATH }
             assertEquals(listOf(2.seconds, 4.seconds), gaps(exchanges), "three exchanges: ${answer.describe()}")
-            assertLine(answer, "login expired and could not be renewed")
+            assertLineWithoutAttempts(answer, "login expired and could not be renewed")
         }
     }
 
@@ -466,17 +445,7 @@ class OneEngineThroughHeadsTest {
     private fun gaps(requests: List<ProviderRequest>): List<Duration> = requests.zipWithNext { a, b -> b.at - a.at }
 
     /** The lines splice wrote into the answer's notice blocks. */
-    private fun lines(answer: ClientAnswer): List<String> = answer.notices.filter { it.startsWith(PREFIX) }
-
-    /** The line the client was given: an in-band error event's message, or the error body of a status. */
-    private fun lineOf(answer: ClientAnswer): String = answer.error?.message.orEmpty()
-
-    private fun assertLine(answer: ClientAnswer, fragment: String) {
-        val line = lineOf(answer)
-        assertTrue(line.startsWith(PREFIX), "a person reads one [splice] line: ${answer.describe()}")
-        assertTrue(fragment in line, "says \"$fragment\": $line")
-        assertFalse("attempt" in line, line)
-    }
+    private fun lines(answer: ClientAnswer): List<String> = answer.notices.filter { it.startsWith(LINE_PREFIX) }
 
     /** A 503 that states no time: an overload every API type's reader reads as one. */
     private fun overloaded(): ScriptedReply = reply {

@@ -146,7 +146,6 @@ internal class TurnDriveFactory(
         channel: ClientChannel,
         holdWall: SessionWall,
     ): RetryWiring {
-        val built = inputs.built
         val waiter = deps.traffic.upstream.retryWaiter
         val holds = deps.traffic.liveTurns.holds
         val held = HeldTurn(holds, waiter, deps.traffic.upstream.retryWall)
@@ -163,7 +162,7 @@ internal class TurnDriveFactory(
             ),
             holdWall,
             deps.traffic.upstream.retryWall,
-        ) { built.requestBody.toString().length.toLong() }
+        ) { inputs.heapLease?.bytes ?: 0L }
         val ledger = RetryLedger(holds)
         return RetryWiring(
             retry = TurnRetry(ledger, TurnWaitsAtHead(waiter, emitter, hold, inputs.noHold)),

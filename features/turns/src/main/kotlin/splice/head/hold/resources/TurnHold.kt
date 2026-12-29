@@ -19,7 +19,7 @@ internal class TurnHold(
     private val surfaces: HoldSurfaces,
     private val wall: SessionWall,
     private val wallClock: WallClock,
-    /** The size of the request the turn keeps in memory while it waits. */
+    /** What the heap budget charges the request the turn keeps in memory while it waits. */
     private val heapBytes: KeptBytes,
 ) {
     private val words = HoldWords()

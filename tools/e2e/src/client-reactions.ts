@@ -63,8 +63,9 @@ export const CASES = [
 ] as const;
 
 export type CaseId = (typeof CASES)[number];
-export type Resent = "yes" | "no" | "mixed" | "n/a" | "unobserved";
-export type Identical = "yes" | "no" | "mixed" | "n/a" | "unobserved";
+const OBSERVATIONS = ["yes", "no", "mixed", "n/a", "unobserved"] as const;
+export type Resent = (typeof OBSERVATIONS)[number];
+export type Identical = (typeof OBSERVATIONS)[number];
 
 export type Evidence =
   | { kind: "journal"; at: string; until?: string; log: string; note?: string }
@@ -103,8 +104,6 @@ const CT_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d{1,3})?)? CT$/;
 const OFFSET = /^@\d+$/;
 const VERSION = /^\d+\.\d+\.\d+$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const RESENT: readonly string[] = ["yes", "no", "mixed", "n/a", "unobserved"];
-const IDENTICAL: readonly string[] = ["yes", "no", "mixed", "n/a", "unobserved"];
 const ROW_FIELDS = new Set(["id", "answer", "did", "printed", "resent", "after", "times", "identical", "unobserved", "evidence"]);
 const EVIDENCE_FIELDS: Record<Evidence["kind"], readonly string[]> = {
   journal: ["kind", "at", "until", "log", "note"],
@@ -187,7 +186,8 @@ function checkRow(row: Table, index: number, seen: Set<string>, problems: string
     if (row[field] === undefined) say(`${field} is missing`);
     else if (!isText(row[field])) say(`${field} must be text`);
   }
-  for (const [field, allowed] of [["resent", RESENT], ["identical", IDENTICAL]] as const) {
+  const allowed: readonly string[] = OBSERVATIONS;
+  for (const field of ["resent", "identical"] as const) {
     const value = row[field];
     if (value === undefined) say(`${field} is missing`);
     else if (typeof value !== "string" || !allowed.includes(value)) say(`${field} must be one of ${allowed.join(", ")}`);
@@ -204,6 +204,9 @@ function checkRow(row: Table, index: number, seen: Set<string>, problems: string
     if (listed.length > 0) say("says unobserved but names evidence");
     for (const field of CLAIMS) {
       if (typeof row[field] === "string" && row[field] !== "unobserved") say(`says unobserved but claims ${field}`);
+    }
+    for (const field of ["after", "times"] as const) {
+      if (row[field] !== undefined) say(`says unobserved but claims ${field}`);
     }
   } else if (listed.length === 0) say("names no evidence and does not say unobserved");
   else {

@@ -1,6 +1,5 @@
 package splice.sessions.peer.journal
 
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.storage.io.JsonlSink
@@ -35,17 +34,11 @@ internal class PeerProgressLog(private val dir: Path) {
         if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         files.rejectSymlinkFile(path)
         return try {
-            JsonlSink.readTail(path, PROGRESS_BYTES.toInt()).mapNotNull(::decode)
+            JsonlSink.readTail(path, PROGRESS_BYTES.toInt())
+                .mapNotNull { line -> JournalLines.parse(line, "peer_progress.decode") }
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("peer_progress.roll", failure)
             emptyList()
         }
-    }
-
-    private fun decode(line: String): JsonObject? = try {
-        JournalRecords.codec.parseToJsonElement(line) as? JsonObject
-    } catch (failure: SerializationException) {
-        HandledFailures.record("peer_progress.decode", failure)
-        null
     }
 }

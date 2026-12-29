@@ -44,11 +44,12 @@ internal class ProfileFolder(private val home: Path) {
         }
     }
 
-    /** The profile [folder]'s mark names; null with no mark. */
+    /** The profile [folder]'s mark names; null with no mark, or with a file of that name splice did not write. */
     private fun markedFor(folder: Path): String? {
         val mark = folder.resolve(PROFILE_MARK)
         if (!Files.isRegularFile(mark, LinkOption.NOFOLLOW_LINKS)) return null
-        return Files.readString(mark).trim().removePrefix(MARK_TEXT).trim()
+        val text = Files.readString(mark)
+        return if (text.startsWith(MARK_TEXT)) text.removePrefix(MARK_TEXT).trim() else null
     }
 }
 

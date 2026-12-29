@@ -5,12 +5,14 @@ package splice.storage.io
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.concurrent.TimeUnit
 
 class KeptReadingTest {
     @Test
@@ -28,7 +30,10 @@ class KeptReadingTest {
 
         // The filesystem's change time moves in ticks, so edit in place until it has moved.
         val changed = FileStat(file, "size").changed
+        assumeTrue(changed != null, "a filesystem that keeps change times")
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         do {
+            check(System.nanoTime() < until) { "the filesystem's change time stands still at $changed" }
             Files.writeString(file, "six")
             Files.setLastModifiedTime(file, written)
         } while (FileStat(file, "size").changed == changed)

@@ -23,6 +23,8 @@ internal class RemoteList(
     private val file: ShareTopologyFile,
     private val directory: ShareDirectory,
 ) {
+    private val offers = RemoteOffers()
+
     suspend fun list(): Int {
         val topology = file.loaded() ?: return VerbExit.REFUSED
         if (topology.remote.isEmpty()) {
@@ -65,12 +67,19 @@ internal class RemoteList(
         }
     }
 
-    /** What a command's own address [address] gets now: the machine no longer shares it on its own, and the add that
-     *  puts this machine on the machine's door. */
+    /** What a command's own address [address] gets now: whether the machine that offers it, as a team's server does,
+     *  runs it with what the address asks for; or that a machine no longer shares it on its own, and the add that puts
+     *  this machine on the machine's door. */
     private fun leftoverState(address: RemoteAddress, read: RemoteAnswer<ShareInfo>): String {
         val info = when (read) {
             is RemoteAnswer.Refused -> return read.why
             is RemoteAnswer.Had -> read.value
+        }
+        val offer = offers.named(info, address.head)
+        if (offer != null) {
+            val ready = "ready on ${info.machine}, ${offer.models.size} models"
+            return offers.lacking(info.machine, offer, address)
+                ?: ready.takeIf { offer.running } ?: "${offer.command} is not running on ${info.machine} now"
         }
         return "${info.machine} no longer shares ${address.head} on its own; on another machine, run: " +
             "splice remote add ${address.server} --as claude-remote"

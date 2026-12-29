@@ -141,11 +141,14 @@ public object JsonlSink {
         val before = JsonlAppendProof.before(file)
         val currentSize = before?.size ?: 0L
         val rotated = rotateIfOver(file, currentSize, encoded.size, policy)
-        writeForced(file, healedBytes(file, encoded, currentSize, rotated), policy.force)
-        if (policy.force === OS_FORCE || policy.force === PAGE_CACHE_FORCE) {
-            JsonlAppendProof.appended(file, before, JsonlAppendProof.version(file))
+        val bytes = healedBytes(file, encoded, currentSize, rotated)
+        writeForced(file, bytes, policy.force)
+        val ownForce = policy.force === OS_FORCE || policy.force === PAGE_CACHE_FORCE
+        if (policy.rotate && ownForce) {
+            JsonlAppendProof.appended(file, before, JsonlAppendProof.version(file), bytes.size)
         } else {
-            // An injected force can mutate the file; it cannot attest an exclusively product-written append.
+            // Another process holding the lock, or an injected force, can change the file beside this append, so nothing
+            // attests that the append is all that changed.
             JsonlAppendProof.forget(file)
         }
     }

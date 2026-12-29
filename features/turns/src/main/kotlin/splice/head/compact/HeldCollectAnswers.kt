@@ -17,15 +17,14 @@ import splice.core.util.MonoClock
 internal data class HeldReply(val body: JsonObject, val status: Int, val answered: WireAnswer? = null)
 
 internal class HeldCollectAnswers(
-    private val clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
-    private val ttlMs: Long = RECORDING_TTL_MS,
-    private val capacity: Int = DEFAULT_CAPACITY,
+    clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
+    ttlMs: Long = RECORDING_TTL_MS,
+    capacity: Int = DEFAULT_CAPACITY,
 ) {
-    /** A non-stream turn's held reply: what the identical re-send awaits instead of starting the turn again. */
-    private data class Held(val hold: CompletableDeferred<HeldReply?>, val startedAtMs: Long)
-
     private val lock = Any()
-    private val answers = LinkedHashMap<String, Held>()
+
+    /** Each non-stream turn's held reply: what the identical re-send awaits instead of starting the turn again. */
+    private val answers = RetryEntries<CompletableDeferred<HeldReply?>>(clock, ttlMs, capacity) { it.isCompleted }
 
     /** The collect-path sibling of [CompactionReplay.begin]: a NON-STREAM turn announces itself at launch, and its
      *  collected reply settles [finish] later. A hold has no frames to follow, so the re-send waits on the deferred
@@ -33,10 +32,7 @@ internal class HeldCollectAnswers(
      *  exactly as any recording does. */
     fun begin(key: String): CompletableDeferred<HeldReply?> {
         val hold = CompletableDeferred<HeldReply?>()
-        synchronized(lock) {
-            sweep()
-            answers[key] = Held(hold, clock())
-        }
+        synchronized(lock) { answers.put(key, hold) }
         return hold
     }
 
@@ -46,31 +42,15 @@ internal class HeldCollectAnswers(
      *  re-sends already waiting and then dropped, so the next attempt runs upstream. */
     fun finish(key: String, hold: CompletableDeferred<HeldReply?>, answer: HeldReply?, keep: Boolean) {
         hold.complete(answer)
-        val current = synchronized(lock) { answers[key]?.hold === hold }
-        if (!current || keep) return
-        synchronized(lock) { if (answers[key]?.hold === hold) answers.remove(key) }
+        if (!keep) consumed(key, hold)
     }
 
     /** What a re-send follows under [key], or null when nothing runs there. */
-    fun find(key: String): CompletableDeferred<HeldReply?>? = synchronized(lock) {
-        sweep()
-        answers[key]?.hold
-    }
+    fun find(key: String): CompletableDeferred<HeldReply?>? = synchronized(lock) { answers.find(key) }
 
     /** A delivered reply has served its purpose; a further identical attempt runs upstream. Identity like
      *  [CompactionReplay.consumed]: removal spends [delivered], so a newer hold begun under the same key stays. */
     fun consumed(key: String, delivered: CompletableDeferred<HeldReply?>) {
-        synchronized(lock) { if (answers[key]?.hold === delivered) answers.remove(key) }
-    }
-
-    // Mirrors the recordings' sweep: past TTL everything goes; past capacity a settled hold goes
-    // before one still driving.
-    private fun sweep() {
-        val now = clock()
-        answers.entries.removeIf { now - it.value.startedAtMs > ttlMs }
-        while (answers.size > capacity) {
-            val victim = answers.entries.firstOrNull { it.value.hold.isCompleted }?.key ?: answers.keys.first()
-            answers.remove(victim)
-        }
+        synchronized(lock) { if (answers.current(key) === delivered) answers.remove(key) }
     }
 }

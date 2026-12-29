@@ -14,7 +14,14 @@ import splice.hub.io.Watched
 /** One request a session sent. Header names are lower case. */
 data class Request(val method: String, val path: String, val headers: Map<String, String>, val body: String) {
     /** Whether the client reads an answer that comes as an event stream. */
-    val takesStream: Boolean get() = headers["accept"]?.contains("text/event-stream", ignoreCase = true) == true
+    val takesStream: Boolean get() = headers["accept"].orEmpty().split(',').any(::offersStream)
+
+    /** Whether [range], one media range of an Accept header, names the event stream and does not refuse it with q=0. */
+    private fun offersStream(range: String): Boolean {
+        val parts = range.split(';').map(String::trim)
+        val quality = parts.firstOrNull { it.startsWith(QUALITY, ignoreCase = true) }?.drop(QUALITY.length)
+        return parts.first().equals("text/event-stream", ignoreCase = true) && (quality?.toDoubleOrNull() ?: 1.0) > 0
+    }
 }
 
 /** A session's connection. One request at a time: the next is read only once this one is answered, or once it has
@@ -106,14 +113,28 @@ class HttpConn(
 
     private fun doneStopping(): Boolean = closing && quiet() && !streaming
 
-    private val idle: Boolean get() = !busy && !streaming
+    private val idle: Boolean get() = !busy && !streaming && !closed
 
-    /** Reads the next request once its head and body are in; a head too large or malformed closes the connection. */
+    /** Set while [parse] runs, so a request answered at once goes back to its loop instead of nesting another. */
+    private var parsing = false
+
+    /** Answers the requests already in, one after the other, until one is still being answered or not whole yet. */
     fun parse() {
-        val end = if (idle) inbox.indexOf(CRLF2) else return
-        if (end < 0) {
-            if (inbox.size > MAX_HEADERS) close()
-            return
+        if (parsing) return
+        parsing = true
+        var taken = true
+        while (taken && idle) taken = takeRequest()
+        parsing = false
+    }
+
+    /** Takes the next request once its head and body are in, and says whether it did; a head too large or malformed
+     *  closes the connection. */
+    private fun takeRequest(): Boolean {
+        val end = inbox.indexOf(CRLF2)
+        if (end < 0 && inbox.size <= MAX_HEADERS) return false
+        if (end !in 0..MAX_HEADERS) {
+            close()
+            return false
         }
         val head = Head(inbox.text(0, end))
         val length = head.length()
@@ -131,8 +152,10 @@ class HttpConn(
                 inbox.drop(start + length)
                 busy = true
                 onRequest(this, Request(head.method(), head.path(), head.headers, body))
+                return true
             }
         }
+        return false
     }
 
     /** Answers the request in hand, then reads the next. An answer already begun as a stream has sent its status, so
@@ -256,7 +279,7 @@ class Head(text: String) {
             hasTe || lengths.size > 1 -> -1
             lengths.isEmpty() -> 0
             else -> lengths.single().takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
-                ?.toIntOrNull()?.takeIf { it >= 0 } ?: -1
+                ?.toIntOrNull() ?: -1
         }
     }
 }
@@ -418,7 +441,6 @@ internal class DaemonResponseParser(
         val values = pairs.filter { (name, _) -> name == "transfer-encoding" }.map { (_, value) -> value }
         if (values.isEmpty()) return false
         val codings = values.flatMap { raw -> raw.split(',') }.map { it.trim().lowercase() }
-        if (codings.any { it.isEmpty() }) return null
         return if (codings == listOf("chunked")) true else null
     }
 
@@ -465,7 +487,7 @@ internal class DaemonResponseParser(
         val line = data.decodeToString(start, end)
         val sizePart = line.substringBefore(';').trimEnd { it == ' ' || it == '\t' }
         if (sizePart.isEmpty() || sizePart.any { !isHexDigit(it) }) return null
-        return sizePart.toLongOrNull(HEX)?.takeIf { it >= 0L }
+        return sizePart.toLongOrNull(HEX)
     }
 
     private fun validTrailers(data: ByteArray, start: Int, bodyEnd: Int): Boolean {
@@ -563,11 +585,10 @@ class HolderLink(
 
     fun send(line: String, delivered: HolderWritten? = null): Boolean {
         if (closed || sealed) return false
-        if (!writes.accepts(line)) {
+        if (!writes.append(line, delivered)) {
             close()
             return false
         }
-        writes.append(line, delivered)
         return writes.flush(fd).also { flushed -> if (!flushed) close() }
     }
 
@@ -586,6 +607,7 @@ private const val MAX_BODY = 64 * 1024 * 1024
 private const val MAX_DAEMON_RESPONSE_BYTES = MAX_HEADERS + MAX_BODY + 4
 private const val MAX_QUEUED_STREAM_OUTPUT_BYTES = 1024 * 1024L
 private const val LAST_CHUNK = "0\r\n\r\n"
+private const val QUALITY = "q="
 private const val CLOSE_HEADER = "Connection: close\r\n"
 
 // Well inside the 60 seconds Claude Code waits to hear anything, and as often as the daemon's own streams say it.

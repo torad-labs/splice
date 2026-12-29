@@ -74,7 +74,6 @@ class KimiOAuthTest {
     @Test
     fun `device authorization form is client_id only with no scope`() {
         assertEquals("client_id=$cid", oauth.kimiDeviceAuthorizationForm())
-        assertFalse(oauth.kimiDeviceAuthorizationForm().contains("scope"))
     }
 
     @Test

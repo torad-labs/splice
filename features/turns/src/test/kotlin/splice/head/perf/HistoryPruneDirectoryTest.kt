@@ -1,7 +1,8 @@
 // A save on Settings > Your data deletes from the folders its count was read from, and from no other. The count is
 // taken when the save arrives and the deletion runs later, on the file lane, so a folder can change in between. One
 // that became a link sent the deletion to whatever the link names, and one that could not be looked up read as
-// holding nothing, so the save answered that the turns were deleted while every one of them was still there.
+// holding nothing, so the save answered that the turns were deleted while every one of them was still there. The window
+// itself is saved by then, so the answer is a save that names the records it left.
 package splice.head.perf
 
 import io.ktor.client.request.get
@@ -65,11 +66,11 @@ class HistoryPruneDirectoryTest {
         assertTrue(Files.exists(linked), "the file behind the link was never counted, so it is never deleted")
         assertEquals(oldRow, Files.readString(movedArchive.resolve(archived.fileName)))
         assertEquals(oldRow, Files.readString(live), "nothing is deleted when one of the folders is not the one read")
-        assertEquals(HttpStatusCode.InternalServerError, answer.first, answer.second)
+        assertSavedWithRecordsLeft(answer)
     }
 
     @Test
-    fun `a state folder that cannot be looked up is a failed save and not an empty one`() {
+    fun `a state folder that cannot be looked up is said to hold its turns still and not to be empty`() {
         val movedHome = tmp.resolve("moved-home")
         val held = movedHome.resolve(home.relativize(live))
 
@@ -80,7 +81,14 @@ class HistoryPruneDirectoryTest {
         }
 
         assertEquals(oldRow, Files.readString(held), "the turn is still held")
-        assertEquals(HttpStatusCode.InternalServerError, answer.first, "so the save did not work: ${answer.second}")
+        assertSavedWithRecordsLeft(answer)
+    }
+
+    /** The window was saved before the deletion began, so the answer is a save that names what is still there. */
+    private fun assertSavedWithRecordsLeft(answer: Pair<HttpStatusCode, String>) {
+        assertEquals(HttpStatusCode.OK, answer.first, answer.second)
+        val left = Json.parseToJsonElement(answer.second).jsonObject["not_deleted"]?.jsonPrimitive?.content.orEmpty()
+        assertTrue("the turn records" in left, "the answer must name the records it left: ${answer.second}")
     }
 
     /** One old turn in each folder, read and then deleted through the history routes. [change] happens once the save

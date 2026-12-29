@@ -96,13 +96,8 @@ class NativePerformanceTest {
         val events = CopyOnWriteArrayList<PerfObservation>()
         val terminalsPublished = CompletableDeferred<Unit>()
         val exporter = NativePerformanceExporter()
-        val recorder = PerfRecorder(
-            PerfIdentity("boot", "build", "version", "config"),
-            observer(events, terminalsPublished),
-            ElapsedClock(MonoClock::nowMs),
-            WallClock(System::currentTimeMillis),
-        )
-        val request = recorder.request(PerfScope(head = "codex"), MonoClock.nowMs(), System.currentTimeMillis())
+        val request = recorder(events, terminalsPublished, 3)
+            .request(PerfScope(head = "codex"), MonoClock.nowMs(), System.currentTimeMillis())
         request.update(
             request.scope,
             request.links.copy(traceId = "a".repeat(32), spanId = "b".repeat(16), traceFlags = "00"),
@@ -182,7 +177,7 @@ class NativePerformanceTest {
     private fun observer(
         events: CopyOnWriteArrayList<PerfObservation>,
         published: CompletableDeferred<Unit>,
-        expected: Int = 3,
+        expected: Int,
     ): PerfObserver = PerfObserver { event ->
         events.add(event).also {
             val finished = event.kind == PerfEventKind.TOOL_FINISHED

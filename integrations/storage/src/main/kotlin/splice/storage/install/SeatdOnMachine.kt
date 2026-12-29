@@ -9,12 +9,12 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.config.InstallPaths
 import splice.storage.io.PathProbe
+import splice.storage.io.PathResolution
 import splice.storage.process.ExecutablePath
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** Finds the seatd under [env]'s PATH, bin folder and splice's own store. */
@@ -42,7 +42,7 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
                 (
                     found.version != null && pinnedVersion != null &&
                         SEMVER_VERSION.matches(found.version) && SEMVER_VERSION.matches(pinnedVersion) &&
-                        order(found.version) > order(pinnedVersion)
+                        ReleaseOrder(found.version) > ReleaseOrder(pinnedVersion)
                     )
             )
         return if (keepFound) found.pipe else paths.desktopPipe
@@ -109,12 +109,13 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
             .flatMap { listOf(it.resolve(SEATD), it.resolve("bin").resolve(SEATD)) }
     }
 
-    /** The store's version folders, newest first, each number of a version compared as a number. */
+    /** The store's version folders, newest first. */
     private fun versions(root: Path): List<Path> = try {
         Files.list(root).use { all ->
             all.filter { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
+                .filter { SEMVER_VERSION.matches(it.fileName.toString()) }
                 .toList()
-                .sortedByDescending { order(it.fileName.toString()) }
+                .sortedByDescending { ReleaseOrder(it.fileName.toString()) }
         }
     } catch (failure: IOException) {
         HandledFailures.record("seatd_on_machine.list_store", failure)
@@ -123,11 +124,6 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
         HandledFailures.record("seatd_on_machine.list_store_entries", failure)
         emptyList()
     }
-
-    private fun order(version: String): String =
-        version.split('.', '-').joinToString(".") { part ->
-            part.toLongOrNull()?.let { ORDER_WIDTH.format(it) } ?: part
-        }
 
     /** The pipe beside the program itself comes first: a `seatd-pipe` left in the bin folder by another install is
      *  not this seatd's. */
@@ -149,29 +145,13 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
     /** [path] resolved, or null when it is absent. Probes of optional PATH and temp roots routinely name missing
      *  folders, so absence is quiet; any other filesystem failure is still a handled failure. */
-    private fun real(path: Path): Path? = when (val resolved = resolve(path)) {
-        is Resolution.Found -> resolved.path
-        is Resolution.Absent -> null
-        is Resolution.Failed -> {
+    private fun real(path: Path): Path? = when (val resolved = PathProbe.resolution(path)) {
+        is PathResolution.Found -> resolved.path
+        is PathResolution.Absent -> null
+        is PathResolution.Failed -> {
             HandledFailures.record("seatd_on_machine.real_path", resolved.failure)
             null
         }
-    }
-
-    private fun resolve(path: Path): Resolution = try {
-        Resolution.Found(path.toRealPath())
-    } catch (failure: NoSuchFileException) {
-        Resolution.Absent(failure)
-    } catch (failure: IOException) {
-        Resolution.Failed(failure)
-    }
-
-    private sealed class Resolution {
-        data class Found(val path: Path) : Resolution()
-
-        data class Absent(val failure: NoSuchFileException) : Resolution()
-
-        data class Failed(val failure: IOException) : Resolution()
     }
 }
 
@@ -179,6 +159,3 @@ private const val SEATD = "seatd"
 private const val PIPE = "seatd-pipe"
 private const val SEATD_SYSTEM_ROOT_ENV = "SPLICE_SYSTEM_ROOT"
 private val SEMVER_VERSION = Regex("""[0-9]+(?:\.[0-9]+){2}(?:[-+][0-9A-Za-z.+-]+)?""")
-
-// Wide enough for any number a version holds, so text order is number order.
-private const val ORDER_WIDTH = "%019d"

@@ -133,6 +133,14 @@ public class PeerStore(
         return snapshot.byKeyHash[keys.hash(bearer)]
     }
 
+    /** Makes [change] to a file of [name]'s that peer.json does not hold, while no register, rotate or revoke is under
+     *  way. False, and nothing done, when there is no such peer. */
+    internal suspend fun changing(name: String, change: PeerFileChange): Boolean = mutation.withLock {
+        val registered = name in snapshot.peers
+        if (registered) change.make()
+        registered
+    }
+
     /** Whether [config]'s send scope admits a resolved target, by its name, session id, or seat aliases (spec 10). */
     public fun mayReach(
         config: PeerConfig,
@@ -278,6 +286,18 @@ public class PeerStore(
         snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
         true
     }
+
+    /** Runs [work] while no peer is named [name] and none can be registered; false, with nothing run, when one is. */
+    internal suspend fun whileUnregistered(name: String, work: UnregisteredWork): Boolean = mutation.withLock {
+        val free = name !in snapshot.peers
+        if (free) work()
+        free
+    }
+}
+
+/** What must not meet a registration: it runs while no peer has the name and none can take it. */
+internal fun interface UnregisteredWork {
+    operator fun invoke()
 }
 
 /** The files under `peers/`: each peer's folder, its peer.json, its key and its webhook files. */

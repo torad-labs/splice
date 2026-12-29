@@ -81,13 +81,16 @@ public class CapabilityTools(private val facts: Capabilities) {
                 "Claude Desktop is not installed, but splice has ${uses.joinToString(" and ")} set up for it",
                 "install Claude Desktop, or turn splice's Desktop setup off with `splice desktop off`",
             )
-            uses.isEmpty() -> ToolReading(
-                DESKTOP_ROW,
-                ToolLevel.INFO,
-                "found ($program), not on splice; `splice desktop on` sets up Claude (Splice) gateway mode",
-            )
+            uses.isEmpty() -> ToolReading(DESKTOP_ROW, ToolLevel.INFO, "found ($program), not on splice" + offSaid(d))
             else -> ToolReading(DESKTOP_ROW, ToolLevel.OK, "found ($program), used by ${uses.joinToString(" and ")}")
         }
+    }
+
+    /** What to do about a Desktop off splice: turn it on, unless a managed configuration decides every profile. */
+    private fun offSaid(d: DesktopFacts): String = if (d.offersGateway()) {
+        "; `splice desktop on` sets up Claude (Splice) gateway mode"
+    } else {
+        ": a managed configuration decides its provider, for every profile; its administrator can change it"
     }
 
     /** Claude Code's managed settings for the Code tab, said while Desktop runs on splice in app mode: which file

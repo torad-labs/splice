@@ -52,6 +52,7 @@ class McpServiceEndpointInstallTest {
         assertNull(asked("--endpoint", ENDPOINT, "--url", APP))
         assertNull(asked("--endpoint", "file:///etc/hosts"))
         assertNull(asked("--endpoint", "127.0.0.1:7740/mcp"))
+        assertEquals("notes", asked("--endpoint", "HTTPS://example.invalid/mcp")?.name, "a scheme has no case")
     }
 
     @Test

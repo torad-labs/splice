@@ -8,6 +8,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.SessionHeadAdapter
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
@@ -21,6 +22,12 @@ import kotlin.io.path.extension
 internal fun interface RegisteredSessions {
     operator fun invoke(): SessionSource?
 }
+
+/** How much of a command's history stays: null when it could not be read at all, and [unread] says why it is short. */
+internal data class KeptCount(val count: Int?, val unread: String? = null)
+
+// why: transcripts/<project>/<session>.jsonl, counted from the transcripts' own folder.
+private const val PROJECT_FILES = 2
 
 internal class HeadRemovalFacts(
     private val statePaths: StatePaths,
@@ -48,28 +55,25 @@ internal class HeadRemovalFacts(
         }
     }
 
-    fun requestsOf(key: String): Int = Cancellables.runCatchingCancellable {
-        PerfSourceFiles(statePaths).rowsFor(key).window(0).rows.size
-    }.fold(
-        onSuccess = { it },
-        onFailure = { failure ->
-            HandledFailures.record("head_removal.count_requests", failure)
-            0
-        },
-    )
+    /** The requests recorded for the command; a file that could not be read leaves the count short, and says so. */
+    fun requestsOf(key: String): KeptCount = Cancellables.runCatchingCancellable {
+        PerfSourceFiles(statePaths).rowsFor(key).window(0).let { KeptCount(it.rows.size, it.readError) }
+    }.getOrElse { unread("head_removal.count_requests", it) }
 
-    /** The transcripts the command's sessions wrote, which stay readable from Sessions. */
-    fun sessionsOf(key: String): Int {
-        val root = transcriptRoot(key) ?: return 0
-        if (!Files.isDirectory(root)) return 0
+    /** The sessions whose transcripts the command wrote, which stay readable from Sessions. A project's folder holds
+     *  one file for each; what lies deeper is a session's own subagents. */
+    fun sessionsOf(key: String): KeptCount {
+        val root = transcriptRoot(key)?.takeIf(Files::isDirectory) ?: return KeptCount(0)
         return Cancellables.runCatchingCancellable {
-            Files.walk(root).use { walk -> walk.filter { it.extension == "jsonl" }.count().toInt() }
+            Files.walk(root, PROJECT_FILES).use { walk -> walk.filter { it.extension == "jsonl" }.count().toInt() }
         }.fold(
-            onSuccess = { it },
-            onFailure = { failure ->
-                HandledFailures.record("head_removal.count_sessions", failure)
-                0
-            },
+            onSuccess = { KeptCount(it) },
+            onFailure = { unread("head_removal.count_sessions", it) },
         )
+    }
+
+    private fun unread(site: String, failure: Throwable): KeptCount {
+        HandledFailures.record(site, failure)
+        return KeptCount(null, SafeFailureText.render(failure))
     }
 }

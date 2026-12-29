@@ -26,16 +26,34 @@ internal class RequestProjectTags(
         val byTag = LinkedHashMap<String, ProjectRef>()
         val unnamed = HashMap<String, SessionRecord>()
         val places = Places(routes)
+        val tags = TagOwners()
         sessions.read().forEach { record ->
             val id = record.sessionId ?: return@forEach
+            tags.claim(id)
             places.of(record)?.let { byTag.putIfAbsent(id.take(SESSION_TAG_CHARS), it) }
             if (record.name.isNullOrBlank()) unnamed.putIfAbsent(id.take(SESSION_TAG_CHARS), record)
         }
         teams()?.teams().orEmpty().forEach { team ->
             val own = team.repo.takeIf { it.isNotBlank() }?.let { routes.projects.at(it, null) } ?: return@forEach
-            team.slots.flatMap { it.sessionsHistory }.forEach { byTag.putIfAbsent(it.take(SESSION_TAG_CHARS), own) }
+            team.slots.flatMap { it.sessionsHistory }.forEach { id ->
+                tags.claim(id)
+                byTag.putIfAbsent(id.take(SESSION_TAG_CHARS), own)
+            }
         }
+        byTag.keys -= tags.shared
+        unnamed.keys -= tags.shared
         return Snapshot(byTag, unnamed, routes.titleOf)
+    }
+
+    /** The whole ids behind each tag. A row that names a tag two sessions share says neither one's project or title. */
+    private class TagOwners {
+        private val idOf = HashMap<String, String>()
+        val shared = HashSet<String>()
+
+        fun claim(id: String) {
+            val tag = id.take(SESSION_TAG_CHARS)
+            if ((idOf.putIfAbsent(tag, id) ?: id) != id) shared += tag
+        }
     }
 
     // why: one resolution per folder and head, not per session: each one reads the merged config twice, and a registry

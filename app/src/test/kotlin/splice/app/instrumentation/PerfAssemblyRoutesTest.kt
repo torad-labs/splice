@@ -103,6 +103,11 @@ class PerfAssemblyRoutesTest {
                     setBody("{\"durationSeconds\":99999}")
                 }
                 assertEquals(HttpStatusCode.BadRequest, malformed.status)
+                val notText = client.post("/api/perf/profiles") {
+                    bearerAuth(bearer)
+                    setBody(byteArrayOf(0xFF.toByte()))
+                }
+                assertEquals(HttpStatusCode.BadRequest, notText.status, notText.bodyAsText())
                 assertEquals(
                     "error",
                     JsonScalars.str(Json.parseToJsonElement(malformed.bodyAsText()).jsonObject, "status"),
@@ -110,6 +115,20 @@ class PerfAssemblyRoutesTest {
             }
         } finally {
             telemetry.close()
+        }
+    }
+
+    @Test
+    fun `a profile's file is not called expired where splice keeps no profiles`(@TempDir directory: Path) {
+        val key = MgmtKey(StatePaths(baseOverride = directory))
+        val guard = ControlAuth(key, LogSink {}).guard()
+        testApplication {
+            application { routing { PerfMount(FixturePorts(), guard).register(this) } }
+            val profile = "/api/perf/profiles/11111111-2222-4333-8444-555555555555"
+            val artifact = client.get("$profile/artifact") { bearerAuth(key.get()) }
+            val status = client.get(profile) { bearerAuth(key.get()) }
+            assertEquals(HttpStatusCode.UnprocessableEntity, artifact.status)
+            assertEquals(status.bodyAsText(), artifact.bodyAsText())
         }
     }
 

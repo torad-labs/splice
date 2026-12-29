@@ -40,7 +40,7 @@ private const val RECONNECT_MS = 3_000L
 private const val MAX_TAB_NAME = 64
 
 /** An order carries a few words and a target, never a document. */
-private const val MAX_ORDER_CHARS = 65_536
+private const val MAX_ORDER_BYTES = 65_536
 
 internal class ConsolePilot {
 
@@ -85,7 +85,7 @@ internal class ConsolePilot {
 
     /** The CLI's side: one order for the tab the person looked at last, answered with what the page said. */
     suspend fun order(body: String): JsonReply {
-        val long = body.length > MAX_ORDER_CHARS
+        val long = body.encodeToByteArray().size > MAX_ORDER_BYTES
         val order = if (long) null else JsonScalars.objectOrNull(json, body)
         if (order == null || JsonScalars.str(order, "action").isNullOrBlank()) {
             val why = if (long) {
@@ -150,6 +150,7 @@ internal class ConsolePilot {
             return refused(HttpStatusCode.BadRequest, "a tab asks under its own name")
         }
         val now = System.currentTimeMillis()
+        dropGone(now)
         val tab = tabs.computeIfAbsent(tabName) { Tab(now) }
         tab.askedAt = now
         tab.owes = false
@@ -214,7 +215,7 @@ internal class ConsolePilot {
 
     /** The random word a page draws for itself: letters, digits and dashes, and short. */
     private fun ownName(tabName: String): Boolean =
-        tabName.length <= MAX_TAB_NAME && tabName.all { it.isLetterOrDigit() || it == '-' }
+        tabName.length in 1..MAX_TAB_NAME && tabName.all { it.isLetterOrDigit() || it == '-' }
 
     /** Marks [order] carried away by an ask; called under the tab's lock. */
     private fun taking(order: Order): String {
@@ -230,10 +231,14 @@ internal class ConsolePilot {
         }
     }
 
+    /** Swept as a tab asks and as an order picks one: browsing alone makes tabs, and may never send an order. */
+    private fun dropGone(now: Long) {
+        tabs.values.removeIf { now - it.askedAt > GONE_MS }
+    }
+
     /** The tab the person looked at last, among those still asking; one that let an order go unanswered goes last. */
     private fun pick(): Tab? {
-        val now = System.currentTimeMillis()
-        tabs.values.removeIf { now - it.askedAt > GONE_MS }
+        dropGone(System.currentTimeMillis())
         return tabs.values.filterNot { it.hidden }
             .maxWithOrNull(compareBy<Tab>({ !it.owes }, { it.focusedAt }, { it.askedAt }))
     }

@@ -147,6 +147,11 @@ class KimiOAuthTest {
             expiresAt,
             "an unusable lifetime takes the synthesized ceiling, in this file's SECONDS",
         )
+        assertEquals(
+            (SYNTHETIC_EXPIRY_TTL_MS / 1000).toString(),
+            obj["expires_in"]?.jsonPrimitive?.content,
+            "and the lifetime beside it: renewal starts at half of it, so the raw one would renew on every lookup",
+        )
     }
 
     @Test

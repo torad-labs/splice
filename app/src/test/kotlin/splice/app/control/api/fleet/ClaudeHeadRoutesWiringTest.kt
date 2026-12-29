@@ -21,7 +21,6 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -37,23 +36,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
-import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
-import splice.app.control.UsageWarning
-import splice.app.control.UsageWarningSource
+import splice.app.control.NoCredentials
+import splice.app.control.StandInHead
+import splice.app.control.awaitPort
 import splice.app.control.controlServerFor
+import splice.app.control.managedStandIn
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
-import splice.core.auth.AuthDescription
-import splice.core.auth.AuthProvider
-import splice.core.head.Head
-import splice.core.head.HeadHealth
-import splice.core.testing.TestPorts
-import splice.diagnostics.logs.HeadLogSource
-import splice.head.compact.CompactView
-import splice.head.compact.HeadCompactSource
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
@@ -65,16 +57,12 @@ import splice.storage.config.ConfigService
 import splice.storage.config.InstallPaths
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.usage.quota.HeadUsageSource
-import splice.usage.quota.RateLimitView
-import splice.usage.quota.UsageView
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 
 private const val TIMEOUT_MS = 10_000L
-private const val POLL_MS = 20L
 
 class ClaudeHeadRoutesWiringTest {
 
@@ -102,38 +90,15 @@ class ClaudeHeadRoutesWiringTest {
         policy = ClaudePolicy(share = emptySet(), isolate = emptySet()),
     )
 
-    private fun managedHead(configDir: Path): ManagedHead = ManagedHead(
-        head = object : Head {
-            override val key: String = "claude"
-            override val label: String = "claude"
-            override val port: Int = 0
-            override suspend fun start() = Unit
-            override suspend fun stop() = Unit
-            override fun healthSnapshot(): HeadHealth = HeadHealth(true, true, port, "test")
-        },
-        auth = object : AuthProvider {
-            override suspend fun credentials() = null
-            override suspend fun describe() = AuthDescription(false, "client", emptyMap())
-        },
-        sources = HeadSources(
-            usage = HeadUsageSource { UsageView(0, 0, RateLimitView(null, null, null)) },
-            compact = object : HeadCompactSource {
-                override fun summary(tailN: Int): CompactView = CompactView(0, emptyMap(), emptyList())
-            },
-            logs = object : HeadLogSource {
-                override fun tail(lines: Int): String = ""
-                override fun path(): String = ""
-            },
-        ),
-        usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
-        launchSpec = launchSpec(configDir),
-    )
+    private fun managedHead(configDir: Path, label: String): ManagedHead =
+        managedStandIn(StandInHead("claude", label), NoCredentials("client")).copy(launchSpec = launchSpec(configDir))
 
     // ── wired: through a REAL ControlServer — proves registration + the bearer guard ─────────────
 
     private fun serveWired(
         tmp: Path,
         launchService: LaunchService? = null,
+        label: String = "claude",
         test: suspend (port: Int, key: String) -> Unit,
     ) {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
@@ -142,26 +107,21 @@ class ClaudeHeadRoutesWiringTest {
         val control = controlServerFor(
             port = 0,
             // bound by the OS at start and read back below: no lease-then-bind window
-            heads = mapOf("claude" to managedHead(tmp.resolve(".claude-claude"))),
+            heads = mapOf("claude" to managedHead(tmp.resolve(".claude-claude"), label)),
             config = ConfigService(paths),
             runtime = ControlRuntime(launchService = launchService),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
         runBlocking { control.start() }
         val port = control.listeningPort
-        val client = HttpClient(CIO) { expectSuccess = false }
         try {
             runBlocking {
                 withTimeout(TIMEOUT_MS) {
-                    val deadline = System.nanoTime() + TIMEOUT_MS * 1_000_000
-                    while (System.nanoTime() < deadline && !TestPorts.listening(port)) {
-                        delay(POLL_MS)
-                    }
+                    control.awaitPort()
                     test(port, key)
                 }
             }
         } finally {
-            client.close()
             control.stop()
         }
     }
@@ -260,11 +220,11 @@ class ClaudeHeadRoutesWiringTest {
     @Test
     fun `the heads and status replies name the Claude command claude while claude is wrapped`(@TempDir home: Path) {
         val realBinary = home.resolve("real-claude").also { it.writeText("#!/bin/sh\n") }
-        serveWired(home, hermeticLaunchService(home, realBinary)) { port, key ->
+        serveWired(home, hermeticLaunchService(home, realBinary), label = "claude-splice") { port, key ->
             val client = HttpClient(CIO) { expectSuccess = false }
             try {
                 val url = "http://127.0.0.1:$port"
-                assertEquals(listOf("claude", "claude"), shownNames(client, url, key))
+                assertEquals(listOf("claude-splice", "claude-splice"), shownNames(client, url, key))
                 val wrapped = client.post("$url/api/claude-head/wrap") { header("Authorization", "Bearer $key") }
                 assertEquals(HttpStatusCode.OK, wrapped.status, wrapped.bodyAsText())
                 assertEquals(listOf("claude", "claude"), shownNames(client, url, key))

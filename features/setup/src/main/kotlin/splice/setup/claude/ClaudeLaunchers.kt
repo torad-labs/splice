@@ -11,6 +11,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.io.PathProbe
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -51,11 +52,12 @@ internal class ClaudeLaunchers(private val env: EnvReader, private val bin: Path
         return Launcher(file, why == null, why, reading.configDir?.let(::expanded)?.let(::pathOrNull))
     }
 
-    /** [file]'s text when it is a script of at most [LIST_MAX_BYTES] starting `#!`; null for anything else. */
+    /** [file]'s text when it is a script of at most [LIST_MAX_BYTES] starting `#!`; null for anything else. It is read
+     *  once, so a file replaced meanwhile is never read past the bound. */
     private fun scriptText(file: Path): String? = try {
-        val head = Files.newInputStream(file).use { it.readNBytes(2) }
-        val script = Files.size(file) <= LIST_MAX_BYTES && head.contentEquals(SHEBANG)
-        if (script) Files.readString(file) else null
+        val read = Files.newInputStream(file).use { it.readNBytes(LIST_MAX_BYTES + 1) }
+        val script = read.size <= LIST_MAX_BYTES && read.copyOf(SHEBANG.size).contentEquals(SHEBANG)
+        if (script) Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(read)).toString() else null
     } catch (failure: IOException) {
         HandledFailures.record("cli.claude_launchers.read_script", failure)
         null
@@ -94,5 +96,5 @@ internal class ClaudeLaunchers(private val env: EnvReader, private val bin: Path
 private const val CLAUDE = "claude"
 
 // why: a launcher is a short script; a file past this is a program, not one person's way of starting Claude Code
-private const val LIST_MAX_BYTES = 64L * 1024
+private const val LIST_MAX_BYTES = 64 * 1024
 private val SHEBANG: ByteArray = "#!".toByteArray()

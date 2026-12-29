@@ -82,11 +82,7 @@ class QuotaFullReadingTest {
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
-                catalog = ModelCatalog(
-                    discoveryPrefix = "claude-codex--",
-                    models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                    defaultContextWindow = 272_000,
-                ),
+                catalog = solCatalog(),
                 pinnedModel = "gpt-5.6-sol",
                 auth = QuotaReadingAuth(),
                 locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),

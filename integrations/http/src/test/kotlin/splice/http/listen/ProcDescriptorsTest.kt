@@ -127,6 +127,7 @@ class ProcDescriptorsTest {
             ),
         )
         assertEquals(emptyList<String>(), ipv6.reasons)
+        assertEquals(emptyMap<String, String>(), ipv6.left)
     }
 
     @Test

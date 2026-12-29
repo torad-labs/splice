@@ -50,8 +50,8 @@
   const splitRow = (line) => {
     let s = line.trim();
     if (s.startsWith("|")) s = s.slice(1);
-    if (s.endsWith("|")) s = s.slice(0, -1);
-    return s.split("|").map((c) => c.trim());
+    // An escaped pipe is part of its cell, so it neither ends the row nor splits it.
+    return s.replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
   };
 
   const isSep = (line) => /^\|?[\s:|-]+\|?$/.test(line.trim()) && line.includes("-");

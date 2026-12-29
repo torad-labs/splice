@@ -1,7 +1,3 @@
-// PORT-OF: splice/app/Daemon.kt (assembleHead) @ ed5c868 — invariants unchanged: the outer shell
-// of head assembly — builds the three stores, calls the provider dispatch and the two factories
-// below, computes apiKeyPresent and forwardClientAuth side by side (both are "what shape is this
-// credential" reads of the SAME wired.auth), and assembles the ManagedHead record.
 package splice.app.head
 
 import splice.accounts.OWN_SIGN_IN_LABEL
@@ -135,7 +131,7 @@ internal class ManagedHeadFactory(
         } else {
             buildSharedPool(ctx, wired).also { firstStores = it.first }.second
         }
-        quotaSeams.primaryWired(shared.quota.primary)
+        quotaSeams.onPrimaryQuota(shared.quota.primary)
         val stores = firstStores ?: providerStores.headStoresOf(ctx, shared)
         return ProviderBooks(
             ctx.head.provider,
@@ -250,7 +246,8 @@ internal class ManagedHeadFactory(
     private fun accountPoolSource(key: String, wired: Wired, shared: ProviderBooks): HeadAccountPoolSource? {
         val pool = shared.stores.accounts.pool
         val (policyKey, ownsPolicy) = sharedPools.claimPolicyOwner(pool, key)
-        val limitResets = shared.quota.polling.limitResets(wired, log)
+        val limitResets = shared.quota.polling
+            .limitResets(wired, log, statePaths.stateDir.resolve("$key-unconfirmed-resets.json"))
         return if (ownsPolicy) {
             accountPools.source(pool, policyKey, accountOrders, accountPins, limitResets)
         } else {

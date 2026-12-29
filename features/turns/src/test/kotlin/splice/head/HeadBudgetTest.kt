@@ -37,8 +37,6 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.failure.VoiceFacts
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.turn.ReasoningDisplay
@@ -264,11 +262,7 @@ private class BudgetRig(root: Path, val budget: RecordingBudget) {
     private fun provider(): CodexProvider = CodexProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
+            catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
             auth = auth,
             locations = ProviderLocations(baseUrl = mock.baseUrl),

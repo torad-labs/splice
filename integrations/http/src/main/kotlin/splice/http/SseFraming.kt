@@ -21,6 +21,10 @@ public class SseFrameFormat {
     /** Formats one SSE comment frame (`: <text>\n\n`). */
     public fun comment(text: String): String = ": $text${SseFraming.FRAME_SUFFIX}"
 
-    /** Formats one named SSE event frame (`event: <name>\ndata: <data>\n\n`). */
-    public fun event(name: String, data: String): String = "event: $name\ndata: $data${SseFraming.FRAME_SUFFIX}"
+    /** Formats one named SSE event frame (`event: <name>\ndata: <data>\n\n`), with a `data:` field for each line of
+     *  [data]: a bare line is a field the client drops, and a blank one ends the frame. */
+    public fun event(name: String, data: String): String {
+        require(name.lines().size == 1) { "an SSE event name is one line" }
+        return "event: $name\n" + data.lines().joinToString("\n") { "data: $it" } + SseFraming.FRAME_SUFFIX
+    }
 }

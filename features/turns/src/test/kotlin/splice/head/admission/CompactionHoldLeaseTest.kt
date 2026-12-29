@@ -3,56 +3,35 @@
 // as busy for as long as the daemon ran.
 package splice.head.admission
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.request.bearerAuth
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
-import splice.core.turn.ReasoningDisplay
-import splice.core.turn.WatchdogBudget
-import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadDeps
 import splice.head.HeadServer
-import splice.head.TestResponsesProvider
 import splice.head.headDeps
+import splice.head.openAiProvider
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
-import splice.upstream.ProviderLocations
-import splice.upstream.ProviderName
-import splice.upstream.ProviderTuning
 import splice.upstream.TurnEnd
 import splice.upstream.Waiter
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
+import java.net.Socket
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 private const val HOLD_MS = 600_000L
 
 // why: a behavior that is wrong never ends the lease, so the wait needs an end of its own; a loaded machine is not one.
 private val HANG_BACKSTOP = 5.minutes
-
-private object LeaseAuth : RefreshableAuthProvider {
-    override suspend fun credentials(): Credentials = Credentials.Bearer("tok", "acct")
-    override suspend fun refresh(): Credentials = credentials()
-    override suspend fun describe(): AuthDescription = AuthDescription(true, "fake")
-}
 
 /** A provider whose turn holds something until it hears the turn's end. */
 private class Leasing(private val base: Provider) : Provider by base {
@@ -68,7 +47,7 @@ class CompactionHoldLeaseTest {
         @TempDir tmp: Path,
     ) = runBlocking {
         val held = CompletableDeferred<Unit>()
-        val provider = Leasing(base())
+        val provider = Leasing(openAiProvider())
         val head = HeadServer(
             provider = provider,
             listenPort = 0,
@@ -86,48 +65,35 @@ class CompactionHoldLeaseTest {
                 ),
             ),
         )
-        val client = HttpClient(CIO)
         head.start()
         try {
             head.compactionHold.hold(HOLD_MS)
-            // The stopping head may answer or close the connection: either way the client sends it again elsewhere.
-            val refused = async { runCatching { client.compact(head.port) } }
+            val refused = async(Dispatchers.IO) { compact(head.port) }
             withTimeout(HANG_BACKSTOP) { held.await() }
             assertFalse(provider.ended.isCompleted, "a held compaction still has its slot")
 
             head.stop()
 
-            refused.await()
+            assertEquals("", refused.await(), "the stopping head closes the connection with no HTTP answer")
             withTimeout(HANG_BACKSTOP) { provider.ended.await() }
         } finally {
             head.stop()
-            client.close()
         }
     }
 
-    private suspend fun HttpClient.compact(port: Int) = post("http://127.0.0.1:$port/v1/messages") {
-        bearerAuth("test-inference-token")
-        header("Content-Type", "application/json")
-        header("x-claude-code-session-id", "sess-held-compaction")
-        setBody(COMPACTION)
+    /** Sends one compaction over a connection of its own and returns every byte the head answered before it closed. */
+    private fun compact(port: Int): String = Socket("127.0.0.1", port).use { socket ->
+        socket.soTimeout = HANG_BACKSTOP.inWholeMilliseconds.toInt()
+        val request = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+            "Authorization: Bearer test-inference-token\r\nContent-Type: application/json\r\n" +
+            "x-claude-code-session-id: sess-held-compaction\r\nConnection: close\r\n" +
+            "Content-Length: ${COMPACTION.toByteArray().size}\r\n\r\n$COMPACTION"
+        socket.getOutputStream().apply {
+            write(request.toByteArray())
+            flush()
+        }
+        socket.getInputStream().readAllBytes().toString(Charsets.UTF_8)
     }
-
-    private fun base() = TestResponsesProvider(
-        tuning = ProviderTuning(
-            name = ProviderName(key = "openai", label = "openai"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-openai--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
-            pinnedModel = "gpt-5.6-sol",
-            auth = LeaseAuth,
-            // Nothing is sent: the compaction is refused before it goes upstream.
-            locations = ProviderLocations(baseUrl = "http://127.0.0.1:1"),
-            watchdog = WatchdogBudget(10.seconds, 10.seconds, 30.seconds),
-        ),
-        reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
-    )
 }
 
 /** Claude Code's own summarizer marker makes this a compaction (CompactClassifier). */

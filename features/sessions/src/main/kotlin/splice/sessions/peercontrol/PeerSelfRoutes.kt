@@ -80,19 +80,20 @@ public class PeerSelfRoutes(private val parts: PeerParts) {
         acked(principal, through).send(call)
     }
 
-    /** The journal is found by name, so the principal is checked after each wait: once the body has come, and once the
-     *  writers of a Project chat's mail are told. A peer registered under the name meanwhile keeps its mail unread. */
+    /** The journal is found by name, so the principal is checked once the body has come: a peer registered under the
+     *  name meanwhile keeps its mail unread. The cursor moves before the writers of a Project chat's mail are told,
+     *  which can wait for a helper, and only the mail it moved past is told of. */
     private suspend fun acked(principal: PeerPrincipal, through: Long?): PeerAnswer {
         authorized(principal)?.let { return it }
         if (through == null) {
             return PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"through\": <seq>}")
         }
         val mail = parts.mail ?: return PeerReplies.refuse(HttpStatusCode.ServiceUnavailable, PEER_MAIL_UNWIRED)
-        if (principal.name.startsWith("dp-")) {
-            parts.desktopDelivery?.acknowledge(principal.name, mail.readCursor(principal.name), through)
-            authorized(principal)?.let { return it }
-        }
+        val before = mail.readCursor(principal.name)
         val read = mail.ack(principal.name, through)
+        if (principal.name.startsWith("dp-")) {
+            parts.desktopDelivery?.acknowledge(principal.name, after = before, through = read)
+        }
         return PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("read", read) })
     }
 

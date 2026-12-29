@@ -61,7 +61,8 @@ public fun interface DesktopProjectDelivery {
         receipt: DesktopPeerReceipt?,
     )
 
-    /** An explicit acknowledgement from the authenticated Project inbox, not a cursor observed on disk. */
+    /** An explicit acknowledgement from the authenticated Project inbox, not a cursor observed on disk. The read cursor
+     *  has moved from [after] to [through] already. */
     public suspend fun acknowledge(peer: String, after: Long, through: Long) {}
 
     /** A verified start that outlived the sender's return socket. Never sends or acknowledges mail. */

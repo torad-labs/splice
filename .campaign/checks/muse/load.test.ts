@@ -30,13 +30,6 @@ const STOP = tool("TaskStop", ["task_id"]);
 const MONITOR = tool("Monitor", ["command"]);
 const EXA = tool("mcp__exa__web_search_exa", ["query"]);
 
-/** The request the backend was sent last. */
-function last(): Turn {
-  const t = backend.turns().at(-1);
-  if (!t) throw new Error("the backend was sent nothing");
-  return t;
-}
-
 /** A conversation with a history behind it: the person pasted a long file and the model answered twice. */
 async function started(agent?: string): Promise<Conversation> {
   const c = new Conversation(muse, [tool("Read"), tool("Bash"), tool("ToolSearch", ["query"])], agent);
@@ -50,10 +43,10 @@ async function started(agent?: string): Promise<Conversation> {
 async function load(c: Conversation, tools: Tool[], then?: string): Promise<{ before: Turn; after: Turn; reply: Reply }> {
   const search = await c.say(call("ToolSearch", { query: `select:${tools.map((t) => t.name).join(",")}` })).send();
   expect(search.calls.map((x) => x.name)).toEqual(["ToolSearch"]);
-  const before = last();
+  const before = backend.last();
   const reply = await c.loaded(search.calls[0]!.id, tools, then).send();
   expect(reply.status).toBe(200);
-  return { before, after: last(), reply };
+  return { before, after: backend.last(), reply };
 }
 
 describe("muse-tool-load", () => {
@@ -70,10 +63,10 @@ describe("muse-tool-load", () => {
     const c = await started();
     const { after } = await load(c, [SEND]);
     expect((await c.say("Say OK.").send()).text).toBe("OK");
-    const next = last();
+    const next = backend.last();
     expect(next.cached).toBeGreaterThanOrEqual(after.input);
     expect((await c.say("Say OK once more.").send()).text).toBe("OK");
-    expect(last().cached).toBeGreaterThanOrEqual(next.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(next.input);
   });
 
   test("the loaded tool is the model's to call, and the call reaches Claude Code under the tool's own name", async () => {
@@ -82,7 +75,7 @@ describe("muse-tool-load", () => {
     expect(after.cached).toBeGreaterThanOrEqual(before.input);
     expect(reply.calls.map((x) => ({ name: x.name, input: x.input }))).toEqual([{ name: "SendMessage", input: { to: "ops", message: "hi" } }]);
     expect((await c.result(reply.calls[0]!.id, "sent").send()).text).toBe("OK");
-    expect(last().cached).toBeGreaterThanOrEqual(after.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(after.input);
   });
 
   test("one search that loads three tools costs what one does, and each is the model's to call", async () => {
@@ -92,7 +85,7 @@ describe("muse-tool-load", () => {
     expect(reply.calls.map((x) => x.name)).toEqual(["Monitor"]);
     const exa = await c.result(reply.calls[0]!.id, "watching", call("mcp__exa__web_search_exa", { query: "muse" })).send();
     expect(exa.calls.map((x) => ({ name: x.name, input: x.input }))).toEqual([{ name: "mcp__exa__web_search_exa", input: { query: "muse" } }]);
-    expect(last().cached).toBeGreaterThanOrEqual(after.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(after.input);
   });
 
   test("a second load, later in the conversation, costs only what it adds, and the first tool stays callable", async () => {
@@ -117,19 +110,19 @@ describe("muse-tool-load", () => {
     const c = await started();
     await load(c, [SEND]);
     expect((await c.say("Say OK.").send()).text).toBe("OK");
-    const before = last();
+    const before = backend.last();
     expect((await c.compact()).status).toBe(200);
-    expect(last().cached).toBeGreaterThanOrEqual(before.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(before.input);
   });
 
   test("a conversation picked up after the daemon restarts still reads its loaded tool from the cache", async () => {
     const c = await started();
     await load(c, [SEND]);
     expect((await c.say("Say OK.").send()).text).toBe("OK");
-    const before = last();
+    const before = backend.last();
     await s.restart();
     const reply = await c.say(call("SendMessage", { to: "ops", message: "back" })).send();
     expect(reply.calls.map((x) => x.name)).toEqual(["SendMessage"]);
-    expect(last().cached).toBeGreaterThanOrEqual(before.input);
+    expect(backend.last().cached).toBeGreaterThanOrEqual(before.input);
   }, 300_000);
 });

@@ -19,11 +19,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.ElapsedClock
-import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
-
-// WsFrame + WsFrameAndEpoch live in WsFrames.kt (concentration, 2026-08-19).
 
 /**
  * Per-conversation chaining state for ONE provider. THREAD-SAFE: every method takes [lock].
@@ -112,7 +109,11 @@ internal class ResponsesWsSession(
      *  re-opened exactly the ordering hole the epoch exists to close. */
     fun epochOf(key: String): Long = synchronized(lock) { epochs.getOrPut(key) { ++seq } }
 
-    fun hasChain(key: String): Boolean = synchronized(lock) { chains.containsKey(key) }
+    /** Whether [key] still holds a chain the next round could use; asking does not keep an idle one alive. */
+    fun hasChain(key: String): Boolean = synchronized(lock) {
+        trimLocked(clock())
+        chains.containsKey(key)
+    }
 
     /** Build the frame AND capture the commit epoch under ONE lock (F7) — the WS runner must use
      *  this, never frameFor + epochOf, or a concurrent clear between the two invalidates the chain
@@ -304,12 +305,7 @@ internal class ResponsesWsSession(
     /** Clear only the state this attempt observed; a newer commit owns a newer epoch. */
     fun clearedIfCurrent(key: String, expectedEpoch: Long): Boolean = synchronized(lock) {
         if ((epochs[key] ?: seq) != expectedEpoch) return false
-        val now = clock()
-        trimLocked(now)
-        chains.remove(key)?.let { totalBytes -= it.bytes }
-        epochs.remove(key)
-        epochs[key] = ++seq
-        trimLocked(now)
+        cleared(key)
         true
     }
 
@@ -364,32 +360,29 @@ internal class ResponsesWsSession(
      * The suffix beyond [previous] that must be sent, or null to bail.
      *
      * [frameAndEpoch] already verified the prefix. An assistant `message`, call or reasoning item
-     * is server-held only when the committed response proves the bytes the client rebuilt.
+     * is server-held only when the committed response proves the bytes the client rebuilt. The answer came before
+     * anything the client adds now, so its echo must come first: a client item placed ahead of it would reach the
+     * server behind it, in an order the client's history does not have.
      */
     private fun deltaOf(
         previous: List<String>,
         current: List<JsonObject>,
         evidence: WsServerEvidence,
     ): List<JsonObject>? {
-        val send = mutableListOf<JsonObject>()
-        val matchedCalls = mutableListOf<String>()
-        val matchedReasoning = mutableListOf<String>()
-        var matchedAssistant = 0
-        var verified = true
-        for (item in current.drop(previous.size)) {
-            val assistantText = WsAssistantText.of(item)
-            if (JsonScalars.str(item[WS_FIELD_TYPE]) in observedServerItems) {
-                // Neither a shared key nor a matching call id proves these response bytes.
-                verified = verified && evidence.verifies(item)
-                evidence.trackObserved(item, matchedCalls, matchedReasoning)
-            } else if (assistantText != null) {
-                // The first-prompt key identifies a scope, not which fork's assistant spoke.
-                verified = verified && evidence.assistantTexts.getOrNull(matchedAssistant++) == assistantText
-            } else {
-                verified = verified && WsSuffixDisposition.accept(item, send)
-            }
-        }
-        return send.takeIf { verified && evidence.completeEcho(matchedAssistant, matchedCalls, matchedReasoning) }
+        val suffix = current.drop(previous.size)
+        val echoed = suffix.takeWhile { WsSuffixDisposition.isServerItem(it) || WsAssistantText.of(it) != null }
+        val fresh = suffix.drop(echoed.size)
+        val (observed, spoken) = echoed.partition(WsSuffixDisposition::isServerItem)
+        val calls = mutableListOf<String>()
+        val reasoning = mutableListOf<String>()
+        observed.forEach { evidence.trackObserved(it, calls, reasoning) }
+        val sent = mutableListOf<JsonObject>()
+        // A server item behind a client one is accepted without being sent; the size check bails on it.
+        val clientNew = fresh.all { WsSuffixDisposition.accept(it, sent) } && sent.size == fresh.size
+        // Neither a shared key nor a matching call id proves the response's bytes, and the first-prompt key
+        // identifies a scope, not which fork's assistant spoke.
+        val verified = observed.all(evidence::verifies) && spoken.map(WsAssistantText::of) == evidence.assistantTexts
+        return fresh.takeIf { clientNew && verified && evidence.completeEcho(spoken.size, calls, reasoning) }
     }
 }
 
@@ -423,5 +416,4 @@ internal const val FIELD_INPUT = "input"
 private const val FIELD_GENERATE = "generate"
 internal const val WS_FIELD_TYPE = "type"
 internal const val FIELD_ROLE = "role"
-internal const val FIELD_CALL_ID = "call_id"
 internal const val MESSAGE = "message"

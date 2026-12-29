@@ -15,7 +15,8 @@ public enum class TomlKind { TABLE, ARRAY_TABLE, KEY }
 /** One statement: its kind, its full dotted path (a key's includes its table's), the range it
  *  occupies including its line break, for a KEY the range of its value alone, and how many of the
  *  path's segments its table header contributed. One that is not [closed] has a quote or bracket nothing closes, so it
- *  may have run over the statements after it. */
+ *  may have run over the statements after it. One that is not [named] lacks a name in its path, as `a..b` does, where
+ *  the path holds an empty one; a quoted empty name is a name. */
 public data class TomlEntry(
     val kind: TomlKind,
     val path: List<String>,
@@ -25,7 +26,16 @@ public data class TomlEntry(
     val valueEnd: Int = end,
     val tableDepth: Int = path.size,
     val closed: Boolean = true,
-)
+    val named: Boolean = true,
+) {
+    /** The line of [text], from 1, the statement starts on. */
+    internal fun line(text: String): Int = 1 + (0 until start).count { text[it] == '\n' }
+
+    /** The statement's characters in [chars] as spaces, its line breaks kept, so every other line keeps its number. */
+    internal fun blank(chars: CharArray) {
+        for (at in start until end) if (chars[at] != '\n' && chars[at] != '\r') chars[at] = ' '
+    }
+}
 
 /** Where a TOML value ends, from its first character: strings, arrays and inline tables nest. */
 public class TomlValue(private val text: String) {
@@ -131,6 +141,7 @@ public class TomlScan(private val text: String) {
     private val values = TomlValue(text)
     private var at = 0
     private var table: List<String> = emptyList()
+    private var named = true
 
     public fun entries(): List<TomlEntry> {
         val out = mutableListOf<TomlEntry>()
@@ -152,24 +163,27 @@ public class TomlScan(private val text: String) {
         table = segments()
         val closed = text.startsWith(if (array) "]]" else "]", at) && '\n' !in text.substring(lineStart, at)
         at = lineEnd(at)
-        return TomlEntry(if (array) TomlKind.ARRAY_TABLE else TomlKind.TABLE, table, lineStart, at, closed = closed)
+        val kind = if (array) TomlKind.ARRAY_TABLE else TomlKind.TABLE
+        return TomlEntry(kind, table, lineStart, at, closed = closed, named = named)
     }
 
     private fun key(lineStart: Int): TomlEntry {
         val path = table + segments()
-        val named = '\n' !in text.substring(lineStart, at)
+        val oneLine = '\n' !in text.substring(lineStart, at)
         val assigned = text.getOrNull(at) == '='
         if (assigned) at++
         skipSpace()
         val valueStart = at
         val valueEnd = if (assigned) values.end(at) else at
-        val closed = named && (!assigned || values.closed(valueStart))
+        val closed = oneLine && (!assigned || values.closed(valueStart))
         at = lineEnd(valueEnd)
-        return TomlEntry(TomlKind.KEY, path, lineStart, at, valueStart, valueEnd, table.size, closed)
+        return TomlEntry(TomlKind.KEY, path, lineStart, at, valueStart, valueEnd, table.size, closed, named)
     }
 
+    /** The dotted name here, leaving in [named] whether each of its parts is one. */
     private fun segments(): List<String> {
         val out = mutableListOf<String>()
+        named = true
         do {
             skipSpace()
             val begin = at
@@ -177,6 +191,7 @@ public class TomlScan(private val text: String) {
                 '"', '\'' -> values.closeQuote(at, text[at])
                 else -> bareEnd(at)
             }
+            if (at == begin) named = false
             out += keys.unquote(text.substring(begin, at))
             skipSpace()
             val dotted = text.getOrNull(at) == '.'

@@ -92,11 +92,15 @@ internal class CodeModeTimedSweep(
     private fun empty(): Boolean = records.isEmpty() && history.entries.isEmpty() &&
         nativeOwned?.retained() != true && !store.cold.retained
 
+    /** A tick already waiting for [lifecycle] when the head retired is past the cancel. Only the final stop sweeps
+     *  after a retire. */
+    private fun over(): Boolean = released || (retired && terminal == null)
+
     /** One sweep: what the sweeper changed is saved, a save that fails is logged and made again at the
      *  next sweep, and the sweeps stop once no record or expiry marker is kept. Never throws: a throw would end the
      *  periodic task in silence. */
     internal fun sweep() = synchronized(lifecycle) {
-        if (released) return@synchronized
+        if (over()) return@synchronized
         Cancellables.runCatchingBestEffort {
             unsaved = true
             (terminal ?: save).run()

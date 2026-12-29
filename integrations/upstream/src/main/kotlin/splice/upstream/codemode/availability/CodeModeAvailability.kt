@@ -35,7 +35,6 @@ public data class CodeModeAvailabilityPlan(
 
     public val warning: String?
         get() {
-            if (mode == CodeModeToolMode.DIRECT) return null
             val absent = availability as? CodeModeAvailability.Unavailable ?: return null
             val behavior = when (mode) {
                 CodeModeToolMode.DIRECT -> return null

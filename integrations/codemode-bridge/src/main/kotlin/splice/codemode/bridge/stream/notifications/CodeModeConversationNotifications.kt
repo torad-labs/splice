@@ -137,7 +137,7 @@ internal class CodeModeConversationNotifications(private val records: CodeModeNo
         synchronized(monitor) {
             val candidates = owners.values.filter {
                 it.conversation == notification.sessionKey && it.context.turn.sessionId == origin.sessionId &&
-                    it.job.isActive
+                    it.active && it.job.isActive
             }
             candidates.firstOrNull { it.token === preferred[notification.sessionKey to notification.callId] }
                 ?: candidates.singleOrNull()

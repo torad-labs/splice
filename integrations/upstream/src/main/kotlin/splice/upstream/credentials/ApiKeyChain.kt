@@ -50,7 +50,7 @@ public class ApiKeyChain(
             if (!genuinelyAbsent) {
                 log(
                     "[api-key-auth] failed to read $file: ${SafeFailureText.render(failure)}; " +
-                        "treating as no key configured",
+                        "skipping the key file",
                 )
             }
             null

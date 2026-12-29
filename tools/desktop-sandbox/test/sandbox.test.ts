@@ -35,4 +35,20 @@ describe("desktop-sandbox", () => {
       rmSync(fake, { recursive: true, force: true });
     }
   });
+
+  test("refuses a root in a personal folder also where its own name begins with two dots", () => {
+    const fake = mkdtempSync(join(tmpdir(), "desktop-sandbox-refusal-"));
+    try {
+      mkdirSync(join(fake, ".claude"));
+      const r = runSandbox(["start", "--root", join(fake, ".claude", "..backup")], {
+        HOME: fake,
+        XDG_CONFIG_HOME: join(fake, ".config"),
+      });
+      expect(r.code).not.toBe(0);
+      expect(r.out).toMatch(/sandbox refused/);
+      expect(readdirSync(join(fake, ".claude"))).toEqual([]);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  });
 });

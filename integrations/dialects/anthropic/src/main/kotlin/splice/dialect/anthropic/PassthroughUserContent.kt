@@ -33,7 +33,7 @@ internal class PassthroughUserContent {
 
     private fun isEmptyContent(content: JsonElement?): Boolean = when (content) {
         null, JsonNull -> true
-        is JsonArray -> content.isEmpty() || content.all(::isBlankTextBlock)
+        is JsonArray -> content.all(::isBlankTextBlock)
         is JsonPrimitive -> content.isString && content.content.isBlank()
         is JsonObject -> false
     }

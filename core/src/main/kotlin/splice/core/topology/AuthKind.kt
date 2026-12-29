@@ -181,9 +181,7 @@ public object ApiKeyProviderRegistry {
     public fun rows(): List<ApiKeyProviderRow> = ROWS
 }
 
-/** The lookup half of [AuthKind] — the "registry" this file's header names. A named object since
- *  the 2026-08-16 style migration (HD-M8) made the companion illegal; same three function names,
- *  same bodies, same tolerance for an operator's custom kind (null, never a throw). */
+/** The registered [AuthKind]s, looked up by wire name. */
 public object AuthKindRegistry {
 
     private val KNOWN: List<AuthKind> = listOf(

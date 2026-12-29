@@ -1,11 +1,8 @@
 // NEW: seat name generator and splice.toml launch profile lookup for `splice launch claude`.
 package splice.sessions.command.launch
 
-import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import splice.topology.TopologyLoader
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.UUID
@@ -15,6 +12,7 @@ internal interface SeatNameGenerator {
 }
 
 internal interface LaunchProfileLookup {
+    /** The profiles splice.toml holds, none when there is no such file. Throws when it is there and cannot be read. */
     fun knownProfiles(): Set<String>
 }
 
@@ -34,13 +32,8 @@ internal class DefaultSeatNameGenerator : SeatNameGenerator {
 internal class TopologyLaunchProfileLookup(
     private val env: EnvReader,
 ) : LaunchProfileLookup {
-    override fun knownProfiles(): Set<String> {
-        val path = TopologyLoader.configPath(env)
-        if (!Files.exists(path)) return emptySet()
-        return Cancellables.runCatchingBestEffort {
-            TopologyLoader.read(path).launch.profiles.keys
-        }.onFailure { HandledFailures.record("cli.launch_catalogs.parse_profiles", it) }.getOrNull().orEmpty()
-    }
+    override fun knownProfiles(): Set<String> =
+        TopologyLoader.readIfPresent(TopologyLoader.configPath(env))?.launch?.profiles?.keys.orEmpty()
 }
 
 private val NON_SLUG_CHARS = Regex("[^a-z0-9]+")

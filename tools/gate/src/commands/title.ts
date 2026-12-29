@@ -28,9 +28,9 @@ export async function title(argv: readonly string[], options: TitleOptions = {})
   }
   const env = options.env ?? Bun.env;
   const cwd = options.cwd ?? layout().repoRoot;
-  let proposed = argv[0] ?? "";
+  let proposed = argv[0];
 
-  if (!proposed) {
+  if (proposed === undefined) {
     if (env.GITHUB_ACTIONS === "true") {
       console.log("  pr title: CI run, skipped (the org gate validates the PR title; this check is the local preflight)");
       return 0;
@@ -45,7 +45,7 @@ export async function title(argv: readonly string[], options: TitleOptions = {})
   }
 
   if (!proposed) {
-    console.error("pr-title: no title given and no commit to read");
+    console.error("pr-title: the title is empty, or there is no commit to read one from");
     return 1;
   }
 

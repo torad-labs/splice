@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -206,10 +207,14 @@ class CodeModeConversationNotificationsTest {
             val owner = routing.open(context)
             val receiver = routing.receiver(fixture.record, context, fixture.conversation)
             try {
-                val delivery = async { receiver.deliver(fixture.notification("before native cancellation")) }
+                var answered: NativeCodeModeNotificationDelivery? = null
+                val delivery = async {
+                    answered = receiver.deliver(fixture.notification("before native cancellation"))
+                }
                 sink.entered.await()
                 delivery.cancelAndJoin()
                 assertTrue(delivery.isCancelled)
+                assertNull(answered, "the receiver answered a delivery that was cancelled")
                 sink.release.complete(Unit)
                 assertEquals(
                     NativeCodeModeNotificationDelivery.Delivered,

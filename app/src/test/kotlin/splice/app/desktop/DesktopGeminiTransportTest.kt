@@ -10,9 +10,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -40,6 +42,10 @@ import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.head.wire.direct.DirectAnswer
+import splice.head.wire.direct.DirectModes
+import splice.head.wire.direct.DirectOffer
+import splice.head.wire.direct.DirectTool
 import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
@@ -134,6 +140,56 @@ class DesktopGeminiTransportTest {
         assertEquals("7", next.rest())
     }
 
+    @ParameterizedTest
+    @MethodSource("interruptions")
+    fun `Send now folded into a single user message keeps the process and sends only the correction`(
+        interruption: String,
+    ) =
+        chat { desktop, agy ->
+            val first = desktop.send(listOf("Check the build"))
+            assertEquals(listOf("Check the build"), agy.given(0))
+            agy.givesUp(0, 0, BROKEN, limited = true)
+            assertTrue(first.notice().contains("limiting requests"))
+            val folded = buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        val parts = listOf("Check the build\n", interruption, "Version?")
+                        for (part in parts) {
+                            addJsonObject {
+                                put("type", "text")
+                                put("text", part)
+                            }
+                        }
+                    }
+                }
+            }
+            val steer = desktop.sendMessages(folded)
+            val prompt = agy.given(1).joinToString("")
+            assertTrue("Version?" in prompt && "Check the build" !in prompt, prompt)
+            agy.says(1, 0, "7")
+            agy.ends(1, 1)
+            assertEquals("7", steer.rest())
+            assertTrue(first.rest().contains("Stopped for the new message"))
+            val next = desktop.sendMessages(
+                buildJsonArray {
+                    add(folded.single())
+                    addJsonObject {
+                        put("role", "assistant")
+                        put("content", "7")
+                    }
+                    addJsonObject {
+                        put("role", "user")
+                        put("content", "Since when?")
+                    }
+                },
+            )
+            assertEquals(listOf("Since when?"), agy.given(2))
+            agy.says(2, 0, "Noon.")
+            agy.ends(2, 1)
+            assertEquals("Noon.", next.rest())
+        }
+
     @Test
     fun `a rate limit inside a generation failure keeps the turn open and steering goes straight through`() {
         for (diagnostic in listOf(false, true)) {
@@ -145,7 +201,26 @@ class DesktopGeminiTransportTest {
                 if (diagnostic) agy.exhausted()
                 agy.givesUp(0, 2, BROKEN, limited = !diagnostic)
                 assertTrue(first.notice().contains("limiting requests"))
-                val steer = desktop.send(listOf("Check the build", "Checking.", "Just give me the version"))
+                val steer = desktop.sendMessages(
+                    buildJsonArray {
+                        addJsonObject {
+                            put("role", "user")
+                            put("content", "Check the build")
+                        }
+                        addJsonObject {
+                            put("role", "assistant")
+                            put("content", "Checking.")
+                        }
+                        addJsonObject {
+                            put("role", "user")
+                            put("content", "Just give me the version")
+                        }
+                        addJsonObject {
+                            put("role", "system")
+                            put("content", "Updated environment")
+                        }
+                    },
+                )
                 assertEquals(listOf("Just give me the version"), agy.given(1))
                 agy.says(1, 0, "7")
                 agy.ends(1, 1)
@@ -291,6 +366,79 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
+    fun `project system notes after the user never replace the question or restart the conversation`() =
+        chat { desktop, agy ->
+            val note = "Current environment " + "é".repeat(11_000)
+            val first = buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", "Take over.")
+                        }
+                    }
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", note)
+                }
+                addJsonObject {
+                    put("role", "system")
+                    putJsonArray("content") {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", "Model note")
+                        }
+                    }
+                }
+            }
+            val reply = desktop.sendMessages(first, system = "Project rules")
+            assertEquals(listOf("Take over."), agy.given(0))
+            val steps = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+            val instructions = steps.single().jsonObject.getValue("systemMessage").jsonObject
+                .getValue("systemMessage").jsonPrimitive.content.substringAfter('\n')
+            assertEquals("Project rules\n\n$note\n\nModel note", instructions)
+            agy.says(0, 0, "Ready.")
+            agy.ends(0, 1)
+            assertEquals("Ready.", reply.rest())
+
+            val next = buildJsonArray {
+                first.forEach(::add)
+                addJsonObject {
+                    put("role", "assistant")
+                    put("content", "Ready.")
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", "Before the question")
+                }
+                addJsonObject {
+                    put("role", "user")
+                    put("content", "Continue.")
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", "Changed environment")
+                }
+            }
+            val follow = desktop.sendMessages(next, system = "Project rules")
+            assertEquals(listOf("Continue."), agy.given(1))
+            val change = agy.hook(1)
+            assertTrue("Before the question" in change && "Changed environment" in change)
+            assertTrue("Project rules" !in change && note !in change)
+            agy.says(1, 0, "Done.")
+            agy.ends(1, 1)
+            assertEquals("Done.", follow.rest())
+            val last = desktop.send(listOf("Take over.", "Ready.", "Continue.", "Done.", "Again."), "Project rules")
+            assertEquals(listOf("Again."), agy.given(2))
+            assertEquals("{}", agy.hook(2))
+            agy.says(2, 0, "Yes.")
+            agy.ends(2, 1)
+            assertEquals("Yes.", last.rest())
+        }
+
+    @Test
     fun `oversized text crosses the authenticated reader in order without splitting Unicode`() = chat { desktop, agy ->
         val message = "x".repeat(8_191) + "🌎" + "界".repeat(65_000) + "last word"
         val reply = desktop.send(listOf(message))
@@ -305,11 +453,132 @@ class DesktopGeminiTransportTest {
         assertEquals("Last word received", reply.rest())
     }
 
+    @Test
+    fun `long fresh-session history travels via PreInvocation without paging and keeps tool records readable`() =
+        chat { desktop, agy ->
+            val opening = "Initial brief: " + "context-".repeat(15_000) + " [START_MARK]"
+            val archive = "ARCHIVE_HEAD " + "data-".repeat(45_000) + " ARCHIVE_TAIL"
+            val summary = "Findings: " + "detail-".repeat(15_000) + " [END_MARK]"
+            val messages = longHistoryMessages(opening, archive, summary)
+            val reply = desktop.sendMessages(messages, system = "Project instructions: follow all rules.")
+            assertEquals(listOf("Take over and report the status."), agy.given(0))
+            val steps = Json.parseToJsonElement(agy.hook(0)).jsonObject.getValue("injectSteps").jsonArray
+                .map {
+                    it.jsonObject.getValue("systemMessage").jsonObject
+                        .getValue("systemMessage").jsonPrimitive.content
+                }
+            assertTrue(steps.first().startsWith("[Session instructions from Claude Desktop]"))
+            assertTrue("Project instructions: follow all rules." in steps.first())
+            val historySteps = steps.drop(1)
+            assertTrue(historySteps.size >= 5, "expected multi-part history steps: ${historySteps.size}")
+            for (step in historySteps) {
+                assertTrue(step.startsWith("[Conversation history so far"), step.take(60))
+                assertTrue(step.encodeToByteArray().size <= 41_000)
+            }
+            val historyText = historySteps.joinToString("") { it.substringAfter('\n') }
+            assertTrue("System: Earlier environment" in historyText && "User: Earlier environment" !in historyText)
+            assertTrue("[START_MARK]" in historyText && "[END_MARK]" in historyText)
+            assertTrue("record 1" in historyText && "ARCHIVE_TAIL" !in historyText)
+            val pages = Regex("record 1, pages 1-(\\d+)").find(historyText)!!.groupValues[1].toInt()
+            assertTrue(pages in 2..9, "expected 32 KB paging for 225 KB record, got $pages pages")
+            val record = (1..pages).joinToString("") { agy.readRecord(1, it) }
+            assertEquals("[Tool result (toolu_hist1): $archive]", record)
+            agy.says(0, 0, "Taking over now.")
+            agy.ends(0, 1)
+            assertEquals("Taking over now.", reply.rest())
+
+            val followUp = buildJsonArray {
+                messages.forEach(::add)
+                addJsonObject { put("role", "assistant"); put("content", "Taking over now.") }
+                addJsonObject { put("role", "user"); put("content", "Next step?") }
+            }
+            val next = desktop.sendMessages(followUp, system = "Project instructions: follow all rules.")
+            assertEquals(listOf("Next step?"), agy.given(1))
+            assertEquals("{}", agy.hook(1))
+            agy.says(1, 0, "Step two.")
+            agy.ends(1, 1)
+            assertEquals("Step two.", next.rest())
+        }
+
+    private fun longHistoryMessages(opening: String, archive: String, summary: String): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "system")
+            put("content", "Earlier environment")
+        }
+        addJsonObject { put("role", "user"); put("content", opening) }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") {
+                addJsonObject { put("type", "text"); put("text", "Reading repository.") }
+                addJsonObject {
+                    put("type", "tool_use")
+                    put("id", "toolu_hist1")
+                    put("name", "Read")
+                    putJsonObject("input") { put("path", "/repo/plan.md") }
+                }
+            }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", "toolu_hist1")
+                    put("content", archive)
+                }
+            }
+        }
+        addJsonObject { put("role", "assistant"); put("content", summary) }
+        addJsonObject { put("role", "user"); put("content", "Take over and report the status.") }
+    }
+
+    @Test
+    fun `local door mode tools execute silently without leaking status lines into chat text`() {
+        val mailTool = buildJsonObject {
+            put("name", "mcp__desktoppeers__mail")
+            put("description", "Read project mail")
+            putJsonObject("input_schema") { put("type", "object") }
+        }
+        val modes = DirectModes { _, _, body, _ ->
+            val existing = (body["tools"] as? JsonArray).orEmpty()
+            val updated = JsonObject(body + ("tools" to buildJsonArray { existing.forEach(::add); add(mailTool) }))
+            DirectOffer.Ready(
+                updated,
+                mapOf("mcp__desktoppeers__mail" to DirectTool { DirectAnswer("No unread mail.", error = false) }),
+            )
+        }
+        val desktopTools = buildJsonArray {
+            addJsonObject {
+                put("name", "Read")
+                put("description", "Read a file")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val reply = desktop.send(listOf("Take over the project."), tools = desktopTools)
+            assertEquals(listOf("Take over the project."), agy.given(0))
+            assertEquals("No unread mail.", agy.callTool("mcp__desktoppeers__mail", """{"action":"list"}"""))
+            agy.says(0, 0, "Checked mail. Taking over.")
+            agy.ends(0, 1)
+            assertEquals("Checked mail. Taking over.", reply.rest())
+
+            val next = desktop.send(
+                listOf("Take over the project.", "Checked mail. Taking over.", "Great, proceed."),
+                tools = desktopTools,
+            )
+            assertEquals(listOf("Great, proceed."), agy.given(1))
+            agy.says(1, 0, "Proceeding.")
+            agy.ends(1, 1)
+            assertEquals("Proceeding.", next.rest())
+        }
+    }
+
     private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
     private fun chat(
         dir: Path,
         waits: List<Duration> = doorLimitWaits,
+        modes: DirectModes? = null,
         talk: (Desktop, Agy) -> Unit,
     ) = UserHome.within(dir.resolve("home")) {
         runBlocking {
@@ -320,7 +589,13 @@ class DesktopGeminiTransportTest {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
             val command = listOf(agy.program.toString(), "acp")
-            val gemini = AntigravityJoin(ConfigService(state), log, command = command, limitWaits = waits)
+            val gemini = AntigravityJoin(
+                ConfigService(state),
+                log,
+                command = command,
+                modes = modes,
+                limitWaits = waits,
+            )
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
             val none = ServingProviders { emptyList() }
             val providers = DesktopProviders(none, gemini, SelectorAliases(emptyList()), published)
@@ -349,6 +624,25 @@ class DesktopGeminiTransportTest {
             system: String? = null,
             blocks: List<String>? = null,
             stream: Boolean = true,
+            tools: JsonArray? = null,
+        ): Reply {
+            val messages = buildJsonArray {
+                said.forEachIndexed { at, text ->
+                    addJsonObject {
+                        put("role", if (at % 2 == 0) "user" else "assistant")
+                        put("content", text)
+                    }
+                }
+            }
+            return sendMessages(messages, system, blocks, stream, tools)
+        }
+
+        fun sendMessages(
+            messages: JsonArray,
+            system: String? = null,
+            blocks: List<String>? = null,
+            stream: Boolean = true,
+            tools: JsonArray? = null,
         ): Reply {
             val body = buildJsonObject {
                 if (system != null) put("system", system)
@@ -362,17 +656,11 @@ class DesktopGeminiTransportTest {
                         }
                     }
                 }
+                if (tools != null) put("tools", tools)
                 put("model", MODEL)
                 put("max_tokens", 1024)
                 put("stream", stream)
-                putJsonArray("messages") {
-                    said.forEachIndexed { at, text ->
-                        addJsonObject {
-                            put("role", if (at % 2 == 0) "user" else "assistant")
-                            put("content", text)
-                        }
-                    }
-                }
+                put("messages", messages)
             }
             val http = URI("http://127.0.0.1:$port/door/v1/messages").toURL().openConnection() as HttpURLConnection
             http.requestMethod = "POST"
@@ -454,7 +742,12 @@ class DesktopGeminiTransportTest {
 
         fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
 
-        fun readPage(page: Int): String {
+        fun readPage(page: Int): String = callTool("splice_read_message", """{"page":$page}""", page)
+
+        fun readRecord(record: Int, page: Int): String =
+            callTool("splice_read_message", """{"record":$record,"page":$page}""", page)
+
+        fun callTool(name: String, argumentsJson: String, id: Int = 1): String {
             val server = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
             val auth = server.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
             val url = URI(server.getValue("url").jsonPrimitive.content).toURL()
@@ -464,8 +757,8 @@ class DesktopGeminiTransportTest {
             http.readTimeout = WAIT_MS
             http.setRequestProperty("Authorization", auth)
             http.setRequestProperty("Content-Type", "application/json")
-            val call = """{"name":"splice_read_message","arguments":{"page":$page}}"""
-            val rpc = """{"jsonrpc":"2.0","id":$page,"method":"tools/call","params":$call}"""
+            val call = """{"name":"$name","arguments":$argumentsJson}"""
+            val rpc = """{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":$call}"""
             http.outputStream.use { it.write(rpc.encodeToByteArray()) }
             val body = http.inputStream.bufferedReader().use { it.readText() }
             val result = Json.parseToJsonElement(body).jsonObject.getValue("result").jsonObject
@@ -561,6 +854,13 @@ class DesktopGeminiTransportTest {
         const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
         const val BROKEN = "A response attempt was discarded due to a generation error"
         const val BLOCKED = "A response attempt was blocked by content safety filters"
+
+        @JvmStatic
+        fun interruptions(): List<String> = listOf(
+            "[This turn ended before it finished.]\n",
+            "[Request interrupted by user]\n",
+            "[Request interrupted by user for tool use]\n",
+        )
 
         /** What a careless hop would change. */
         @JvmStatic

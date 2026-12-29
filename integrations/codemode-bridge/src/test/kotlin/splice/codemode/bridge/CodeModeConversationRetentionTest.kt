@@ -1,9 +1,9 @@
 // NEW: code-mode records are kept per conversation, not 128 for the whole head. A
 // conversation's records are placed in its history in order, each on top of the one before
-// (CodexCodeModeHistory.canonicalize), so a record that goes takes every later one of its
-// conversation with it: the callbacks stay in history as bare toolu_splice_* calls with no splice_exec
-// wrapper. Live on 2026-09-26, 128 records covered 80 minutes across 18 conversations, and the day
-// logged 74 'history rewrite skipped' and 25 'abandoned record' lines.
+// (CodexCodeModeHistory.canonicalize), so one conversation's scripts must not push out another's records.
+// Live on 2026-09-26, 128 records covered 80 minutes across 18 conversations, and the day logged 74 'history
+// rewrite skipped' and 25 'abandoned record' lines. What GPT was already sent of a record let go stays as it
+// was sent (CodeModeConversationRebaseTest).
 package splice.codemode.bridge
 
 import kotlinx.serialization.json.Json

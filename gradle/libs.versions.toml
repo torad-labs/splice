@@ -42,8 +42,8 @@ netty = "4.2.22.Final"          # 4.2.16.Final resolved; GHSA-8c42-7qj2-3j46 (CO
 jackson = "2.23.1"              # Security floor for shipped parsers and plugin classpaths; GHSA-7hhh-6rmp-j9qf, GHSA-p6pp-m3f8-5c89
 # freemarker rides in on the ROOT script classpath under kover (kover-gradle-plugin -> kover-features-jvm
 # -> intellij-coverage-reporter -> coverage-report), floored by a buildscript classpath constraint in
-# the root build.gradle.kts. Build-time only, never in the shipped jar. No bump reaches it: kover
-# 0.9.9 and coverage-report 1.0.27 are the latest releases, and 1.0.27 still pins 2.3.32.
+# the root build.gradle.kts. Build-time only, never in the shipped jar. No bump reaches it:
+# coverage-report 1.0.27 still pins 2.3.32.
 freemarker = "2.3.35"           # 2.3.32 resolved; GHSA-27j2-h3m2-8237 (critical, template-loading path traversal)
 # guava rides in under grpc-api (grpc-netty-shaded -> grpc-core -> grpc-api), which pins 33.6.0-android at
 # runtime, and under cyclonedx-core-java on app's plugin classpath (33.7.1-jre). Nothing of ours declares

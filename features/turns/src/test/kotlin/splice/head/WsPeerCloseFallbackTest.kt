@@ -34,6 +34,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
+import splice.dialect.responses.websocket.InertWebSocket
 import splice.dialect.responses.websocket.RoundFrame
 import splice.dialect.responses.websocket.TerminalEvent
 import splice.dialect.responses.websocket.WsConnector
@@ -50,7 +51,6 @@ import splice.upstream.WsRoundAbort
 import splice.upstream.WsRoundRunner
 import splice.upstream.transport.UpstreamClient
 import java.net.http.WebSocket
-import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -58,33 +58,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /** Answers every round's frame with [events] and then closes 1011 with no reason, as the Codex backend
- *  did all evening on 2026-09-25. The JDK delivers both on the socket's thread; so does this. */
-private class ClosingSocket(private val events: List<String>, private val listener: WebSocket.Listener) : WebSocket {
+ *  did all evening on 2026-09-25. Both reach the listener inside [sendText], before it returns. */
+private class ClosingSocket(
+    private val events: List<String>,
+    private val listener: WebSocket.Listener,
+) : InertWebSocket() {
     override fun sendText(data: CharSequence, last: Boolean): CompletableFuture<WebSocket> {
         events.forEach { listener.onText(this, it, true) }
         listener.onClose(this, INTERNAL_ERROR_CLOSE, "")
         return done()
     }
-
-    override fun sendBinary(data: ByteBuffer, last: Boolean): CompletableFuture<WebSocket> = done()
-
-    override fun sendPing(message: ByteBuffer): CompletableFuture<WebSocket> = done()
-
-    override fun sendPong(message: ByteBuffer): CompletableFuture<WebSocket> = done()
-
-    override fun sendClose(statusCode: Int, reason: String): CompletableFuture<WebSocket> = done()
-
-    override fun request(n: Long) = Unit
-
-    override fun getSubprotocol(): String = ""
-
-    override fun isOutputClosed(): Boolean = false
-
-    override fun isInputClosed(): Boolean = false
-
-    override fun abort() = Unit
-
-    private fun done(): CompletableFuture<WebSocket> = CompletableFuture.completedFuture(this)
 }
 
 /** A websocket runner over the real transport. Each attempt opens its own key, so every round meets a

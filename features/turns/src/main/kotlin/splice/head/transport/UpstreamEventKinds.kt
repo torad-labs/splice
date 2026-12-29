@@ -93,17 +93,12 @@ internal object UpstreamEventKinds {
 
     private fun deltaHasContent(event: JsonObject, kind: UpstreamGapEnd): Boolean {
         val delta = event[UPSTREAM_EVENT_DELTA_FIELD]
-        return when {
-            delta is JsonObject -> {
-                val field = when {
-                    kind == UpstreamGapEnd.THINKING_DELTA -> "thinking"
-                    kind == UpstreamGapEnd.TEXT_DELTA -> "text"
-                    else -> "partial_json"
-                }
-                JsonScalars.strIfString(delta[field]).isNotEmpty()
-            }
-            JsonScalars.strIfString(delta).isNotEmpty() -> true
-            else -> UpstreamChatEventKinds.hasContent(event)
+        if (delta !is JsonObject) return JsonScalars.strIfString(delta).isNotEmpty()
+        val field = when {
+            kind == UpstreamGapEnd.THINKING_DELTA -> "thinking"
+            kind == UpstreamGapEnd.TEXT_DELTA -> "text"
+            else -> "partial_json"
         }
+        return JsonScalars.strIfString(delta[field]).isNotEmpty()
     }
 }

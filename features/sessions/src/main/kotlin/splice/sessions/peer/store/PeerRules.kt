@@ -3,8 +3,8 @@
 package splice.sessions.peer.store
 
 import splice.core.topology.PEER_NAME_PATTERN
+import splice.storage.io.PathProbe
 import java.nio.file.Files
-import java.nio.file.Path
 
 // why: a sendTo entry is a name, a seat name, or a session id (uuid or local_<uuid>); keep quotes and brackets out.
 // Dec 21, 2026 (peers on the tailnet): or one of those on another machine, `<target>@<machine>`, the machine one
@@ -23,10 +23,10 @@ internal class PeerRules(private val configured: Set<String> = emptySet()) {
 
     /** Why [request] can never succeed, or null. */
     fun malformed(request: PeerRequest): PeerRegistration.Refused? {
-        val cwd = Path.of(request.cwd)
+        val cwd = PathProbe.spelled(request.cwd)
         val reason = when {
             !namePattern.matches(request.name) -> "a peer name is a lowercase letter, then 1 to 31 of a-z, 0-9 or -"
-            !cwd.isAbsolute || !Files.isDirectory(cwd) -> "cwd must be an absolute path to a directory"
+            cwd?.isAbsolute != true || !Files.isDirectory(cwd) -> "cwd must be an absolute path to a directory"
             !validSendTo(request.sendTo) ->
                 "sendTo is [\"*\"] or a list of names and session ids, each here or as <name>@<machine>"
             else -> null

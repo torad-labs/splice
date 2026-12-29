@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attribution } from "../src/commands/attribution.ts";
+import { git } from "./git.ts";
 
 const quiet = { log: console.log, error: console.error };
 let errors: string[] = [];
@@ -24,12 +25,6 @@ function scratch(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   made.push(dir);
   return dir;
-}
-
-function git(dir: string, ...args: string[]): string {
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
-  if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
-  return proc.stdout.toString().trim();
 }
 
 function repo(...messages: string[]): string {
@@ -87,4 +82,20 @@ describe("gate attribution", () => {
     expect(errors.join("\n")).toContain("not scanned");
   });
 
+  test("an origin that is shallow itself leaves the history short, and that FAILS too", async () => {
+    const source = repo("feat: first", SHAPES["session trailer"] as string, "fix: two", "fix: tip");
+    const [middle, clone] = [scratch("gate-attribution-middle-"), scratch("gate-attribution-end-")];
+    git(middle, "clone", "-q", "--depth=2", `file://${source}`, ".");
+    git(clone, "clone", "-q", "--depth=1", `file://${middle}`, ".");
+    expect(await attribution([], { cwd: clone })).toBe(1);
+    expect(errors.join("\n")).toContain("not scanned");
+  });
+
+  test("a separator character inside a message hides no line after it", async () => {
+    for (const separator of ["\x1f", "\x1e"]) {
+      const dir = repo(`fix: a\n\nbefore ${separator}\nClaude-Session: session_01AbCdEfGhIjKlMnOpQrStUv`, "fix: clean tip");
+      expect(await attribution([], { cwd: dir })).toBe(1);
+      expect(errors.join("\n")).toContain(git(dir, "rev-parse", "HEAD~1").slice(0, 12));
+    }
+  });
 });

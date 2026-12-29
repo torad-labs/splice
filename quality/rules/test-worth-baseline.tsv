@@ -355,7 +355,6 @@ no-entrance	app/src/test/kotlin/splice/app/modes/VisualModeServedTest.kt	4
 no-entrance	app/src/test/kotlin/splice/app/mods/ModFolderWatchTest.kt	2
 no-entrance	app/src/test/kotlin/splice/app/mods/ModProjectsColdStartTest.kt	7
 no-entrance	app/src/test/kotlin/splice/app/mods/ModSurfaceTransportTest.kt	1
-no-entrance	app/src/test/kotlin/splice/app/mods/ProjectToolCallTest.kt	5
 no-entrance	app/src/test/kotlin/splice/app/mods/mcp/ModMcpTest.kt	1
 no-entrance	app/src/test/kotlin/splice/app/mods/sessions/HeadlessLaunchRetentionTest.kt	2
 no-entrance	app/src/test/kotlin/splice/app/plugin/SplicePluginTest.kt	7
@@ -385,7 +384,7 @@ no-entrance	app/src/test/kotlin/splice/app/provider/codex/CodeModeSessionLivenes
 no-entrance	app/src/test/kotlin/splice/app/provider/mcp/CodeModeSharedMcpSearchTest.kt	5
 no-entrance	app/src/test/kotlin/splice/app/quota/CaptureToggleTest.kt	6
 no-entrance	app/src/test/kotlin/splice/app/quota/OutOfQuotaHeadsRouteTest.kt	3
-no-entrance	app/src/test/kotlin/splice/app/retire/HeadBackupTest.kt	2
+no-entrance	app/src/test/kotlin/splice/app/retire/HeadBackupTest.kt	1
 no-entrance	app/src/test/kotlin/splice/app/roster/LiveRosterReadersTest.kt	1
 no-entrance	app/src/test/kotlin/splice/app/roster/RefreshRosterFailureTest.kt	2
 no-entrance	app/src/test/kotlin/splice/app/roster/RosterRefreshTimerTest.kt	1
@@ -402,7 +401,7 @@ no-entrance	build-logic/src/test/kotlin/splice/lawsuite/LawSuitesAggregateTest.k
 no-entrance	build-logic/src/test/kotlin/splice/lawsuite/ReadSetTest.kt	1
 no-entrance	build-logic/src/test/kotlin/splice/modulelaw/ModuleLawTableTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/auth/BearerTokenTest.kt	3
-no-entrance	core/src/test/kotlin/splice/core/auth/ClientAuthProviderTest.kt	6
+no-entrance	core/src/test/kotlin/splice/core/auth/ClientAuthProviderTest.kt	5
 no-entrance	core/src/test/kotlin/splice/core/auth/CommandCredentialTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/auth/CredentialExpiryTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/auth/CredentialKeyTest.kt	3
@@ -433,7 +432,7 @@ no-entrance	core/src/test/kotlin/splice/core/model/ListedRowsTest.kt	2
 no-entrance	core/src/test/kotlin/splice/core/model/LiveWindowsCatalogTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/model/ModelCatalogTest.kt	22
 no-entrance	core/src/test/kotlin/splice/core/model/ModelListWireTest.kt	4
-no-entrance	core/src/test/kotlin/splice/core/model/PresentedRowWindowTest.kt	6
+no-entrance	core/src/test/kotlin/splice/core/model/PresentedRowWindowTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/model/PublishedRatesRefreshTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/model/ReadableIdsTest.kt	9
 no-entrance	core/src/test/kotlin/splice/core/model/SelectorShapedIdsTest.kt	5
@@ -455,7 +454,7 @@ no-entrance	core/src/test/kotlin/splice/core/pool/UpstreamPoolTest.kt	17
 no-entrance	core/src/test/kotlin/splice/core/process/LinuxProcStatTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/prompt/HeadSystemPromptTest.kt	5
 no-entrance	core/src/test/kotlin/splice/core/prompt/ParagraphStripTest.kt	6
-no-entrance	core/src/test/kotlin/splice/core/prompt/SystemPromptLayersTest.kt	14
+no-entrance	core/src/test/kotlin/splice/core/prompt/SystemPromptLayersTest.kt	11
 no-entrance	core/src/test/kotlin/splice/core/reasoning/ReasoningHistoryTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/reasoning/ReasoningReplayEnvelopeTest.kt	4
 no-entrance	core/src/test/kotlin/splice/core/server/UpstreamAvailabilityTest.kt	7
@@ -501,7 +500,7 @@ no-entrance	core/src/test/kotlin/splice/core/util/SafeFailureTextTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/version/ClientUserAgentMemoryTest.kt	3
 no-entrance	core/src/test/kotlin/splice/core/version/ClientVersionTest.kt	7
 no-entrance	core/src/test/kotlin/splice/core/version/ClientVersionTrackerBoundTest.kt	1
-no-entrance	core/src/test/kotlin/splice/core/wire/ErrorEnvelopeBytesTest.kt	2
+no-entrance	core/src/test/kotlin/splice/core/wire/ErrorEnvelopeBytesTest.kt	1
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/AccountAvailabilityTest.kt	1
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/GatewayAvailabilityTest.kt	2
 no-entrance	features/accounts/src/test/kotlin/splice/accounts/availability/ServedModelsTest.kt	2
@@ -537,7 +536,7 @@ no-entrance	features/configuration/src/test/kotlin/splice/configuration/topology
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DesktopModelSettingsTest.kt	2
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorPickerRowsTest.kt	17
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/DoorRoutingTest.kt	5
-no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	4
+no-entrance	features/desktop/src/test/kotlin/splice/desktop/NetworkDoorWindowTest.kt	3
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/ProjectRegistrationTest.kt	1
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/acp/DesktopPeerQueueTest.kt	4
 no-entrance	features/desktop/src/test/kotlin/splice/desktop/acp/DesktopPeerReceiptsTest.kt	6
@@ -682,7 +681,7 @@ no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddRefusalText
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddRequestReaderTest.kt	4
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddSecondProviderTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddWriteOwnerOnlyTest.kt	1
-no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/ApiRateCardsTest.kt	4
+no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/ApiRateCardsTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/DeepSeekProfileTest.kt	5
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/OpenRouterProfileTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/SpeedRateCardsTest.kt	5
@@ -845,7 +844,6 @@ no-entrance	features/turns/src/test/kotlin/splice/head/ActivityLabelTest.kt	11
 no-entrance	features/turns/src/test/kotlin/splice/head/ClientKeepaliveFailureTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/GatewayStateAbsenceTest.kt	4
 no-entrance	features/turns/src/test/kotlin/splice/head/HeadFileWriteCleanupTest.kt	1
-no-entrance	features/turns/src/test/kotlin/splice/head/MessageEdgesTest.kt	3
 no-entrance	features/turns/src/test/kotlin/splice/head/PacedBurstTest.kt	15
 no-entrance	features/turns/src/test/kotlin/splice/head/PlanLimitSentenceTest.kt	1
 no-entrance	features/turns/src/test/kotlin/splice/head/PolledStoreReadTest.kt	4
@@ -1284,7 +1282,7 @@ no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeErrorBudgetTest.kt	4
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeRestoreBudgetTest.kt	6
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/CodeModeSaveBudgetTest.kt	17
-no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/kept/CodeModeKeptStoreTest.kt	4
+no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/state/kept/CodeModeKeptStoreTest.kt	3
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFlatNameSearchTest.kt	1
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFreeformCallbackTest.kt	1
 no-entrance	integrations/codemode-bridge/src/test/kotlin/splice/codemode/bridge/stream/CodeModeFunctionOutputTest.kt	10
@@ -1366,7 +1364,7 @@ no-entrance	integrations/dialects/openai-chat/src/test/kotlin/splice/dialect/cha
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/ResponsesFunctionNamespaceTest.kt	3
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/ResponsesRepliesPropertyTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheRestartTest.kt	29
-no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheTest.kt	18
+no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheTest.kt	17
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningCacheWriteBehindTest.kt	4
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningDeliveryBoundaryTest.kt	7
 no-entrance	integrations/dialects/openai-responses/src/test/kotlin/splice/dialect/responses/reasoning/ReasoningEnvelopeLogLatchTest.kt	1
@@ -1776,7 +1774,7 @@ no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/Head
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/PooledLimitRecoveryTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/ProcSocketRowsTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/RequestBodyBytesTest.kt	1
-no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	2
+no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TearLineTest.kt	4
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransientRetryAfterTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransportFaultLineTest.kt	9
@@ -1874,7 +1872,7 @@ no-entrance	tools/codemode-parity/unaccepted-clear.test.ts	6
 no-entrance	tools/console-own/home.test.ts	3
 no-entrance	tools/console/live.test.ts	1
 no-entrance	tools/console/pilot-ticking.test.ts	2
-no-entrance	tools/cowork/main.test.ts	10
+no-entrance	tools/cowork/main.test.ts	9
 no-entrance	tools/e2e/docker/upgrade_064.test.ts	1
 no-entrance	tools/e2e/test/client-reactions.test.ts	2
 no-entrance	tools/e2e/test/code-mode-guidance-fixtures.test.ts	4
@@ -1907,19 +1905,16 @@ no-entrance	tools/gate/test/git-hooks.test.ts	6
 no-entrance	tools/gate/test/gradle-settings.test.ts	3
 no-entrance	tools/gate/test/handled-error.test.ts	4
 no-entrance	tools/gate/test/hygiene-ratchets.test.ts	5
-no-entrance	tools/gate/test/jdk.test.ts	9
+no-entrance	tools/gate/test/jdk.test.ts	8
 no-entrance	tools/gate/test/ladder-journeys.test.ts	6
 no-entrance	tools/gate/test/landing.test.ts	11
 no-entrance	tools/gate/test/lint-staged.test.ts	4
-no-entrance	tools/gate/test/live-probe-workflow.test.ts	2
 no-entrance	tools/gate/test/no-dead-ends.test.ts	5
 no-entrance	tools/gate/test/no-python.test.ts	1
 no-entrance	tools/gate/test/packaged-worker.test.ts	6
-no-entrance	tools/gate/test/pre-push-e2e.test.ts	1
 no-entrance	tools/gate/test/prepush-scope.test.ts	17
 no-entrance	tools/gate/test/raw-nul.test.ts	1
 no-entrance	tools/gate/test/routing.test.ts	6
-no-entrance	tools/gate/test/rules.test.ts	1
 no-entrance	tools/gate/test/run.test.ts	1
 no-entrance	tools/gate/test/selector.test.ts	3
 no-entrance	tools/gate/test/sentinel.test.ts	5
@@ -1932,6 +1927,7 @@ no-entrance	tools/gate/test/test-impact.test.ts	52
 no-entrance	tools/gate/test/test-select.test.ts	7
 no-entrance	tools/gate/test/title.test.ts	5
 no-entrance	tools/gate/test/typecheck.test.ts	1
+no-entrance	tools/gate/test/workflow-bun-setup.test.ts	1
 no-entrance	tools/instrumentation-bench/adapters.test.ts	6
 no-entrance	tools/instrumentation-bench/archive.test.ts	4
 no-entrance	tools/instrumentation-bench/compare.test.ts	3
@@ -1943,7 +1939,7 @@ no-entrance	tools/instrumentation-bench/retained.test.ts	4
 no-entrance	tools/lib/browser.test.ts	4
 no-entrance	tools/lib/daemon.test.ts	2
 no-entrance	tools/lib/state.test.ts	7
-no-entrance	tools/probes/restart-drain-read.test.ts	2
+no-entrance	tools/probes/restart-drain-read.test.ts	1
 no-entrance	tools/release/test/accept.test.ts	1
 no-entrance	tools/release/test/changelog.test.ts	4
 no-entrance	tools/release/test/dist.test.ts	7
@@ -1956,4 +1952,4 @@ no-entrance	tools/release/test/website.test.ts	21
 no-entrance	tools/release/test/workflow.test.ts	10
 no-entrance	tools/release/test/zip.test.ts	3
 no-entrance	tools/screen-review/browser.test.ts	7
-no-entrance	tools/screen-review/server.test.ts	6
+no-entrance	tools/screen-review/server.test.ts	5

@@ -6,10 +6,7 @@
 package splice.server
 
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -50,12 +47,6 @@ internal class ServerUsageOrderTest {
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    /** The Anthropic error Claude Code prints: its type and its message. */
-    private fun error(response: HttpResponse<String>): Pair<String, String> {
-        val error = Json.parseToJsonElement(response.body()).jsonObject.getValue("error").jsonObject
-        return error.getValue("type").jsonPrimitive.content to error.getValue("message").jsonPrimitive.content
-    }
-
     @Test
     fun `a turn asked the moment the last answer came is refused by the budget that answer spent`() {
         val mode = rig.open(state, emptyList())
@@ -69,7 +60,7 @@ internal class ServerUsageOrderTest {
         assertEquals(200, turn(ada).statusCode())
         val next = turn(ada)
         assertEquals(400, next.statusCode(), "the next turn was served past the budget the last one spent")
-        assertTrue("daily budget of ada@team.example is spent" in error(next).second, next.body())
+        assertTrue("daily budget of ada@team.example is spent" in anthropicError(next).second, next.body())
     }
 
     @Test
@@ -79,7 +70,7 @@ internal class ServerUsageOrderTest {
         assertEquals(200, turn(ada).statusCode())
         val next = turn(ada)
         assertEquals(429, next.statusCode(), "the next turn was served past the tokens the last one used")
-        assertEquals("rate_limit_error", error(next).first, next.body())
+        assertEquals("rate_limit_error", anthropicError(next).first, next.body())
     }
 }
 

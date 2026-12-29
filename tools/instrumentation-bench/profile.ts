@@ -27,9 +27,9 @@ async function jfrSummary(path: string) {
   const child = Bun.spawn(['jfr', 'summary', path], { stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
   const timeout = setTimeout(() => child.kill(), 10000);
   try {
-    const [out, stderr, exit] = await Promise.all([boundedBody(new Response(child.stdout), 64 * 1024), boundedBody(new Response(child.stderr), 64 * 1024), child.exited]);
+    const [out, , exit] = await Promise.all([boundedBody(new Response(child.stdout), 64 * 1024), boundedBody(new Response(child.stderr), 64 * 1024), child.exited]);
     const stdout = new TextDecoder().decode(out);
-    if (stdout.length + stderr.length > 128 * 1024 || exit !== 0) throw new Error('jfr_summary_failed');
+    if (exit !== 0) throw new Error('jfr_summary_failed');
     const read = (pattern: RegExp) => { const value = pattern.exec(stdout)?.[1]; return value === undefined ? null : Number(value); };
     const chunks = read(/Chunks:\s+(\d+)/), duration_seconds = read(/Duration:\s+(\d+)\s+s/), execution_samples = read(/jdk\.ExecutionSample\s+(\d+)/);
     if (chunks === null || chunks < 1 || duration_seconds === null || execution_samples === null) throw new Error('jfr_summary_incomplete');
@@ -46,7 +46,6 @@ async function download(desk: OwnedDesk, id: string, directory: string, expected
   try { file = await open(path, 'wx', 0o600); } catch (error) { await reader.cancel(); throw error; }
   const digest = createHash('sha256'); let size = 0; let magic = Buffer.alloc(0);
   try {
-    if (!response.ok || !reader) throw new Error('profile_artifact_unavailable');
     while (true) { const item = await reader.read(); if (item.done) break; size += item.value.byteLength;
       if (size > 64 * 1024 ** 2 || size > expectedBytes) throw new Error('profile_artifact_oversized');
       if (magic.length < 4) magic = Buffer.concat([magic, item.value.subarray(0, 4 - magic.length)]);
@@ -83,7 +82,7 @@ export async function startProfile(m: Manifest, desk: OwnedDesk, repetition: num
       let result = (await control(desk, `/api/perf/profiles/${id}/stop`, { method: 'POST' })).value;
       const deadline = performance.now() + 20000;
       while (result.status === 'running' && performance.now() < deadline) { await sleep(100); result = (await control(desk, `/api/perf/profiles/${id}`)).value; }
-      if (result.status !== 'completed' || result.artifact_available !== true || result.process_id !== desk.pid || JSON.stringify(runtimeIdentity(result.identity, result.schema_version)) !== JSON.stringify(identity)) throw new Error('profile_terminal_identity_unverified');
+      if (result.profile_id !== id || result.status !== 'completed' || result.artifact_available !== true || result.process_id !== desk.pid || JSON.stringify(runtimeIdentity(result.identity, result.schema_version)) !== JSON.stringify(identity)) throw new Error('profile_terminal_identity_unverified');
       if (result.window_scope !== 'recording' || !Number.isSafeInteger(result.from_ms) || !Number.isSafeInteger(result.until_ms) || result.from_ms > fromMs || result.until_ms < untilMs) throw new Error('profile_interval_uncovered');
       if (!Number.isSafeInteger(result.size_bytes) || result.size_bytes <= 0 || result.size_bytes > 64 * 1024 ** 2) throw new Error('profile_artifact_size_invalid');
       receipt.capture_from_ms = result.from_ms; receipt.capture_until_ms = result.until_ms;

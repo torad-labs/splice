@@ -11,6 +11,7 @@ import splice.codemode.bridge.stream.CodeModeLiveRound
 import splice.codemode.bridge.stream.CodeModeOutcomeAccumulator
 import splice.codemode.bridge.stream.CodeModeRecordFactory
 import splice.codemode.bridge.stream.CodeModeRedirectablePost
+import splice.codemode.bridge.stream.CodeModeRejection
 import splice.codemode.bridge.stream.CodeModeRuntimeRun
 import splice.codemode.bridge.stream.CodeModeRuntimeStarter
 import splice.codemode.bridge.stream.CodeModeStreams
@@ -68,7 +69,7 @@ internal class CodexCodeModeDriver(
             starting,
             CodeModeBatchPost(::post),
             CodeModeBatchRewrite(::continuation),
-            CodeModeBatchRefusal(protocol::failure),
+            CodeModeBatchRefusal(CodeModeRejection::state),
         ),
     )
 
@@ -149,21 +150,18 @@ internal class CodexCodeModeDriver(
         initialOutcome: TurnOutcome,
     ): TurnOutcome {
         val accumulated = CodeModeOutcomeAccumulator()
-        val state = CodeModeDriveState(initialBody, initialOutcome, initialOuter)
-        var terminal: TurnOutcome? = null
-        try {
-            while (terminal == null) terminal = advanceDrive(context, state, accumulated)
+        return try {
+            advanceDrive(context, CodeModeDriveState(initialBody, initialOutcome, initialOuter), accumulated)
         } catch (error: CodeModePersistenceException) {
-            return accumulated.finishLocal(error.outcome())
+            accumulated.finishLocal(error.outcome())
         }
-        return checkNotNull(terminal)
     }
 
     private suspend fun advanceDrive(
         context: CodeModeRunContext,
         state: CodeModeDriveState,
         accumulated: CodeModeOutcomeAccumulator,
-    ): TurnOutcome? {
+    ): TurnOutcome {
         val success = state.outcome as? TurnOutcome.Success ?: return accumulated.finish(state.outcome)
         val calls = success.handoffs.customCalls
         if (calls.size > 1) {
@@ -182,7 +180,7 @@ internal class CodexCodeModeDriver(
         return when {
             problem != null -> {
                 accumulated.absorb(success)
-                accumulated.finishLocal(protocol.failure(problem))
+                accumulated.finishLocal(CodeModeRejection.state(problem))
             }
             outer == null -> accumulated.finish(success)
             else -> advanceScript(context, state, accumulated, success, outer)
@@ -195,7 +193,7 @@ internal class CodexCodeModeDriver(
         accumulated: CodeModeOutcomeAccumulator,
         success: TurnOutcome.Success,
         outer: GatewayCustomCall,
-    ): TurnOutcome? {
+    ): TurnOutcome {
         accumulated.absorb(success)
         context.scripts++
         val (record, advanced) = begin(context, outer, state.body, success)
@@ -205,7 +203,7 @@ internal class CodexCodeModeDriver(
             context.completed += record
             context.recovery?.generated(success)
             val rewritten = continuation(context, record, state.body)
-            rewritten.error?.let { return accumulated.finishLocal(protocol.failure(it)) }
+            rewritten.error?.let { return accumulated.finishLocal(CodeModeRejection.state(it)) }
             state.body = checkNotNull(rewritten.body)
             accumulated.finish(post(context, null, state.body))
         }
@@ -233,13 +231,13 @@ internal class CodexCodeModeDriver(
         body: CodeModeBody,
         outcome: TurnOutcome.Success,
     ): Pair<CodeModeRecord?, TurnOutcome> {
-        validation.outer(outer)?.let { return null to protocol.failure(it) }
+        validation.outer(outer)?.let { return null to CodeModeRejection.state(it) }
         val record = factory.create(context, outer, body, outcome, sent.clientStart(context))
-            ?: return null to protocol.failure("code mode requires a Responses input array")
+            ?: return null to CodeModeRejection.state("code mode requires a Responses input array")
         val postId = sent.newest(context)
         record.update { copy(postedOn = postId) }
         return if (!registry.add(record)) {
-            null to protocol.failure("code-mode registry capacity reached")
+            null to CodeModeRejection.state("code-mode registry capacity reached")
         } else {
             startRuntime(record, context)
         }
@@ -251,7 +249,7 @@ internal class CodexCodeModeDriver(
         val stream = streams.find(record)
         if (stream == null && record.sourceState?.itemComplete == false) {
             registry.lose(record, "upstream source state was lost; source was not rerun")
-            return protocol.failure(record.error.orEmpty())
+            return CodeModeRejection.state(record.error.orEmpty())
         }
         val (_, advanced) = startRuntime(record, context, stream)
         stream?.switching?.detach()
@@ -295,7 +293,7 @@ internal class CodexCodeModeDriver(
         is IllegalArgumentException -> {
             HandledFailures.record("codex.code_mode_driver.invalid_input", failure)
             registry.lose(record, "code-mode runtime rejected its input; source was not rerun")
-            record to protocol.failure(record.error.orEmpty())
+            record to CodeModeRejection.state(record.error.orEmpty())
         }
         is RuntimeException -> {
             HandledFailures.record("codex.code_mode_driver.runtime_failure", failure)

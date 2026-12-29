@@ -15,8 +15,7 @@
 # `.name`). `stopBy: neighbor` keeps the test on the callee: `Files.createTempDirectory("x").resolve("y")`
 # is caught by its inner call and `createTempDirectoryFor(..)` is not this wall's business.
 #
-# A deliberate exception (a test whose subject IS the temp-file API, or a directory that must outlive
-# its test) is `// ast-grep-ignore: kt-no-bare-temp-in-tests` with the reason on the same line.
+# There is no inline exception. A directory several tests share is a `@TempDir` parameter on `@BeforeAll`.
 id: kt-no-bare-temp-in-tests
 language: kotlin
 severity: error

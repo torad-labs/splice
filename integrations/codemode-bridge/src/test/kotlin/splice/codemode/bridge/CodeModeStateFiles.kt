@@ -14,6 +14,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.codemode.bridge.history.durable.CodeModeHistoryDelta
 import splice.codemode.bridge.state.CodeModeStateJournal
+import splice.codemode.bridge.state.handover.CodeModeHoldFiles
+import splice.codemode.bridge.state.letgo.CODE_MODE_LET_GO_FILE
 import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -23,17 +25,19 @@ class CodeModeStateFiles(val dir: Path) {
     private val json = Json
 
     /** Every conversation file, in name order. Empty when nothing has been saved. A dot-named file is a
-     *  save in flight (SecureFile writes `.secure*.tmp`, then renames it over its target), not state. */
+     *  save in flight (SecureFile writes `.secure*.tmp`, then renames it over its target), not state, and
+     *  neither are a journal's lock, a retiring daemon's hold and the list of what it let go. */
     fun files(): List<Path> = if (Files.isDirectory(dir)) {
         Files.list(dir).use { entries ->
-            entries.filter {
-                Files.isRegularFile(it) && !it.fileName.toString().startsWith(".") &&
-                    !it.fileName.toString().endsWith(".lock")
-            }.sorted().toList()
+            entries.filter { Files.isRegularFile(it) && conversation(it.fileName.toString()) }.sorted().toList()
         }
     } else {
         emptyList()
     }
+
+    private fun conversation(name: String): Boolean =
+        !name.startsWith(".") && !name.endsWith(".lock") && !name.endsWith(CodeModeHoldFiles.HELD_SUFFIX) &&
+            name != CODE_MODE_LET_GO_FILE
 
     /** The state as the single file held it: every conversation's records, then every marker, one object.
      *  A file the sweep deletes between the listing and the read is gone, not an error: the retention tests

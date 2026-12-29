@@ -7,6 +7,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.JsonScalars
 
 @Serializable(with = ContentBlockSerializer::class)
 public sealed class ContentBlock {
@@ -56,7 +57,8 @@ public sealed class ContentBlock {
     /** Unknown block kinds decode losslessly instead of throwing (forward compatibility). */
     @Serializable(with = UnknownBlockSerializer::class)
     public data class UnknownBlock(val raw: JsonObject) : ContentBlock() {
-        public val type: String get() = raw["type"]?.let { (it as? JsonPrimitive)?.content } ?: ""
+        /** The block's kind, empty when it names none: a missing `type`, or one that is no string. */
+        public val type: String get() = JsonScalars.strIfString(raw["type"])
 
         /** The tool a `tool_reference` block says is now loaded. The name comes only from the block's own
          *  `tool_name`, and only when it is a plain tool-name token (letters, digits, `_`, `-`, 1 to
@@ -64,7 +66,7 @@ public sealed class ContentBlock {
          *  Null for every other block, and for a reference whose name is missing or anything else. */
         public val loadedTool: String?
             get() = (raw[TOOL_NAME_FIELD] as? JsonPrimitive)
-                ?.takeIf { type == TOOL_REFERENCE_TYPE && it.isString }?.content
+                ?.takeIf { type == ClaudeCodeToolChanges.TOOL_REFERENCE && it.isString }?.content
                 ?.takeIf { name -> name.length in 1..TOOL_NAME_MAX_LENGTH && name.all { it in TOOL_NAME_CHARS } }
 
         /** What a dialect that cannot carry this block says in its place, so the model knows content was omitted.
@@ -78,7 +80,6 @@ public sealed class ContentBlock {
     }
 }
 
-private const val TOOL_REFERENCE_TYPE = "tool_reference"
 private const val TOOL_NAME_FIELD = "tool_name"
 
 // why: Anthropic's Messages API accepts tool names of 1 to 64 letters, digits, `_` and `-`

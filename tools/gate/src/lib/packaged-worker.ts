@@ -12,12 +12,12 @@
 //   - an app test the packaged run executes, named by its filter (every app test when the filter cannot be read);
 //   - a main resource the fat jar carries, unless it sits in a splice/<x>/ folder of a package the worker's modules do not
 //     ship, or is the app's console or manager home;
-//   - a main or testFixtures source whose package the worker's modules ship (a class there can shadow the host's), or
-//     whose package is outside splice.<x> (where a class can shadow a library's).
+//   - a main or testFixtures source whose package, before or after the push, is one the worker's modules ship (a class
+//     there can shadow the host's) or is outside splice.<x> (where a class can shadow a library's).
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { kotlinSource, sameCode } from "./same-code.ts";
-import type { ModuleGraph } from "./selector.ts";
+import { type ModuleGraph, ownerOf } from "./selector.ts";
 
 /** The task that checks the shipped fat jar's packaged code mode. */
 export const PACKAGED_TEST = ":app:codeModePackagedTest";
@@ -100,14 +100,16 @@ export function packagedTestReason(input: PackagedInput): string | undefined {
       return `${path} is a resource the fat jar carries where the worker can read it`;
     }
     if (SHIPPED_SOURCE.test(inModule)) {
-      const source = text(path);
-      if (source === undefined) return `${path} cannot be read, so its package cannot be told apart from the worker's`;
-      const declared = packageOf(source);
-      const top = /^splice\.([^.]+)/.exec(declared)?.[1];
-      if (top === undefined) {
-        return `${path} declares ${declared === "" ? "no package" : `package ${declared}`}, outside splice's own, where a class can shadow one the worker loads`;
+      // A class that leaves a package stops shadowing there, as one that arrives starts to: both texts are judged.
+      const sources = [text(path), before(path)].filter((source) => source !== undefined);
+      if (sources.length === 0) return `${path} cannot be read, so its package cannot be told apart from the worker's`;
+      for (const declared of sources.map(packageOf)) {
+        const top = /^splice\.([^.]+)/.exec(declared)?.[1];
+        if (top === undefined) {
+          return `${path} declares ${declared === "" ? "no package" : `package ${declared}`}, before or after the push, outside splice's own, where a class can shadow one the worker loads`;
+        }
+        if (packages.has(top)) return `${path} declares package ${declared}, before or after the push, which the code-mode worker's modules ship`;
       }
-      if (packages.has(top)) return `${path} declares package ${declared}, which the code-mode worker's modules ship`;
     }
   }
   return undefined;
@@ -128,15 +130,6 @@ function workerClosure(graph: ModuleGraph): { readonly modules: readonly string[
   return { modules: [...seen].sort() };
 }
 
-/** The module that owns [path]: the one with the longest directory prefix. */
-function ownerOf<M extends { readonly dir: string }>(modules: readonly M[], path: string): M | undefined {
-  let best: M | undefined;
-  for (const module of modules) {
-    if (path.startsWith(`${module.dir}/`) && (best === undefined || module.dir.length > best.dir.length)) best = module;
-  }
-  return best;
-}
-
 /** The x of every splice.x package the worker's modules ship, read from their splice/<x>/ source and resource folders. */
 function shippedPackages(root: string, dirs: readonly string[]): ReadonlySet<string> {
   const names = new Set<string>();
@@ -151,7 +144,7 @@ function shippedPackages(root: string, dirs: readonly string[]): ReadonlySet<str
 }
 
 /** The class names the packaged run's filter includes, read from the app build, or undefined when it declares no packaged run
- *  or includes a pattern that is not one class name. */
+ *  or any of its includes is not one class name written out: a list read in part would skip the tests it left out. */
 function packagedTestNames(root: string, appDir: string): readonly string[] | undefined {
   const script = join(root, appDir, "build.gradle.kts");
   if (!existsSync(script)) return undefined;
@@ -159,10 +152,9 @@ function packagedTestNames(root: string, appDir: string): readonly string[] | un
   const at = text.indexOf('register<Test>("codeModePackagedTest")');
   if (at < 0) return undefined;
   const body = braced(text, at);
-  const filter = body === undefined ? undefined : /\bfilter\s*\{([^}]*)\}/.exec(body)?.[1];
-  if (filter === undefined) return undefined;
-  const names = [...filter.matchAll(/includeTestsMatching\("([^"]*)"\)/g)].map((match) => match[1] ?? "");
-  return names.length > 0 && names.every((name) => /^[A-Za-z_]\w*$/.test(name)) ? names : undefined;
+  if (body === undefined) return undefined;
+  const names = [...body.matchAll(/includeTestsMatching\("([A-Za-z_]\w*)"\)/g)].map((match) => match[1]!);
+  return names.length > 0 && names.length === body.match(/include/gi)?.length ? names : undefined;
 }
 
 /** The text inside the first brace block at or after [from], or undefined when it does not close. */

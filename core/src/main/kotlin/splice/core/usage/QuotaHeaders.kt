@@ -66,18 +66,16 @@ public class QuotaHeaders(private val clock: WallClock) {
     }
 
     /** Anthropic's unified family; null when the response does not carry it. */
-    public fun fromUpstream(header: QuotaHeaderRead): QuotaSnapshot? = unified(header)
-
-    private fun unified(h: QuotaHeaderRead): QuotaSnapshot? {
-        val five = unifiedWindow(h, "5h", FIVE_HOURS_SECONDS)
-        val seven = unifiedWindow(h, "7d", SEVEN_DAYS_SECONDS)
+    public fun fromUpstream(header: QuotaHeaderRead): QuotaSnapshot? {
+        val five = unifiedWindow(header, "5h", FIVE_HOURS_SECONDS)
+        val seven = unifiedWindow(header, "7d", SEVEN_DAYS_SECONDS)
         return if (five == null && seven == null) null else QuotaSnapshot(five, seven, null, clock())
     }
 
     private fun unifiedWindow(h: QuotaHeaderRead, abbr: String, seconds: Long): QuotaWindow? {
-        val utilization = h("$UNIFIED-$abbr-utilization")?.toDoubleOrNull() ?: return null
-        val reset = h("$UNIFIED-$abbr-reset")?.toDoubleOrNull()?.let(EpochSeconds::of)
-        return QuotaWindow(utilization * PERCENT, reset, seconds)
+        val used = h("$UNIFIED-$abbr-utilization")?.toDoubleOrNull()?.times(PERCENT)?.takeIf(Double::isFinite)
+        val reset = EpochSeconds.read(h("$UNIFIED-$abbr-reset"))
+        return used?.let { QuotaWindow(it, reset, seconds) }
     }
 }
 
@@ -101,7 +99,7 @@ public data class PlanLimit(
      *  claim past the plain one that names no model: the week every Claude Code turn spends, which the client reads
      *  beside seven_day_opus and seven_day_sonnet (docs/specs/web-console.md), so it holds the whole login (review
      *  of #459). */
-    public val oneModel: Boolean get() = claim.startsWith("${SEVEN_DAY_CLAIM}_") && claim != SEVEN_DAY_OAUTH_APPS_CLAIM
+    public val oneModel: Boolean get() = claim.startsWith(SEVEN_DAY_MEMBER) && claim != SEVEN_DAY_OAUTH_APPS_CLAIM
 
     /** One model's week that names the model it holds the login for. */
     public val forOneModel: Boolean get() = oneModel && model != null
@@ -118,8 +116,8 @@ public data class PlanLimit(
         get() = when {
             claim == FIVE_HOUR_CLAIM -> "5-hour"
             claim == SEVEN_DAY_CLAIM -> "7-day"
-            claim.startsWith("${SEVEN_DAY_CLAIM}_") ->
-                "7-day " + claim.removePrefix("${SEVEN_DAY_CLAIM}_").split('_').joinToString(" ") { part ->
+            claim.startsWith(SEVEN_DAY_MEMBER) ->
+                "7-day " + claim.removePrefix(SEVEN_DAY_MEMBER).split('_').joinToString(" ") { part ->
                     part.replaceFirstChar { it.uppercaseChar() }
                 }
             else -> claim
@@ -153,14 +151,14 @@ public object PlanLimits {
     public fun of(header: QuotaHeaderRead, nowEpochSeconds: Long): PlanLimit? {
         val claim = rejectedClaim(header) ?: return null
         val window = windowSeconds(claim) ?: return null
-        val reset = header("$UNIFIED-reset")?.toDoubleOrNull()?.let(EpochSeconds::of)?.takeIf { it > nowEpochSeconds }
+        val reset = EpochSeconds.read(header("$UNIFIED-reset"))?.takeIf { it > nowEpochSeconds }
         return reset?.let { PlanLimit(claim, minOf(it, nowEpochSeconds + window)) }
     }
 
     /** How long the window a unified claim names lasts; null for a claim that names no window. */
     private fun windowSeconds(claim: String): Long? = when {
         claim == FIVE_HOUR_CLAIM -> FIVE_HOURS_SECONDS
-        claim.startsWith(SEVEN_DAY_CLAIM) -> SEVEN_DAYS_SECONDS
+        claim == SEVEN_DAY_CLAIM || claim.startsWith(SEVEN_DAY_MEMBER) -> SEVEN_DAYS_SECONDS
         else -> null
     }
 }
@@ -171,7 +169,11 @@ public object PlanLimits {
  *  no site restates it in its own numeric type. One reading for the quota windows and the plan
  *  limit alike, which is why it is its own unit (V4-233). */
 internal object EpochSeconds {
-    fun of(value: Double): Long = if (value > EPOCH_MILLIS_FLOOR) (value / MILLIS).toLong() else value.toLong()
+    /** The instant [header] names; null when it names none. `NaN` and `Infinity` parse as numbers and name none. */
+    fun read(header: String?): Long? {
+        val value = header?.toDoubleOrNull()?.takeIf(Double::isFinite) ?: return null
+        return if (value > EPOCH_MILLIS_FLOOR) (value / MILLIS).toLong() else value.toLong()
+    }
 }
 
 private const val UNIFIED = "anthropic-ratelimit-unified"
@@ -181,6 +183,9 @@ public const val FIVE_HOUR_CLAIM: String = "five_hour"
 
 /** Anthropic's unified claim of its seven-day window, and the opening of one model's seven-day claim. */
 public const val SEVEN_DAY_CLAIM: String = "seven_day"
+
+/** What every seven-day claim past the plain one starts with. */
+private const val SEVEN_DAY_MEMBER = "${SEVEN_DAY_CLAIM}_"
 
 /** The seven-day window of the OAuth apps, Claude Code among them: past the plain claim, yet no one model's week. */
 internal const val SEVEN_DAY_OAUTH_APPS_CLAIM: String = "seven_day_oauth_apps"

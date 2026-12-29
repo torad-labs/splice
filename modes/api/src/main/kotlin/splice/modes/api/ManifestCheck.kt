@@ -62,7 +62,7 @@ internal class ManifestCheck(private val folder: ModeFolder, private val handler
         }
         val noBehavior = manifest.tools.isEmpty() && hooks.hooks.isEmpty()
         val rawRoutes = handler as? ModeRawRoutes
-        val noRoutes = handler?.routes.isNullOrEmpty() && rawRoutes?.rawRoutes.isNullOrEmpty() != false
+        val noRoutes = handler?.routes.isNullOrEmpty() && rawRoutes?.rawRoutes.isNullOrEmpty()
         if (noBehavior && noRoutes) {
             faults.report("mode declares no tools, no hooks and no routes")
         }

@@ -1,8 +1,9 @@
 // Tier 1 Environment E2E Matrix — hermetic temp-HOME + real Bun PTY + loopback Cloudflare R2
 // mock server against the real install.sh, real packaged splice.jar, real splice-launch, and
 // real ManagedSettingsInstaller. Linux + macOS compatible, zero Docker overhead.
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
+  appendFileSync,
   chmodSync,
   cpSync,
   existsSync,
@@ -25,32 +26,20 @@ import { stopChild } from "../fixtures/owned-nohup.ts";
 import { consoleKey } from "../src/lib/console-key.ts";
 import { journey, ownsJourney } from "../src/matrix/journey-results.ts";
 import {
-  createEnvSandbox,
   currentSeatdPlatform,
-  packagedArtifacts,
   runPty,
   runQuiet,
+  sha256File,
   stripAnsi,
-  startLoopbackR2,
   type EnvSandbox,
-  type LoopbackR2,
 } from "./env-e2e-harness.ts";
+import { envSuite, pipedInstall } from "./env-e2e-suite.ts";
 
-let scratchRoot = "";
-let r2!: LoopbackR2;
-let artifacts!: ReturnType<typeof packagedArtifacts>;
-const activeSandboxes: EnvSandbox[] = [];
-
-function newSandbox(): EnvSandbox {
-  const sb = createEnvSandbox(r2);
-  activeSandboxes.push(sb);
-  r2.corruptSeatd = false;
-  r2.resetRequests();
-  return sb;
-}
+const suite = envSuite("splice-env-e2e-r2-");
+const { newSandbox } = suite;
 
 function assertSeatdBundleInstalled(sb: EnvSandbox): void {
-  const dir = join(sb.box.share, "seatd", r2.seatdVersion);
+  const dir = join(sb.box.share, "seatd", suite.r2.seatdVersion);
   const seatdBin = join(dir, "seatd");
   const seatLink = join(dir, "seat");
   const pipeLink = join(dir, "seatd-pipe");
@@ -79,8 +68,8 @@ function assertSeatdBundleInstalled(sb: EnvSandbox): void {
 
 /** What a published 0.7.0 laid: a launchable seatd the person took, with no archive receipt to vouch for it. */
 function seedPublishedSeatd(sb: EnvSandbox): string {
-  const dir = join(sb.box.share, "seatd", r2.seatdVersion);
-  cpSync(dirname(r2.fixtureProgram), dir, { recursive: true, verbatimSymlinks: true });
+  const dir = join(sb.box.share, "seatd", suite.r2.seatdVersion);
+  cpSync(dirname(suite.r2.fixtureProgram), dir, { recursive: true, verbatimSymlinks: true });
   const program = join(dir, "seatd");
   writeFileSync(program, "#!/bin/sh\nprintf 'published\\n'\n");
   chmodSync(program, 0o755);
@@ -96,43 +85,15 @@ function seatdOutput(program: string): string {
 }
 
 function seatdRequests(): number {
-  return r2.requests.filter((p) => p.includes("seatd-")).length;
+  return suite.r2.requests.filter((p) => p.includes("seatd-")).length;
 }
 
 function pinnedReceipt(): string {
-  const pin = JSON.parse(readFileSync(r2.seatdPinFile, "utf8")) as {
+  const pin = JSON.parse(readFileSync(suite.r2.seatdPinFile, "utf8")) as {
     platforms: Record<string, { sha256: string }>;
   };
   return `.archive-sha256-${pin.platforms[currentSeatdPlatform()]!.sha256.toLowerCase()}`;
 }
-
-/** `curl ... | bash`, the way the README installs and re-installs: nothing can be asked, every file is verified. */
-function pipedInstall(sb: EnvSandbox) {
-  return runPty(["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy], {
-    cwd: sb.box.work,
-    env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
-    timeoutMs: 90_000,
-  });
-}
-
-beforeAll(async () => {
-  artifacts = packagedArtifacts();
-  scratchRoot = mkdtempSync(join(tmpdir(), "splice-env-e2e-r2-"));
-  r2 = await startLoopbackR2(scratchRoot);
-});
-
-afterEach(async () => {
-  r2.corruptSeatd = false;
-  while (activeSandboxes.length > 0) {
-    const sb = activeSandboxes.pop()!;
-    await sb.cleanup();
-  }
-});
-
-afterAll(() => {
-  r2?.stop();
-  if (scratchRoot) rmSync(scratchRoot, { recursive: true, force: true });
-});
 
 describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   test("H1a. file, XDG and home roots each win by selector order, and CLI and Console keys stay beside the winner", () =>
@@ -159,7 +120,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   async function keyLocation() {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     // The harness exports E2E_MOCK_KEY. Use a different name so the head must read the store.
     const name = "H1A_API_KEY";
     const chat = RIGS["openai-chat"]!;
@@ -320,24 +281,29 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     }
   }
 
+  test("the PTY reads a prompt whose character arrives in two parts, and leaves a match of nothing unanswered", async () => {
+    const run = await runPty(["bash", "-c", "printf 'Go on \\342'; sleep 0.3; printf '\\200\\224 yes? '; read -r said; echo \"said $said\""], {
+      cwd: tmpdir(),
+      env: {},
+      steps: [{ match: "Go on \u2014 yes? ", reply: "yes\n" }],
+      trailingReplies: [{ match: /^/, reply: "" }],
+      timeoutMs: 10_000,
+    });
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain("said yes");
+  }, 20_000);
+
   // ── 1a. Clean piped install against Cloudflare-only R2 (/latest/) ─────────────────────────────
   test("1a. piped install.sh stays non-blocking and installs the verified runtime, verifies R2 SHA-256 without calling gh, directs to splice setup", async () => {
     const sb = newSandbox();
 
-    const run = await runPty(
-      ["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy],
-      {
-        cwd: sb.box.work,
-        env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
-        timeoutMs: 45_000,
-      },
-    );
+    const run = await pipedInstall(sb, suite.r2, 45_000);
 
     expect(run.code, run.text).toBe(0);
     expect(existsSync(sb.ghLog)).toBe(false);
-    expect(r2.requests).toContain("/latest/sha256sums.txt");
-    expect(r2.requests).toContain("/latest/splice.jar");
-    expect(r2.requests).toContain("/latest/splice-launch");
+    expect(suite.r2.requests).toContain("/latest/sha256sums.txt");
+    expect(suite.r2.requests).toContain("/latest/splice.jar");
+    expect(suite.r2.requests).toContain("/latest/splice-launch");
     expect(seatdRequests()).toBe(1);
     assertSeatdBundleInstalled(sb);
 
@@ -358,10 +324,10 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   test("empty install: rerun and setup never confuse a starter with a connection", async () => {
     const sb = newSandbox();
-    const opts = { cwd: sb.box.work, env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }) };
+    const opts = { cwd: sb.box.work, env: sb.env({ SPLICE_RELEASE_BASE_URL: suite.r2.latestUrl }) };
     const cli = join(sb.box.bin, "splice");
     for (const pass of ["install", "rerun"]) {
-      const result = await runQuiet(["bash", r2.installerCopy], opts);
+      const result = await runQuiet(["bash", suite.r2.installerCopy], opts);
       expect(result.code, pass + result.text).toBe(0);
       expect(result.text).toContain("Next:  splice setup ");
       expect(result.text).not.toContain("Next:  splice setup --update");
@@ -393,15 +359,15 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   test("1b. interactive bash install.sh verifies R2 SHA-256 without calling gh and installs full seatd bundle + bin links", async () => {
     const sb = newSandbox();
 
-    const run = await runPty(["bash", r2.installerCopy], {
+    const run = await runPty(["bash", suite.r2.installerCopy], {
       cwd: sb.box.work,
-      env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      env: sb.env({ SPLICE_RELEASE_BASE_URL: suite.r2.versionUrl }),
       timeoutMs: 45_000,
     });
 
     expect(run.code, run.text).toBe(0);
     expect(existsSync(sb.ghLog)).toBe(false);
-    expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
+    expect(suite.r2.requests).toContain(`/v${suite.r2.gatewayVersion}/${suite.r2.seatdAsset}`);
     assertSeatdBundleInstalled(sb);
     const consent = readFileSync(join(sb.state, "seatd.json"), "utf8");
     expect(consent).toContain("opted_in");
@@ -410,14 +376,14 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a reinstall recognizes a home-relative SPLICE_CONFIG before offering a restart", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     const selected = join(sb.box.home, "chosen.toml");
     const original = "[daemon]\ncontrol_port = 42413\n";
     writeFileSync(selected, original);
     const prompt = "restart the running splice daemon onto the new build now?";
-    const run = await runPty(["bash", r2.installerCopy], {
+    const run = await runPty(["bash", suite.r2.installerCopy], {
       cwd: sb.box.work,
-      env: sb.env({ SPLICE_CONFIG: "~/chosen.toml", SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      env: sb.env({ SPLICE_CONFIG: "~/chosen.toml", SPLICE_RELEASE_BASE_URL: suite.r2.versionUrl }),
       steps: [{ match: prompt, reply: "n\n" }],
       timeoutMs: 45_000,
     });
@@ -431,7 +397,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("2. splice desktop on installs missing seatd from loopback R2, enables Desktop, and merges managed policy via sudo", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     sb.makeManagedDirReadOnly();
     await sb.startDaemon();
@@ -448,7 +414,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     expect(run.code, run.text).toBe(0);
     expect(run.text).not.toContain("Skip for now");
     expect(run.text).toContain("Claude (Splice) gateway mode is on");
-    expect(r2.requests).toContain(`/v${r2.gatewayVersion}/${r2.seatdAsset}`);
+    expect(suite.r2.requests).toContain(`/v${suite.r2.gatewayVersion}/${suite.r2.seatdAsset}`);
     assertSeatdBundleInstalled(sb);
 
     // Default Claude Desktop 3P library stays untouched; isolated claude-splice gateway profile is applied.
@@ -478,27 +444,25 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("3. upgrading a 0.6.4 multi-head install preserves splice.toml byte-for-byte, keeps rollback copy, directs to setup --update", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile, { previousVersion: r2.previousVersion });
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile, { previousVersion: suite.r2.previousVersion });
     const beforeToml = sb.seedMultiHead064Topology();
+    // The previous release is another build than the one being installed. A jar still opens with bytes after its end.
+    const previousJar = join(sb.box.share, "releases", suite.r2.previousVersion, "splice.jar");
+    appendFileSync(previousJar, "the previous release\n");
+    const previousSha = await sha256File(previousJar);
+    expect(previousSha).not.toBe(await sha256File(suite.artifacts.jarPath));
     // Simulate a 0.6.4 user who already had `claude` wrapped onto splice-launch alongside custom heads.
     Bun.spawnSync(["ln", "-sfn", join(sb.box.share, "splice-launch"), join(sb.box.bin, "claude")]);
 
-    const run = await runPty(
-      ["bash", "-c", 'cat "$1" | bash', "bash", r2.installerCopy],
-      {
-        cwd: sb.box.work,
-        env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }),
-        timeoutMs: 45_000,
-      },
-    );
+    const run = await pipedInstall(sb, suite.r2, 45_000);
 
     expect(run.code, run.text).toBe(0);
     expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);
 
     const releasesDir = join(sb.box.share, "releases");
-    expect(existsSync(join(releasesDir, r2.previousVersion, "splice.jar"))).toBe(true);
-    expect(readlinkSync(join(releasesDir, "previous"))).toBe(r2.previousVersion);
-    expect(readlinkSync(join(releasesDir, "current"))).toBe(r2.gatewayVersion);
+    expect(await sha256File(previousJar), "the rollback copy is no longer the previous release's jar").toBe(previousSha);
+    expect(readlinkSync(join(releasesDir, "previous"))).toBe(suite.r2.previousVersion);
+    expect(readlinkSync(join(releasesDir, "current"))).toBe(suite.r2.gatewayVersion);
 
     for (const cmd of ["splice", "claudex", "claude-grok", "claude"]) {
       expect(existsSync(join(sb.box.bin, cmd)), `missing wrapper ${cmd}`).toBe(true);
@@ -511,7 +475,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // ── 4. Managed policy non-destructive merge preserves org keys + creates backup ───────────────
   test("4. splice desktop wrapper --install preserves existing orgPolicyKey, writes backup, sets merge + processWrapper (0644)", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     const original = JSON.stringify({ orgPolicyKey: "keep-me", parentSettingsBehavior: "first-wins" }, null, 2) + "\n";
     writeFileSync(sb.managedFile, original);
     chmodSync(sb.managedFile, 0o644);
@@ -525,6 +489,8 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     expect(first.text).toContain("installed managed settings");
     expect(first.text).toContain("using sudo");
     expect(existsSync(sb.sudoLog)).toBe(true);
+    // The stand-in sudo opened the organization's directory for its command only.
+    expect(statSync(sb.managedDir).mode & 0o777).toBe(0o555);
 
     expect(statSync(sb.managedFile).mode & 0o777).toBe(0o644);
     const merged = JSON.parse(readFileSync(sb.managedFile, "utf8")) as Record<string, unknown>;
@@ -547,7 +513,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // ── 5. Side-by-side Desktop launch without seatd ────────
   test("5. splice launch claude-desktop without seatd opens and names what is off", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     sb.installStubDesktopBinary();
 
@@ -559,13 +525,13 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     expect(run.code, run.text).toBe(0);
     expect(run.text).toContain("Without seatd");
     expect(existsSync(sb.desktopLaunchLog)).toBe(true);
-    expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
+    expect(suite.r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
   }, 45_000);
 
   // ── 6. Upgrade declining Claude Desktop and seatd leaves terminal heads/config intact ─────────
   test("6. splice setup --update declining seatd exits 0, downloads no seatd, keeps heads/config intact", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     const beforeToml = sb.seedMultiHead064Topology();
     sb.installStubDesktopBinary();
 
@@ -581,7 +547,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     expect(run.code, run.text).toBe(0);
     expect(run.text).toContain("Without seatd");
     expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("declined");
-    expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
+    expect(suite.r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
     expect(existsSync(join(sb.box.share, "seatd"))).toBe(false);
     expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);
     expect(existsSync(join(sb.box.bin, "claudex"))).toBe(true);
@@ -591,12 +557,12 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // ── 7a. Corrupt seatd SHA-256 on loopback R2 -> clean rejection, recovery menu, retry heals ───
   test("7a. corrupt seatd SHA-256 rejects cleanly with a choice to retry, skip or stop, no partial files, and heals on Retry", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     await sb.startDaemon();
 
     // First: corrupt download + Cancel leaves zero partial or staging files.
-    r2.corruptSeatd = true;
+    suite.r2.corruptSeatd = true;
     const cancelled = await runPty([join(sb.box.bin, "splice"), "desktop", "on"], {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
@@ -612,7 +578,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     expect(cancelled.text).toContain("[1] Try again");
     expect(cancelled.text).toContain("[2] Go on without seatd");
     expect(cancelled.text).toContain("[3] Stop");
-    expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion))).toBe(false);
+    expect(existsSync(join(sb.box.share, "seatd", suite.r2.seatdVersion))).toBe(false);
     const seatdRoot = join(sb.box.share, "seatd");
     if (existsSync(seatdRoot)) {
       const leftover = readdirSync(seatdRoot).filter((name) => name.startsWith(".staging-"));
@@ -620,7 +586,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
     }
 
     // Second: corrupt download -> heal server -> pick [1] Retry -> succeeds and enables Desktop!
-    r2.corruptSeatd = true;
+    suite.r2.corruptSeatd = true;
     const healed = await runPty([join(sb.box.bin, "splice"), "desktop", "on", "--yes"], {
       cwd: sb.box.work,
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
@@ -629,7 +595,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
         {
           match: "Choose [1-3] (default 1): ",
           onMatch: () => {
-            r2.corruptSeatd = false;
+            suite.r2.corruptSeatd = false;
           },
           reply: "1\n",
         },
@@ -645,7 +611,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // ── 7b. Org MDM /etc/claude-desktop/managed-settings.json blocks Desktop (including side-by-side) ─
   test("7b. org MDM desktop managed-settings blocks Claude Desktop and offers terminal / blocking path alternatives", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
 
     // Pre-install seatd via loopback R2 so `desktop on` reaches the daemon MDM check directly.
@@ -683,73 +649,73 @@ describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
   // ── 8. A recut of the SAME version: the route a person actually has from a published 0.7.0 ────
   test("8. a same-version recut reaches a consented seatd through install.sh only, after verification, and a failure or repeat changes nothing more", () => journey("H1a.recut", "packaged", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     const program = seedPublishedSeatd(sb);
     expect(seatdOutput(program)).toBe("published");
 
     // The fixture updater compares only versions, and this one is already installed: the recut is
     // not reachable that way, and seatd stays as it was (with zero calls to gh).
-    const upgrade = await runQuiet([join(sb.box.bin, "splice"), "upgrade", "--to", `v${r2.gatewayVersion}`], {
+    const upgrade = await runQuiet([join(sb.box.bin, "splice"), "upgrade", "--to", `v${suite.r2.gatewayVersion}`], {
       cwd: sb.box.work,
-      env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      env: sb.env({ SPLICE_RELEASE_BASE_URL: suite.r2.versionUrl }),
     });
     expect(upgrade.code, upgrade.text).toBe(0);
     expect(existsSync(sb.ghLog)).toBe(false);
-    expect(upgrade.text).toContain(`${r2.gatewayVersion} is already installed`);
+    expect(upgrade.text).toContain(`${suite.r2.gatewayVersion} is already installed`);
     expect(seatdRequests()).toBe(0);
     expect(seatdOutput(program)).toBe("published");
 
     // A bad refresh keeps the old runtime and does not hold back Splice.
-    r2.corruptSeatd = true;
-    const failed = await pipedInstall(sb);
+    suite.r2.corruptSeatd = true;
+    const failed = await pipedInstall(sb, suite.r2);
     expect(failed.code, failed.text).toBe(0);
     expect(failed.text).toContain("The existing seatd is still installed");
     expect(failed.text.toLowerCase()).toContain("checksum");
     expect(failed.text).toContain("splice setup --update");
     expect(seatdRequests()).toBe(1);
     expect(seatdOutput(program)).toBe("published");
-    expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion, pinnedReceipt()))).toBe(false);
+    expect(existsSync(join(sb.box.share, "seatd", suite.r2.seatdVersion, pinnedReceipt()))).toBe(false);
     expect(readdirSync(join(sb.box.share, "seatd")).filter((n) => n.startsWith(".staging-"))).toEqual([]);
 
     // The same command with a good archive: the candidate jar is verified first, then seatd is replaced with no
     // question, the old bundle kept for rollback.
-    r2.corruptSeatd = false;
-    r2.resetRequests();
-    const refreshed = await pipedInstall(sb);
+    suite.r2.corruptSeatd = false;
+    suite.r2.resetRequests();
+    const refreshed = await pipedInstall(sb, suite.r2);
     expect(refreshed.code, refreshed.text).toBe(0);
     expect(refreshed.text).not.toContain("Install seatd?");
     const verified = refreshed.text.indexOf("verifying sha256");
-    const installedSeatd = refreshed.text.indexOf(`Installed seatd ${r2.seatdVersion}`);
+    const installedSeatd = refreshed.text.indexOf(`Installed seatd ${suite.r2.seatdVersion}`);
     expect(verified).toBeGreaterThanOrEqual(0);
     expect(installedSeatd).toBeGreaterThan(verified);
     expect(seatdRequests()).toBe(1);
-    expect(seatdOutput(program)).toBe(`${r2.seatdVersion} ${currentSeatdPlatform()}`);
+    expect(seatdOutput(program)).toBe(`${suite.r2.seatdVersion} ${currentSeatdPlatform()}`);
     assertSeatdBundleInstalled(sb);
-    expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion, pinnedReceipt()))).toBe(true);
+    expect(existsSync(join(sb.box.share, "seatd", suite.r2.seatdVersion, pinnedReceipt()))).toBe(true);
     const saved = readdirSync(join(sb.box.share, "seatd", ".rollback"));
     expect(saved.length).toBe(1);
     expect(seatdOutput(join(sb.box.share, "seatd", ".rollback", saved[0]!, "seatd"))).toBe("published");
     expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("opted_in");
 
     // The shell installer re-fetches Splice artifacts, but no seatd archive should be requested again.
-    r2.resetRequests();
-    const again = await pipedInstall(sb);
+    suite.r2.resetRequests();
+    const again = await pipedInstall(sb, suite.r2);
     expect(again.code, again.text).toBe(0);
     expect(seatdRequests()).toBe(0);
     expect(readdirSync(join(sb.box.share, "seatd", ".rollback")).length).toBe(1);
-    expect(seatdOutput(program)).toBe(`${r2.seatdVersion} ${currentSeatdPlatform()}`);
+    expect(seatdOutput(program)).toBe(`${suite.r2.seatdVersion} ${currentSeatdPlatform()}`);
   }), 360_000);
 
   // ── 8b. Someone who never took seatd is not given it by a recut ───────────────────────────────
   test("8b. re-running install.sh over a same-version install does not fetch seatd for someone who never took it", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     const program = seedPublishedSeatd(sb);
     writeFileSync(join(sb.state, "seatd.json"), '{"choice":"declined"}\n');
 
-    const run = await pipedInstall(sb);
+    const run = await pipedInstall(sb, suite.r2);
     expect(run.code, run.text).toBe(0);
     expect(run.text).toContain("you said no earlier");
     expect(seatdRequests()).toBe(0);
@@ -760,7 +726,7 @@ describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
   // ── 9. A missing or older seatd is a warning ────────────
   test("9. splice doctor warns about missing and older seatd", async () => {
     const sb = newSandbox();
-    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     const seatdRow = async () => {
       const report = join(sb.box.work, "doctor.json");
@@ -782,8 +748,9 @@ describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
     expect(missing.row?.fix).toContain("splice setup --update");
 
     const older = join(sb.box.share, "seatd", "0.0.9");
-    cpSync(dirname(r2.fixtureProgram), older, { recursive: true, verbatimSymlinks: true });
+    cpSync(dirname(suite.r2.fixtureProgram), older, { recursive: true, verbatimSymlinks: true });
     const outdated = await seatdRow();
+    expect(outdated.code).toBe(0);
     expect(outdated.row?.status).toBe("warn");
     expect(outdated.row?.detail).toContain("an older copy of splice's (0.0.9)");
     expect(seatdRequests()).toBe(0);

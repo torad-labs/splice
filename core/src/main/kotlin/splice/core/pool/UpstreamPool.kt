@@ -165,14 +165,16 @@ public class UpstreamPool(
     }
 
     /** A place for the turn server mode names [turn], with each server taking at most [most] turns at once from now
-     *  (`inflight_per_upstream`, #791): true when the healthy servers' room, less the places already reserved, has one
-     *  left, which is then this turn's until its first lease ([lease]) or [unreserve]. False refuses the turn. With
-     *  none healthy the turn is not the cap's to refuse: server mode's own 503 naming the upstreams says so. */
+     *  (`inflight_per_upstream`, #791; 0 takes any number): true when the healthy servers' room, less the places
+     *  already reserved, has one left, which is then this turn's until its first lease ([lease]) or [unreserve].
+     *  False refuses the turn. With none healthy the turn is not the cap's to refuse: server mode's own 503 naming the
+     *  upstreams says so. */
     @Synchronized
     public fun reserve(turn: String, most: Int): Boolean {
         each = most
         val healthy = members.filter { it.healthy }
-        if (healthy.isNotEmpty() && room(healthy) <= reservations.size) return false
+        val taken = healthy.isNotEmpty() && room(healthy) <= reservations.size
+        if (most > 0 && taken) return false
         reservations += turn
         return true
     }
@@ -251,8 +253,7 @@ public class UpstreamPool(
     @Synchronized
     public fun checked(name: String, healthy: Boolean, said: String) {
         val member = members.firstOrNull { it.config.name == name } ?: return
-        val othersUp = members.any { it !== member && it.healthy }
-        member.markChecked(provider, healthy, said, othersUp, log)
+        checked(member.identity, healthy, said)
     }
 
     @Synchronized

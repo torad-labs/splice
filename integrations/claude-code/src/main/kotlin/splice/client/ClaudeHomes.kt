@@ -10,9 +10,9 @@ import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import java.io.IOException
+import splice.storage.io.PathProbe
+import splice.storage.io.PathResolution
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.name
@@ -24,29 +24,13 @@ import kotlin.io.path.name
  *  A path that is absent (missing worktree, dangling link) resolves to itself quietly; any other
  *  filesystem failure still records a handled failure. */
 internal class RealPathOrSelf {
-    operator fun invoke(path: Path): Path = when (val resolved = resolve(path)) {
-        is Resolution.Found -> resolved.path
-        is Resolution.Absent -> path
-        is Resolution.Failed -> {
+    operator fun invoke(path: Path): Path = when (val resolved = PathProbe.resolution(path)) {
+        is PathResolution.Found -> resolved.path
+        is PathResolution.Absent -> path
+        is PathResolution.Failed -> {
             HandledFailures.record("claude_homes.real_path", resolved.failure)
             path
         }
-    }
-
-    private fun resolve(path: Path): Resolution = try {
-        Resolution.Found(path.toRealPath())
-    } catch (failure: NoSuchFileException) {
-        Resolution.Absent(failure)
-    } catch (failure: IOException) {
-        Resolution.Failed(failure)
-    }
-
-    private sealed class Resolution {
-        data class Found(val path: Path) : Resolution()
-
-        data class Absent(val failure: NoSuchFileException) : Resolution()
-
-        data class Failed(val failure: IOException) : Resolution()
     }
 }
 
@@ -90,15 +74,15 @@ internal class ClaudeHomes(
 }
 
 /** Every distinct `plugins` directory across every Claude identity's CLAUDE_CONFIG_DIR
- *  (deduplicated by real path — see [RealPathOrSelf]), the common root PLUGIN_MCP_JSON and
- *  PLUGIN_INLINE both walk from. */
+ *  (as its real path, which a walk goes into where it stops at a link — see [RealPathOrSelf]), the
+ *  common root PLUGIN_MCP_JSON and PLUGIN_INLINE both walk from. */
 internal class PluginRoots(homeParent: Path) {
     private val homes = ClaudeHomes(homeParent)
     private val realPath = RealPathOrSelf()
 
     fun roots(): List<Path> {
         val candidates = homes.configDirs().map { it.resolve(PLUGINS_DIR) }.filter { Files.isDirectory(it) }
-        return candidates.distinctBy { realPath(it) }.sortedBy { it.toString() }
+        return candidates.map { realPath(it) }.distinct().sortedBy { it.toString() }
     }
 }
 

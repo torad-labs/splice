@@ -7,6 +7,7 @@ package splice.mods
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.config.UserHome
@@ -24,11 +25,13 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // why: a turn emits many events; re-read Claude Code's registrations for a session at most this often.
 private const val SESSION_TTL_MS = 5_000L
 
-// why: keep the session cache bounded under many short sessions.
+// why: keep the session cache bounded under many short sessions; a session forgotten early is only read again.
 private const val SESSION_CACHE = 1_024
 
 // why: a project no session has used for this long stops serving, as an idle hosted MCP server does.
@@ -60,7 +63,7 @@ public class ModProjects(
 ) {
     private val home = PathProbe.real(home)
     private val mods = paths.modSource
-    private val record = paths.modsDir.toAbsolutePath().normalize().resolve(PROJECTS_FILE)
+    private val record = ProjectsFile(paths.modsDir.toAbsolutePath().normalize().resolve(PROJECTS_FILE))
     private val roots = ProjectRoots()
     private val sessions = ConcurrentHashMap<String, Seen>()
     private val used = ConcurrentHashMap<Path, Long>()
@@ -73,7 +76,7 @@ public class ModProjects(
     init {
         val loaded = loadRemembered()
         remembered.putAll(loaded.names)
-        if (loaded.migrated) saveRemembered()
+        if (loaded.migrated) record.save(remembered)
     }
 
     internal fun onServe(listener: ProjectServed) {
@@ -165,7 +168,7 @@ public class ModProjects(
         if (!trusted(real, target)) return
         val normalized = names.toSortedSet()
         val previous = remembered.put(target, normalized)
-        if (previous != normalized) saveRemembered()
+        if (previous != normalized) record.save(remembered)
     }
 
     /** The trusted project folder of [session], served from now on, or null. */
@@ -173,28 +176,38 @@ public class ModProjects(
         if (session.isNullOrBlank()) return null
         val now = clock()
         val seen = sessions[session]?.takeIf { now - it.at < SESSION_TTL_MS } ?: Seen(resolve(session), now).also {
-            if (sessions.size >= SESSION_CACHE) sessions.entries.removeIf { now - it.value.at >= SESSION_TTL_MS }
+            if (sessions.size >= SESSION_CACHE) sessions.clear()
             sessions[session] = it
         }
         val raw = seen.root ?: return null
-        return projectRoot(raw).takeIf { serve(raw) }
+        return admitted(raw)
     }
 
     /** Serve [root], a real path holding `.splice/mods`, while the operator trusts it. A linked worktree is served as
      *  its main checkout, so sessions in every worktree share one project. */
-    @Synchronized
-    public fun serve(root: Path): Boolean {
+    public fun serve(root: Path): Boolean = admitted(root) != null
+
+    /** As [serve]: the project [root] is served as from now on, or null. Until a repository's first worktree is
+     *  served, [projectRoot] can name another folder than this chooses. */
+    public fun admitted(root: Path): Path? {
         val real = PathProbe.real(root)
-        val target = projectRoot(real)
-        if (!trusted(real, target)) return false
-        val now = clock()
-        val wasServed = used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } == true
-        if (!wasServed) {
-            log("[mods] serving the trusted project ${target.fileName}\n")
-            if (remembered.putIfAbsent(target, emptySet()) == null) saveRemembered()
-            listeners.forEach { it(target) }
+        // One at a time from finding the project to counting it: of two sibling worktrees first used together, the
+        // second then finds the first.
+        val (target, begun) = synchronized(this) {
+            val target = projectRoot(real)
+            if (!trusted(real, target)) return null
+            val now = clock()
+            val begins = used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } != true
+            if (begins) {
+                log("[mods] serving the trusted project ${target.fileName}\n")
+                if (remembered.putIfAbsent(target, emptySet()) == null) record.save(remembered)
+            }
+            target to begins
         }
-        return true
+        // Told outside this lock: a listener stops the mods of projects let go, and a mod that is ending holds its own
+        // lock as it asks for its name here.
+        if (begun) listeners.forEach { it(target) }
+        return target
     }
 
     /** Serve the folder a client launched or started a session in, [cwd] as the client spelled it. */
@@ -239,11 +252,7 @@ public class ModProjects(
     }
 
     private fun loadRemembered(): Remembered {
-        if (!Files.isRegularFile(record, NOFOLLOW_LINKS)) return Remembered(emptyMap(), false)
-        val parsed = Cancellables.runCatchingBestEffort {
-            JsonScalars.objectOrNull(Json, Files.readString(record))
-        }.onFailure { HandledFailures.record("mods.projects.read_record", it) }.getOrNull()
-            ?: return Remembered(emptyMap(), false)
+        val parsed = record.read() ?: return Remembered(emptyMap(), false)
         var migrated = false
         val collected = linkedMapOf<Path, MutableSet<String>>()
         parsed.entries.forEach { (key, value) ->
@@ -270,18 +279,6 @@ public class ModProjects(
         val into = prior ?: sortedSetOf<String>().also { collected[target] = it }
         into.addAll(normalized.names)
         return target != raw || prior != null || normalized.migrated
-    }
-
-    private fun saveRemembered() {
-        val body = buildJsonObject {
-            remembered.entries.sortedBy { it.key.toString() }.forEach { (root, names) ->
-                put(root.toString(), JsonArray(names.sorted().map(::JsonPrimitive)))
-            }
-        }
-        Cancellables.runCatchingBestEffort {
-            Files.createDirectories(record.parent)
-            SecureFile.writeAtomic0600(record, body.toString())
-        }.onFailure { HandledFailures.record("mods.projects.write_record", it) }
     }
 
     /** Session registrations may be cached, but a changed or withdrawn grant takes effect on the next lookup. */
@@ -313,6 +310,32 @@ public class ModProjects(
     private data class Seen(val root: Path?, val at: Long)
 
     private data class Trust(val stamp: Pair<FileTime, Long>, val roots: Map<Path, Boolean>)
+}
+
+/** The projects served before, each with its Desktop server names, as [file] keeps them between daemons. */
+private class ProjectsFile(private val file: Path) {
+    private val saving = ReentrantLock()
+
+    fun read(): JsonObject? {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
+        return Cancellables.runCatchingBestEffort { JsonScalars.objectOrNull(Json, Files.readString(file)) }
+            .onFailure { HandledFailures.record("mods.projects.read_record", it) }
+            .getOrNull()
+    }
+
+    /** One save at a time, each reading [projects] as it begins, so the file ends as the newest names and not as an
+     *  older copy written last. */
+    fun save(projects: Map<Path, Set<String>>): Unit = saving.withLock {
+        val body = buildJsonObject {
+            projects.entries.sortedBy { it.key.toString() }.forEach { (root, names) ->
+                put(root.toString(), JsonArray(names.sorted().map(::JsonPrimitive)))
+            }
+        }
+        Cancellables.runCatchingBestEffort {
+            Files.createDirectories(file.parent)
+            SecureFile.writeAtomic0600(file, body.toString())
+        }.onFailure { HandledFailures.record("mods.projects.write_record", it) }
+    }
 }
 
 private class ProjectNameAllocator(private val roots: ProjectRoots) {

@@ -5,7 +5,9 @@
 //                  `splice doctor` finds nothing to restart for; a port edit still reads stale;
 //   POST /launch   plants the head's own window as CLAUDE_CODE_MAX_CONTEXT_TOKENS, the one its turns already
 //                  name to the gateway (x-splice-client-window), so the edit reaches the next launch, as it did on
-//                  0.6.4 (upgrade, Nov 24, 2026: head-catalog had planted the door's one window there instead);
+//                  0.6.4 (upgrade, Nov 24, 2026: head-catalog had planted the door's one window there instead), and as
+//                  CLAUDE_CODE_AUTO_COMPACT_WINDOW: Claude Code 2.1.323 holds 1,000,000 for a gateway selector, so a
+//                  launch without it never compacted (Dec 29, 2026);
 //   /api/models    the console's models page shows the edited window;
 //   the door       the published catalog (`/api/models`' models, model-catalog.json) and the door's discovery carry
 //                  it too, with a head on the provider and with none: the gateway serves the provider, and until
@@ -116,8 +118,10 @@ class LiveWindowsDaemonTest {
                     header("Authorization", "Bearer $key")
                 }
                 assertEquals(200, r.status.value, r.bodyAsText())
-                return json(r.bodyAsText())["env"]!!.jsonObject["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]!!
-                    .jsonPrimitive.content.toLong()
+                val env = json(r.bodyAsText())["env"]!!.jsonObject
+                val window = env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]!!.jsonPrimitive.content
+                assertEquals(window, env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]?.jsonPrimitive?.content)
+                return window.toLong()
             }
             suspend fun modelsPage(): Long {
                 val r = client.get("http://127.0.0.1:$controlPort/api/models") {

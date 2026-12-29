@@ -169,6 +169,13 @@ class ModeServerRoutesTest {
         val written = TopologyLoader.parse(text).modes.getValue("harbor")
         assertEquals(ModeSetting(on = true, serverRoutes = false, serverAdminOnly = true), written)
         assertEquals(ModAnswer.NoSuchMod, routes.answer("harbor", request("tide")))
+
+        // The first of two lines would be the one edited, and the last is the one read.
+        val twice = BASE + "\n[modes.harbor]\non = false\non = false\n"
+        Files.writeString(file, twice)
+        val unsaid = ModeSwitch(held).put("harbor", buildJsonObject { put("on", true) }, writer)
+        assertTrue("modes.harbor" in assertInstanceOf(Switched.Refused::class.java, unsaid).error, "$unsaid")
+        assertEquals(twice, Files.readString(file))
     }
 }
 

@@ -1,5 +1,6 @@
 package splice.codemode.bridge.stream.arguments
 
+import kotlinx.serialization.json.JsonPrimitive
 import splice.upstream.codemode.json.CodeModeArgumentJson
 import splice.upstream.codemode.json.CodeModeJson
 import splice.upstream.codemode.json.CodeModeJsonException
@@ -7,6 +8,16 @@ import splice.upstream.codemode.json.CodeModeJsonException
 /** The field's declared Rust type chooses which serde reader operation consumes it. */
 internal fun interface CodeModeStructField {
     fun read(reader: CodeModeArgumentJson, field: String): Any?
+}
+
+/** The strict string visitor every string field shares: a number or a boolean is refused, never read as its text. */
+internal class CodeModeStringField {
+    fun read(reader: CodeModeArgumentJson): String {
+        val value = reader.value("a string")
+        val primitive = value as? JsonPrimitive
+        if (primitive == null || !primitive.isString) reader.invalid(value, "a string")
+        return primitive.content
+    }
 }
 
 /** Shared serde struct visitor behavior; individual field visitors retain their exact source types. */

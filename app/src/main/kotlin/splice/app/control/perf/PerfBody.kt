@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.storage.io.PerfWorkBudget
+import java.nio.charset.CharacterCodingException
 
 /** Bounded before text decoding and JSON parsing, under the already authenticated route admission. */
 internal object PerfBody {
@@ -53,6 +54,9 @@ internal object PerfBody {
         Json.parseToJsonElement(text) as? JsonObject
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("control.perf_body.parse_json", failure)
+        null
+    } catch (failure: CharacterCodingException) {
+        HandledFailures.record("control.perf_body.decode_text", failure)
         null
     }
 }

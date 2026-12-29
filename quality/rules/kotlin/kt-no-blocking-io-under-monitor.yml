@@ -4,37 +4,13 @@
 # Every other thread wanting that state — including the ones only READING it — queues behind a
 # syscall. Read the bytes and hash them OUTSIDE, then take the lock to publish the result.
 #
-# THE SCAR (ARCH-AUDIT 2026-09-17, audit D row 5). `AccountPool.select` (AccountPool.kt:40) takes
-# `synchronized(sessions)` and, five hops down, reads and SHA-256-hashes a credential file on disk
-# for every candidate account:
-#   AccountPool.kt:40  synchronized(sessions)
-#     -> AccountPool.kt:41  selected(...)  -> :58 choose(...)  -> :112 acquireIfAvailable
-#     -> AccountPool.kt:113  account.acquireCredential
-#     -> AccountSelection.kt:48  credentialEligibility.acquire
-#     -> AccountCredentialEligibility.kt:176  source?.credentialEvidence()
-#     -> AccountCredentialIdentitySource.kt:49  CredentialFileEvidenceReader.read(path)
-#          :50  Files.readAttributes(path, "basic:...")
-#          :59  CredentialFileDigest.of(path)
-#     -> InvalidGrantLatch.kt:89-90  Files.readAllBytes(path) + MessageDigest "SHA-256"
-# `sessions` is the per-session stickiness map that `view()` (AccountPool.kt:74) and `reset()` (:85)
-# also take — so an operator dashboard read, and every other head's turn admission, serialize behind
-# a credential-file hash. The lock exists to keep a LinkedHashMap consistent; it ended up holding a
-# filesystem round-trip per account per turn.
+# THE SCAR (ARCH-AUDIT 2026-09-17, audit D row 5). `AccountPool.select` held `synchronized(sessions)`
+# while a call several files down read and hashed a credential file, so dashboard reads and every other
+# turn's admission queued behind the disk.
 #
-# THIS RULE DOES NOT CATCH THAT INSTANCE, and saying so is the point of this paragraph (premise
-# check, campaign law 7). The chain above crosses FOUR files. ast-grep matches one file at a time,
-# so a transitive call into blocking IO is not expressible here by any matcher — not a weakness of
-# this rule's shape, a boundary of the tool. What this wall does is make the DIRECT form
-# inexpressible, so the shape cannot come back the obvious way, and it names the transitive
-# instance above so the sibling fix row has it. Catching the transitive form needs a call-graph
-# check (:quality-architecture / Konsist) or the fix that removes it; both are outside a wall row's fence.
-#
-# THE CENSUS (measured 2026-09-28, **/src/main/**/*.kt). Denominator from the source:
-# 187 `synchronized(` blocks; 4 lexical blocking-IO hits with the exemption arm removed:
-# ClientWindows.persist has 3, SessionTotals.deleteKept has 1. Both are IO-only monitors, so the
-# live rule has 0 RED; removing the exemption yields all 4 rather than a matcher that never fired.
-# The state-lock violation this wall stops is red-proven against the synthetic AccountPool shape
-# and a state monitor nested inside ioLock in the rule-test (§24).
+# THIS RULE DOES NOT CATCH THAT TRANSITIVE FORM. ast-grep matches one file at a time; the wall makes the
+# DIRECT form inexpressible, including a state monitor nested inside an exempt one. Catching a transitive
+# call needs a call-graph check (:quality-architecture / Konsist).
 #
 # EXEMPTION (dated; by monitor NAME, with its weakness stated):
 #   2026-09-17: `synchronized(ioLock)` — a monitor whose only purpose is to SERIALIZE the IO it

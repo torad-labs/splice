@@ -7,6 +7,7 @@ import splice.storage.io.FileStat
 import splice.storage.io.PathProbe
 import java.io.IOException
 import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -21,7 +22,8 @@ private val ORIGIN_URL = Regex("""^(?i:url)\s*=\s*(.*)$""")
 private data class OriginStamp(val key: FileIdentity?, val bytes: Long, val modified: Long)
 private data class CachedOrigin(val stamp: OriginStamp, val remote: String?)
 
-/** Reads only the known root's local git config. The cache holds sanitized values, never userinfo. */
+/** Reads only the known root's local git config. The cache holds sanitized values, never a URL's
+ *  userinfo, query or fragment. */
 internal object RepoOrigin {
     private val cache = LinkedHashMap<Path, CachedOrigin>()
 
@@ -36,7 +38,7 @@ internal object RepoOrigin {
         }
 
     private fun read(root: Path): String? {
-        val config = configAt(root)
+        val config = configAt(root) ?: return null
         if (!Files.isRegularFile(config)) return null
         val attrs = FileStat(config, "size,lastModifiedTime")
         val stamp = OriginStamp(
@@ -53,15 +55,22 @@ internal object RepoOrigin {
         return remote
     }
 
-    private fun configAt(root: Path): Path {
+    /** The config that names [root]'s origin, or null when a pointer on the way to it cannot be used. */
+    private fun configAt(root: Path): Path? {
         val dotGit = root.resolve(".git")
-        if (Files.isDirectory(dotGit)) return dotGit.resolve("config")
-        if (!Files.isRegularFile(dotGit) || Files.size(dotGit) > MAX_CONFIG_BYTES) return dotGit.resolve("config")
-        val pointer = Files.readString(dotGit).trim().removePrefix("gitdir:").trim()
-        val git = root.resolve(pointer).normalize()
+        if (!Files.isRegularFile(dotGit)) return dotGit.resolve("config")
+        val git = pointed(dotGit, "gitdir:", root) ?: return null
         val common = git.resolve("commondir")
-        val shared = if (Files.isRegularFile(common)) git.resolve(Files.readString(common).trim()).normalize() else git
-        return shared.resolve("config")
+        val shared = if (Files.isRegularFile(common)) pointed(common, "", git) else git
+        return shared?.resolve("config")
+    }
+
+    /** The folder the git [pointer] file names after [prefix], from [base]; null when the file is larger than any git
+     *  metadata splice reads, or names no path. */
+    private fun pointed(pointer: Path, prefix: String, base: Path): Path? {
+        if (Files.size(pointer) > MAX_CONFIG_BYTES) return null
+        val named = PathProbe.spelled(Files.readString(pointer).trim().removePrefix(prefix).trim()) ?: return null
+        return base.resolve(named).normalize()
     }
 
     private fun origin(lines: List<String>): String? {
@@ -114,11 +123,18 @@ internal object RepoOrigin {
         }
     }
 
-    private fun uriRemote(raw: String): String {
-        val authority = URI(raw).rawAuthority ?: return raw
-        if ('@' !in authority) return raw
+    /** [raw] without what can carry a credential: its userinfo, query and fragment. Null when it is no URL. */
+    private fun uriRemote(raw: String): String? {
+        val address = raw.substringBefore('?').substringBefore('#')
+        val authority = try {
+            URI(address).rawAuthority
+        } catch (failure: URISyntaxException) {
+            HandledFailures.record("repo_origin.parse_url", failure)
+            return null
+        }
+        if (authority == null || '@' !in authority) return address
         val separator = "://"
-        val start = raw.indexOf(separator) + separator.length
-        return raw.replaceRange(start, start + authority.length, authority.substringAfterLast('@'))
+        val start = address.indexOf(separator) + separator.length
+        return address.replaceRange(start, start + authority.length, authority.substringAfterLast('@'))
     }
 }

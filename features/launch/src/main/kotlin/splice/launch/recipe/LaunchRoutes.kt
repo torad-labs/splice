@@ -79,9 +79,8 @@ public class LaunchRoutes(
             return refuse(call, key, ambiguous, HttpStatusCode.Conflict)
         }
         val direct = targets.singleOrNull()?.let { Resolved(it, wrapped = ownHome(it)) }
-        // LAN share: a name no head here carries may be a command another machine serves. A `[remote.claude]` is
-        // asked before the Claude head here, keyed `claude` too: the person gave that name to another machine's head.
-        val remote = if (direct == null || key == CLAUDE_HEAD_KEY) launchService?.remotes?.launch(key) else null
+        // LAN share: a name no head here carries may be a command another machine serves. `claude` was asked above.
+        val remote = if (direct == null && key != CLAUDE_COMMAND) launchService?.remotes?.launch(key) else null
         if (remote != null) remoteReply(call, key, remote) else localReply(call, key, direct ?: wrapped(key))
     }
 
@@ -303,7 +302,7 @@ public class LaunchRoutes(
             fields["launch"],
             LaunchCallerAmbient(
                 noProxy = fields.getAll(NO_PROXY_FIELD).orEmpty(),
-                labels = fields.getAll("label").orEmpty(),
+                labels = LaunchLabels.formLabels(fields.getAll("label").orEmpty()),
                 modsOff = fields["modsOff"],
                 noHold = LaunchClientTimers.noHold(fields["noHold"]),
                 choices = answers { fields[it] },

@@ -16,6 +16,16 @@ internal class PerfObjectivesTest {
         assertEquals(PerfObjectiveVerdict.UNKNOWN, PerfObjectives.evaluate(OutcomeTag.OK.wire, emptyMap(), objective))
         assertEquals(PerfObjectiveVerdict.GOOD, PerfObjectives.evaluate(OutcomeTag.OK.wire, values, objective))
         assertEquals(PerfObjectiveVerdict.GOOD, PerfObjectives.evaluate("good", values, objective))
+        listOf(
+            "arrival_to_first_meaningful_content_ms" to 1001.0,
+            "arrival_to_terminal_ms" to 2001.0,
+        ).forEach { late ->
+            assertEquals(
+                PerfObjectiveVerdict.BAD,
+                PerfObjectives.evaluate(OutcomeTag.OK.wire, values + late, objective),
+                "$late is past its bound",
+            )
+        }
         assertEquals(
             PerfObjectiveVerdict.UNKNOWN,
             PerfObjectives.evaluate(OutcomeTag.OK.wire, values, PerfObjectiveSet("empty", "one")),

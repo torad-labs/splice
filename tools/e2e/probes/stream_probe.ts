@@ -39,6 +39,7 @@
  */
 import { recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { dumps, loads, obj, isPyObj, isPyNum, floatRepr, type PyValue } from "../src/compat/python-json.ts";
+import { hashKey, pyReprPlain, truthy as pyTruthy, typeName as pyTypeName } from "../src/compat/python-values.ts";
 
 interface Args {
   head: string;
@@ -89,6 +90,7 @@ function parseArgs(argv: string[]): Args | null {
     const key = FLAGS[flag];
     if (key === undefined) return null;
     if (typeof DEFAULTS[key] === "number") {
+      if (!/^\d+$/.test(raw)) return null;
       (out[key] as number) = Number(raw);
     } else {
       (out[key] as string) = raw;
@@ -102,25 +104,6 @@ function parseArgs(argv: string[]): Args | null {
 // Python value semantics, for the three places the original leans on them.
 // ---------------------------------------------------------------------------------------------
 
-/** Python truthiness. `0`, `0.0`, `{}` and `[]` are all falsy, which is what `data or {}` means. */
-function pyTruthy(v: PyValue): boolean {
-  if (v === null || v === false) return false;
-  if (typeof v === "string") return v.length > 0;
-  if (Array.isArray(v)) return v.length > 0;
-  if (isPyNum(v)) return Number(v.__pyNum) !== 0;
-  if (isPyObj(v)) return v.__pyObj.length > 0;
-  return true;
-}
-
-function pyTypeName(v: PyValue): string {
-  if (v === null) return "NoneType";
-  if (typeof v === "boolean") return "bool";
-  if (typeof v === "string") return "str";
-  if (Array.isArray(v)) return "list";
-  if (isPyNum(v)) return v.isFloat ? "float" : "int";
-  return "dict";
-}
-
 /** `(v or {}).get(key, dflt)` — coalesce falsy to {}, then either read the mapping or raise
  *  AttributeError exactly where Python would. */
 function pyGet(v: PyValue, key: string, dflt: PyValue = null): PyValue {
@@ -132,38 +115,13 @@ function pyGet(v: PyValue, key: string, dflt: PyValue = null): PyValue {
   return hit === undefined ? dflt : hit[1];
 }
 
-/** Python hash/equality for the members of `open_blocks`: bools alias 1/0, ints and equal-valued
- *  floats collapse, and a dict or list is unhashable. The pairing check is set membership, so
- *  getting this wrong changes verdicts rather than wording. */
-function hashKey(v: PyValue): string {
-  if (typeof v === "boolean") return "n:" + (v ? "1" : "0");
-  if (isPyNum(v)) return "n:" + String(Number(v.__pyNum));
-  if (typeof v === "string") return "s:" + v;
-  if (v === null) return "z:";
-  throw new TypeError(`unhashable type: '${pyTypeName(v)}'`);
-}
-
-/** Python repr() of a scalar. Scoped deliberately: the only values reaching it are SSE event names
- *  and the `index` field of a content_block event, so the exotic escapes repr() also emits
- *  (non-printable code points, the `"`-vs-`'` delimiter switch) are handled and the rest are not. */
+/** Python repr() of a scalar: the only values reaching it are SSE event names and block indexes. */
 function pyRepr(v: PyValue): string {
   if (v === null) return "None";
   if (v === true) return "True";
   if (v === false) return "False";
   if (isPyNum(v)) return v.isFloat ? floatRepr(v.__pyNum) : v.__pyNum;
-  if (typeof v === "string") {
-    const q = v.includes("'") && !v.includes('"') ? '"' : "'";
-    let body = "";
-    for (const ch of v) {
-      if (ch === "\\") body += "\\\\";
-      else if (ch === q) body += "\\" + q;
-      else if (ch === "\n") body += "\\n";
-      else if (ch === "\r") body += "\\r";
-      else if (ch === "\t") body += "\\t";
-      else body += ch;
-    }
-    return q + body + q;
-  }
+  if (typeof v === "string") return pyReprPlain(v);
   throw new TypeError(`repr() of an unsupported type reached a message this script builds`);
 }
 
@@ -197,6 +155,8 @@ class SseCollector {
   events: [number, string, PyValue][] = [];
   comments = 0;
   chunksWithEvents = 0;
+  chunksWithDeltas = 0;
+  unparseable: string[] = [];
 
   feed(tMs: number, text: string): void {
     const before = this.events.length;
@@ -209,6 +169,7 @@ class SseCollector {
       nl = this.buf.indexOf("\n");
     }
     if (this.events.length > before) this.chunksWithEvents += 1;
+    if (this.events.slice(before).some(([, name]) => name === "content_block_delta")) this.chunksWithDeltas += 1;
   }
 
   private line(tMs: number, line: string): void {
@@ -232,7 +193,7 @@ class SseCollector {
           data = loads(payload);
         } catch (err) {
           recordHandledError("e2e.stream-probe.sse-json", err);
-          data = obj([["_unparseable", payload.slice(0, 200)]]);
+          this.unparseable.push(`${this.curEvent} event is not JSON: ${payload.slice(0, 200)}`);
         }
       }
       this.events.push([tMs, this.curEvent, data]);
@@ -242,13 +203,15 @@ class SseCollector {
   }
 }
 
+/** A block index as the contract has it: an integer from zero up. */
+const isIndex = (v: PyValue): boolean => isPyNum(v) && /^\d+$/.test(v.__pyNum);
+
 function validate(
-  events: [number, string, PyValue][],
-  chunksWithEvents: number,
+  { events, unparseable, chunksWithDeltas }: SseCollector,
   args: Args,
   timings: Record<string, number | null>,
 ): string[] {
-  const v: string[] = [];
+  const v = [...unparseable];
   const names = events.map((e) => e[1]);
   if (events.length === 0) return ["no SSE events received at all"];
 
@@ -280,6 +243,12 @@ function validate(
   let pairingOk = true;
   for (const [, name, data] of events) {
     const idx = pyGet(data, "index", null);
+    if (!name.startsWith("content_block_")) continue;
+    if (!isIndex(idx)) {
+      v.push(`${name} has no block index`);
+      pairingOk = false;
+      continue;
+    }
     if (name === "content_block_start") {
       const key = hashKey(idx);
       if (openBlocks.has(key)) {
@@ -308,12 +277,17 @@ function validate(
   if (stops.length === 0 || !pyTruthy(stopReason)) {
     v.push("message_delta with a stop_reason missing before message_stop");
   }
+  const terminalAt = events.findIndex(([, n, d]) =>
+    n === "message_delta" && pyTruthy(pyGet(pyGet(d, "delta", obj([])), "stop_reason", null)));
+  if (terminalAt >= 0 && names.slice(terminalAt).some((n) => n.startsWith("content_block_"))) {
+    v.push("content after the terminal message_delta");
+  }
 
   const deltas = names.filter((n) => n === "content_block_delta").length;
   if (deltas < args.min_deltas) {
     v.push(`only ${deltas} content_block_delta events (want >= ${args.min_deltas})`);
   }
-  if (deltas >= 4 && chunksWithEvents < 2) {
+  if (deltas >= 4 && chunksWithDeltas < 2) {
     v.push("whole response arrived in ONE read chunk — proxy is buffering, not streaming");
   }
 
@@ -335,7 +309,7 @@ function validate(
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   if (args === null) {
-    process.stderr.write("stream_probe.ts: --head, --port and --model are required\n");
+    process.stderr.write("stream_probe.ts: --head, --port and --model are required, and every number is a whole number\n");
     return 2;
   }
   const body = dumps(
@@ -382,10 +356,11 @@ async function main(): Promise<number> {
       const reader = resp.body.getReader();
       for (;;) {
         const { done, value } = await reader.read();
+        const text = decoder.decode(value, { stream: !done });
         if (done) break;
         const tMs = Math.round(performance.now() - t0);
         const before = col.events.length;
-        col.feed(tMs, decoder.decode(value));
+        col.feed(tMs, text);
         for (const e of col.events.slice(before)) eventTimes.push(e[0]);
       }
     }
@@ -408,7 +383,7 @@ async function main(): Promise<number> {
     total_ms: totalMs,
     max_gap_ms: maxGapMs,
   };
-  const violations = validate(col.events, col.chunksWithEvents, args, timings);
+  const violations = validate(col, args, timings);
   // Python inserts HTTP at 0, then Content-Type at 0, so Content-Type ends up first.
   if (!statusOk) violations.unshift(`HTTP ${resp.status}`);
   if (!ctype.includes("text/event-stream")) {

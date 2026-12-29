@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.codemode.bridge.CodeModeRecordFixtures.answered
+import splice.codemode.bridge.CodeModeRecordFixtures.callbacks
 import splice.codemode.bridge.history.CodexCodeModeHistory
 import splice.codemode.bridge.state.CodeModeNativeChain
 import splice.upstream.RoundBody
@@ -48,21 +50,13 @@ internal class CodeModeCanonicalOrderTest {
     @Test
     fun `a callback-free child still follows the newer stable user anchor it answered`() {
         val next = item("""{"role":"user","content":"synthetic newer request"}""")
-        val fixture = fixture(listOf(next), 4)
-        val rewritten = history.canonicalize(body(fixture.client), fixture.completed, emptyMap(), fixture.owner)
-        assertTrue(rewritten.omitted.isEmpty())
-        assertNull(history.restoreBaseline(checkNotNull(rewritten.body), fixture.owner).error)
-        assertEquals(bodyText(fixture.expected), rewritten.bodyJson, "in-order canonical bytes stay unchanged")
+        assertCaptured(fixture(listOf(next), 4))
     }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test
     fun `owned callbacks cannot place a descendant before its hidden callback-free parent`() {
-        val fixture = fixture(emptyList(), 0)
-        val rewritten = history.canonicalize(body(fixture.client), fixture.completed, emptyMap(), fixture.owner)
-        assertTrue(rewritten.omitted.isEmpty())
-        assertNull(history.restoreBaseline(checkNotNull(rewritten.body), fixture.owner).error)
-        assertEquals(bodyText(fixture.expected), rewritten.bodyJson)
+        assertCaptured(fixture(emptyList(), 0))
     }
 
     @Test
@@ -116,6 +110,33 @@ internal class CodeModeCanonicalOrderTest {
         assertTrue(
             first.bodyJson == second.bodyJson,
             "no-capture raw callback-free history must emit identical bytes on both passes",
+        )
+        val image = item("""{"role":"user","content":[{"type":"input_image","image_url":"data:synthetic"}]}""")
+        val notices = listOf("one", "two").map { text ->
+            item("""{"type":"custom_tool_call_output","call_id":"parent","name":"exec","output":"$text"}""")
+        }
+        val (parent, child) = fixture(emptyList(), 2).completed
+        parent.update {
+            val read = "callback-parent-0"
+            val result = mapOf(read to CodeModeResult(read, "synthetic result"))
+            copy(
+                accepted = accepted.accepting(result, mapOf(read to listOf(image))),
+                progress = progress.copy(nativeNotifications = notices),
+            )
+        }
+        val calls = callbacks(parent)
+        val shown = prefix + calls.take(2) + image + calls.drop(2)
+        val whole = prefix + emitted(parent, emptyList()) + image + notices + emitted(child, earlierNative)
+        for (history in listOf(shown, whole)) {
+            val rewritten = this.history.canonicalize(body(history), listOf(parent, child))
+            assertEquals(emptyList<CodeModeOmission>(), rewritten.omitted)
+            assertEquals(bodyText(whole), rewritten.bodyJson, "an image and notices keep their one place")
+        }
+        val forged = whole.take(prefix.size + 2) + notices[0] + notices[0] + whole.drop(prefix.size + 5)
+        assertEquals(
+            listOf(parent),
+            this.history.canonicalize(body(forged), listOf(parent, child)).omitted.map { it.record },
+            "a repeated notice the script never sent is not its history",
         )
     }
 
@@ -309,13 +330,7 @@ internal class CodeModeCanonicalOrderTest {
                 ) as JsonObject,
                 outerCallId = id,
                 source = "return 'synthetic';",
-                baseline = CodeModeBaseline(
-                    inputCount = boundary.fullCount,
-                    inputDigest = boundary.fullDigest,
-                    logicalCount = boundary.logicalCount,
-                    logicalDigest = boundary.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(
@@ -332,17 +347,7 @@ internal class CodeModeCanonicalOrderTest {
                     progress = progress.copy(output = "synthetic result"),
                 )
             }
-            repeat(callbacks) { at ->
-                val clientId = "callback-$id-$at"
-                record.update {
-                    val pendingCall = CodeModePending("runtime-$id-$at", clientId, "Read", JsonObject(emptyMap()), true)
-                    copy(progress = progress.copy(pending = progress.pending + pendingCall))
-                }
-                record.update {
-                    val supplied = mapOf(clientId to CodeModeResult(clientId, "synthetic result"))
-                    copy(accepted = accepted.accepting(supplied, emptyMap()))
-                }
-            }
+            record.answered(callbacks)
         }
     }
 
@@ -350,13 +355,6 @@ internal class CodeModeCanonicalOrderTest {
         native + record.origin.outer + item(
             """{"type":"custom_tool_call_output","call_id":"${record.id}","output":"synthetic result"}""",
         )
-
-    private fun callbacks(record: CodeModeRecord): List<JsonElement> = record.progress.pending.flatMap { call ->
-        listOf(
-            item("""{"type":"function_call","call_id":"${call.clientId}","name":"Read","arguments":"{}"}"""),
-            item("""{"type":"function_call_output","call_id":"${call.clientId}","output":"synthetic result"}"""),
-        )
-    }
 
     private fun reasoning(name: String): List<JsonElement> = (0 until 2).map { at ->
         JsonObject(

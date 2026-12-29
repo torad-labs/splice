@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpServerSpec
@@ -22,6 +23,7 @@ import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.sessions.peercontrol.CodexPeerHooks
 import splice.setup.TestHost
+import splice.setup.capability.CapabilityLook
 import splice.setup.mcp.McpHarnessCli
 import splice.storage.config.StatePaths
 import splice.storage.mcp.FileMcpRootsVerdicts
@@ -51,6 +53,8 @@ class McpHarnessSyncTest {
         assertTrue("codex:docs" in found)
         assertFalse("codex:disabled_one" in found)
         assertEquals(setOf(McpHarness.CLAUDE, McpHarness.AGY, McpHarness.CODEX), discovery.detectedHarnesses())
+        // the comment in Codex's file that names a splice address is no server
+        assertEquals(setOf(McpHarness.AGY), syncedAsDoctorReads(home))
     }
 
     @Test
@@ -111,14 +115,8 @@ class McpHarnessSyncTest {
                 else -> null
             }
         }
-        val seams = McpHarnessSyncSeams(
-            osName = "Linux",
-            frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
-            bearerOverride = { "TEST-BEARER" },
-        )
-        val report = McpHarnessSync(home, StatePaths(baseOverride = state, homeDir = home), env, {}, seams)
-            .sync(setOf(McpHarness.AGY))
+        val paths = StatePaths(baseOverride = state, homeDir = home)
+        val report = McpHarnessSync(home, paths, env, {}, OfflineMcp.seams()).sync(setOf(McpHarness.AGY))
         assertEquals(0, report.hostedCount)
         val agyDoc = Json.parseToJsonElement(
             Files.readString(home.resolve(".gemini").resolve("config").resolve("mcp_config.json")),
@@ -153,6 +151,7 @@ class McpHarnessSyncTest {
             val exit = cli.run(listOf("sync", "--import", "--to", "all"))
             assertEquals(0, exit, "stderr=$errLines stdout=$outLines")
             assertSyncedConfigs(home, paths)
+            assertEquals(setOf(McpHarness.AGY, McpHarness.CODEX), syncedAsDoctorReads(home))
             assertStatusRedactsSecrets(home, env, seams)
         }
 
@@ -192,6 +191,12 @@ class McpHarnessSyncTest {
             assertEquals(null, McpHarnessCliArgs().parseSync(listOf("--yes")))
         }
 
+    /** The harnesses `splice doctor` and an upgrade say are synced with Splice MCP. */
+    private fun syncedAsDoctorReads(home: Path): Set<McpHarness> = UserHome.within(home) {
+        val vars = mapOf("HOME" to home.toString(), "SPLICE_STATE_DIR" to tmp.resolve("state").toString())
+        CapabilityLook(EnvReader(vars::get), osName = "Linux").read(topology = null).harness.synced
+    }
+
     private fun seedDiscoveryFixtures(home: Path): Path {
         Files.createDirectories(home.resolve(".gemini").resolve("config"))
         Files.createDirectories(home.resolve(".gemini").resolve("antigravity-cli"))
@@ -215,6 +220,7 @@ class McpHarnessSyncTest {
             home.resolve(".codex").resolve("config.toml"),
             """
             model = "gpt-5"
+            # was http://127.0.0.1:3096/mcp/docs
             [mcp_servers.hotswan]
             command = "node"
             args = ["/opt/hotswan.js"]

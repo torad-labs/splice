@@ -62,6 +62,7 @@ import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
 import splice.desktop.setup.DesktopAct
 import splice.desktop.steer.DesktopSteer
+import splice.desktop.steer.DesktopThreadRelay
 import splice.desktop.steer.SteerDelivery
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
@@ -76,6 +77,7 @@ internal class DesktopRoutes(
     policyTargets: PolicyTargetSource = PolicyTargetSource { ports.desktop },
     /** Where the harness routes find the daemon's harness map: the daemon's own, but a test's fixture. */
     harnessTargets: HarnessTargetSource = HarnessTargetSource { ports.desktop },
+    private val threads: DesktopThreadRelay? = null,
 ) {
     private val jsonBody = JsonBody()
     private val voice = RefusalVoice(DESKTOP_ERROR_PREFIX)
@@ -110,6 +112,7 @@ internal class DesktopRoutes(
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
         route.post("/hooks/steer/receipt") { guard.guarded(call, Door.SESSION) { steerReceipt(call) } }
         route.post("/hooks/steer/idle") { guard.guarded(call, Door.SESSION) { steerIdle(call) } }
+        route.post("/hooks/steer/thread") { guard.guarded(call, Door.SESSION) { threadMail(call) } }
         route.get("/api/desktop/policy") { guard.guarded(call) { policy.read(call) } }
         route.patch("/api/desktop/policy") { guard.guarded(call) { policy.patch(call) } }
         route.get("/api/desktop/harnesses") { guard.guarded(call) { harnesses.read(call) } }
@@ -256,6 +259,35 @@ internal class DesktopRoutes(
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
             }.toString(),
         ).send(call)
+    }
+
+    private suspend fun threadMail(call: ApplicationCall) {
+        opened(call) ?: return
+        val relay = threads ?: return JsonReply(
+            HttpStatusCode.ServiceUnavailable,
+            ControlBodies.errorJson(NOT_OPEN),
+        ).send(call)
+        val body = jsonBody.parse(call)
+        val session = JsonScalars.str(body, "session").orEmpty()
+        val turn = JsonScalars.str(body, "turn").orEmpty()
+        if (session.isBlank() || turn.isBlank()) {
+            val error = ControlBodies.errorJson("session and turn are required")
+            return JsonReply(HttpStatusCode.BadRequest, error).send(call)
+        }
+        val id = JsonScalars.str(body, "id")
+        if (id != null) {
+            relay.report(session, id, body?.get("refused") == JsonPrimitive(true))
+            return JsonReply(HttpStatusCode.NoContent, "").send(call)
+        }
+        val limit = JsonScalars.long(body, "timeout_ms")?.coerceIn(STEER_POLL_MIN_MS, STEER_POLL_MAX_MS)
+        val item = relay.next(session, turn, limit ?: STEER_POLL_DEFAULT_MS)
+            ?: return JsonReply(HttpStatusCode.NoContent, "").send(call)
+        val dispatch = buildJsonObject {
+            put("id", item.id)
+            put("thread", item.thread)
+            put("text", item.text)
+        }
+        JsonReply(HttpStatusCode.OK, dispatch.toString()).send(call)
     }
 
     private suspend fun steerNext(call: ApplicationCall) {

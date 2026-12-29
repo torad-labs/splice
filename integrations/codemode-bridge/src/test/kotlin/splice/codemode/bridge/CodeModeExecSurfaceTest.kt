@@ -36,7 +36,6 @@ class CodeModeExecSurfaceTest : CodeModeBridgeTestSupport() {
         assertEquals(listOf("exec", "wait"), tools.map { it.jsonObject.getValue("name").jsonPrimitive.content })
         val exec = tools[0].jsonObject
         assertEquals("custom", exec.getValue("type").jsonPrimitive.content)
-        assertEquals("exec", exec.getValue("name").jsonPrimitive.content)
         val wait = tools[1].jsonObject
         assertEquals("function", wait.getValue("type").jsonPrimitive.content)
         assertEquals(

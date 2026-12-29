@@ -54,6 +54,8 @@ function warmDrop(previous: Last | undefined, row: Generation) {
 export class Measures {
   private db: Database;
   private totals = new Map<string, number>();
+  /** What the open transaction counted: published once it commits, dropped if it rolls back. */
+  private staged?: Map<string, number>;
 
   constructor(path: string) {
     this.db = new Database(path, { create: true });
@@ -108,7 +110,8 @@ export class Measures {
     const name = metric + "{" + Object.entries(labels).map(([k, v]) => k + "=" + JSON.stringify(v)).join(",") + "}";
     this.db.query("INSERT INTO counters VALUES(?,?) ON CONFLICT(metric) DO UPDATE SET value=value+excluded.value")
       .run(name, count);
-    this.totals.set(name, (this.totals.get(name) ?? 0) + count);
+    const counts = this.staged ?? this.totals;
+    counts.set(name, (counts.get(name) ?? 0) + count);
   }
 
   event(reason: string) { this.add("agy_observer_events_total", { reason }); }
@@ -203,6 +206,16 @@ export class Measures {
   }
 
   record(chat: string, rows: (Generation | { index: number })[], since: number, reset: boolean) {
+    this.staged = new Map();
+    try {
+      this.store(chat, rows, since, reset);
+      for (const [name, count] of this.staged) this.totals.set(name, (this.totals.get(name) ?? 0) + count);
+    } finally {
+      this.staged = undefined;
+    }
+  }
+
+  private store(chat: string, rows: (Generation | { index: number })[], since: number, reset: boolean) {
     this.db.transaction(() => {
       let previous = reset ? undefined : this.previous(chat);
       if (reset) this.event("index_reset");

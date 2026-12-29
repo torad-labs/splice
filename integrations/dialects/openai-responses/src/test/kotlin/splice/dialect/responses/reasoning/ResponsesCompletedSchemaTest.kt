@@ -2,8 +2,6 @@ package splice.dialect.responses.reasoning
 
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -45,10 +43,6 @@ class ResponsesCompletedSchemaTest(@param:TempDir private val state: Path) {
         assertTrue(success.hasToolUse)
         assertEquals(listOf("StructuredOutput"), sink.toolNames)
         assertEquals(completeJson, sink.toolInput.toString())
-        assertEquals(
-            Json.parseToJsonElement(completeJson).jsonObject,
-            Json.parseToJsonElement(sink.toolInput.toString()),
-        )
         assertEquals("", sink.text)
         assertEquals("", success.text.bodyText)
         assertTrue(sink.textBlocks.isEmpty())

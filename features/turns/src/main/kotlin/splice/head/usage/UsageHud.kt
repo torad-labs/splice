@@ -17,7 +17,6 @@ import kotlinx.serialization.json.putJsonObject
 
 internal const val FULL_PCT: Double = 100.0
 
-/** JS switches to exponent notation only below 1e-7 (ECMA-262 Number::toString step 5 bound). */
 private const val JS_DECIMAL_MIN_EXP = -6
 
 /** The HUD payload surface: client-scaled usage with Claude Code's non-standard context fields. */

@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.invariantSeparatorsPathString
 
@@ -84,8 +85,6 @@ internal object ConventionalType {
      *  file, so unlike a stateful `g`-flag scan there is no lastIndex to carry between files. */
     fun hasHit(text: String, pattern: Regex): Boolean = pattern.containsMatchIn(text.replace("`", " "))
 
-    private fun accept(file: File): Boolean = file.isFile
-
     /** `git ls-files -z` at [root], or null when it answers nothing or fails — not a git repository,
      *  among other reasons — the checker's gitListed. */
     private fun gitListed(root: File): List<String>? {
@@ -108,7 +107,7 @@ internal object ConventionalType {
      *  here; [secondCopies] and [audit] are what exclude it. */
     fun textFiles(root: File): List<String> {
         val candidates = gitListed(root) ?: walk(root)
-        return candidates.filter { accept(File(root, it)) }
+        return candidates.filter { File(root, it).isFile }
     }
 
     /** The paths among [files] (relative to [root]) that restate a run of 3+ [types] — SOURCE is
@@ -185,7 +184,7 @@ private class ConventionalTree(private val root: File, sourceLine: String) {
         check(process.exitValue() == 0) { "$label failed under $root: $output" }
     }
 
-    fun audit(): List<String> = ConventionalType.audit(root)
+    fun audit(read: (File) -> String = File::readText): List<String> = ConventionalType.audit(root, read = read)
 }
 
 class ConventionalTypeLawTest {
@@ -267,16 +266,16 @@ class ConventionalTypeLawTest {
     }
 
     // V4-297: a tracked file the law cannot read was counted as "no hit", so a copy behind chmod 000
-    // (or a delete racing git ls-files) was never checked and the law went green over it.
+    // (or a delete racing git ls-files) was never checked and the law went green over it. The failure is
+    // injected: a privileged process reads a chmod 000 file, and the copy in it would red this arm anyway.
     private fun unreadableIsNamed(dir: File, source: String, types: List<String>) {
         val tree = ConventionalTree(dir, source)
         tree.file(DOCS, typesPhrase(types))
-        val docs = File(dir, DOCS)
-        check(docs.setReadable(false, false)) { "chmod 000 did not take on $docs" }
-        try {
-            assertHit(tree.audit(), DOCS) { "a copy the law cannot read must be RED, named" }
-        } finally {
-            docs.setReadable(true, false)
+        val problems = tree.audit { file ->
+            if (file.name == DOCS) throw IOException("permission denied") else file.readText()
+        }
+        assertHit(problems, "$DOCS: unreadable", "permission denied") {
+            "a copy the law cannot read must be RED, named"
         }
     }
 

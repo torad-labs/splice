@@ -32,7 +32,7 @@ internal class NativeGrpcOperationsBridge(
             "delegate/response" -> return delegates.answer(frame)
             "operation/observe", "operation/cancel", "operation/yield", "operation/abandon" -> {
                 val id = requireNotNull(JsonScalars.long(frame, "id"))
-                scope.launch { controls.control(type, id) }
+                return scope.launch { controls.control(type, id) }
             }
             else -> throw IOException("Unknown internal CodeMode frame")
         }

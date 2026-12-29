@@ -1,8 +1,8 @@
 # NO SILENT RESULT HANDLERS — Kotlin Result combinators and Cancellables.discard.
 # Every Result failure handler (`.getOrElse`, `.recover`, `.recoverCatching`, `.onFailure`) must
 # consume the Throwable (not ignore it via `_`/`ignore*`/`expected*`, empty lambda, disguised no-op,
-# or an arrowless lambda that never references `it`). `Cancellables.discard(...)` is forbidden —
-# replace with `HandledFailures.recordResult(result, operation, log)`.
+# a named parameter the body never reads, or an arrowless lambda that never references `it`).
+# `Cancellables.discard(...)` is forbidden — replace with `HandledFailures.recordResult(result, operation, log)`.
 #
 # Zero-argument call_suffix check (`not: has: value_arguments`) structurally distinguishes
 # `Result.getOrElse { ... }` from `List.getOrElse(index) { ... }` and `Map.getOrElse(key) { ... }`.
@@ -67,6 +67,23 @@ rule:
                             stopBy: end
                             kind: simple_identifier
                             regex: '^(_|[Ii]gnore.*|[Ee]xpected.*)$'
+                      # named parameter the body never reads: { err -> fallback }
+                      - all:
+                          - has:
+                              kind: lambda_parameters
+                              has:
+                                kind: variable_declaration
+                                has:
+                                  kind: simple_identifier
+                                  pattern: $E
+                          - not:
+                              has:
+                                kind: statements
+                                has:
+                                  stopBy: end
+                                  all:
+                                    - pattern: $E
+                                    - matches: name-use
                       # arrowless lambda with no reference to `it` (identifier, `$it`, or `it::class`)
                       - all:
                           - not:

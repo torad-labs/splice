@@ -7,8 +7,8 @@
 //   - a main resource the fat jar carries, except one in another package's splice/<x>/ folder and the console's own files;
 //   - a main or testFixtures source whose package is one the worker's modules ship under splice/, or one outside splice.<x>.
 // Everything else (the console, a feature module's code and tests, the gate, docs) leaves the worker as it was.
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gradleModules, readModuleGraph } from "../src/commands/hook.ts";
@@ -18,6 +18,22 @@ import { layout } from "../src/lib/repo.ts";
 const { repoRoot } = layout();
 const modules = gradleModules(repoRoot);
 const graph = readModuleGraph(repoRoot);
+
+const folders: string[] = [];
+afterAll(() => {
+  for (const dir of folders) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A tree holding only [files], judged with the real module list and law unless given others. */
+const tree = (files: Record<string, string>): string => {
+  const root = mkdtempSync(join(tmpdir(), "splice-packaged-"));
+  folders.push(root);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+};
 
 /** The paths that keep the packaged test, each with the text it holds when the judgement has to read it. */
 const KEEPS: Readonly<Record<string, string | undefined>> = {
@@ -71,7 +87,7 @@ const SKIPS: Readonly<Record<string, string | undefined>> = {
   "features/turns/src/main/java/splice/head/AnyJavaFile.java": "package splice.head;\n",
 };
 
-/** None of the example paths is in the tree: each is judged by the text it held before the push, as a deleted file is. */
+/** None of the example paths is in the repository: each is judged by the text it held before the push, as a deleted file is. */
 const before = (path: string): string | undefined => KEEPS[path] ?? SKIPS[path];
 
 const reason = (changed: readonly string[]): string | undefined =>
@@ -80,6 +96,16 @@ const reason = (changed: readonly string[]): string | undefined =>
 describe("a push runs the packaged code-mode test only when it can change what the worker loads", () => {
   test("each path that can change the worker keeps the test, and the reason names it", () => {
     for (const path of Object.keys(KEEPS)) expect(reason([path]), path).toContain(path);
+    // The same file, before and after a push that moves its class to another package. Leaving a package counts as entering it.
+    const moved = "features/turns/src/main/kotlin/splice/head/Moved.kt";
+    const own = "package splice.head\n\nclass Moved\n";
+    const judged = (now: string, was: string) =>
+      packagedTestReason({ root: tree({ [moved]: now, "core/src/main/kotlin/splice/core/Core.kt": "" }), modules, graph, changed: [moved], before: () => was });
+    for (const other of ["package org.slf4j.impl\n\nclass Moved\n", "package splice.core\n\nclass Moved\n"]) {
+      expect(judged(own, other), `from ${other}`).toContain(moved);
+      expect(judged(other, own), `to ${other}`).toContain(moved);
+    }
+    expect(judged("package splice.head.turn\n\nclass Moved\n", own), "a move between packages the worker never loads").toBeUndefined();
   });
 
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
@@ -108,20 +134,16 @@ describe("a push runs the packaged code-mode test only when it can change what t
 });
 
 describe("what the judgement cannot read keeps the packaged test", () => {
-  /** A tree holding only [files], judged with the real module list and law unless given others. */
-  const tree = (files: Record<string, string>): string => {
-    const root = mkdtempSync(join(tmpdir(), "splice-packaged-"));
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, path)), { recursive: true });
-      writeFileSync(join(root, path), text);
-    }
-    return root;
-  };
-
   test("an app test keeps it when the packaged run's test list is not a list of class names", () => {
-    const root = tree({ "app/build.gradle.kts": 'val codeModePackagedTest = tasks.register<Test>("codeModePackagedTest") {\n    filter {\n        includeTestsMatching("splice.app.*")\n    }\n}\n' });
     const path = "app/src/test/kotlin/splice/app/AnyDaemonTest.kt";
-    expect(packagedTestReason({ root, modules, graph, changed: [path], before })).toContain(path);
+    const judged = (...includes: string[]) => packagedTestReason({
+      root: tree({ "app/build.gradle.kts": `val codeModePackagedTest = tasks.register<Test>("codeModePackagedTest") {\n    filter {\n        ${includes.join("\n        ")}\n    }\n}\n` }),
+      modules, graph, changed: [path], before,
+    });
+    expect(judged('includeTestsMatching("splice.app.*")')).toContain(path);
+    // One name that can be read does not say what the other include runs.
+    expect(judged('includeTestsMatching("PackagedCodeModeTest")', "includeTestsMatching(other)")).toContain(path);
+    expect(judged('includeTestsMatching("PackagedCodeModeTest")', 'includeTestsMatching("Slf4jProviderTest")')).toBeUndefined();
   });
 
   test("any push keeps it when the law does not list a module the worker runs, since such a module may depend on anything", () => {

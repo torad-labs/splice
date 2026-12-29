@@ -4,7 +4,6 @@
 // or as its own fields.
 package splice.upstream.failure
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
@@ -19,10 +18,10 @@ public data class OpenAiError(val code: String, val type: String, val message: S
 /** Reads the OpenAI error object out of a body or an event. */
 public object OpenAiErrorEnvelope {
     /** The error a reply's [body] carries, or null when the body is no JSON object (a gateway page, plain text). */
-    public fun of(body: String): OpenAiError? = JsonScalars.objectOrNull(envelopes, body)?.let(::of)
+    public fun of(body: String): OpenAiError? = ErrorMessage.parsed(body)?.let(::of)
 
     /** The raw nested object for providers which add their own structured fields. */
-    public fun nested(body: String): JsonObject? = JsonScalars.objectOrNull(envelopes, body)?.let(::nested)
+    public fun nested(body: String): JsonObject? = ErrorMessage.parsed(body)?.let(::nested)
 
     public fun nested(obj: JsonObject): JsonObject? = obj["error"] as? JsonObject
 
@@ -41,10 +40,4 @@ public object OpenAiErrorEnvelope {
         JsonScalars.str(error, "type").orEmpty(),
         JsonScalars.str(error, "message"),
     )
-}
-
-/** Bodies are the provider's, so they are read leniently. */
-private val envelopes = Json {
-    isLenient = true
-    ignoreUnknownKeys = true
 }

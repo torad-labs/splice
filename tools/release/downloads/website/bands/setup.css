@@ -49,8 +49,6 @@
 .su-lab p { margin: 0; min-width: 0; }
 .su-lab code { font: 500 var(--su-ts)/1.3 var(--font-data); color: var(--text); background: var(--obj-sunk); border: .1rem solid var(--track-line); border-radius: var(--r-in); padding: var(--pg-sp-1) var(--pg-sp-1); }
 .su-lab .chip { margin: 0 0 0 .2em; vertical-align: middle; font-size: var(--su-ts); }
-/* "you use" travels with its chip, so a narrow line never leaves the chip alone under the sentence */
-.su-nw { white-space: nowrap; }
 .su-map { flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--pg-sp-3); padding: var(--pg-sp-3) var(--cast) var(--cast) 0; }
 /* a terminal stands as tall as its own lines, centred beside its column. When the column is the shorter, its rows take the difference between
    them, each row's content centred, so the column ends where the terminal does */
@@ -89,8 +87,6 @@
 .su-prov { font: 400 var(--su-ts)/1.3 var(--font-name); color: var(--text-mute); }
 .su-cm { display: flex; align-items: center; gap: var(--pg-sp-2); font: 500 var(--su-ts)/1.3 var(--font-data); }
 .su-cmod { color: var(--text); white-space: nowrap; }
-.su-wb { flex: 1; min-width: 0; }
-.su-cwin { font-weight: 500; color: var(--text-mute); }
 
 /* the terminal: a sunk window with its own Copy, the console's cast */
 .su-term { align-self: center; display: flex; flex-direction: column; min-width: 0; background: var(--obj-sunk); border: var(--ink-w) solid var(--ink); border-radius: var(--r-obj); box-shadow: var(--cast) var(--cast) 0 var(--ink); }
@@ -117,7 +113,6 @@
 .su-pc { flex: none; color: var(--text); }
 .su-mask { letter-spacing: .14em; color: var(--text); }
 .su-cur { display: inline-block; width: .6em; height: 1.15em; align-self: center; background: var(--text); opacity: .8; }
-.su-pk { padding-left: calc(1ch + .8em); }
 .su-pick { display: flex; flex-direction: row; flex-wrap: wrap; gap: .3em 1.4em; min-width: min(100%, 16em); padding: .45em .8em; border: .1rem solid var(--track-line); border-radius: var(--r-in); background: var(--obj); }
 .su-pi { display: flex; align-items: center; gap: .7em; color: var(--text-mute); }
 .su-pi.on { color: var(--text); }
@@ -254,15 +249,3 @@
   .su-cs code + code { display: none; }
 }
 /* Setup band spans the full 108rem container cleanly without an empty left sidebar. */
-
-/* beside the window the head's drawing stands between two lengths of its cable, one from the line above it and one down to the foot of the column, so
-   neither length is long: the drawing keeps to the middle of a column that is taller than the head's text */
-@container pg (min-width: 1280px) {
-  #setup .pg-split > .pg-head > .pg-art { margin-top: var(--pg-sp-4); }
-  #setup .pg-split > .pg-head > .pg-art::before { content: ""; flex: 1 1 auto; min-height: var(--pg-sp-4); width: 8px; margin-left: calc(var(--pg-ax, 9%) - 4px); background: linear-gradient(var(--pg-cable), var(--pg-cable)) 50% 0 / 1.5px 100% no-repeat, radial-gradient(circle, var(--pg-dot, var(--claude)) 0 2.6px, transparent 3.2px) 50% 0 / 8px 8px no-repeat; }
-  #setup .pg-split > .pg-head > .pg-art > svg { flex: none; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  @container pg (min-width: 1280px) { #setup .su-art.pg-on::before { animation: pg-lane 11s linear infinite; animation-delay: -5s; } }
-  .pg-away #setup .su-art::before { animation-play-state: paused !important; }
-}

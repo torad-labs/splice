@@ -9,6 +9,7 @@ import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaFull
 import splice.core.usage.QuotaFullWindow
 import splice.core.usage.QuotaSnapshot
+import splice.core.usage.QuotaWindow
 
 /** Masked account state for status, doctor and control surfaces. */
 public data class AccountView(
@@ -80,20 +81,8 @@ internal class AccountViewing(private val at: Long, private val model: String?) 
             plan = snapshot?.plan,
             available = AccountAvailability.available(account, at, model),
             quota = AccountQuotaReading(
-                fiveHour = AccountWindowReading(
-                    usedPercent = snapshot?.fiveHour?.usedPercent,
-                    resetEpochSeconds = snapshot?.fiveHour?.resetsAt,
-                    // V4-132 (GET /api/accounts, FEATURES.md §4.5): the window's own reported LENGTH,
-                    // dropped by every projection before this row even though QuotaWindow has carried it
-                    // since Quota.kt:14 — a provider that reports a 30-day period (Grok) or a 7-day one
-                    // must not be rendered as though both were the same "weekly" bar.
-                    windowSeconds = snapshot?.fiveHour?.windowSeconds,
-                ),
-                sevenDay = AccountWindowReading(
-                    usedPercent = snapshot?.sevenDay?.usedPercent,
-                    resetEpochSeconds = snapshot?.sevenDay?.resetsAt,
-                    windowSeconds = snapshot?.sevenDay?.windowSeconds,
-                ),
+                fiveHour = reading(snapshot?.fiveHour),
+                sevenDay = reading(snapshot?.sevenDay),
                 observedAtEpochSeconds = snapshot?.observedAtEpochSeconds,
                 sevenDayModels = snapshot?.models.orEmpty(),
                 noUsageAtEpochSeconds = snapshot?.takeIf { it.answeredEmpty }
@@ -111,6 +100,12 @@ internal class AccountViewing(private val at: Long, private val model: String?) 
             ),
         )
     }
+
+    /** [window] as the surfaces read it, every field unknown when none was reported. It carries the window's own
+     *  reported length (GET /api/accounts, FEATURES.md §4.5): a provider that reports a 30-day period (Grok) must not be
+     *  drawn as though it were the same weekly bar as a 7-day one. */
+    private fun reading(window: QuotaWindow?) =
+        AccountWindowReading(window?.usedPercent, window?.resetsAt, window?.windowSeconds)
 
     /** The window the selector passes the login over for, by its own test ([AccountAvailability.exhausted]). */
     private fun readsFull(snapshot: QuotaSnapshot?): QuotaFull? = listOfNotNull(

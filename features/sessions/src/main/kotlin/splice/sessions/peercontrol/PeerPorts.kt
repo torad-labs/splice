@@ -12,6 +12,9 @@ import splice.core.harness.HarnessCatalog
 import splice.core.topology.ShareConfig
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
+import splice.sessions.peer.journal.AcknowledgedMessage
+import splice.sessions.peer.journal.AcknowledgedRange
+import splice.sessions.peer.journal.PeerThreadTicket
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Path
@@ -77,8 +80,21 @@ public interface PeerMail {
 
     public fun counts(name: String): InboxCounts
 
-    /** Moves the read cursor to [through]; the cursor as it then stands. */
-    public fun ack(name: String, through: Long): Long
+    /** Moves the read cursor to [through]; the part of the journal this call moved it past, which no other call
+     *  answers. */
+    public fun ack(name: String, through: Long): AcknowledgedRange
+
+    /** The messages a Desktop chat acknowledged with [ack], in seq order: never one that was read another way. */
+    public fun acknowledged(name: String): List<AcknowledgedMessage> = emptyList()
+
+    /** Keeps that the writer of [name]'s acknowledged message [seq] needs no more word of it. */
+    public fun told(name: String, seq: Long) {}
+
+    /** Latest Project thread dispatch, independent of the read cursor and any eventual receipt. */
+    public fun threadTicket(name: String): PeerThreadTicket?
+
+    /** Persist the handoff before exposing its payload to the main chat. */
+    public fun recordThreadTicket(name: String, ticket: PeerThreadTicket)
 
     /** The last seq acknowledged for [name], or 0. */
     public fun readCursor(name: String): Long = 0L
@@ -86,8 +102,8 @@ public interface PeerMail {
     /** The seq of [msgId] in [name]'s journal, or null when not journaled yet. */
     public fun seqOfMessage(name: String, msgId: String): Long? = null
 
-    /** Advances [name]'s read cursor through the seq of [msgId], or null when [msgId] is not journaled yet. */
-    public fun ackMessage(name: String, msgId: String): Long? = null
+    /** A Desktop command settled the original [seq], not an explicit inbox acknowledgement. */
+    public fun ackMessage(name: String, seq: Long): Long
 
     /** The `sent/{msgId}` answer: `{msgId, to, at, outcome, receipt}`, or null when this peer sent no such id. */
     public fun sent(name: String, msgId: String): JsonObject?

@@ -64,15 +64,20 @@ internal class ProjectsMigrationPlan(private val parkSuffix: String) {
         val parkedName = target.resolveSibling("${target.fileName}$parkSuffix")
         return when {
             !Files.exists(target, NOFOLLOW_LINKS) -> null.also { hardLinks.add(target to entry) }
-            Files.isSameFile(target, entry) -> null
+            sameInode(target, entry) -> null
             !Files.exists(parkedName, NOFOLLOW_LINKS) -> null.also {
                 hardLinks.add(parkedName to entry)
                 parked.add(parkedName)
             }
-            Files.isSameFile(parkedName, entry) -> null
+            sameInode(parkedName, entry) -> null
             else -> "'${target.fileName}' and its parked copy '${parkedName.fileName}' both already exist globally"
         }
     }
+
+    /** Whether [path] is another name of [entry]'s own inode. A symlink to [entry] is not: once the head's tree is a
+     *  link to the global one, it would point at itself. */
+    private fun sameInode(path: Path, entry: Path): Boolean =
+        Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.isSameFile(path, entry)
 
     // Divergence C: a symlink is recreated with its target string verbatim; one already there with
     // the identical target is done; a different one parks, like a file.

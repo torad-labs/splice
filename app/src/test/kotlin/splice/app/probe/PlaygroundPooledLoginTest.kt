@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.auth.WiredAccount
@@ -52,7 +54,7 @@ class PlaygroundPooledLoginTest {
                 extraHeaders = CredentialHeaders { mapOf("x-synthetic-login" to "two") },
             ),
         )
-        val pool = AccountPool(
+        fun pool(signedIn: Boolean) = AccountPool(
             logins.map { login ->
                 PoolAccount(
                     label = login.label,
@@ -60,30 +62,41 @@ class PlaygroundPooledLoginTest {
                     auth = login.auth,
                     quota = AccountQuotaSource { null },
                     cooldown = RateLimitCooldown(ElapsedClock { 0L }),
+                    credentialPresent = signedIn,
                     extraHeaders = login.extraHeaders,
                 )
             },
             WallClock { System.currentTimeMillis() },
         ).also { it.order = listOf("two", "one") }
-        val registry = registered(root).also { it.logins("claudex", pool, logins) }
+        val registry = registered(root).also { it.logins("claudex", pool(signedIn = true), logins) }
         var sent: HttpRequestData? = null
         val engine = MockEngine { request ->
             sent = request
             respond(content = "{}", status = HttpStatusCode.OK)
         }
 
-        val probe = UpstreamPlaygroundProbe(registry, HttpClient(engine))
+        engine.use {
+            HttpClient(engine).use { client ->
+                val probe = UpstreamPlaygroundProbe(registry, client)
+                val outcome = probe.run(PlaygroundHead("claudex", one), "hi", null)
 
-        val outcome = probe.run(PlaygroundHead("claudex", one), "hi", null)
+                val request = requireNotNull(sent)
+                assertEquals("Bearer two-token", request.headers["Authorization"], "the next turn's login")
+                val provider = requireNotNull(registry["claudex"])
+                provider.extraHeaders(two.credentials()).forEach { (name, value) ->
+                    assertEquals(value, request.headers[name], "the provider's own header $name for that login")
+                }
+                assertEquals("two", request.headers["x-synthetic-login"], "the login's own headers ride on top")
+                val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
+                assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
 
-        val request = requireNotNull(sent)
-        assertEquals("Bearer two-token", request.headers["Authorization"], "the next turn's login, not the default")
-        val provider = requireNotNull(registry["claudex"])
-        provider.extraHeaders(two.credentials()).forEach { (name, value) ->
-            assertEquals(value, request.headers[name], "the provider's own header $name for that login")
+                // With every login of the pool signed out, the send says so and never goes as the default login.
+                sent = null
+                registry.logins("claudex", pool(signedIn = false), logins)
+                val closed = PlaygroundFixture.failure(probe.run(PlaygroundHead("claudex", one), "hi", null))
+                assertTrue("no login of 'claudex' can serve" in closed.message, closed.message)
+                assertNull(sent, "nothing was sent")
+            }
         }
-        assertEquals("two", request.headers["x-synthetic-login"], "the login's own headers ride on top")
-        val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
-        assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
     }
 }

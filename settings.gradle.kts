@@ -132,7 +132,7 @@ project(":quality-compiler-plugin").projectDir = file("quality/compiler-plugin")
 // holds a mode.toml, found by listing the folder. A mode is never listed here by hand: dropping its folder in is
 // adding it.
 project(":modes-api").projectDir = file("modes/api")
-file("modes").listFiles().orEmpty()
+checkNotNull(file("modes").listFiles()) { "the modes folder ${file("modes")} cannot be listed, so no mode was found" }
     .filter { it.resolve("mode.toml").isFile }
     .sortedBy { it.name }
     .forEach { folder ->

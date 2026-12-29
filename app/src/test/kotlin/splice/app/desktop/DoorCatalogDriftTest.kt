@@ -130,10 +130,10 @@ internal class DoorCatalogDriftTest {
         assertTrue(withContext(Dispatchers.IO) { build.entered.await(WAIT_MS, TimeUnit.MILLISECONDS) })
         caller.cancel()
         build.released.countDown()
-        awaitUntil("the catalog and Desktop's list leave the provider signed out") {
-            credentialBeat.beat()
-            catalogProviders() == setOf("xai") && desktopModels() == setOf(XAI)
-        }
+        // Desktop's file alone, and no beat: a beat or a read of the catalog publishes again by itself, which would
+        // hide a publication that was lost with its caller.
+        awaitUntil("Desktop's list leaves the provider signed out") { desktopModels() == setOf(XAI) }
+        assertEquals(setOf("xai"), catalogProviders())
         assertEquals(listOf(XAI), doorModels())
     }
 

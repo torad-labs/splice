@@ -31,7 +31,7 @@ public class TeamApi(
     /** Sets `{"commands": [names]}` for [team], or takes its commands back with `{"commands": null}`, and answers
      *  `{"team", "commands"}` as they now stand. */
     public suspend fun set(team: String, body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer {
-        val name = team.trim().takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }
+        val name = TeamName(team).read()?.takeIf(String::isNotEmpty)
             ?: return refused("the team must be a name, as in core")
         val asked = body?.get(COMMANDS_FIELD) ?: return refused("name the team's commands, as in [\"claude-x\"]")
         val read = if (asked is JsonNull) null else commandNames.read(asked, everyAllowed = false)
@@ -48,6 +48,12 @@ public class TeamApi(
     }
 
     private fun refused(why: String): ServerAnswer = ServerAnswer.Refused(HttpStatusCode.BadRequest, why)
+}
+
+/** A team's name as a request [given] it, wherever a team is named: a person's settings or the team's own. */
+internal class TeamName(private val given: String) {
+    /** The name without the space around it, "" when there is none; null when it holds a control character. */
+    fun read(): String? = given.trim().takeIf { it.none(Char::isISOControl) }
 }
 
 // The field every team answer names its team in.

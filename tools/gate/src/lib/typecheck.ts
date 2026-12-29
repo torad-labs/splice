@@ -75,7 +75,7 @@ export function trackedSources(root: string): string[] {
   return r.stdout.split("\0").filter((p) => p !== "").sort();
 }
 
-/** The tracked file a line tsc listed names, read from the end, or undefined for any other file. tsc lists each file by
+/** The tracked file an absolute path tsc printed names, read from the end, or undefined for any other file. tsc lists each file by
  *  its absolute path where it ran: `/private/var/…` for `/var/…` on macOS, and the other machine's copy of the tree
  *  when the host's bunx sent the compiler to one (Nov 19, 2026: every program then loaded "zero" files here). */
 function trackedPathOf(line: string, tracked: ReadonlySet<string>): string | undefined {
@@ -125,10 +125,11 @@ export function wall(root: string, config: TypecheckConfig = loadConfig(root)): 
   for (const res of results) {
     for (const f of res.files) covered.add(f);
     for (const d of res.diagnostics) {
-      const file = DIAGNOSTIC.exec(d)?.[1];
+      const named = DIAGNOSTIC.exec(d)![1]!;
+      const file = isAbsolute(named) ? trackedPathOf(named, trackedSet) : named;
       if (file === undefined || !trackedSet.has(file)) continue; // the gate judges tracked content
       const seen = byFile.get(file) ?? new Set<string>();
-      seen.add(d); // a file in two programs reports the same diagnostic twice
+      seen.add(file + d.slice(named.length)); // a file in two programs reports the same diagnostic twice
       byFile.set(file, seen);
     }
   }

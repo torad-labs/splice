@@ -122,7 +122,9 @@ The MCP equivalents are `post_peer_update` and `read_peer_updates`. Use the loca
 
 Project mail (`dp-`) enters an active turn or waits in the chat’s inbox for the next turn.
 A held receipt means wait, not resend. The chat can read and acknowledge mail even after its
-program restarts. Neither sending mail nor recovering the inbox opens Desktop.
+program restarts. Its writer then gets a `delivered` receipt, also when the daemon stops first or the
+writer's inbox can't be reached: the next daemon to start sends it. Until it arrives, `splice peer status` already
+shows the acknowledgment. Neither sending mail nor recovering the inbox opens Desktop.
 
 A progress receipt says `woke: false`. It never starts a turn or invokes a webhook. For questions, failures requiring action, work assignments, decisions, final handoffs and any uncertainty, use `send_peer_message` or `splice peer send` immediately. Explicit wake subscriptions and human sends remain independent of progress. See the [optional local job readers](../tools/probes/agy-observer/README.md).
 
@@ -523,6 +525,7 @@ journal too.
 | `<settings dir>/peers/<name>/webhook.secret.<id>` and `webhook.bearer.<id>` | the same two for one webhook, named in `peer.json` beside its URL, so a push to one receiver never carries another's; the ones before the last `set` stay until the next |
 | `<state dir>/peers/<name>/journal.jsonl` | what the peer received, rotated at 50 MiB |
 | `<state dir>/peers/<name>/outbox.jsonl` | one line per send, with its id, the size and the SHA-256 of the text, never the text |
+| `<state dir>/peers/<name>/acknowledged.json` | the messages a Desktop Project chat acknowledged, by id, and whether each writer's receipt went |
 | `<state dir>/peers/<name>/codex.cursor` | a codex peer's last message handed to its thread |
 | `<state dir>/peer-host/host.json`, `host.lock` and `start/<name>` | the one process that serves every peer, and the peers asked of it |
 | `~/.claude/sessions/<pid>.json` and its `.key` | the registry record that makes the peer visible to Claude Code |

@@ -81,7 +81,7 @@ object AckingDaemon {
         var seen = 0L
         for (n in 0 until ACKS) {
             seen = look(mail, seen)
-            seen = maxOf(seen, mail.ack(PEER, first + n * racers))
+            seen = maxOf(seen, mail.ack(PEER, first + n * racers).through)
             seen = look(mail, seen)
         }
     }

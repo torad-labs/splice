@@ -280,6 +280,7 @@ sibling, which is then renamed over the target.
   journal.jsonl                             inbound messages and receipts (C's journal; written only by the helper)
   outbox.jsonl                              sends made as this peer (C's log; written only by the daemon)
   read.cursor                               last seq the reader acknowledged (daemon writes)
+  acknowledged.json                         a Desktop chat's acknowledged messages by id, and whose receipt went (daemon writes)
   webhook.cursor                            last seq the webhook finished, pushed or failed (helper writes)
   helper.json                               {"pid":..,"procStart":"..","socket":"..","startedAt":..,"version":".."} (helper writes)
   helper.log                                counts and errors, never text or keys (helper writes)

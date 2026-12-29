@@ -32,7 +32,7 @@ import splice.core.failure.Position
 import splice.core.usage.PlanLimit
 import splice.core.usage.PlanLimits
 import splice.core.util.LocalTimeText
-import splice.upstream.CLIENT_STOP_PHRASES
+import splice.upstream.clientStopPhrases
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
@@ -94,7 +94,7 @@ class UpstreamClientPlanLimitTest {
         assertTrue(text.contains(LocalTimeText().at(reset)), "the reset in the machine's zone: $text")
         assertFalse(ISO_INSTANT.containsMatchIn(text), "the reset is said as a person reads it, not as ISO: $text")
         assertFalse(text.contains('—'), "no em dash in text the client shows: $text")
-        CLIENT_STOP_PHRASES.forEach { phrase ->
+        clientStopPhrases.forEach { phrase ->
             assertFalse(text.lowercase().contains(phrase), "'$phrase' would end a persistent client's wait: $text")
         }
         assertEquals(text, "[splice] " + line.sentence, "the trace says what the client reads")

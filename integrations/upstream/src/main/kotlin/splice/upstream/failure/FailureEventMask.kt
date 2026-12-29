@@ -15,11 +15,11 @@ public class FailureEventMask(private val sent: SentKey) {
     /** [event] with the key masked out of what it says about a failure, or [event] itself when it reports none. The
      *  `type` and `code` a reader classifies it by stay as sent, and so does an answer carried beside the error. */
     public fun masked(event: JsonObject): JsonObject {
-        val response = event[RESPONSE] as? JsonObject
+        val response = event[RESPONSE_FIELD] as? JsonObject
         val failed = JsonScalars.str(event, "type") in FAILED_TYPES || reported(event) || reported(response)
         if (!failed) return event
         val own = event.mapValues { (name, value) -> field(name, value) }
-        return JsonObject(if (response == null) own else own + (RESPONSE to carried(response)))
+        return JsonObject(if (response == null) own else own + (RESPONSE_FIELD to carried(response)))
     }
 
     private fun reported(holder: JsonObject?): Boolean = holder?.get(ERROR_EVENT).let { it != null && it != JsonNull }
@@ -37,7 +37,7 @@ public class FailureEventMask(private val sent: SentKey) {
     }
 }
 
-private const val RESPONSE = "response"
+private const val RESPONSE_FIELD = "response"
 
 /** The events that report a failure in their own fields, with no error object (ResponsesReplies.error). */
 private val FAILED_TYPES = setOf(ERROR_EVENT, "response.error", "response.failed")

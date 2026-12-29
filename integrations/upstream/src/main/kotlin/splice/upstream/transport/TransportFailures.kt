@@ -111,7 +111,7 @@ internal const val MAX_CAUSE_DEPTH = 8
 /** How one client waits and dates. RetryEngine says how long each wait is; this is where a post with no turn around it
  *  sleeps it. HD-19: every sleep goes through [waiter], so a test replaces the WAIT without re-authoring what decides
  *  it, and a recording waiter turns a schedule into an assertion on a list. */
-public class RetryPacing(
+public data class RetryPacing(
     internal val waiter: Waiter = ProcessWaiter(),
     /** The wall clock this client dates a failed answer by (failure-handling slice 3): a Retry-After date or a reset a
      *  provider names is read against the instant the answer came, and so is the hold it arms. One clock, so a head

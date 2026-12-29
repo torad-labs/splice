@@ -17,7 +17,7 @@ import splice.core.failure.LiftSource
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.VoiceFacts
-import splice.upstream.CLIENT_STOP_PHRASES
+import splice.upstream.clientStopPhrases
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -69,7 +69,7 @@ class AccountExhaustedMessageZoneTest {
             val line = said(reset, "Asia/Kolkata")
 
             assertFalse('—' in line, "no em dash in text the client shows: $line")
-            CLIENT_STOP_PHRASES.forEach { phrase ->
+            clientStopPhrases.forEach { phrase ->
                 assertFalse(phrase in line.lowercase(), "'$phrase' would end a persistent client's wait: $line")
             }
         }

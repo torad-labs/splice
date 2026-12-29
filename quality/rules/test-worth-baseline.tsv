@@ -1776,7 +1776,7 @@ no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/Head
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/PooledLimitRecoveryTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/ProcSocketRowsTest.kt	3
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/RequestBodyBytesTest.kt	1
-no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	2
+no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/SendQueuesTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TearLineTest.kt	4
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransientRetryAfterTest.kt	1
 no-entrance	integrations/upstream/src/test/kotlin/splice/upstream/transport/TransportFaultLineTest.kt	9

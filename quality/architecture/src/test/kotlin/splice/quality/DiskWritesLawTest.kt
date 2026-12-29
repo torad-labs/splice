@@ -741,6 +741,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.writeString(" to 2,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/login/LoginOutcomeFile.kt" to mapOf(
+        "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
     // Terminal launch profiles (issue #791): a profile's own Claude folder, rebuilt before each `--profile` launch: its

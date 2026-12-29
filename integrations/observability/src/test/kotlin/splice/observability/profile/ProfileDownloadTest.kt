@@ -36,7 +36,18 @@ class ProfileDownloadTest {
         var now = 1_000L
         val manager = ProfileManager(directory, identity, clock = WallClock { now }, factory = factory)
         try {
+            val pruned = capture(manager)
+            now += ProfileLimits.ARTIFACT_RETENTION_MS + 1
             val id = capture(manager)
+            assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+                while (Files.exists(directory.resolve("$pruned.profile"))) {
+                    check(!Thread.currentThread().isInterrupted)
+                    Thread.yield()
+                }
+            }
+            val status = manager.status(pruned)
+            assertEquals("""["artifact_expired"]""", status.getValue("issues").toString())
+            release(status)
             val reader = checkNotNull(manager.openArtifact(id))
             reader.use {
                 val second = checkNotNull(manager.openArtifact(id))

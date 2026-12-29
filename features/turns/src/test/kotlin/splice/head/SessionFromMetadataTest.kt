@@ -19,8 +19,6 @@ import splice.core.auth.Credentials
 import splice.core.auth.ForeignHostLog
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.failure.HeadVoice
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
 import splice.core.perf.TurnPerf
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
@@ -103,11 +101,7 @@ class SessionFromMetadataTest {
     private fun provider() = TestResponsesProvider(
         tuning = ProviderTuning(
             name = ProviderName(key = "codex", label = "claudex"),
-            catalog = ModelCatalog(
-                discoveryPrefix = "claude-codex--",
-                models = listOf(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000)),
-                defaultContextWindow = 272_000,
-            ),
+            catalog = solCatalog(),
             pinnedModel = "gpt-5.6-sol",
             auth = SessionFromMetadataAuth(),
             locations = ProviderLocations(baseUrl = "http://127.0.0.1"),

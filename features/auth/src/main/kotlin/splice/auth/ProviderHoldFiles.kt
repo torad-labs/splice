@@ -1,6 +1,8 @@
 // NEW: V4-412. Where each head's provider hold lives in the state dir. Two kinds of file, never
 // shared: the head's own (its single-account cooldown) and one per pool account, named by head and
-// label, so one account's refusal never reads as its sibling's and no two writers rewrite one file.
+// label, so one account's refusal never reads as its sibling's and no two writers rewrite one file. The two are
+// joined by a '%', which neither can hold: joined by a hyphen, the login 'b' of head 'a' and the head 'a-b' had one
+// file, and removing the login erased the head's hold.
 package splice.auth
 
 import splice.auth.claude.ClaudeNativeAuth
@@ -14,6 +16,12 @@ import splice.upstream.retry.ProviderHoldStore
 import splice.upstream.retry.ProviderHoldWithLogin
 import java.nio.file.Files
 import java.nio.file.Path
+
+internal const val HOLD_SUFFIX: String = "-provider-hold.json"
+internal const val LOGIN_HOLD_SUFFIX: String = "-provider-hold-login.json"
+
+/** What joins a head's key and an added account's label in the name of that account's hold files. */
+internal const val HOLD_ACCOUNT_JOIN: String = "%"
 
 public class ProviderHoldFiles(
     private val statePaths: StatePaths,
@@ -37,7 +45,7 @@ public class ProviderHoldFiles(
     }
 
     public fun forHead(key: String): ProviderHoldStore =
-        FileProviderHoldStore(statePaths.stateDir.resolve("$key-provider-hold.json"), log)
+        FileProviderHoldStore(statePaths.stateDir.resolve("$key$HOLD_SUFFIX"), log)
 
     public fun forAddedAccount(key: String, label: String): FileProviderHoldStore =
         FileProviderHoldStore(added(key, label), log)
@@ -49,7 +57,7 @@ public class ProviderHoldFiles(
                 // Claude Code's own logins share the head's file for the provider's word, one entry per credential.
                 // Each keeps its own hold by its place, named as its quota file is (native%<place>).
                 val place = account.label.replace(':', '%')
-                val login = statePaths.stateDir.resolve("$key-$place-provider-hold-login.json")
+                val login = statePaths.stateDir.resolve("$key-$place$LOGIN_HOLD_SUFFIX")
                 ProviderHoldWithLogin(forHead(key), FileLoginHoldStore(login, log))
             } else {
                 FileProviderHoldStore(added(key, account.label), log)
@@ -71,8 +79,9 @@ public class ProviderHoldFiles(
         )
     }
 
-    private fun added(key: String, label: String): Path = statePaths.stateDir.resolve("$key-$label-provider-hold.json")
+    private fun added(key: String, label: String): Path =
+        statePaths.stateDir.resolve("$key$HOLD_ACCOUNT_JOIN$label$HOLD_SUFFIX")
 
     private fun loginHold(key: String, label: String): Path =
-        statePaths.stateDir.resolve("$key-$label-provider-hold-login.json")
+        statePaths.stateDir.resolve("$key$HOLD_ACCOUNT_JOIN$label$LOGIN_HOLD_SUFFIX")
 }

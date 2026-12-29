@@ -62,8 +62,8 @@ public class SessionOwnership(
     private val configDir: Path,
     private val clock: Clock = Clock.systemUTC(),
     private val log: LogSink = LogSink(DaemonLog::write),
-    /** One monitor per config folder, shared by every instance that writes it: the hook route builds an instance per
-     *  hook, so a lock of the instance's own would let two hooks read the same file and each save without the other. */
+    /** One monitor per config folder. The hook route builds an instance per hook and passes them all its own map, so two
+     *  hooks never read the same file and each save without the other. */
     private val locks: ConcurrentHashMap<Path, Any> = ConcurrentHashMap(),
 ) {
     private val json = SpliceJson.ignoreUnknown
@@ -154,8 +154,12 @@ public class SessionOwnership(
         val written = Cancellables.runCatchingCancellable {
             Files.createDirectories(configDir)
             val staged = Files.createTempFile(configDir, ".splice-sessions", ".tmp")
-            Files.writeString(staged, body.toString())
-            Files.move(staged, file, REPLACE_EXISTING, ATOMIC_MOVE)
+            try {
+                Files.writeString(staged, body.toString())
+                Files.move(staged, file, REPLACE_EXISTING, ATOMIC_MOVE)
+            } finally {
+                val _ = Files.deleteIfExists(staged)
+            }
         }
         written.exceptionOrNull()?.let { cause ->
             val why = SafeFailureText.render(cause)

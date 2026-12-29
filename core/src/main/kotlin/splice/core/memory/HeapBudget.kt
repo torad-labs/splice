@@ -21,11 +21,10 @@ public class HeapBudget(
     heapLimitBytes: Long,
     budgetBytes: Long = 0L,
 ) : HeapReservations() {
-    override val limitBytes: Long = minOf(
-        (heapLimitBytes - minOf(HEAP_RESIDENT_BYTES, heapLimitBytes / 2)).coerceAtLeast(1L),
-        (heapLimitBytes / HEAP_LEDGER_DIVISOR).coerceAtLeast(1L),
-    ).let { if (budgetBytes > 0L) minOf(it, budgetBytes) else it }
-    private val ledger = HeapLedger(limitBytes)
+    internal override val ledger: HeapLedger = HeapLedger(
+        (heapLimitBytes / HEAP_LEDGER_DIVISOR).coerceAtLeast(1L)
+            .let { if (budgetBytes > 0L) minOf(it, budgetBytes) else it },
+    )
 
     /** What the listeners admit requests against together: the part of this ledger that leaves a quarter of the heap
      *  free beside the resident allowance. At 1.5 GiB and over the ledger's half already leaves that quarter, so
@@ -43,16 +42,6 @@ public class HeapBudget(
 
     /** Process availability is sufficient to retry a root reservation, never a saturated child reservation. */
     public val available: StateFlow<Long> = ledger.available
-
-    override fun readShare(): HeapReadView = HeapReadView(ledger.readShare())
-
-    override fun reserve(bytes: Long): HeapLease? = ledger.reserve(bytes)
-
-    override fun reserve(bytes: Long, category: HeapCategory, state: HeapOwnerState): HeapLease? =
-        ledger.reserve(bytes, category, state)
-
-    override fun observe(estimatedRetainedBytes: Long, category: HeapCategory, state: HeapOwnerState): HeapObservation =
-        ledger.observe(estimatedRetainedBytes, category, state)
 
     /** One process-root snapshot. It contains no owner, payload or content-derived identity. */
     public fun retentionSnapshot(): HeapRetentionSnapshot = ledger.retentionSnapshot()

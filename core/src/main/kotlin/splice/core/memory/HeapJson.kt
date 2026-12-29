@@ -14,13 +14,28 @@ private const val JSON_REFERENCE_BYTES = 16L
 
 /** Conservative object, map-entry, reference and UTF-16 payload weights, not JVM live-byte measurements. */
 public object HeapJson {
-    public fun bytes(value: JsonElement): Long = when (value) {
-        is JsonPrimitive -> text(value.content)
-        is JsonArray -> value.fold(JSON_OWNER_BYTES) { total, child ->
-            add(total, add(JSON_REFERENCE_BYTES, bytes(child)))
+    /** Walks an explicit stack: opaque client JSON may nest deeper than a thread's call stack. */
+    public fun bytes(value: JsonElement): Long {
+        var total = 0L
+        val pending = ArrayDeque(listOf(value))
+        while (pending.isNotEmpty()) {
+            val next = pending.removeLast()
+            total = add(total, own(next))
+            when (next) {
+                is JsonPrimitive -> Unit
+                is JsonArray -> pending.addAll(next)
+                is JsonObject -> pending.addAll(next.values)
+            }
         }
-        is JsonObject -> value.entries.fold(JSON_OWNER_BYTES) { total, entry ->
-            add(total, add(JSON_OWNER_BYTES, add(text(entry.key), bytes(entry.value))))
+        return total
+    }
+
+    /** What [element] holds itself, without the elements inside it. */
+    private fun own(element: JsonElement): Long = when (element) {
+        is JsonPrimitive -> text(element.content)
+        is JsonArray -> JSON_OWNER_BYTES + element.size * JSON_REFERENCE_BYTES
+        is JsonObject -> element.keys.fold(JSON_OWNER_BYTES) { total, key ->
+            add(total, add(JSON_OWNER_BYTES, text(key)))
         }
     }
 

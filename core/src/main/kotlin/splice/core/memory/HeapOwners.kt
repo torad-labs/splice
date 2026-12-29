@@ -9,11 +9,8 @@ import java.lang.ref.Cleaner
 public object HeapOwners {
     private val cleaner = Cleaner.create()
 
-    public fun <O : Any> charge(owner: O, heap: HeapReservations, bytes: Long): HeapLease {
-        val lease = heap.reserve(bytes) ?: throw HeapCapacityException()
-        keep(owner, lease)
-        return lease
-    }
+    public fun <O : Any> charge(owner: O, heap: HeapReservations, bytes: Long): HeapLease =
+        charge(owner, heap, bytes, HeapCategory.UNCLASSIFIED)
 
     /** Categorized acquisition preserves the existing GC-owned lifetime and capacity refusal. */
     public fun <O : Any> charge(owner: O, heap: HeapReservations, bytes: Long, category: HeapCategory): HeapLease {

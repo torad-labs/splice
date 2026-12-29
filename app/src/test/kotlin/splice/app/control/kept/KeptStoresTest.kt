@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.mount.KeptHistoryStores
@@ -62,7 +63,9 @@ class KeptStoresTest {
         val trimmedAt = mutableListOf<Long>()
         var cleared = false
         val liveRepo = object : CodeModeKeptStore {
-            override fun census(): CodeModeKeptCensus = CodeModeKeptCensus(files = 2, bytes = 8, oldestMs = 1_000)
+            // Unlike what the head's own files on disk add up to, so a count taken from the disk reads differently.
+            override fun census(): CodeModeKeptCensus = CodeModeKeptCensus(files = 7, bytes = 700, oldestMs = 500)
+
             override fun trimBefore(beforeMs: Long) {
                 trimmedAt += beforeMs
             }
@@ -76,7 +79,7 @@ class KeptStoresTest {
         }
 
         val kept = CodeModeKept(paths, liveLookup)
-        assertEquals(StoreHeld(files = 3, bytes = 10, oldestMs = 1_000), kept.held())
+        assertEquals(StoreHeld(files = 8, bytes = 702, oldestMs = 500), kept.held(), "live census plus closed file")
 
         val history = KeptHistoryStores(paths, liveLookup)
         assertNull(history.trimBefore(5_000))
@@ -171,6 +174,7 @@ class KeptStoresTest {
         write(dir.resolve("one.json"), "abcd", 1_000)
         Files.setPosixFilePermissions(dir, emptySet())
         try {
+            assumeFalse(Files.isReadable(dir), "this account reads a folder whatever its mode")
             val store = CompactionSummariesKept(paths)
             val failure = runCatching { store.held() }.exceptionOrNull()
             assertTrue(failure != null, "an unreadable directory must throw, not count zero")

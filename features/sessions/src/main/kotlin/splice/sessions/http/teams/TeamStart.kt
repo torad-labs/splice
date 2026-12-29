@@ -93,6 +93,9 @@ public class TeamStart(
     /** How a screen is read for a question asked before the session registers: the drive's own reading. */
     private val choices = ScreenChoices()
 
+    /** How a start that never registered ends. */
+    private val unregistered = UnregisteredPane()
+
     /** The slots a start is under way for, by team id and slot id (the header's ONE START AT A TIME PER SLOT). */
     private val starting: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
 
@@ -173,12 +176,13 @@ public class TeamStart(
         val (team, slot) = member.team to member.slot
         val session = UUID.randomUUID().toString()
         val folder = team.repo.takeIf { it.isNotBlank() && Files.isDirectory(Path.of(it)) } ?: home.toString()
-        val pool = command.gateway?.booksKey ?: slot.head
+        val pool = pool(slot, command)
         if (slot.account != null && !pins.pin(pool, slot.account, session)) {
             return Refusals.reply(HttpStatusCode.Conflict, "$pool has no account named ${slot.account}")
         }
         val bound = store.bind(team.id, mapOf(slot.id to session), held = mapOf(slot.id to slot.session))
         if (bound.slots.none { it.id == slot.id && it.session == session }) {
+            releasePin(slot, session)
             return Refusals.reply(HttpStatusCode.Conflict, "${slot.id} was bound to another session while it started")
         }
         // The flags that make the member a member: the id splice minted, the slot's own name, and its model.
@@ -209,10 +213,13 @@ public class TeamStart(
         val (session, pane) = member.slot.session?.takeIf { s -> registry?.read().orEmpty().none { it.sessionId == s } }
             ?.let { s -> driving.panes.paneFor(s)?.let { s to it } } ?: return null
         return if (driving.terminal.isOpen(pane)) {
-            awaitUp(store, driving, member, session, pane)
+            // the slot holds the session this start is waiting on, so giving it back leaves it open
+            val opened = Located.Member(member.team, member.slot.copy(session = null))
+            awaitUp(store, driving, opened, session, pane)
         } else {
             driving.panes.forget(session)
             store.bind(member.team.id, mapOf(member.slot.id to null), held = mapOf(member.slot.id to session))
+            releasePin(member.slot, session)
             Refusals.reply(
                 HttpStatusCode.Conflict,
                 "${member.slot.id} did not start: its terminal closed",
@@ -241,40 +248,45 @@ public class TeamStart(
         return didNotComeUp(store, driving, member, session, pane)
     }
 
-    private fun didNotComeUp(
+    private suspend fun didNotComeUp(
         store: TeamStore,
         driving: SessionDriver,
         member: Located.Member,
         session: String,
         pane: SessionPane,
     ): JsonReply {
-        // The bottom of the screen, blank lines dropped: the question a prompt is holding on is the last thing on it.
-        val screen = Cancellables.runCatchingCleanup { driving.terminal.screen(pane) }
-            .fold(
-                { it.lines().filter(String::isNotBlank).takeLast(SCREEN_TAIL_LINES).joinToString("\n") },
-                { "(the screen could not be read: ${it.message})" },
-            )
-        val closing = Cancellables.runCatchingCleanup { driving.terminal.close(pane) }
-            .fold({ "" }, { "; its terminal would not close: ${it.message}" })
-        driving.panes.forget(session)
+        val ended = unregistered.end(driving, session, pane)
         giveBack(store, member, session)
         val said = "${member.slot.id} did not start: Claude Code had not registered after ${ARRIVAL_SECONDS}s"
         return JsonReply(
             HttpStatusCode.GatewayTimeout,
             buildJsonObject {
-                put("error", said + closing)
+                put("error", said + ended.closing)
                 // The same fact by name, with the wait as a number: the card says "Waited 45 s" from these two.
                 put("code", NOT_REGISTERED_CODE)
                 put("waited_s", ARRIVAL_SECONDS)
-                put("screen", screen)
+                put("screen", ended.screen)
             }.toString(),
         )
     }
 
     /** The slot as it was before the start: bound to what it held, or open. Only while it still holds [session], the
-     *  one this start bound: a binding made since is kept. */
-    private fun giveBack(store: TeamStore, member: Located.Member, session: String) {
+     *  one this start bound: a binding made since is kept. The account pinned for [session] is let go either way. */
+    private suspend fun giveBack(store: TeamStore, member: Located.Member, session: String) {
         val slot = member.slot.id
         store.bind(member.team.id, mapOf(slot to member.slot.session), held = mapOf(slot to session))
+        releasePin(member.slot, session)
     }
+
+    /** Lets go of the account a start pinned [session] to, once that session will not run. A pin that could not be let
+     *  go is logged: the start's own answer says why the member is not up. */
+    private suspend fun releasePin(slot: TeamSlot, session: String) {
+        if (slot.account == null) return
+        val command = commands.forSelection(slot.head, slot.model) as? StartCommand.Ready ?: return
+        Cancellables.runCatchingCleanup { pins.unpin(pool(slot, command), session) }
+            .onFailure { HandledFailures.record("team_start.release_pin", it) }
+    }
+
+    /** The pool [slot]'s account is in: the gateway provider's its model is served by, else its head's. */
+    private fun pool(slot: TeamSlot, command: StartCommand.Ready): String = command.gateway?.booksKey ?: slot.head
 }

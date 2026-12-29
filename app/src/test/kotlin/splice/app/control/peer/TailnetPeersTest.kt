@@ -46,18 +46,9 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
-import splice.core.util.EnvReader
+import splice.app.control.peerGuardFor
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
-import splice.sessions.peer.helper.HelperFile
-import splice.sessions.peer.helper.HelperFiles
-import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerRegistration
@@ -65,13 +56,7 @@ import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.SendOutcome
-import splice.sessions.peercontrol.PeerParts
-import splice.sessions.peercontrol.PeerServiceSource
-import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peercontrol.TailnetPeerSends
-import splice.sessions.peerhost.PeerMailbox
-import splice.sessions.peerhost.PeerPlaces
-import splice.sessions.peerhost.PeerSupervisor
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
@@ -88,15 +73,10 @@ import splice.share.server.TailscaleCommand
 import splice.share.server.TailscaleReply
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.codemode.ProcessDispatchers
-import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 
-private const val PEER = "harbor"
-private const val SEAT = "0a8e7c2b-5d14-4f3a-9b61-2c7e8d9f0a1b"
-private const val SEAT_NAME = "walk-a"
 private const val MACHINE = "build-box"
 private const val DESK = "desk"
 private const val REMOTE_SEAT = "walk-b"
@@ -600,7 +580,7 @@ class TailnetPeersTest {
         val store = PeerStore(dir.resolve("settings"))
         runBlocking { store.register(PeerRequest(PEER, dir.toString(), sendTo), emptySet()) }
         val session = SessionHere()
-        val mount = PeersMount(parts(dir, store, session), guard(dir, store), tailnet = other)
+        val mount = PeersMount(peerParts(dir, store, session, log), guard(dir, store), tailnet = other)
         return mount to session
     }
 
@@ -638,7 +618,7 @@ class TailnetPeersTest {
         val keyFile = assertInstanceOf(PeerRegistration.Registered::class.java, registered).keyFile
         val key = Files.readString(keyFile).trim()
         val session = SessionHere()
-        val mount = PeersMount(parts(dir, store, session), guard(dir, store), tailnet = other)
+        val mount = PeersMount(peerParts(dir, store, session, log), guard(dir, store), tailnet = other)
         var answer: Pair<Int, JsonObject>? = null
         testApplication {
             application { routing { mount.register(this) } }
@@ -657,24 +637,6 @@ class TailnetPeersTest {
         return reply.status.value to Json.parseToJsonElement(reply.bodyAsText()).jsonObject
     }
 
-    /** The routes' parts as the daemon wires them, with [inbox] where frames leave: [PEER]'s helper.json names this
-     *  process as its running helper, and the session is the one registration in the sessions folder. */
-    private fun parts(dir: Path, store: PeerStore, inbox: PeerOutbox): PeerParts {
-        val state = dir.resolve("state")
-        val sessions = Files.createDirectories(dir.resolve("sessions"))
-        val pid = ProcessHandle.current().pid()
-        Files.writeString(sessions.resolve("$pid.json"), registration(pid, dir.resolve("cc-socks/$pid.sock")))
-        val helpers = HelperFiles()
-        val me = helpers.self(now = 0L)
-        val helper = HelperFile(me.pid, me.procStart, "$dir/run/$PEER.sock", me.startedAt, version = "test")
-        helpers.write(PeerStateFiles(state, PEER), helper)
-        val places = PeerPlaces(dir.resolve("settings"), state, listOf(sessions), runtimeDir = null)
-        val supervisor = PeerSupervisor(store, places, EnvReader { null }, ProcessDispatchers().io(), log)
-        val services = PeerServices(supervisor, PeerMailbox(store, state, log))
-        val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Unknown })
-        return PeerParts(store, registry, inbox, PeerServiceSource { services }, log)
-    }
-
     /** A plain Claude Code session's registration as Claude Desktop's Code tab writes one: [pid] 0 is one that ended,
      *  and a null [socket] one with no inbox. */
     private fun plain(pid: Long, sessionId: String, name: String?, socket: Path?): String = buildJsonObject {
@@ -689,28 +651,7 @@ class TailnetPeersTest {
         socket?.let { put("messagingSocketPath", it.toString()) }
     }.toString()
 
-    /** The session's registration as Claude Code writes one. */
-    private fun registration(pid: Long, socket: Path): String = buildJsonObject {
-        put("pid", pid)
-        put("sessionId", SEAT)
-        put("name", SEAT_NAME)
-        put("kind", "interactive")
-        put("version", "2.1.310")
-        put("peerProtocol", 1)
-        put("messagingSocketPath", socket.toString())
-    }.toString()
-
     /** The guard ControlPlane builds, with [store]'s peers admitted at the peer door. */
-    private fun guard(dir: Path, store: PeerStore) = ControlGuard(
-        MgmtKey(StatePaths(baseOverride = dir.resolve("control"))),
-        ControlAudit(log),
-        log,
-        HeapIngress(
-            JvmHeap.budget,
-            { Knob.MAX_REQUEST_BYTES.count().toInt() },
-            AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-            readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-        ),
-        peers = store,
-    )
+    private fun guard(dir: Path, store: PeerStore) =
+        peerGuardFor(MgmtKey(StatePaths(baseOverride = dir.resolve("control"))), log, store)
 }

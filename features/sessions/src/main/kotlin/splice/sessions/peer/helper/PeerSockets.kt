@@ -9,6 +9,7 @@ package splice.sessions.peer.helper
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.sessions.note.groupOrOthers
 import splice.storage.io.SecureFile
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -16,22 +17,12 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
 
 // why: sun_path holds 108 bytes on Linux, and Claude Code moves a socket path longer than 103 bytes out to /tmp.
 private const val MAX_SOCKET_PATH_BYTES = 103
 
 /** Claude Code's sockets folder under the runtime directory. */
 private const val CLIENT_FOLDER = "cc-socks"
-
-private val GROUP_OR_OTHERS = setOf(
-    PosixFilePermission.GROUP_READ,
-    PosixFilePermission.GROUP_WRITE,
-    PosixFilePermission.GROUP_EXECUTE,
-    PosixFilePermission.OTHERS_READ,
-    PosixFilePermission.OTHERS_WRITE,
-    PosixFilePermission.OTHERS_EXECUTE,
-)
 
 /** A bound inbox socket, or why none could be bound. */
 public sealed class SocketBind {
@@ -95,7 +86,7 @@ public class PeerSockets(runtimeDir: Path?, private val uid: Long?, private val 
                     SecureFile.ownerOnlyDirectory(dir)?.let { "the sockets folder stays open: $it" }
                 !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) -> "the sockets folder is not a directory"
                 Files.getOwner(dir, LinkOption.NOFOLLOW_LINKS).name != user -> "the sockets folder is another user's"
-                Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS).any { it in GROUP_OR_OTHERS } ->
+                Files.getPosixFilePermissions(dir, LinkOption.NOFOLLOW_LINKS).any { it in groupOrOthers } ->
                     "the sockets folder is open to other users"
                 else -> null
             }

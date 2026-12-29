@@ -23,6 +23,7 @@ import splice.core.session.transcript.TranscriptLookup
 import splice.core.session.transcript.TranscriptMessage
 import splice.core.session.transcript.TranscriptPage
 import splice.core.session.transcript.TranscriptRole
+import splice.http.JsonReply
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -53,6 +54,19 @@ class SessionTranscriptOffTest {
         ),
         client = SessionClient(kind = "interactive", version = null),
     )
+
+    /** The whole of what a route says while the view is off: that it is, and where to turn it on. */
+    private fun assertOff(reply: JsonReply) {
+        assertEquals(HttpStatusCode.OK, reply.status)
+        val off = Json.parseToJsonElement(reply.body).jsonObject
+        assertEquals("off", off.getValue("state").jsonPrimitive.content)
+        assertEquals(
+            "Transcript view is off. Turn it on in Request detail.",
+            off.getValue("reason").jsonPrimitive.content,
+        )
+        assertEquals(setOf("state", "reason"), off.keys)
+        assertFalse(reply.body.contains(MARKER))
+    }
 
     @Test
     fun `conversation route checks the hot switch before registry and transcript reads`() {
@@ -99,15 +113,7 @@ class SessionTranscriptOffTest {
             settings = TranscriptViewSettings(SessionTranscriptViewEnabled { enabled }),
         )
         val reply = routes.transcript("session-id", null, 50)
-        assertEquals(HttpStatusCode.OK, reply.status)
-        val off = Json.parseToJsonElement(reply.body).jsonObject
-        assertEquals("off", off.getValue("state").jsonPrimitive.content)
-        assertEquals(
-            "Transcript view is off. Turn it on in Request detail.",
-            off.getValue("reason").jsonPrimitive.content,
-        )
-        assertEquals(setOf("state", "reason"), off.keys)
-        assertFalse(reply.body.contains(MARKER))
+        assertOff(reply)
         assertEquals(0, registryReads)
         assertEquals(0, transcriptReads)
         val sent = routes.sentTexts("session-id", "claudex", setOf("tool"))
@@ -146,15 +152,7 @@ class SessionTranscriptOffTest {
             SessionTranscriptViewEnabled { enabled },
         )
         val reply = routes.page(MARKER, null, 50)
-        assertEquals(HttpStatusCode.OK, reply.status)
-        val off = Json.parseToJsonElement(reply.body).jsonObject
-        assertEquals("off", off.getValue("state").jsonPrimitive.content)
-        assertEquals(
-            "Transcript view is off. Turn it on in Request detail.",
-            off.getValue("reason").jsonPrimitive.content,
-        )
-        assertEquals(setOf("state", "reason"), off.keys)
-        assertFalse(reply.body.contains(MARKER))
+        assertOff(reply)
         assertEquals(0, historyReads)
         assertEquals(0, registryReads)
         enabled = true

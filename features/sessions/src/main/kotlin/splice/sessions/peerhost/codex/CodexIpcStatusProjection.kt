@@ -134,7 +134,8 @@ internal object CodexIpcStatusProjection {
     }
 }
 
-/** Reads arbitrary-order patch objects while skipping unrelated patch values. */
+/** Reads patch objects whose fields come in any order, skipping unrelated patch values and any value too long to be a
+ *  status. */
 internal object CodexIpcPatchProjection {
     public fun projectPatches(parser: JsonParser, generator: JsonGenerator, token: JsonToken) {
         if (token != JsonToken.START_ARRAY) {
@@ -213,7 +214,7 @@ internal object CodexIpcPatchProjection {
     }
 
     private fun readPatchValue(parser: JsonParser, token: JsonToken): PatchValue = when (token) {
-        JsonToken.VALUE_STRING -> CodexIpcProjection.scalarText(parser)?.let(PatchValue::Text) ?: PatchValue.Other
+        JsonToken.VALUE_STRING -> CodexIpcProjection.boundedText(parser)?.let(PatchValue::Text) ?: PatchValue.Other
         JsonToken.START_OBJECT -> readStatusValue(parser)
         JsonToken.NOT_AVAILABLE, JsonToken.END_OBJECT, JsonToken.START_ARRAY, JsonToken.END_ARRAY,
         JsonToken.FIELD_NAME, JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT,
@@ -230,8 +231,11 @@ internal object CodexIpcPatchProjection {
             val name = parser.currentName() ?: CodexIpcProjection.invalid("desktop patch value had an unnamed field")
             val value = parser.nextToken() ?: CodexIpcProjection.invalid("desktop patch value was incomplete")
             if (name == STATUS_TYPE) {
-                type = CodexIpcProjection.scalarText(parser)
-                if (type == null) CodexIpcProjection.skipValue(parser, value)
+                if (value == JsonToken.VALUE_STRING) {
+                    type = CodexIpcProjection.boundedText(parser)
+                } else {
+                    CodexIpcProjection.skipValue(parser, value)
+                }
             } else {
                 CodexIpcProjection.skipValue(parser, value)
             }

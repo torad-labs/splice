@@ -49,14 +49,15 @@ internal class ClaudeArgsReader {
     }
 
     /** Adds [arg]'s values to [list]: its own after `=`, or the arguments from [next] on that it takes; how many of
-     *  those it took. `--add-dir` takes every argument up to the next flag. */
+     *  those it took. `--add-dir` takes every argument up to the next flag, any other flag the one argument after it. A
+     *  flag is never taken as a value, so a bare `--resume` names no session to take up and a new one begins. */
     private fun taken(arg: String, args: List<String>, next: Int, list: MutableList<String>): Int {
         if ('=' in arg) {
             list += arg.substringAfter('=')
             return 0
         }
         val more = if (arg == ADD_DIR) Int.MAX_VALUE else 1
-        val values = args.drop(next).take(more).takeWhile { !it.startsWith("-") || arg != ADD_DIR }
+        val values = args.drop(next).take(more).takeWhile { !it.startsWith("-") }
         list += values
         return values.size
     }

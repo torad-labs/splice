@@ -42,15 +42,12 @@ public class DesktopRetire(
     public fun retire() {
         val record = records.get()
         when {
-            record.appLibrary != null -> takeOut()
+            record.appLibrary != null -> takeOut(TOOK_OUT, "left Claude Desktop's configuration as it is")
             record.on && !app.hasBeside() -> {
                 output.line("$STILL_SET $DESKTOP_ENV_PLACE:")
                 DesktopEnvironment().names.forEach { output.line("  $it") }
             }
-            record.on -> {
-                app.takeOut(includeIsolated = true)
-                records.update { it.copy(on = false) }
-            }
+            record.on -> takeOut(null, "could not take all of Claude (Splice) out")
         }
         retireManagedSettings()
     }
@@ -103,17 +100,18 @@ public class DesktopRetire(
         commands.forEach { output.line("  $it") }
     }
 
-    /** splice's configuration taken out of Desktop's library, its helper removed, and the record left off. */
-    private fun takeOut() {
+    /** splice's configuration taken out of Desktop's library, its helper removed, and the record left off, which [done]
+     *  says; [failed] is said, with why, when a file stops that, and uninstall goes on. */
+    private fun takeOut(done: String?, failed: String) {
         Cancellables.runCatchingCancellable {
             app.takeOut(includeIsolated = true)
             records.update { it.copy(on = false) }
         }.fold(
-            onSuccess = { output.line(TOOK_OUT) },
+            onSuccess = { if (done != null) output.line(done) },
             onFailure = {
                 output.line(
-                    "splice: left Claude Desktop's configuration as it is: ${config.library}: " +
-                        "${SafeFailureText.render(it)}; `splice desktop off` takes it out",
+                    "splice: $failed: ${config.library}: ${SafeFailureText.render(it)}; " +
+                        "`splice desktop off` takes it out",
                 )
             },
         )

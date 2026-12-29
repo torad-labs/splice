@@ -58,10 +58,9 @@ curl -sS --fail-with-body --max-time 120 \
   -d @"$req" > "$resp"
 
 jq -r --arg allow "$ALLOWLIST" '
-  (.choices[0].message.content // "")
-  | gsub("```(json)?"; "")
-  | (try fromjson catch (try (capture("(?<j>\\{.*\\})"; "s").j | fromjson) catch {labels: []}))
-  | (.labels // [])
+  (.choices[0].message.content // "" | gsub("```(json)?"; "")) as $text
+  | (try ($text | fromjson) catch (try ($text | capture("(?<j>\\{.*\\})"; "s").j | fromjson) catch null))
+  | if type == "object" and (.labels | type) == "array" then .labels else [] end
   | map(select(type == "string"))
   | map(select(. as $l | ($allow | split(" ")) | index($l)))
   | unique | .[0:3] | join(",")' "$resp"

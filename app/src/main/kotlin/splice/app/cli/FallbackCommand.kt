@@ -25,6 +25,9 @@ private const val FALLBACK_OFF = "off"
 // why: a change names two words, the session and the model or `off`; none lists what is set.
 internal const val FALLBACK_SET_WORDS = 2
 
+private const val FALLBACK_UNCONFIRMED =
+    "the daemon did not confirm the change, so it may have been made; `splice fallback` lists what is set now"
+
 /** `splice fallback`: [output] takes what was listed or changed, [errors] the one line said when nothing was. */
 internal class FallbackCommand(private val output: TerminalOutput, private val errors: TerminalOutput) {
     private val ask = DaemonAsk("fallback", errors)
@@ -37,15 +40,9 @@ internal class FallbackCommand(private val output: TerminalOutput, private val e
         val url = args.firstOrNull()?.let { "$base/${ask.encoded(it)}/fallback" }
         return when {
             url == null -> list(base, key)
-            args[1] == FALLBACK_OFF -> changed(ControlPlaneClient.send(url, "DELETE", key))
-            else -> changed(put(url, key, args[1]))
+            args[1] == FALLBACK_OFF -> changed(url, "DELETE", key, "{}")
+            else -> changed(url, "PUT", key, buildJsonObject { put("model", args[1]) }.toString())
         }
-    }
-
-    private fun put(url: String, key: String, model: String): ControlReply? {
-        val json = buildJsonObject { put("model", model) }.toString()
-        val reading = ControlPlaneClient.withBody(url, "PUT", key, json, FALLBACK_TIMEOUT_MS)
-        return (reading as? PostReading.Answered)?.reply
     }
 
     private fun list(base: String, key: String): Boolean {
@@ -61,14 +58,23 @@ internal class FallbackCommand(private val output: TerminalOutput, private val e
         return true
     }
 
-    private fun changed(reply: ControlReply?): Boolean {
-        val said = reply?.takeIf { it.status in ControlPlaneClient.OK_RANGE }
-            ?.let { JsonScalars.str(ask.parsed(it.body), "said") }
-        if (said == null) {
-            errors.line("splice: " + ask.refusal(reply?.body, "the daemon is not running, so nothing changed"))
-            return false
+    private fun changed(url: String, method: String, key: String, json: String): Boolean =
+        when (val reading = ControlPlaneClient.withBody(url, method, key, json, FALLBACK_TIMEOUT_MS)) {
+            PostReading.NotConnected -> unsaid("the daemon is not running, so nothing changed")
+            PostReading.CutAfterSending -> unsaid(FALLBACK_UNCONFIRMED)
+            is PostReading.Answered -> answered(reading.reply)
         }
+
+    private fun answered(reply: ControlReply): Boolean {
+        val said = reply.takeIf { it.status in ControlPlaneClient.OK_RANGE }
+            ?.let { JsonScalars.str(ask.parsed(it.body), "said") }
+            ?: return unsaid(ask.refusal(reply.body, FALLBACK_UNCONFIRMED))
         output.line(said)
         return true
+    }
+
+    private fun unsaid(why: String): Boolean {
+        errors.line("splice: $why")
+        return false
     }
 }

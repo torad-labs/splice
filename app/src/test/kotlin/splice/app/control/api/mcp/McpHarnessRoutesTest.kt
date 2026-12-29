@@ -163,6 +163,9 @@ class McpHarnessRoutesTest {
         val agyConfig = Files.readString(homeDir.resolve(".gemini").resolve("config").resolve("mcp_config.json"))
         assertTrue("codex-only" in agyConfig)
         assertTrue("dev-notes" in agyConfig)
+        val codexConfig = Files.readString(homeDir.resolve(".codex").resolve("config.toml"))
+        assertTrue("[mcp_servers.dev-notes]" in codexConfig, "codex gained the shared server: $codexConfig")
+        assertTrue("model = \"o3\"" in codexConfig, "and keeps the person's own model: $codexConfig")
     }
 
     @Test

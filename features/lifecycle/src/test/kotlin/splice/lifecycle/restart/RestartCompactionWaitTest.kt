@@ -4,7 +4,6 @@
 // way a stopping daemon frees its port.
 package splice.lifecycle.restart
 
-import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.config.Knob
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.lifecycle.reply
 import splice.lifecycle.upgrade.CompactionSlot
 import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.InflightRead
@@ -31,7 +31,7 @@ class RestartCompactionWaitTest {
     /** A daemon whose first [compactReads] /api/heads answers list one in-flight turn that is a
      *  compaction when [compact], [ageMs] old; every answer after lists nothing in flight. */
     private class FakeDaemon(private val compactReads: Int, private val compact: Boolean, private val ageMs: Long) {
-        val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port: Int get() = server.address.port
         private val headsReads = AtomicInteger()
 
@@ -60,12 +60,7 @@ class RestartCompactionWaitTest {
             server.start()
         }
 
-        private fun HttpExchange.reply(body: String) {
-            val bytes = body.toByteArray()
-            responseHeaders.add("Content-Type", "application/json")
-            sendResponseHeaders(200, bytes.size.toLong())
-            responseBody.use { it.write(bytes) }
-        }
+        fun close() = server.stop(0)
     }
 
     private val lines = CopyOnWriteArrayList<String>()
@@ -87,7 +82,7 @@ class RestartCompactionWaitTest {
         val stopped = try {
             restart(tmp).stopIfRunning(daemon.port, emptyList())
         } finally {
-            daemon.server.stop(0)
+            daemon.close()
         }
         assertTrue(stopped, lines.joinToString("\n"))
         assertEquals(false, daemon.turnListedAtShutdown, "stopped while the compaction was in flight:\n$lines")
@@ -100,7 +95,7 @@ class RestartCompactionWaitTest {
         val stopped = try {
             restart(tmp).stopIfRunning(daemon.port, emptyList())
         } finally {
-            daemon.server.stop(0)
+            daemon.close()
         }
         assertTrue(stopped, lines.joinToString("\n"))
         assertEquals(true, daemon.turnListedAtShutdown, "the stop's own drain is theirs, not this wait")
@@ -113,7 +108,7 @@ class RestartCompactionWaitTest {
         val stopped = try {
             restart(tmp).stopIfRunning(daemon.port, emptyList(), waitForCompactions = false)
         } finally {
-            daemon.server.stop(0)
+            daemon.close()
         }
         assertTrue(stopped, lines.joinToString("\n"))
         assertEquals(true, daemon.turnListedAtShutdown, "--now does not wait")
@@ -126,7 +121,7 @@ class RestartCompactionWaitTest {
         val stopped = try {
             restart(tmp).stopIfRunning(daemon.port, emptyList())
         } finally {
-            daemon.server.stop(0)
+            daemon.close()
         }
         assertTrue(stopped, lines.joinToString("\n"))
         assertEquals(true, daemon.turnListedAtShutdown)
@@ -135,10 +130,10 @@ class RestartCompactionWaitTest {
 
     @Test
     fun `new compactions arriving during the wait cannot hold it past its cap`() {
-        val reads = AtomicInteger()
+        // Each look finds one that has only just begun, so none ever ages out and only the wait's own cap can end it.
         val wait = CompactionWait(
             output = { lines += it },
-            inflight = { InflightRead.Count(1, listOf(CompactionSlot("claudex", reads.getAndIncrement().toLong()))) },
+            inflight = { InflightRead.Count(1, listOf(CompactionSlot("claudex", 0))) },
             pollMs = 1,
             capMs = 20,
         )

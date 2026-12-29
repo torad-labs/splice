@@ -32,12 +32,19 @@ public class CodexQuotaHeaderFamily : QuotaHeaderFamily {
         defaultSeconds: Long,
         clock: WallClock,
     ): QuotaWindow? {
-        val used = h("x-codex-$which-used-percent")?.toDoubleOrNull() ?: return null
+        val used = finite(h("x-codex-$which-used-percent")) ?: return null
+        // A length or a wait too large to count in seconds is no statement: adding or multiplying it would wrap.
         val minutes = h("x-codex-$which-window-minutes")?.toLongOrNull()
-        val resetAt = h("x-codex-$which-reset-at")?.toDoubleOrNull()?.let(::epochSeconds)
-            ?: h("x-codex-$which-reset-after-seconds")?.toLongOrNull()?.let { clock() / MILLIS + it }
+            ?.coerceAtLeast(0L)?.takeIf { it <= Long.MAX_VALUE / SECONDS_PER_MINUTE }
+        val now = clock() / MILLIS
+        val resetAt = finite(h("x-codex-$which-reset-at"))?.let(::epochSeconds)
+            ?: h("x-codex-$which-reset-after-seconds")?.toLongOrNull()
+                ?.takeIf { it <= Long.MAX_VALUE - now }?.let { now + it }
         return QuotaWindow(used, resetAt, minutes?.let { it * SECONDS_PER_MINUTE } ?: defaultSeconds)
     }
+
+    /** The number a header states; "NaN" and "Infinity" parse as doubles and state none. */
+    private fun finite(value: String?): Double? = value?.toDoubleOrNull()?.takeIf(Double::isFinite)
 
     /** Seconds when below 1e11; otherwise milliseconds. */
     private fun epochSeconds(value: Double): Long =

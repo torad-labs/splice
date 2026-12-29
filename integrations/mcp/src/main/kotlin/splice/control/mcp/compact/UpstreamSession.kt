@@ -1,8 +1,6 @@
 package splice.control.mcp.compact
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
@@ -19,7 +17,7 @@ internal fun interface ReplacementHandshake {
 }
 
 // Each successful handshake is a separate generation, even when the upstream reuses its id.
-internal class UpstreamSession(val serverName: String, val upstreamSessionId: String?) {
+internal class UpstreamSession(val target: CompactHttpTarget, val upstreamSessionId: String?) {
     // The one attempt to replace this generation, shared by every caller rejected on it; it lives and dies with it.
     private val replacement = AtomicReference<CompletableDeferred<UpstreamSession?>?>(null)
 
@@ -37,15 +35,10 @@ internal class UpstreamSession(val serverName: String, val upstreamSessionId: St
         }
     }
 
-    fun rejected(
-        id: JsonElement,
-        reply: CompactHttpReply,
-        rpc: JsonObject?,
-    ): Boolean {
+    /** Whether [reply], read as [rpc] for the caller's own request, says the upstream no longer has this session. */
+    fun rejected(reply: CompactHttpReply, rpc: JsonObject?): Boolean {
         val lostByStatus = reply.status == HttpStatus.BAD_REQUEST || reply.status == HttpStatus.NOT_FOUND
-        val answered = rpc?.get("id") ?: JsonNull
         val lostByMessage = JsonScalars.str(rpc?.get("error") as? JsonObject, "message")
-            ?.takeIf { answered == JsonNull || answered == id }
             ?.let { STALE_SESSION_MESSAGE.containsMatchIn(it) } == true
         return upstreamSessionId != null && (lostByStatus || lostByMessage)
     }

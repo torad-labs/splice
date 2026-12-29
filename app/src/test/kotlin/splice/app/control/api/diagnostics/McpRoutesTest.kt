@@ -266,7 +266,8 @@ class McpRoutesTest {
         }
         val unknown = client.get("http://127.0.0.1:$port/mcp/fake") {
             header("Authorization", "Bearer $key")
-            header("Mcp-Session-Id", "nope")
+            // named by no request before this one: a POST adopts an unknown id, so an id used there is known here
+            header("Mcp-Session-Id", "never-adopted")
         }
         assertEquals(HttpStatusCode.NotFound, unknown.status)
     }

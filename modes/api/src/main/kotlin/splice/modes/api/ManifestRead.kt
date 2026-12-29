@@ -42,7 +42,7 @@ internal class ManifestRead(
     /** `tools` is optional for request-lifecycle-only or route-only modes; when present it must be a list of valid
      *  tool names. ManifestCheck still requires at least one tool, hook or route. */
     private fun readTools(): List<String>? = if ("tools" in toml) {
-        keys.strings("tools", required = false)?.also { list -> list.forEach(::checkTool) }
+        keys.strings("tools")?.also { list -> list.forEach(::checkTool) }
     } else {
         emptyList()
     }
@@ -81,10 +81,10 @@ internal class ManifestRead(
         val on = keys.boolean("on")
         val heads = keys.table("heads", setOf("only", "off"))
         val callers = keys.table("callers", setOf("off"))
-        val callersOff = callersNamed("callers.off", callers?.strings("off", required = false).orEmpty())
-        val onFor = callersNamed("on_for", keys.strings("on_for", required = false).orEmpty())
-        val only = heads?.strings("only", required = false).orEmpty()
-        val off = heads?.strings("off", required = false).orEmpty()
+        val callersOff = callersNamed("callers.off", callers?.strings("off").orEmpty())
+        val onFor = callersNamed("on_for", keys.strings("on_for").orEmpty())
+        val only = heads?.strings("only").orEmpty()
+        val off = heads?.strings("off").orEmpty()
         checkOnFor(onFor, callersOff, on == true, only.isNotEmpty())
         return ModeOffer(on ?: false, only, off, callersOff, onFor)
     }

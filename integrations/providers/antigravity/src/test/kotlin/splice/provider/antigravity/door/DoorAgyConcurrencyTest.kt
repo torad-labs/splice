@@ -443,7 +443,7 @@ class DoorAgyConcurrencyTest {
     }
 
     @Test
-    fun `Replay and a repeated callback deliver each correction once as a user step outside tool output`() = runBlocking {
+    fun `Replay and retries deliver each correction once outside tool output`() = runBlocking {
         val request = Json.parseToJsonElement(
             """{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"first","content":"one"},""" +
                 """{"type":"tool_result","tool_use_id":"second","content":"$142.50"},""" +

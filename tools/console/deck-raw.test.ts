@@ -35,6 +35,26 @@ test("a raw length, a raw colour, a redefined kit token and a literal inline sty
   ]);
 });
 
+test("an escaped quote, a :root block and an icon hide no raw value beside them", () => {
+  const css = join(dir, "deck-beside.css"), js = join(dir, "deck-beside.js");
+  writeFileSync(css, [
+    String.raw`.a { content: "a\"b"; margin: 7px; }`,
+    String.raw`.b { content: "a\" 7px #00ff00"; }`,
+    ":root { --made-up-own: 3rem; margin: 9px; }",
+  ].join("\n"));
+  writeFileSync(js, [
+    `const ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';`,
+    `n.style.width = "7px"; n.innerHTML = '<svg viewBox="0 0 24 24"><circle r="3"/></svg>';`,
+  ].join("\n"));
+  const r = run(css, js);
+  expect(r.status).toBe(1);
+  expect(r.stdout.trim().split("\n").map((line) => line.split(" | ")[0])).toEqual([
+    `${css}:1: raw value 7px`,
+    `${css}:3: raw value 9px`,
+    `${js}:2: inline style with a literal .style.width = "7px"`,
+  ]);
+});
+
 test("a file that is not there, or is a folder, is a finding of its own, never a crash", () => {
   const gone = join(dir, "deck-not-there.css");
   const r = run(gone, dir);

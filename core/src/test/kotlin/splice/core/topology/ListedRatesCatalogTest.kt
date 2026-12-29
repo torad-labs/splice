@@ -41,13 +41,7 @@ class ListedRatesCatalogTest {
     @Test
     fun `a head's own card wins over the listing and over the row`() {
         val markup = ModelRates(input = 3.0, cacheRead = 0.3, output = 15.0)
-        val priced = HeadConfig(
-            "openrouter",
-            4104,
-            "claude-openrouter--",
-            "acme/bare",
-            rates = mapOf("acme/bare" to markup, "acme/written" to markup),
-        )
+        val priced = head.copy(rates = mapOf("acme/bare" to markup, "acme/written" to markup))
         val catalog = provider.catalogFor(
             priced,
             discovered = listOf(

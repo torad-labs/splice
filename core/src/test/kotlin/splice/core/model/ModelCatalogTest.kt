@@ -20,9 +20,11 @@ class ModelCatalogTest {
                 ExtraWindow(id = "gpt-5.5-1m", contextWindow = 1_000_000),
             ),
             windowRules = listOf(
-                WindowRule(prefix = "gpt-5.3-codex-spark", contextWindow = 128_000),
-                WindowRule(prefix = "gpt-5.6", contextWindow = 272_000),
-                WindowRule(prefix = "gpt-5.3", contextWindow = 272_000),
+                // Each differs from the default and from the exact row it covers, so a window says where it came from.
+                WindowRule(prefix = "gpt-5.3-codex-spark", contextWindow = 96_000),
+                WindowRule(prefix = "gpt-5.5", contextWindow = 400_000),
+                WindowRule(prefix = "gpt-5.6", contextWindow = 300_000),
+                WindowRule(prefix = "gpt-5.3", contextWindow = 200_000),
             ),
         ),
         defaultContextWindow = 272_000,
@@ -46,9 +48,10 @@ class ModelCatalogTest {
     @Test
     fun `prefix rules resolve in declared order - most specific first`() {
         // spark prefix must beat the shorter gpt-5.3 prefix (declared first = wins)
-        assertEquals(128_000, catalog.contextWindowFor("gpt-5.3-codex-spark-nightly"))
-        assertEquals(272_000, catalog.contextWindowFor("gpt-5.3-mini-unknown"))
-        assertEquals(272_000, catalog.contextWindowFor("gpt-5.6-future-variant"))
+        assertEquals(96_000, catalog.contextWindowFor("gpt-5.3-codex-spark-nightly"))
+        assertEquals(200_000, catalog.contextWindowFor("gpt-5.3-mini-unknown"))
+        assertEquals(300_000, catalog.contextWindowFor("gpt-5.6-future-variant"))
+        assertEquals(272_000, catalog.contextWindowFor("my-gpt-5.3-codex-spark"), "a prefix is never a substring")
     }
 
     @Test
@@ -322,15 +325,17 @@ class ModelCatalogTest {
         assertEquals(1_000_000, kimi.contextWindowFor("claude-kimi--k3"), "wrapped bare id")
     }
 
+    private fun calibratedLuna() = ModelCatalog(
+        discoveryPrefix = "claude-codex--",
+        models = listOf(ModelEntry("gpt-5.6-luna", contextWindow = 272_000, compactionReserveTokens = 50_000)),
+        defaultContextWindow = 272_000,
+        pinnedModel = "gpt-5.6-luna",
+        windows = CatalogWindows(compactionReserveDefaults = CodexCompactionReserves),
+    )
+
     @Test
     fun `a row override changes reserve but keeps the generation preflight allowance`() {
-        val codex = ModelCatalog(
-            discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry("gpt-5.6-luna", contextWindow = 272_000, compactionReserveTokens = 50_000)),
-            defaultContextWindow = 272_000,
-            pinnedModel = "gpt-5.6-luna",
-            windows = CatalogWindows(compactionReserveDefaults = CodexCompactionReserves),
-        )
+        val codex = calibratedLuna()
         assertEquals(CompactionBudget(50_000, 31_791, 272_000), CompactionBudgets.forRow(codex, "gpt-5.6-luna"))
         val sizing = WindowUsage(codex).of("gpt-5.6-luna", ClientWindow.Stated(200_000))
         assertEquals(153_000L, sizing.scale(222_000))
@@ -338,13 +343,7 @@ class ModelCatalogTest {
 
     @Test
     fun `a calibrated row scales up, never to nothing, under a window near the top of Long`() {
-        val codex = ModelCatalog(
-            discoveryPrefix = "claude-codex--",
-            models = listOf(ModelEntry("gpt-5.6-luna", contextWindow = 272_000, compactionReserveTokens = 50_000)),
-            defaultContextWindow = 272_000,
-            pinnedModel = "gpt-5.6-luna",
-            windows = CatalogWindows(compactionReserveDefaults = CodexCompactionReserves),
-        )
+        val codex = calibratedLuna()
         // A `[desktop]` window is any positive whole number; 85% of it is still far past the row's own target.
         val scale = WindowUsage(codex).of("gpt-5.6-luna", ClientWindow.Stated(Long.MAX_VALUE)).factor
         assertTrue(scale > 1e12, "scale $scale")

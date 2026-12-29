@@ -164,11 +164,11 @@ public class WebhookPusher(
     }
 
     private suspend fun stumbled(failure: Throwable) {
-        note("the webhook push hit an error (${LogSafe.str(SafeFailureText.render(failure))}); retrying")
+        note("the webhook push hit an error (${SafeFailureText.render(failure)}); retrying")
         wait.until(PEER_WEBHOOK_RETRY_2_MS)
     }
 
     private fun note(reason: String) {
-        log("[peers] ${LogSafe.str(peer)}: $reason")
+        log("[peers] ${LogSafe.str(peer)}: ${LogSafe.str(reason)}")
     }
 }

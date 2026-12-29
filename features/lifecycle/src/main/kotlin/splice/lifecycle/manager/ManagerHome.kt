@@ -62,7 +62,7 @@ public class ManagerHome(
         shipped().forEach { name ->
             val bytes = resource(name)?.let { render(name, folder, it) }
             if (bytes == null) {
-                log("[manager] the manifest names $name, which this release does not ship; skipped\n")
+                log("[manager] the manifest names ${LogSafe.str(name)}, which this release does not ship; skipped\n")
             } else {
                 place(folder, name, bytes, before[name])?.let { after[name] = it }
             }
@@ -112,7 +112,7 @@ public class ManagerHome(
     /** Whether [target] is in [folder] by its name and, with links followed, by the folder it would be written in. */
     private fun inside(folder: Path, target: Path, name: String): Boolean {
         if (!target.startsWith(folder) || target == folder) {
-            log("[manager] the manifest names $name, which is outside the manager's folder; skipped\n")
+            log("[manager] the manifest names ${LogSafe.str(name)}, which is outside the manager's folder; skipped\n")
             return false
         }
         val real = generateSequence(target.parent) { it.parent }.first { Files.exists(it) }.toRealPath()

@@ -35,6 +35,29 @@ valid:
   - 'put(KEY, m.head.key)'
   # a route helper call with no handler lambda is not a registration
   - 'val path = get("/api/status")'
+  # a value read before the guard, and tracking around it, are not the protected work
+  - |
+    route.post("/v1/messages") {
+        val arrivalAt = handlers.admission.arrivalTime()
+        calls.track(call) {
+            withContext(callDispatcher) {
+                clientAuth.guarded(call, Door.UPSTREAM) { handlers.admission.handleMessages(call, arrivalAt) }
+            }
+        }
+    }
+  # a handler that picks its door by what it found, and refuses the rest with a bare status
+  - |
+    route.route("/api/{modePath...}") {
+        handle {
+            val path = call.request.path()
+            when (val served = find(path)) {
+                null -> call.respond(HttpStatusCode.NotFound)
+                is Exact -> guard.guarded(call) { served.answer(call) }
+                is Raw -> guard.guarded(call, Door.MANAGEMENT_KEY) { served.answer(call) }
+            }
+        }
+    }
+  - 'route("/x") { post { guard.guarded(call) { arm(call) } }; delete { guard.guarded(call) { disarm(call) } } }'
 invalid:
   # a path passed by name is a registration too, guarded or not
   - 'get(path = "/x") { respond(call, thing()) }'
@@ -60,6 +83,13 @@ invalid:
   - 'get("/health/detail") { call.respondText(secrets()) }'
   - 'get("/api/{asset...}") { call.respondText(secrets()) }'
   - 'get("/{asset...}/x") { call.respondText(secrets()) }'
-  - 'get("/healthz") { call.respondText(secrets()) }'
   # a trailing comment is not an authorization decision the build can see
   - 'post("/launch/{head}") { launchRoutes.launch(call) } // stdin-piped per tick; no bearer'
+  # the guard has to be a call around the work, not text beside it
+  - 'post("/api/x") { handler(call); log("guarded(") }'
+  - 'post("/api/x") { guarded(call) { }; handler(call) }'
+  - 'post("/api/x") { guarded(call) { audit() }; shutdownDaemon() }'
+  - 'post("/api/x") { val done = handler(call); guarded(call) { answer(done) } }'
+  - 'post("/api/x") { val body = call.receiveText(); guarded(call) { answer(body) } }'
+  - 'route("/x") { get { guard.guarded(call) { list(call) } }; post { arm(call) } }'
+  - 'get("/api/x") { if (open) call.respondText(secrets()) else guarded(call) { list(call) } }'

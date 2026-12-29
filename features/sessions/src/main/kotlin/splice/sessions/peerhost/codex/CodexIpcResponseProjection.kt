@@ -12,14 +12,13 @@ internal object CodexIpcResponseProjection {
             return
         }
         generator.writeFieldName("result")
-        copyResult(parser, generator, token, 0)
+        copyResult(parser, generator, token)
     }
 
-    private fun copyResult(parser: JsonParser, generator: JsonGenerator, token: JsonToken, depth: Int) {
-        if (depth > IPC_MAX_NESTING) CodexIpcProjection.invalid("desktop IPC result was nested too deeply")
+    private fun copyResult(parser: JsonParser, generator: JsonGenerator, token: JsonToken) {
         when (token) {
-            JsonToken.START_OBJECT -> copyObject(parser, generator, depth)
-            JsonToken.START_ARRAY -> copyArray(parser, generator, depth)
+            JsonToken.START_OBJECT -> copyObject(parser, generator)
+            JsonToken.START_ARRAY -> copyArray(parser, generator)
             JsonToken.VALUE_STRING, JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT,
             JsonToken.VALUE_TRUE, JsonToken.VALUE_FALSE, JsonToken.VALUE_NULL,
             -> copyScalar(parser, generator, token)
@@ -29,13 +28,13 @@ internal object CodexIpcResponseProjection {
         }
     }
 
-    private fun copyObject(parser: JsonParser, generator: JsonGenerator, depth: Int) {
+    private fun copyObject(parser: JsonParser, generator: JsonGenerator) {
         generator.writeStartObject()
         while (parser.nextToken() == JsonToken.FIELD_NAME) {
             val field = parser.currentName() ?: CodexIpcProjection.invalid("desktop IPC result had an unnamed field")
             generator.writeFieldName(field)
             val child = parser.nextToken() ?: CodexIpcProjection.invalid("desktop IPC result was incomplete")
-            copyResult(parser, generator, child, depth + 1)
+            copyResult(parser, generator, child)
         }
         if (parser.currentToken() != JsonToken.END_OBJECT) {
             CodexIpcProjection.invalid(
@@ -45,12 +44,12 @@ internal object CodexIpcResponseProjection {
         generator.writeEndObject()
     }
 
-    private fun copyArray(parser: JsonParser, generator: JsonGenerator, depth: Int) {
+    private fun copyArray(parser: JsonParser, generator: JsonGenerator) {
         generator.writeStartArray()
         while (true) {
             val child = parser.nextToken() ?: CodexIpcProjection.invalid("desktop IPC result was incomplete")
             if (child == JsonToken.END_ARRAY) break
-            copyResult(parser, generator, child, depth + 1)
+            copyResult(parser, generator, child)
         }
         generator.writeEndArray()
     }

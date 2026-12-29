@@ -783,6 +783,12 @@ describe("the scan of one source", () => {
         "@Disabled class DisabledTest {",
         "    @Test fun off() {}",
         "}",
+        "class DisabledFirstTest {",
+        "    @Disabled @Test fun off() {}",
+        "}",
+        "class PrivateFirstTest {",
+        "    private @Test fun hidden() {}",
+        "}",
         "class ExpressionTest {",
         "    @Test fun returnsSomething() = listOf(1)",
         "}",
@@ -804,6 +810,8 @@ describe("the scan of one source", () => {
       PlainTest: { law: false, runnable: true },
       BaseTest: { law: false, runnable: false },
       DisabledTest: { law: false, runnable: false },
+      DisabledFirstTest: { law: false, runnable: false },
+      PrivateFirstTest: { law: false, runnable: false },
       ExpressionTest: { law: false, runnable: false },
       ParamTest: { law: false, runnable: false },
       PrivateTest: { law: false, runnable: false },
@@ -836,7 +844,7 @@ describe("the scan of one source", () => {
   });
 
   test("an unterminated comment, string or brace is a source the scan cannot read", () => {
-    for (const text of ['val s = "open\nval t = 1\n', "/* open\nclass A\n", "class A {\n", "class A }\n", 'val s = """open\n', "val s = \"${open\"\n"]) {
+    for (const text of ['val s = "open\nval t = 1\n', "/* open\nclass A\n", "class A {\n", "class A }\n", 'val s = """open\n', "val s = \"${open\"\n", 'val s = "${f(}"\n', "val s = f(]\n"]) {
       expect({ text, parsed: scanSource(kt("splice.core", text), "core/src/main/kotlin/splice/core/A.kt").parsed }).toEqual({ text, parsed: false });
     }
   });

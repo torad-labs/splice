@@ -81,8 +81,9 @@ internal class TurnPriceGap(private val price: TurnPrice?, private val plans: Ac
 
     private fun decided(row: PerfRow): Decided = decided.getOrPut(row) {
         val value = price?.takeIf { declares(row) && counted(row) }?.usd(row.facts.model, row.fields, row.ts)
-        val onPlan = row.fields[PerfKeys.LOCAL_STEP] != 1L && !unanswered(row) && plans.covers(row.facts.account)
-        Decided(value, onPlan, gapOf(row, onPlan, value.takeUnless { onPlan }))
+        val unanswered = unanswered(row)
+        val onPlan = row.fields[PerfKeys.LOCAL_STEP] != 1L && !unanswered && plans.covers(row.facts.account)
+        Decided(value, onPlan, gapOf(row, unanswered, onPlan, value.takeUnless { onPlan }))
     }
 
     /** The dollars this row billed to a key, or null when [of] has a reason instead. A request on an account with a
@@ -105,9 +106,9 @@ internal class TurnPriceGap(private val price: TurnPrice?, private val plans: Ac
      *  (TurnUsage.Counters.add), so no figure on the page loses its explanation. */
     fun of(row: PerfRow): PriceGap? = decided(row).gap
 
-    private fun gapOf(row: PerfRow, onPlan: Boolean, usd: Double?): PriceGap? = when {
+    private fun gapOf(row: PerfRow, unanswered: Boolean, onPlan: Boolean, usd: Double?): PriceGap? = when {
         row.fields[PerfKeys.LOCAL_STEP] == 1L -> null
-        unanswered(row) -> PriceGap.UNANSWERED
+        unanswered -> PriceGap.UNANSWERED
         onPlan -> PriceGap.PLAN
         usd != null -> null
         HeadPriceGap.of(plans.kind) != null -> HeadPriceGap.of(plans.kind)

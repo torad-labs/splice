@@ -227,10 +227,6 @@ internal data class TurnDrive(
     /** The model the upstream is asked for: the meta's, read rather than copied. */
     val upstreamModel: String get() = meta.route.upstreamModel
 
-    // `internal`, not `private`: TurnDrive is an internal type and TurnDriver (a different class)
-    // reads this — a private member would be unreachable. Reads only this drive's own `perf`.
-    internal fun perfCounter(key: String): Long = perf.snapshot().counters[key] ?: 0L
-
     /** Stamps, before the row is written, whether the ending about to be recorded can be retried. */
     internal fun markPermanent(permanent: Boolean) =
         perf.setCount(PerfKeys.FAILURE_PERMANENT, if (permanent) 1L else 0L)

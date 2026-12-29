@@ -5,7 +5,8 @@ import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { generateCurrentInventory, inventoryDigest, inventoryFindings, type CurrentInventory } from "./current-inventory";
 import { dispositionFindings, executionFindings, generateDispositions, currentVerifierIds, nativeProvenanceFindings, contextReason, type Dispositions, type ExecutedVerifier, type NativeProvenance } from "./current-coverage";
-import { currentReceiptFindings, observeCurrentReference, sealCurrentReceipt, type CurrentReceipt, type CurrentReference } from "./current-readiness";
+import { currentReceiptFindings, inspectCurrentReceipt, observeCurrentReference, sealCurrentReceipt, type CurrentReceipt, type CurrentReference } from "./current-readiness";
+import { candidateCommand } from "./candidate-command";
 import { listenerFindings, listeningInodes, type ListenerIdentity } from "./current-installed";
 import { artifact, sha256 } from "./qualification";
 import { assertNullArgumentDiscriminator, assertTimingEvidence } from "./current-protocol";
@@ -42,6 +43,7 @@ describe("current completeness gate", () => {
     expect(() => assertFailedToolOutputRestart(write, read, nonce)).not.toThrow();
     const rejected = structuredClone(read); rejected.retained[0]!.disposition = "REJECT";
     expect(() => assertFailedToolOutputRestart(write, rejected, nonce)).toThrow();
+    expect(() => assertFailedToolOutputRestart(write, { ...read, retained: [] }, nonce)).toThrow("retained result");
     const reissued = structuredClone(read); reissued.callbacks.push(structuredClone(reissued.callbacks[0]!));
     expect(() => assertFailedToolOutputRestart(write, reissued, nonce)).toThrow();
   });
@@ -69,6 +71,8 @@ describe("current completeness gate", () => {
     expect(dispositionFindings(generated, unknown).join("\n")).toContain("unknown disposition");
     const context = structuredClone(dispositions); context.units[0]!.disposition = "context";
     expect(dispositionFindings(generated, context).join("\n")).toContain("cannot be removed");
+    const malformed = structuredClone(dispositions) as any; Object.assign(malformed.units[0], { disposition: "verify", verifiers: null, witnesses: {} });
+    expect(dispositionFindings(generated, malformed)).toEqual([expect.stringContaining("unknown executable verifier"), expect.stringContaining("missing explicit named source witnesses")]);
   });
   test("rejects hand edited/shrunken denominator even after recomputing its own digest", () => {
     const generated = inventory(), edited = structuredClone(generated); edited.units = []; edited.denominatorSha256 = inventoryDigest(edited);
@@ -81,6 +85,11 @@ describe("current completeness gate", () => {
     const prior = inventory(), current = structuredClone(prior); current.sourceRevision = "2".repeat(40); current.denominatorSha256 = inventoryDigest(current);
     expect(inventoryFindings(current, prior).join("\n")).toContain("source revision/tree changed");
     expect(dispositionFindings(current, generateDispositions(prior, reviewed(prior))).join("\n")).toContain("not bound");
+    const now = new Date().toISOString(), executions = (sourceRevision: string): ExecutedVerifier[] => currentVerifierIds.map(id => ({ id, runId: "r", startedAt: now, finishedAt: now,
+      inventorySha256: current.denominatorSha256, sourceRevision, candidateJarSha256: digest, nativeHostSha256: digest, state: "executed", findings: [], artifacts: [{ path: "/fixture/raw", sha256: digest, bytes: 1 }] }));
+    const findings = (sourceRevision: string) => executionFindings(current, reviewed(current), executions(sourceRevision), { runId: "r", candidateJarSha256: digest, nativeHostSha256: digest });
+    expect(findings(current.sourceRevision)).toEqual([]);
+    expect(findings(prior.sourceRevision)).toEqual(currentVerifierIds.map(id => `${id}: execution identity is stale or mismatched`));
   });
   test("requires current executed production verifiers and rejects manually asserted PASS", () => {
     const generated = inventory(), now = new Date().toISOString();
@@ -126,11 +135,16 @@ describe("current completeness gate", () => {
     const altered = Buffer.from(instrumented.bytes); altered[altered.length - 1] = 32;
     expect(removeWitnessInsertions(altered, instrumented.insertions)).not.toEqual(source);
     value.units[0]!.sha256 = digest; expect(() => instrumentRust(source, unit.file, value)).toThrow("source unit changed");
+    // The body opens at the last brace here; every earlier one belongs to the signature.
+    for (const signature of ["fn helper(x: [u8; { 2 }]) ", "fn helper<'a, const N: usize>(x: &'a Block<{ N }>) -> Block<{ if N < 2 { 1 } else { 2 } }> ", "fn helper(/* { */ x: u8) // {\n where [(); { 1 }]: Sized "]) {
+      const text = Buffer.from(`${signature}{ }`); unit.end = text.length; unit.sha256 = sha256(text);
+      expect(instrumentRust(text, unit.file, value).insertions.map(insertion => insertion.offset)).toEqual([text.length - 2]);
+    }
   });
   test("a sealed historical 24-family receipt is only a bounded floor", () => {
     expect(currentReceiptFindings({ schema: 1, qualified: true, cases: Array.from({ length: 24 }, () => ({ state: "executed" })) }, {} as any, key).join("\n")).toContain("historical bounded receipt");
   });
-  test("a current receipt becomes invalid when installed reference version/hash changes", () => {
+  test("a current receipt becomes invalid when installed reference version/hash changes", async () => {
     const now = new Date().toISOString(), expected = { sourceRevision: revision, inventorySha256: digest, dispositionsSha256: digest, referenceLockSha256: digest, harnessSha256: digest,
       referenceRelease: "0.164.0", referenceCliSha256: digest, nativeHostSha256: digest, provenanceSha256: digest };
     const receipt = { schema: 2, claim: "current-complete-CodeMode", runId: "a".repeat(32), startedAt: now, finishedAt: now, sourceRevision: revision,
@@ -144,6 +158,13 @@ describe("current completeness gate", () => {
     expect(currentReceiptFindings(beforeInstall, expected, key).join("\n")).toContain("did not qualify this installed");
     expect(currentReceiptFindings(receipt, { ...expected, referenceRelease: "0.165.0" }, key).join("\n")).toContain("version or executable identity drifted");
     expect(currentReceiptFindings(receipt, { ...expected, nativeHostSha256: "b".repeat(64) }, key).join("\n")).toContain("version or executable identity drifted");
+    // Inspection opens and starts what the receipt names, so it goes no further than the seal when that does not hold.
+    const generated = inventory(), named = { ...receipt, executions: [], candidateJar: { path: "/test/absent.jar", sha256: digest } } as unknown as CurrentReceipt; named.seal = sealCurrentReceipt(named, key);
+    const inputs = { lock: { installedPackageRootDefault: "/test/absent-reference" } as unknown as CurrentReference, inventory: generated, dispositions: reviewed(generated), findings: [], hashes: { referenceLockSha256: digest, dispositionsSha256: digest, harnessSha256: digest } };
+    const opened = async (candidate: CurrentReceipt, sealKey: Uint8Array | undefined) => { const findings = (await inspectCurrentReceipt(candidate, inputs, new Map(), sealKey, "candidate")).join("\n"); return { unsealed: findings.includes("unsealed or changed"), jar: findings.includes("candidate jar: artifact is unavailable") }; };
+    expect(await opened(named, key)).toEqual({ unsealed: false, jar: true });
+    expect(await opened({ ...named, seal: "b".repeat(64) }, key)).toEqual({ unsealed: true, jar: false });
+    expect(await opened(named, undefined)).toEqual({ unsealed: true, jar: false });
   });
 });
 
@@ -258,17 +279,33 @@ test("fully fabricated provenance transcripts accepted by the old report gate ca
 test("a receipt cannot attach an unexecuted source unit to an otherwise matching named case", async () => {
   const directory = await mkdtemp(resolve(tmpdir(), "splice-unlinked-source-case-"));
   try {
-    const value = inventory(), source = Buffer.from("pub fn helper() { }"), unit = value.units[0]!;
-    unit.end = source.length; unit.sha256 = sha256(source); value.files[0]!.sha256 = unit.sha256;
-    const transformed = instrumentRust(source, unit.file, value), input = { operation: "describe", tools: [] }, identity = coreCaseIdentity(input), id = identity.caseId, nonce = "nonce";
+    const value = inventory(), source = Buffer.from("pub fn helper() { }\npub fn other() { }"), unit = value.units[0]!, split = source.indexOf("\n");
+    unit.end = split; unit.sha256 = sha256(source.subarray(0, split)); value.files[0]!.sha256 = sha256(source);
+    const other = { ...unit, id: unit.id.replace("@0", `@${split + 1}`), label: "other", start: split + 1, end: source.length, sha256: sha256(source.subarray(split + 1)) }; value.units.push(other);
+    const input = { operation: "describe", tools: [] }, identity = coreCaseIdentity(input), id = identity.caseId, nonce = "nonce";
+    const jar = { path: "/jars/candidate.jar" }, probes = { path: "/jars/probes.jar" };
     const save = async (name: string, bytes: string | Uint8Array) => { const path = resolve(directory, name); await writeFile(path, bytes); return artifact(path); };
-    const original = await save("original.rs", source), instrumented = await save("instrumented.rs", transformed.bytes);
-    const manifest = await save("manifest.json", JSON.stringify({ schema: 1, sourceRevision: value.sourceRevision, instrumentation: "function-entry-insertions-v1", sources: [{ sourceFile: unit.file, sourceFileSha256: unit.sha256, sourceStart: 0, original, instrumented, insertions: transformed.insertions }] }));
-    const inputArtifact = await save("input.jsonl", JSON.stringify({ id, ...input }) + "\n");
-    const reference = await save("reference.json", JSON.stringify({ pid: 1, exitCode: 0, stdout: JSON.stringify({ id, result: { description: "same" }, source_witnesses: [] }) + "\n" }));
-    const candidate = await save("candidate.json", JSON.stringify({ pid: 2, exitCode: 0, argv: ["java", "--current-core-fixture", nonce], stdout: JSON.stringify({ id, nonce, result: { description: "same" } }) + "\n" }));
-    const case_ = { ...identity, referenceFunctions: [{ id: unit.id, sha256: unit.sha256 }], input: inputArtifact, reference, candidate, sourceManifest: manifest };
-    expect((await executedCaseWitnessFindings([case_], value, nonce)).join("\n")).toContain("invalid executed source witness");
+    const original = await save("original.rs", source), inputArtifact = await save("input.jsonl", JSON.stringify({ id, ...input }) + "\n");
+    let run = 0;
+    const findings = async (change: { observed?: Array<{ id: string; sha256: string }>; transformed?: ReturnType<typeof instrumentRust>; candidate?: Record<string, unknown> }) => {
+      run++; const transformed = change.transformed ?? instrumentRust(source, unit.file, value), claimed = [{ id: unit.id, sha256: unit.sha256 }];
+      const manifest = await save(`manifest-${run}.json`, JSON.stringify({ schema: 1, sourceRevision: value.sourceRevision, instrumentation: "function-entry-insertions-v1", sources: [{ sourceFile: unit.file, sourceFileSha256: sha256(source), sourceStart: 0, original,
+        instrumented: await save(`instrumented-${run}.rs`, transformed.bytes), insertions: transformed.insertions }] }));
+      const reference = await save(`reference-${run}.json`, JSON.stringify({ pid: 1, exitCode: 0, stdout: JSON.stringify({ id, result: { description: "same" }, source_witnesses: change.observed ?? claimed }) + "\n" }));
+      const candidate = await save(`candidate-${run}.json`, JSON.stringify({ pid: 2, exitCode: 0, argv: candidateCommand("java", jar.path, probes.path, "--current-core-fixture", nonce), stdin: { sha256: inputArtifact.sha256, bytes: inputArtifact.bytes },
+        stdout: JSON.stringify({ id, nonce, result: { description: "same" } }) + "\n", ...change.candidate }));
+      return (await executedCaseWitnessFindings([{ ...identity, referenceFunctions: claimed, input: inputArtifact, reference, candidate, sourceManifest: manifest }], value, nonce, jar, probes)).join("\n");
+    };
+    expect(await findings({})).toBe("");
+    expect(await findings({ observed: [] })).toContain("invalid executed source witness");
+    // The counter that names helper, moved to the entry of other: taking it out still restores the pinned bytes.
+    const entry = instrumentRust(source, unit.file, value).insertions[0]!, offset = source.length - 2;
+    const moved = { insertions: [{ ...entry, offset }], bytes: Buffer.concat([source.subarray(0, offset), Buffer.from(entry.text), source.subarray(offset)]) };
+    expect(removeWitnessInsertions(moved.bytes, moved.insertions)).toEqual(source);
+    expect(await findings({ transformed: moved })).toContain("a source counter is not at the entry of the function it names");
+    for (const argv of [["other", "--current-core-fixture", nonce], candidateCommand("java", "/jars/other.jar", probes.path, "--current-core-fixture", nonce), candidateCommand("java", jar.path, "/jars/other-probes.jar", "--current-core-fixture", nonce)])
+      expect(await findings({ candidate: { argv } })).toContain("did not run the candidate jar and the pinned probe runner");
+    for (const stdin of [undefined, { sha256: digest, bytes: inputArtifact.bytes }]) expect(await findings({ candidate: { stdin } })).toContain("did not read the recorded input");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -277,13 +314,13 @@ test("remote-endpoint context depends on the exact core host selection and canno
   const value: CurrentInventory = readCurrentRecord("inventory");
   const review: Dispositions = readCurrentRecord("dispositions");
   const member = (label: string) => value.units.find(unit => unit.file === "codex-rs/code-mode/src/grpc_session/mod.rs" && unit.kind === "function_item" && unit.label === label);
-  const remote = member("with_http_client_factory");
+  const remote = member("with_http_client_factory"), active = member("with_transport");
+  expect(active).toBeDefined(); expect(contextReason(active!, value)).toBeUndefined();
   expect(remote).toBeDefined(); expect(contextReason(remote!, value)).toContain("core ProcessOwned provider uses with_transport");
   const selected = value.files.find(file => file.path === "codex-rs/core/src/code_mode_host.rs")!; selected.sha256 = "f".repeat(64);
   expect(contextReason(remote!, value)).toBeUndefined();
   expect(dispositionFindings(value, review).join("\n")).toContain(`in-scope behavior cannot be removed as implementation context: ${remote!.id}`);
-  const active = member("with_transport");
-  expect(active).toBeDefined(); expect(contextReason(active!, value)).toBeUndefined();
+  expect(contextReason(active!, value)).toBeUndefined();
 });
 
 test("selected installed Codex package drift is checked independently of archived reference paths", async () => {

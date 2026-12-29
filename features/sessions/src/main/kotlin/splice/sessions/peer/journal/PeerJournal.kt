@@ -89,12 +89,7 @@ public class PeerJournal(
     public fun ackMessage(seq: Long): Long = ackThrough(seq)
 
     /** Moves the read cursor to [through], at most the newest seq and never backwards; the cursor as it then stands. */
-    public fun ackThrough(through: Long): Long {
-        val held = cursors.read()
-        val next = maxOf(held, minOf(through, scan.lastSeq()))
-        if (next != held) cursors.advanceRead(next)
-        return next
-    }
+    public fun ackThrough(through: Long): Long = cursors.advanceRead(minOf(through, scan.lastSeq()))
 
     /** The newest receipt that came back for the send [origMsgId], a `held` one only while no other did; or null. */
     public fun receiptFor(origMsgId: String): Receipt? = scan.receiptFor(origMsgId)

@@ -9,9 +9,14 @@ valid:
         null
     }
   - 'Cancellables.runCatchingCancellable { Json.parseToJsonElement(body) }'
+  - 'runCatchingBestEffort { java.time.Instant.parse(at) }'
+  - 'runCatchingCancellable { Json.parseToJsonElement(body) }'
 invalid:
   - 'Cancellables.runCatchingCancellable { Instant.parse(at) }'
   - 'Cancellables.runCatchingCancellable { OffsetDateTime.parse(expires).toInstant() }'
   - 'Cancellables.runCatchingCancellable { ZonedDateTime.parse(ts) }'
   - 'Cancellables.runCatchingCancellable { LocalDate.parse(day) }'
   - 'Cancellables.runCatchingCancellable { Duration.parse(raw) }'
+  # java.time qualified in place, and the helper imported from Cancellables
+  - 'Cancellables.runCatchingCancellable { java.time.Instant.parse(at) }'
+  - 'runCatchingCancellable { Instant.parse(at) }'

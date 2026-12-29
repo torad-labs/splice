@@ -84,7 +84,7 @@ internal class FoldRunner(
                 acc = acc.plusRound(p.usage)
             }
             buffer.dropAll()
-            foldRounds.noteReanchor(reanchorAttempt, failure)
+            foldRounds.noteReanchor(reanchorAttempt, failure, fromScratch = retry.body == body)
             TurnPerfTiming.timedOr(perf, PerfKeys.BACKOFF_MS) { foldRounds.take(retry) }
             body = retry.body
             reanchorAttempt++

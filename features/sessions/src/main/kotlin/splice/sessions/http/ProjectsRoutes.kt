@@ -74,13 +74,10 @@ public class ProjectsRoutes(
 
     /** One read of the registry and the teams, shared by every row of a request. */
     private inner class ProjectView {
-        private val records = registry?.read().orEmpty()
-        private val allTeams = teams()?.teams().orEmpty()
-        private val placed = records.mapNotNull { record -> lookup.of(record)?.let { it to record } }
-        private val teamProject =
-            allTeams.associateWith { team -> team.repo.takeIf { it.isNotBlank() }?.let { lookup.at(it) } }
-        private val refs: Map<String, ProjectRef> =
-            (placed.map { it.first } + teamProject.values.filterNotNull()).associateBy { it.id }
+        private val sessionRefs = registry?.read().orEmpty().mapNotNull { lookup.of(it) }
+        private val teamRefs = teams()?.teams().orEmpty().map { it.repo }.filter { it.isNotBlank() }
+            .mapNotNull { lookup.at(it) }
+        private val refs: Map<String, ProjectRef> = (sessionRefs + teamRefs).associateBy { it.id }
         private val table = compaction()
         val roots: List<String> =
             refs.keys.sorted()

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -128,7 +129,6 @@ class CodexDesktopThreadTest {
             }
             error("the desktop reader closed without a thread/closed event")
         }
-        assertEquals("thread/closed", event.method)
         assertEquals(conversationId, JsonScalars.str(event.params, "threadId"))
     }
 
@@ -150,6 +150,22 @@ class CodexDesktopThreadTest {
             thread.close()
             fixture.close()
             reading.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `an attach to a thread the desktop has not loaded is refused`(@TempDir home: Path) = runBlocking {
+        val conversationId = "conversation-desktop-unloaded"
+        val socketPath = home.resolve("ipc/ipc.sock")
+        CodexDesktopStandIn(socketPath, conversationId, status = "notLoaded").use {
+            Files.setPosixFilePermissions(socketPath.parent, setOf(OWNER_READ, OWNER_WRITE, OWNER_EXECUTE))
+            Files.setPosixFilePermissions(socketPath, setOf(OWNER_READ, OWNER_WRITE))
+            val binding = CodexBinding(conversationId, home.toString(), null)
+
+            assertEquals(
+                "the desktop has not loaded the thread",
+                withTimeout(TEST_TIMEOUT_MS) { CodexAppServers(Dispatchers.IO).unreachable(binding) },
+            )
         }
     }
 
@@ -202,12 +218,17 @@ class CodexDesktopThreadTest {
         val unownedFixture = CodexDesktopStandIn(unownedSocket, unownedId, ownerFound = false)
         Files.setPosixFilePermissions(unownedSocket.parent, setOf(OWNER_READ, OWNER_WRITE, OWNER_EXECUTE))
         Files.setPosixFilePermissions(unownedSocket, setOf(OWNER_READ, OWNER_WRITE))
-        val fallback = try {
-            CodexAppServers(Dispatchers.IO).open(CodexBinding(unownedId, unownedHome.toString(), null))
+        val unowned = CodexBinding(unownedId, unownedHome.toString(), null)
+        val servers = CodexAppServers(Dispatchers.IO)
+        try {
+            assertEquals(CodexOpen.Gone("no Codex app-server listens for $unownedHome"), servers.open(unowned))
+            // The desktop still names no owner, so only this app-server can say that the thread is loaded.
+            CodexStandInAppServer(unownedHome.resolve("app-server-control/app-server-control.sock"), unownedId).use {
+                assertNull(withTimeout(TEST_TIMEOUT_MS) { servers.unreachable(unowned) })
+            }
         } finally {
             unownedFixture.close()
         }
-        assertTrue(fallback is CodexOpen.Gone)
     }
 
     @Test
@@ -219,12 +240,20 @@ class CodexDesktopThreadTest {
         Files.setPosixFilePermissions(socketPath.parent, setOf(OWNER_READ, OWNER_WRITE, OWNER_EXECUTE))
         Files.setPosixFilePermissions(socketPath, setOf(OWNER_READ, OWNER_WRITE, GROUP_READ))
 
-        val opened = try {
-            CodexAppServers(Dispatchers.IO).open(CodexBinding(conversationId, home.toString(), null))
+        try {
+            val opened = CodexAppServers(Dispatchers.IO).open(CodexBinding(conversationId, home.toString(), null))
+            assertTrue(opened is CodexOpen.Gone)
+            // Connections are served in the order they came, so one made before this would be counted by its answer.
+            val rpc = CodexIpcRpc(CodexIpcSocket(fixture.connect()), Dispatchers.IO)
+            val later = CodexDesktopThread(rpc, conversationId)
+            val reading = async(Dispatchers.IO) { later.read() }
+            assertNull(withTimeout(TEST_TIMEOUT_MS) { later.discover() })
+            later.close()
+            reading.await()
+            assertEquals(1, fixture.connections.get())
         } finally {
             fixture.close()
         }
-        assertTrue(opened is CodexOpen.Gone)
     }
 }
 

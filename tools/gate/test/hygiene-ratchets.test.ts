@@ -45,8 +45,9 @@ describe("hygiene ratchets (Json builders, HttpClient pools, duplicate top-level
       }
       public sealed interface TopInterface
       internal data object TopLeaf : TopInterface
+      class OneLine { companion object {} }
     `;
-    expect(findTopLevelTypes(src).map((t) => t.name)).toEqual(["AnnotatedTop", "TopInterface", "TopLeaf"]);
+    expect(findTopLevelTypes(src).map((t) => t.name)).toEqual(["AnnotatedTop", "TopInterface", "TopLeaf", "OneLine"]);
   });
 
   test("catches HttpClient.newHttpClient() and Json(from) { ... } variants", () => {
@@ -105,9 +106,21 @@ describe("hygiene ratchets (Json builders, HttpClient pools, duplicate top-level
       const writeHits = newHygieneViolationsInWrite(root, "app/src/main/kotlin/demo/Fetcher.kt", offending);
       expect(writeHits.map((h) => h.ruleId)).toEqual([HTTP_CLIENT_RULE]);
 
+      writeRel(root, "app/src/main/kotlin/demo/Fetcher.kt", offending);
+      expect(hygieneRatchetProblems(root)).toEqual([expect.stringContaining(`${HTTP_CLIENT_RULE}: app/src/main/kotlin/demo/Fetcher.kt has 1`)]);
+
+      // The baseline covers the legacy one, and a second beside it is still too many.
+      writeRel(root, HTTP_CLIENT_BASELINE, "app/src/main/kotlin/demo/Fetcher.kt\t1\n");
+      expect(hygieneRatchetProblems(root)).toEqual([]);
+      writeRel(root, "app/src/main/kotlin/demo/Fetcher.kt", offending.replace(" }", "; val d = HttpClient(CIO) }"));
+      expect(hygieneRatchetProblems(root)).toEqual([expect.stringContaining("has 2 occurrence(s), exceeding baseline 1")]);
+
       // Comments and string literals never trigger false positives.
       const clean = 'package demo\n// HttpClient(CIO)\nclass Fetcher { val note = "HttpClient.newBuilder()" }\n';
       expect(newHygieneViolationsInWrite(root, "app/src/main/kotlin/demo/Fetcher.kt", clean)).toEqual([]);
+      writeRel(root, HTTP_CLIENT_BASELINE, "# empty\n");
+      writeRel(root, "app/src/main/kotlin/demo/Fetcher.kt", clean);
+      expect(hygieneRatchetProblems(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

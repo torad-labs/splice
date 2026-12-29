@@ -12,7 +12,12 @@ internal class OpenWakes(private val clock: WallClock) {
     /** What a wake that did not get through is: new, the same as at the last look, or not to be tried again. */
     enum class Kept { NEW, AGAIN, GIVEN_UP }
 
-    private data class Open(val ask: WakeAsk, val reason: String, val noWayInSinceMs: Long?)
+    private data class Open(
+        val ask: WakeAsk,
+        val reason: String,
+        val noWayInSinceMs: Long?,
+        val nothingSent: Boolean,
+    )
 
     private val open = ConcurrentHashMap<String, Open>()
 
@@ -22,11 +27,16 @@ internal class OpenWakes(private val clock: WallClock) {
         open.remove(session)
     }
 
+    /** Whether every way tried so far turned [ask]'s message down, so that none of it can have arrived. */
+    fun nothingSent(ask: WakeAsk): Boolean = before(ask)?.nothingSent == true
+
+    private fun before(ask: WakeAsk): Open? = open[ask.session]?.takeIf { it.ask.stoppedAtMs == ask.stoppedAtMs }
+
     /** [noWayIn]: seatd answered that it cannot write to this session, as opposed to not taking this message now. */
-    fun keep(ask: WakeAsk, reason: String, noWayIn: Boolean): Kept {
-        val before = open[ask.session]?.takeIf { it.ask.stoppedAtMs == ask.stoppedAtMs }
+    fun keep(ask: WakeAsk, reason: String, noWayIn: Boolean, nothingSent: Boolean): Kept {
+        val before = before(ask)
         val since = if (noWayIn) before?.noWayInSinceMs ?: clock() else null
-        open[ask.session] = Open(ask, reason, since)
+        open[ask.session] = Open(ask, reason, since, nothingSent)
         return when {
             since != null && clock() - since >= NO_WAY_IN_MS -> Kept.GIVEN_UP
             before?.reason == reason -> Kept.AGAIN

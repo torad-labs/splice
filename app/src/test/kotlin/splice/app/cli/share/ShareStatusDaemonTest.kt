@@ -4,7 +4,8 @@
 //    instead of stale Mantle variables.
 // 2. Reads the real context window from the published catalog (ignoring a stale persisted `claude-lane.json` window,
 //    and following live `context_window` edits) with a clean fallback when no account is signed in yet.
-// 3. Emits zero host-lookup noise on stderr when candidate LAN hostnames miss DNS.
+// 3. Writes nothing to stderr itself. The LAN address is a fixed one here; that a candidate LAN hostname which misses
+//    DNS stays quiet is ShareAddressesTest's, on the resolver that looks them up.
 package splice.app.cli.share
 
 import kotlinx.coroutines.delay

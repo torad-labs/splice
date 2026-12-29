@@ -40,9 +40,9 @@ class PerfComparisonTest {
                 it
             }
         }
-        val unproven = fixture.service().summary(fixture.query)
+        val unproven = fixture.summary(fixture.query)
         fixture.events = (1..257).flatMap { fixture.request("request-$it", 100.0 + it) }
-        val bounded = fixture.service().summary(fixture.query)
+        val bounded = fixture.summary(fixture.query)
         try {
             assertNull(fingerprint(unproven))
             assertTrue(unproven.getValue("comparison").toString().contains("usage_measurement_presence_unknown"))
@@ -60,7 +60,7 @@ class PerfComparisonTest {
     fun `complete canonical joint workload is matchable with explicit environment limits`() {
         val fixture = ComparisonFixture()
         fixture.events = fixture.request("one") + fixture.request("two")
-        val result = fixture.service().summary(fixture.query)
+        val result = fixture.summary(fixture.query)
         try {
             val comparison = result.getValue("comparison").jsonObject
             val workload = comparison.getValue("workload").jsonObject
@@ -83,11 +83,11 @@ class PerfComparisonTest {
     @Test
     fun `exact frequencies match scaled populations but equal means cannot hide different joint facts`() {
         val fixture = ComparisonFixture()
-        val first = fixture.service().summary(fixture.query)
+        val first = fixture.summary(fixture.query)
         fixture.events = fixture.request("one") + fixture.request("two")
-        val scaled = fixture.service().summary(fixture.query)
+        val scaled = fixture.summary(fixture.query)
         fixture.events = fixture.request("one", input = 90.0) + fixture.request("two", input = 110.0)
-        val sameMean = fixture.service().summary(fixture.query)
+        val sameMean = fixture.summary(fixture.query)
         try {
             assertEquals(fingerprint(first), fingerprint(scaled))
             assertNotEquals(fingerprint(first), fingerprint(sameMean))
@@ -102,7 +102,7 @@ class PerfComparisonTest {
         val fixture = ComparisonFixture()
         val complete = fixture.events
         fixture.events = complete.filter { it.kind != PerfEventKind.USAGE_RECORDED }
-        val missing = fixture.service().summary(fixture.query)
+        val missing = fixture.summary(fixture.query)
         fixture.events = complete.map {
             if (it.kind == PerfEventKind.USAGE_RECORDED) {
                 it.copy(
@@ -112,7 +112,7 @@ class PerfComparisonTest {
                 it
             }
         }
-        val absentCache = fixture.service().summary(fixture.query)
+        val absentCache = fixture.summary(fixture.query)
         fixture.events = complete.map {
             if (it.kind == PerfEventKind.USAGE_RECORDED) {
                 it.copy(
@@ -122,9 +122,9 @@ class PerfComparisonTest {
                 it
             }
         }
-        val absorbed = fixture.service().summary(fixture.query)
+        val absorbed = fixture.summary(fixture.query)
         fixture.events = complete
-        val arrivedLate = fixture.service().summary(fixture.query)
+        val arrivedLate = fixture.summary(fixture.query)
         try {
             listOf(missing, absentCache, absorbed).forEach {
                 assertEquals("insufficient_evidence", JsonScalars.str(it.getValue("comparison").jsonObject, "status"))
@@ -141,16 +141,16 @@ class PerfComparisonTest {
     fun `incomplete source unresolved cohort and mixed configuration prevent ready comparison`() {
         val fixture = ComparisonFixture()
         fixture.covered = false
-        val partial = fixture.service().summary(fixture.query)
+        val partial = fixture.summary(fixture.query)
         fixture.covered = true
         fixture.events = fixture.events.map { it.copy(scope = it.scope.copy(model = null)) }
-        val unresolved = fixture.service().summary(fixture.query.copy(filters = mapOf("model" to "m")))
+        val unresolved = fixture.summary(fixture.query.copy(filters = mapOf("model" to "m")))
         fixture.events = fixture.request("one")
         fixture.intervals = listOf(
             PerfConfigInterval("h", 100, 500, "config-a", "boot"),
             PerfConfigInterval("h", 500, 1_100, "config-b", "boot"),
         )
-        val mixed = fixture.service().summary(fixture.query)
+        val mixed = fixture.summary(fixture.query)
         try {
             assertNull(fingerprint(partial))
             assertTrue(unresolved.getValue("comparison").toString().contains("cohort_membership_unresolved"))
@@ -167,7 +167,7 @@ class PerfComparisonTest {
         fixture.events = fixture.events.map {
             if (it.kind == PerfEventKind.REQUEST_ARRIVED) it.copy(links = PerfLinks(requestId = "one")) else it
         }
-        val result = fixture.service().diagnose(fixture.query)
+        val result = fixture.diagnose(fixture.query)
         try {
             val request = result.getValue("timeline").jsonObject.getValue("requests").jsonArray.single().jsonObject
             assertEquals("one", JsonScalars.str(request, "request_id"))
@@ -194,9 +194,7 @@ class PerfComparisonTest {
             untilMs = 2_000,
             objective = PerfObjectiveSet("completion", "r1", completionMs = 2_000.0),
         )
-        val service = fixture.service()
-        val result = service.diagnose(query)
-        val summary = service.summary(query)
+        val (result, summary) = fixture.service().use { it.diagnose(query) to it.summary(query) }
         try {
             val timeline = result.getValue("timeline").jsonObject
             val request = timeline.getValue("requests").jsonArray.single().jsonObject
@@ -233,7 +231,7 @@ class PerfComparisonTest {
                 it
             }
         }
-        val result = fixture.service().diagnose(fixture.query.copy(fromMs = 1_000, untilMs = 2_000))
+        val result = fixture.diagnose(fixture.query.copy(fromMs = 1_000, untilMs = 2_000))
         try {
             val timeline = result.getValue("timeline").jsonObject
             assertEquals(
@@ -251,11 +249,12 @@ class PerfComparisonTest {
     @Test
     fun `certified horizon bounds follow through but never rewrites future requested window`() {
         val fixture = ComparisonFixture()
-        val service = fixture.service()
-        assertEquals(1_100L, service.settledUntilMs("h"))
-        val completed = service.summary(fixture.query)
-        assertEquals(1_100L, fixture.lastRead?.untilMs)
-        val future = service.summary(fixture.query.copy(untilMs = 1_500))
+        val (completed, future) = fixture.service().use { service ->
+            assertEquals(1_100L, service.settledUntilMs("h"))
+            val settled = service.summary(fixture.query)
+            assertEquals(1_100L, fixture.lastRead?.untilMs)
+            settled to service.summary(fixture.query.copy(untilMs = 1_500))
+        }
         try {
             assertEquals(1_500L, fixture.lastRead?.untilMs)
             assertEquals("1000", JsonScalars.str(completed, "requested_duration_ms"))
@@ -307,6 +306,10 @@ private class ComparisonFixture : PerfQuerySources, PerfEvidenceSource, PerfConf
     var intervals = listOf(PerfConfigInterval("h", 100, 1_100, "config", "boot"))
 
     fun service(): PerfQueryService = PerfQueryService(this, clock = WallClock { now })
+
+    /** One reply over the events as they stand; its service, and what that caches, ends with it. */
+    fun summary(query: PerfQuery): JsonObject = service().use { it.summary(query) }
+    fun diagnose(query: PerfQuery): JsonObject = service().use { it.diagnose(query) }
     override fun heads(): Set<String> = setOf("h")
     override fun rows(head: String): PerfRowsSource? = null
     override fun evidence(): PerfEvidenceSource = this

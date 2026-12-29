@@ -24,6 +24,7 @@ import splice.core.failure.Lift
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.Stall
+import splice.core.parse.AnthropicParse
 import splice.core.turn.RoundText
 import splice.core.turn.TurnOutcome
 import splice.upstream.ReanchorRound
@@ -147,15 +148,15 @@ class PassthroughReanchorTest {
         // Exactly ONE field may be added — thinking, written off so the continuation round does not
         // re-plan the answer. Everything the request already declared must survive untouched.
         assertEquals(original.keys + THINKING_KEY, continuedBody.keys, "only thinking may be added")
-        for (key in original.keys - MESSAGES) {
-            assertEquals(original[key], continuedBody[key], "field '$key' must ride through unchanged")
-        }
-        // model, max_tokens, system and tools are the four the packet names; assert them by name so
-        // a rename that moved one into messages would fail here rather than pass by omission.
+        // Compared as text, because two JSON objects are equal whatever order their keys are in.
+        assertEquals(
+            JsonObject(original - MESSAGES).toString(),
+            JsonObject(continuedBody - MESSAGES - THINKING_KEY).toString(),
+            "every other field rides through unchanged and in order",
+        )
+        // Named, so the comparison above cannot pass on a request that never carried them.
         assertEquals(JsonPrimitive("deepseek-flash"), continuedBody["model"])
         assertEquals(JsonPrimitive(8192), continuedBody["max_tokens"])
-        assertEquals(original["system"], continuedBody["system"])
-        assertEquals(original["tools"], continuedBody["tools"])
     }
 
     @Test
@@ -190,8 +191,16 @@ class PassthroughReanchorTest {
         // default to true must fail HERE, not silently in production on an unmeasured head — which
         // is also why this test uses the bare constructor while the one above passes false
         // explicitly, so a flipped default reddens this one alone.
-        val defaulted = PassthroughReanchorPolicy()
-        assertNull(defaulted.continuationForFailure(round(body(), partial(bodyText = "1\n2"))))
+        val salvaged = round(body(), partial(bodyText = "1\n2"))
+        assertNull(PassthroughReanchorPolicy().continuationForFailure(salvaged))
+
+        val unmeasured = passthroughHead(PassthroughQuirks(providerTag = "claude-unmeasured"))
+        val meta = unmeasured.buildTurn(
+            AnthropicParse.parseAnthropicBody(body().toString()),
+            compact = false,
+            sessionId = null,
+        ).meta
+        assertNull(unmeasured.reanchorPolicy(meta).continuationForFailure(salvaged), "a head that declares nothing")
     }
 
     @Test

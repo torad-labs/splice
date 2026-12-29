@@ -69,7 +69,7 @@ finding, listed with every other boot finding, never a silent decode. A broken p
 ## `splice add provider`
 
 ```
-splice add provider <file|https-url> [--check]
+splice add provider <file|https-url> [--check] [--take-over]
 ```
 
 Installs a team's published provider definition — a file in splice.toml's own TOML grammar holding exactly one
@@ -78,7 +78,8 @@ Installs a team's published provider definition — a file in splice.toml's own 
 `discovery_prefix`: splice fills them in (a free port above the highest declared one, `claude-<head>--` for the
 prefix) before checking it, so the definition decodes exactly as a hand-written splice.toml would. Installing a
 provider already installed replaces it whole — its table, its heads (one of the same key keeps its port and prefix)
-and its door commands — and never touches another provider's.
+and its door commands. A head or door command that another provider holds changes hands only when you agree: splice
+lists each one and asks, and `--take-over` says yes in advance.
 
 The definition is checked exactly as boot checks splice.toml: every finding (its own shape, the merged file's cross
 checks, a local runtime's own answers) is listed at once and nothing is written. `--check` stops there either way,

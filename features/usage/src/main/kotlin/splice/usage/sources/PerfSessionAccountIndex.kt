@@ -35,8 +35,11 @@ public class PerfSessionAccountIndex(
     private data class Known(val ts: Long, val account: String?, val priority: Int)
 
     private val latest = LinkedHashMap<String, Known>()
-    private var entryBytes = 0L
+    private var accountBytes = 0L
     private var requested = emptySet<String>()
+
+    /** Each requested session is charged twice: in the asked set, and as the entry [latest] will hold for it. The entry
+     *  is charged before its account is known, since a session whose account does not fit still takes one. */
     private var requestedBytes = 0L
     private var archiveDigest: ByteArray? = null
     private var live = emptyList<Generation>()
@@ -44,7 +47,7 @@ public class PerfSessionAccountIndex(
     private val rows = PerfAccountRows(scanBytes)
 
     public val retainedBytes: Long
-        get() = INDEX_OVERHEAD_BYTES + entryBytes + requestedBytes + live.sumOf(Generation::bytes)
+        get() = INDEX_OVERHEAD_BYTES + accountBytes + requestedBytes + live.sumOf(Generation::bytes)
 
     init {
         require(limitSessions > 0 && limitBytes >= INDEX_OVERHEAD_BYTES)
@@ -90,7 +93,7 @@ public class PerfSessionAccountIndex(
         if (ids != requested) {
             clear()
             requested = ids
-            requestedBytes = bytes - INDEX_OVERHEAD_BYTES
+            requestedBytes = 2 * (bytes - INDEX_OVERHEAD_BYTES)
         }
     }
 
@@ -156,12 +159,11 @@ public class PerfSessionAccountIndex(
     private fun remember(row: PerfRow, session: String, account: String) {
         val previous = latest[session]
         if (previous != null && older(previous, row)) return
-        val base = ACCOUNT_ENTRY_BYTES + session.length * PERF_CHAR_BYTES
-        val prior = previous?.let { base + (it.account?.length ?: 0) * PERF_CHAR_BYTES } ?: 0L
-        val charge = base + account.length * PERF_CHAR_BYTES
+        val prior = (previous?.account?.length ?: 0) * PERF_CHAR_BYTES
+        val charge = account.length * PERF_CHAR_BYTES
         val fits = retainedBytes - prior + charge <= limitBytes
         latest[session] = Known(row.ts, account.takeIf { fits }, priority)
-        entryBytes += (if (fits) charge else base) - prior
+        accountBytes += (if (fits) charge else 0L) - prior
     }
 
     private fun older(previous: Known, row: PerfRow): Boolean =
@@ -169,7 +171,7 @@ public class PerfSessionAccountIndex(
 
     private fun clear() {
         latest.clear()
-        entryBytes = 0L
+        accountBytes = 0L
         archiveDigest = null
         live = emptyList()
     }

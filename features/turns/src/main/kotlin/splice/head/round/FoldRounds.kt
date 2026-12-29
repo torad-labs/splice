@@ -19,6 +19,7 @@ import splice.upstream.ReanchorPolicy
 import splice.upstream.ReanchorRound
 import splice.upstream.RetryNotice
 import splice.upstream.ToolSearchPolicy
+import splice.upstream.transport.HeaderRedaction
 
 internal class FoldRounds(
     private val key: String,
@@ -39,12 +40,14 @@ internal class FoldRounds(
     fun withFailureSalvage(outcome: TurnOutcome, summed: RoundUsage): TurnOutcome =
         rounds.withFailureSalvage(outcome, summed)
 
-    /** The fold re-anchor: round [attempt] (zero-based) died mid-stream and continues from its salvage. The journal
-     *  names the attempt; the turn is told the failure, which a person reads as the episode's line (slice 2). */
-    suspend fun noteReanchor(attempt: Int, failure: TurnOutcome.Failure) {
+    /** The fold re-anchor: round [attempt] (zero-based) died mid-stream and goes on, from its salvage or, when
+     *  [fromScratch], as the request it was. The turn's row counts it, whatever ended the round. The journal names the
+     *  attempt; the turn is told the failure, which a person reads as the episode's line (slice 2). */
+    suspend fun noteReanchor(attempt: Int, failure: TurnOutcome.Failure, fromScratch: Boolean) {
+        signals.onReanchor(fromScratch)
         // A planned socket rotation is no failure the person needs to hear of (2026-11-10).
         if (PlannedClose.isRotation(failure.cause)) {
-            val why = failure.evidence.message
+            val why = HeaderRedaction.redactText(failure.evidence.message)
             log("[$key] fold socket rotation ${attempt + 1}: $why; continuing on a fresh socket\n")
             return
         }

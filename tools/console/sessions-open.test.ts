@@ -456,6 +456,29 @@ test("a message goes to the session it names, spaces in the name and all, and on
   }
 }, 40_000);
 
+test("a picked mention written over with a longer name goes to the session of that name", async () => {
+  const on = board(() => [row("s-open", "chart-writer"), row("s-sam", "Sam"), row("s-jones", "Sam Jones")], {
+    "/api/sessions/s-open/transcript": { messages: [], earlier: null },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-open`);
+    await expect(page.locator("#title")).toHaveText("chart-writer", { timeout: 10_000 });
+    const box = page.locator("#compWrap textarea");
+    await box.pressSequentially("@Sam");
+    await page.locator(".suggest .sg-row").filter({ has: page.getByText("@Sam", { exact: true }) }).click();
+    await expect(box).toHaveValue("@Sam ");
+    await box.press("ControlOrMeta+a");
+    await page.keyboard.insertText("@Sam Jones check the tide");
+    await box.press("Enter");
+    await expect.poll(() => bodies(on, "/api/sessions/s-jones/say")).toEqual([{ text: "@Sam Jones check the tide" }]);
+    bunExpect(bodies(on, "/api/sessions/s-sam/say")).toEqual([]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
 test("the composer offers only what it sends, and a refused message comes back to the box", async () => {
   const on = board(() => [row("s-open", "chart-writer")], {
     "/api/sessions/s-open/transcript": { messages: [], earlier: null },

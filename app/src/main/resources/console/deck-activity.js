@@ -18,20 +18,22 @@
   const ac = $('#ac'), ins = Deck.inspector(ac);
   const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone, HOUR = 3600e3, ROWS_N = 60, READ_MS = 60000;
   /* the window every figure covers, Usage's three: drawn by hour for 5 hours and 7 days, by day for 30 days, since 720
-     hourly columns would not read. It rides the address (?win=5h|7d|30d, 7 days when absent). */
-  const WINS = { '5h': { label: '5 hours', cols: 5, byDay: false }, '7d': { label: '7 days', cols: 168, byDay: false }, '30d': { label: '30 days', cols: 30, byDay: true } };
-  let win = WINS[new URLSearchParams(location.search).get('win')] ? new URLSearchParams(location.search).get('win') : '7d';
-  /** the column edges of the window ending now: whole hours, or this browser's days */
+     hourly columns would not read. It rides the address (?win=5h|7d|30d, 7 days when absent). The 5 hours end now, so
+     they touch six clock hours, the first of them in part. */
+  const WINS = { '5h': { label: '5 hours', cols: 6, byDay: false }, '7d': { label: '7 days', cols: 168, byDay: false }, '30d': { label: '30 days', cols: 30, byDay: true } };
+  let win = Object.hasOwn(WINS, new URLSearchParams(location.search).get('win')) ? new URLSearchParams(location.search).get('win') : '7d';
+  /** the column edges of the window ending now: whole hours, or this browser's days; the 5 hours' first starts where they do */
   function edgesFor(now) {
     const W = WINS[win];
-    if (!W.byDay) { const top = Math.floor(now / HOUR) * HOUR + HOUR; return Array.from({ length: W.cols + 1 }, (_, i) => top - (W.cols - i) * HOUR); }
+    if (!W.byDay) {
+      const top = Math.floor(now / HOUR) * HOUR + HOUR, out = Array.from({ length: W.cols + 1 }, (_, i) => top - (W.cols - i) * HOUR);
+      if (win === '5h') out[0] = now - 5 * HOUR;
+      return out;
+    }
     const d = new Date(now); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (W.cols - 1));
     const out = []; for (let i = 0; i <= W.cols; i++) { out.push(+d); d.setDate(d.getDate() + 1); }
     return out;
   }
-  /** where the window's reads start: the last 5 hours exactly, or the first column's start */
-  const sinceOf = (now, edges) => (win === '5h' ? now - 5 * HOUR : edges[0]);
-
   /* ---------- words and numbers ---------- */
   const n0 = n => n == null ? '—' : Math.round(n).toLocaleString('en-US');
   const big = n => n == null ? '—' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} B` : n >= 1e6 ? `${Math.round(n / 1e6)} M` : n >= 1e4 ? `${Math.round(n / 1e3)} K` : n0(n);
@@ -45,7 +47,7 @@
   const clockS = ts => new Date(ts).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const ymd = ts => new Date(ts).toLocaleDateString('en-CA', { timeZone: ZONE });
   const when = ts => ymd(ts) === ymd(A.readAt) ? clockS(ts) : `${dayOf(ts)} ${clock(ts)}`;
-  const hourWord = ts => (WINS[win].byDay ? `${dayOf(ts)} ${new Date(ts).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}` : `${dayOf(ts)} ${new Date(ts).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric' })}`);
+  const hourWord = ts => (WINS[win].byDay ? `${dayOf(ts)} ${new Date(ts).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}` : win === '5h' ? `${dayOf(ts)} ${clock(ts)}` : `${dayOf(ts)} ${new Date(ts).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric' })}`);
 
   // every figure, row and filter is keyed by provider (its key, in a row's cmd); the key a request was read by rides on
   // the row as its head, for the routes that take it (its trace)
@@ -70,9 +72,16 @@
   const go = () => { const s = h('span', 'pt-go'); s.innerHTML = GO; return s; };
   const dot = c => { const i = h('i', 'dot'); i.style.setProperty('--c', c); return i; };
 
-  /* ---------- the live read, in the page's shape ---------- */
-  let A = { readAt: Date.now(), edges: edgesFor(Date.now()), since: 0, totals: {}, providers: [], accounts: [], models: [], sessions: [], projects: [], rows: [], sessionCount: null, projectCount: null, modelCount: null, accountCount: null };
-  let readOk = null, gates = new Map(), running = 0, commands = [];
+  /* ---------- the live read, in the page's shape ----------
+     unread names the providers whose requests (rows) or figures were asked for and not answered, so nothing missing is
+     drawn as nothing sent. loading: a window nobody has read yet. */
+  const nothingRead = () => ({ readAt: Date.now(), edges: edgesFor(Date.now()), since: 0, totals: {}, providers: [], accounts: [], models: [], sessions: [], projects: [], rows: [],
+    sessionCount: null, projectCount: null, modelCount: null, accountCount: null, unread: { rows: [], figures: [] }, loading: true });
+  let A = nothingRead();
+  // running: the requests running now, or null when no provider said; runningPart: some of them did not say
+  let readOk = null, gates = new Map(), running = null, runningPart = false, commands = [];
+  const could = names => `Could not read ${[...new Set(names)].join(', ')}`;
+  const readAgain = () => { const b = h('button', 'btn quiet press', 'Read again'); b.type = 'button'; b.addEventListener('click', () => readNow()); return b; };
   /* the doors other pages open the list with (?why=), each asked of the daemon the way Requests asked it (TurnsFilter.kt),
      so it narrows the whole window and not only the newest rows; ?order=price lists each command's highest priced first */
   const WHY = {
@@ -102,9 +111,18 @@
   }
   const num = x => (typeof x === 'number' ? x : 0);
   const shortOf = id => String(id || '').slice(0, 8);
+  /* A session is known by its whole id, or by its tag, the id's first eight characters, which two sessions can share.
+     fullOf holds each tag's one session, null where several share it, so a tag never stands for the wrong one. */
+  const isTag = id => String(id).length <= 8;
+  let fullOf = new Map();
+  function takeTags(ids) {
+    fullOf = new Map();
+    for (const id of new Set(ids)) if (!isTag(id)) fullOf.set(shortOf(id), fullOf.has(shortOf(id)) ? null : id);
+  }
+  const fullId = id => (isTag(id) ? fullOf.get(id) || id : id);
   async function read() {
     await SP.ready;
-    const now = Date.now(), edges = edgesFor(now), since = sinceOf(now, edges), COLS = edges.length - 1, asked = win;
+    const now = Date.now(), edges = edgesFor(now), since = edges[0], COLS = edges.length - 1, asked = win;
     const colOf = ts => { if (ts < edges[0] || ts >= edges[COLS]) return -1; let k = 0; while (edges[k + 1] <= ts) k++; return k; };
     // the daemon keeps the gateway's requests under each provider's key; a legacy head's gate still says its silence floor
     commands = SP.providers.filter(p => p.route).map(p => ({ key: p.route, command: p.key }));
@@ -125,28 +143,32 @@
       ]),
     ]);
     readOk = perf.some(r => r.ok) || ec.ok;
-    if (lv.some(r => r.ok)) running = lv.reduce((n, r) => n + ((r.ok && r.body && r.body.turns) || []).filter(t => !t.stopped).length, 0);
+    running = lv.length && !lv.some(r => r.ok) ? null : lv.reduce((n, r) => n + ((r.ok && r.body && r.body.turns) || []).filter(t => !t.stopped).length, 0);
+    runningPart = lv.some(r => !r.ok);
     const econ = Object.fromEntries(((ec.ok && ec.body && ec.body.heads) || []).map(x => [x.key, x]));
     const econPending = ((ec.ok && ec.body && ec.body.heads) || []).some(x => x && x.read_pending);
     const perfPending = perf.some((r, i) => i % 2 === 0 && r.ok && r.body && (r.body.heads || []).some(x => x && x.read_pending));
     if (econPending || perfPending) schedulePendingRetry();
     // /api/economics keeps unfiltered hourly totals; fall back to the newest rows (up to 2000) when a filter is active,
-    // when economics has no row or is still warming, or when folded totals have turns the hourly rollup has not filled yet
+    // when economics has no row or is still warming, or when folded totals have turns the hourly rollup has not filled
+    // yet. Its buckets are whole hours, so the 5 hours, which start inside one, are always drawn from the rows.
     const filtered = Object.keys(narrow).length > 0;
     const econUsable = (key, totRes) => {
-      if (filtered) return false;
+      if (filtered || asked === '5h') return false;
       const e = econ[key];
       if (!e || e.read_pending) return false;
       if ((e.buckets || []).some(b => b.hour >= since && num(b.turns) > 0)) return true;
       const hd = totRes.ok && totRes.body && (totRes.body.heads || [])[0];
       return !(hd && hd.usage && hd.usage.totals && num(hd.usage.totals.requests) > 0);
     };
+    // null where the rows were not needed, false where they were asked for and not answered
     const byRows = await Promise.all(heads.map((p, i) => (econUsable(p.key, perf[2 * i]) ? null
-      : API.perfRequest('perf:activity:hours:' + p.key, 'GET', q(p.key, { n: '2000', usage: '0', ...narrow })).then(r => (r && r.ok && r.body && (r.body.heads || [])[0]) || null))));
+      : API.perfRequest('perf:activity:hours:' + p.key, 'GET', q(p.key, { n: '2000', usage: '0', ...narrow })).then(r => (r && r.ok && r.body && (r.body.heads || [])[0]) || false))));
+    if (asked !== win) return;           // the window changed while this read was out
     let partHours = false;
     const sess = new Map(((ss.ok && ss.body && ss.body.sessions) || []).map(s => [s.session_id, s]));
-    const byShort = new Map([...sess.values()].map(s => [shortOf(s.session_id), s]));
-    const sessionRow = id => sess.get(id) || byShort.get(shortOf(id)) || null;
+    takeTags([...sess.keys(), ...perf.flatMap(r => ((r.ok && r.body && (r.body.heads || [])[0]) || {}).rows || []).map(r => r.session_id).filter(Boolean)]);
+    const sessionRow = id => sess.get(fullId(id)) || null;
     const sessName = (s, id) => (s && (s.name || (s.title ? String(s.title).slice(0, 60) : null))) || shortOf(id);
     const projOf = s => (s && s.project && s.project.name) || null;
 
@@ -158,11 +180,16 @@
       o.by[cmd] = (o.by[cmd] || 0) + num(u.requests);
       m.set(key, o);
     };
-    const rows = [];
+    const rows = [], unread = { rows: [], figures: [] };
     heads.forEach((p, i) => {
       const cmd = p.command, tot = perf[2 * i], got = perf[2 * i + 1];
       const hd = tot.ok && tot.body && (tot.body.heads || [])[0], u = hd && hd.usage, t = u && u.totals;
-      const e = econ[p.key];
+      // economics counts every request, so it never stands in for a read that asked for some of them
+      const e = filtered ? null : econ[p.key];
+      if (!got.ok) unread.rows.push(pname(cmd));
+      if (byRows[i] === false || !tot.ok && (byRows[i] || !e)) unread.figures.push(pname(cmd));
+      // a request names its login by its label or its ref; the page names it as this provider's folded figures do
+      const loginNames = new Map(((u && u.accounts) || []).filter(a => a.key && a.label).map(a => [a.key, a.label]));
       const hours = Array(COLS).fill(0), hfail = Array(COLS).fill(0), hval = Array(COLS).fill(0);
       let eReq = null, eFail = null, eLim = null, eVal = null, ePaid = null;
       const hr = byRows[i];
@@ -189,7 +216,7 @@
         const s = sessionRow(r.session_id || r.session);
         rows.push({
           id: r.turn_id || r.turn, turn: r.turn_id || r.turn, head: p.key, ts: r.ts, cmd, model: r.model, session: (s && s.session_id) || r.session_id || r.session || null, sessionName: sessName(s, r.session_id || r.session || ''),
-          project: (r.project && r.project.name) || projOf(s), title: r.title, account: r.account_label || null, outcome: r.outcome, tag: r.outcome, door: r.door,
+          project: (r.project && r.project.name) || projOf(s), title: r.title, account: loginNames.get(r.account_label) || r.account_label || null, outcome: r.outcome, tag: r.outcome, door: r.door,
           up: r.arrival_to_upstream_write_ms ?? null, firstByte: r.first_byte ?? null, total: r.total ?? null,
           in: r.in_tokens ?? null, out: r.out_tokens ?? null, cached: r.cached_tokens ?? null, cacheWrite: r.cache_write_tokens ?? null,
           value: num(r.plan_value_usd) + num(r.cost_usd), paid: r.cost_usd ?? null, retries: r.retries ?? 0, reqBytes: r.req_bytes ?? null, compact: !!r.compact,
@@ -218,39 +245,37 @@
         for (const a of u.accounts || []) add(accounts, a.label || 'No login', { label: a.label || 'No login', cmd }, a, cmd);
         for (const m of u.models || []) add(models, m.key, { key: m.key, cmd, name: modelName(m.key, cmd) }, m, cmd);
         for (const s of u.sessions || []) {
-          const row = sessionRow(s.key), id = row ? row.session_id : s.key;
+          const row = sessionRow(s.key), id = fullId(s.key);
           add(sessions, id, { id, name: sessName(row, s.key), project: projOf(row) }, s, cmd);
           add(projects, projOf(row) || 'No project', { name: projOf(row) || 'No project' }, s, cmd);
         }
       }
     });
-    // a request names its login by its label; the page names it as the folded figures do, by the name splice gives it
-    const loginNames = new Map(heads.flatMap((_, i) => (((perf[2 * i].ok && perf[2 * i].body && (perf[2 * i].body.heads || [])[0]) || {}).usage || {}).accounts || []).filter(a => a.key && a.label).map(a => [a.key, a.label]));
-    for (const r of rows) if (r.account) r.account = loginNames.get(r.account) || r.account;
-    if (asked !== win) return;           // the window changed while this read was out
     providers.sort((a, b) => b.requests - a.requests);
-    rows.sort(ui.order === 'price' ? (a, b) => (b.value || 0) - (a.value || 0) || b.ts - a.ts : (a, b) => b.ts - a.ts);
-    const top = (m, k) => [...m.values()].sort((a, b) => b.requests - a.requests).slice(0, k);
+    sortRows(rows);
+    // every one of them, the busiest first: what draws them ranks and searches them all, and cuts what it lists
+    const ranked = m => [...m.values()].sort((a, b) => b.requests - a.requests);
     const sum = f => (providers.length ? providers.reduce((s, p) => (s == null || f(p) == null ? null : s + f(p)), 0) : null);
     const folded = perf.some((r, i) => i % 2 === 0 && r.ok);
     A = {
-      readAt: now, edges, since, partHours,
+      readAt: now, edges, since, partHours, unread,
       totals: { requests: sum(p => p.requests), out: sum(p => p.out), in: sum(p => p.in), cached: sum(p => p.cached), value: sum(p => p.value), paid: sum(p => p.paid), failed: sum(p => p.failed), limited: sum(p => p.limited) },
-      providers, accounts: top(accounts, 14), models: top(models, 16), sessions: top(sessions, 40), projects: top(projects, 16), rows,
+      providers, accounts: ranked(accounts), models: ranked(models), sessions: ranked(sessions), projects: ranked(projects), rows,
       sessionCount: folded ? sessions.size : null, projectCount: folded ? projects.size : null, modelCount: folded ? models.size : null, accountCount: folded ? accounts.size : null,
     };
     paint();
   }
 
   /* ---------- the five figures ---------- */
+  const BAR_N = 16, LIST_N = 20; // the parts a figure's bar draws, and the rows a breakdown lists
   const figs = () => {
     const T = A.totals;
     return [
       { id: 'requests', name: 'Requests', fig: n0(T.requests), cap: `Last ${WINS[win].label}`, share: A.providers.map(p => [p.requests, pc(p.cmd)]) },
       { id: 'tokens', name: 'Output tokens', fig: big(T.out), cap: `Input ${big(T.in)} · ${T.in ? pct(T.cached / T.in) : '—'} cached`, share: A.providers.map(p => [p.out, pc(p.cmd)]) },
-      { id: 'value', name: 'API value', fig: usd(T.value), cap: `Paid ${usd(T.paid)}`, share: A.accounts.map((a, i) => [a.value, pc(mainCmd(a)), RANK_A[i % 5]]) },
+      { id: 'value', name: 'API value', fig: usd(T.value), cap: `Paid ${usd(T.paid)}`, share: A.accounts.slice().sort((a, b) => b.value - a.value).slice(0, BAR_N).map((a, i) => [a.value, pc(mainCmd(a)), RANK_A[i % 5]]) },
       { id: 'failed', name: 'Failed', fig: n0(T.failed), cap: `${T.requests ? pct(T.failed / T.requests) : '—'} of requests · ${n0(T.limited)} rate limited`, share: A.providers.filter(p => p.failed).map(p => [p.failed, pc(p.cmd)]) },
-      { id: 'sessions', name: 'Sessions', fig: n0(A.sessionCount), cap: Deck.count(A.projectCount, 'project'), share: A.projects.map((p, i) => [p.requests, pc(mainCmd(p)), RANK_A[i % 5]]) },
+      { id: 'sessions', name: 'Sessions', fig: n0(A.sessionCount), cap: Deck.count(A.projectCount, 'project'), share: A.projects.slice(0, BAR_N).map((p, i) => [p.requests, pc(mainCmd(p)), RANK_A[i % 5]]) },
     ];
   };
   const vbar = parts => { const b = h('span', 'pt-vbar'); parts.filter(p => p[0] > 0).forEach(([v, c, a]) => { const i = h('i'); i.style.setProperty('--share', v); i.style.setProperty('--c', c); if (a) i.style.opacity = a; b.append(i); }); return b; };
@@ -271,7 +296,7 @@
   const tsOf = i => A.edges[i];
   const COLS = () => A.edges.length - 1;
   function drawStrip() {
-    const cols = $('#cols'); cols.replaceChildren();
+    const cols = $('#cols'); cols.replaceChildren(); cols.style.setProperty('--ac-hours', COLS());
     const days = $('#days'); days.replaceChildren();
     const ps = provs(), maxHour = Math.max(1, ...Array.from({ length: COLS() }, (_, i) => hourTotal(i))), maxFail = Math.max(1, ...Array.from({ length: COLS() }, (_, i) => hourFail(i)));
     for (let i = 0; i < COLS(); i++) {
@@ -297,9 +322,10 @@
   function readHour(i) {
     const r = $('#read'); r.replaceChildren();
     if (i == null) {
-      if (!provs().length) { r.append(readOk === false ? 'splice is not answering' : `No requests in the last ${WINS[win].label}`); return; }
+      const missing = A.unread.figures.length ? could(A.unread.figures) : '';
+      if (!provs().length) { r.append(readOk === false ? 'splice is not answering' : A.loading ? 'Reading' : missing || `No requests in the last ${WINS[win].label}`); return; }
       const busiest = Array.from({ length: COLS() }, (_, k) => k).sort((a, b) => hourTotal(b) - hourTotal(a))[0];
-      r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`, A.partHours ? ' · drawn from the newest 2,000 requests' : '');
+      r.append(WINS[win].byDay ? 'Busiest day ' : 'Busiest hour ', h('b', '', hourWord(tsOf(busiest))), ` · ${Deck.count(hourTotal(busiest), 'request')}`, A.partHours ? ' · drawn from the newest 2,000 requests' : '', missing && ` · ${missing}`);
       return;
     }
     r.append(h('b', '', hourWord(tsOf(i))), ` · ${Deck.count(hourTotal(i), 'request')} · ${n0(hourFail(i))} failed · ${usd(hourVal(i))} API value`);
@@ -330,7 +356,9 @@
 
   /* ---------- latest requests ---------- */
   const UQ = new URLSearchParams(location.search);
-  const ui = { filter: null, outcome: 'all', order: UQ.get('order') === 'price' ? 'price' : 'newest', why: WHY[UQ.get('why')] ? UQ.get('why') : null };
+  const ui = { filter: null, outcome: 'all', order: UQ.get('order') === 'price' ? 'price' : 'newest', why: Object.hasOwn(WHY, UQ.get('why')) ? UQ.get('why') : null };
+  /** [rows] in the order he chose, the newest first among equals */
+  const sortRows = rows => rows.sort((a, b) => (ui.order === 'price' ? b.value - a.value : 0) || b.ts - a.ts);
   /** the order and the door ride the address with the window and the filter */
   function keepAddress() {
     const q = new URLSearchParams(location.search);
@@ -338,25 +366,26 @@
     if (ui.why) q.set('why', ui.why); else q.delete('why');
     history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
   }
-  const sameSession = (a, b) => !!a && !!b && (a === b || shortOf(a) === shortOf(b));
+  const sameSession = (a, b) => !!a && !!b && fullId(a) === fullId(b);
   const MATCH = {
     provider: (r, k) => r.cmd === k, account: (r, k) => (r.account || 'No login') === k, model: (r, k) => r.model === k,
-    project: (r, k) => (r.project || 'No project') === k, session: (r, k) => sameSession(r.session, k),
+    // a tag several sessions share names them all: its figures are theirs together
+    project: (r, k) => (r.project || 'No project') === k, session: (r, k) => sameSession(r.session, k) || (isTag(k) && shortOf(r.session) === k),
     text: r => found.has(r.id),
   };
   /* ---------- the search over what was sent and what came back (GET /api/heads/{head}/trace/search, as Requests read it):
      every key requests are kept under; a hit the newest rows do not hold is listed as its own row ---------- */
-  let found = new Map(), foundFor = '';
+  let found = new Map(), foundFor = '', searchUnread = [];
   async function searchText(q) {
     foundFor = q;
     const heads = commands.map(c => [c.key, c.command]);
     const since = A.since || A.edges[0];
     const got = await Promise.all(heads.map(([key]) => API.get('/api/heads/' + encodeURIComponent(key) + '/trace/search?' + new URLSearchParams({ q, since: String(since), limit: '100' }))));
     if (foundFor !== q) return;
-    found = new Map();
+    found = new Map(); searchUnread = [];
     heads.forEach(([key, cmd], i) => {
       const res = got[i];
-      if (!res.ok) { console.warn('search ' + pname(cmd) + ': ' + ((res.body && res.body.error) || res.status)); return; }
+      if (!res.ok) { console.warn('search ' + pname(cmd) + ': ' + ((res.body && res.body.error) || res.status)); searchUnread.push(pname(cmd)); return; }
       for (const hit of (res.body && res.body.hits) || []) {
         const id = hit.turn_id || hit.turn;
         found.set(id, hit.text ? String(hit.text).replace(/\s+/g, ' ').slice(0, 160) : '');
@@ -365,7 +394,7 @@
           cached: hit.cached_tokens ?? null, cacheWrite: hit.cache_write_tokens ?? null, value: num(hit.cost_usd), paid: hit.cost_usd ?? null, retries: 0, heldMs: hit.admit_held_ms ?? null });
       }
     });
-    A.rows.sort((a, b) => b.ts - a.ts);
+    sortRows(A.rows);
     drawRows();
   }
   const shown = () => A.rows.filter(r => (!ui.filter || MATCH[ui.filter.kind](r, ui.filter.key)) && (ui.outcome === 'all' || (ui.outcome === 'failed' ? isFailed(r.outcome) : isCancelled(r.outcome))));
@@ -389,10 +418,12 @@
   const maxDur = () => { const t = A.rows.filter(r => r.total).map(r => r.total).sort((a, b) => a - b); return Math.max(1, t[Math.floor(t.length * 0.9)] || 1); };
   function drawRows() {
     const rows = shown(), box = $('#rows'), md = maxDur();
-    $('#count').textContent = `${n0(rows.length)} of the ${n0(A.rows.length)} newest`;
+    const searched = ui.filter && ui.filter.kind === 'text', missing = [...A.unread.rows, ...(searched ? searchUnread : [])];
+    $('#count').textContent = A.loading ? '' : searched ? `${n0(rows.length)} found` : `${n0(rows.length)} of the ${n0(A.rows.length)} ${ui.order === 'price' ? 'highest priced' : 'newest'}`;
     box.replaceChildren();
     const hd = h('div', 'rw-head'); [['Time'], [''], ['Model'], ['Session'], ['First token', 'r'], ['Duration'], ['Output', 'r'], ['API value', 'r'], ['']].forEach(([w, c]) => hd.append(h('span', c || '', w))); box.append(hd);
-    if (!rows.length) { box.append(h('div', 'ac-empty', readOk === false ? 'splice is not answering' : 'None')); return; }
+    if (readOk !== false && missing.length) { const part = h('div', 'ac-empty', could(missing) + '. '); part.append(readAgain()); box.append(part); }
+    if (!rows.length) { if (readOk === false || !missing.length) box.append(h('div', 'ac-empty', readOk === false ? 'splice is not answering' : A.loading ? 'Reading' : 'None')); return; }
     rows.forEach(r => {
       const b = h('button', 'rw press' + (isFailed(r.outcome) ? ' is-bad' : '')); b.type = 'button'; b.dataset.row = A.rows.indexOf(r); b.dataset.request = r.id || ''; b.setAttribute('role', 'listitem');
       const m = h('span', 'rw-m'); m.append(dot(pc(r.cmd)), modelName(r.model, r.cmd));
@@ -410,8 +441,11 @@
     });
   }
   const KEY_OF = { provider: 'provider', account: 'account', model: 'model', project: 'project', session: 'session', text: 'q' };
+  // the filters the daemon applies, so setting or leaving one changes what was read
+  const ASKED = ['provider', 'model', 'account', 'session'];
   /** one filter on the latest requests, carried in the address so a link and a reload land on it */
   function setFilter(f, quiet) {
+    const left = ui.filter;
     ui.filter = f;
     const q = new URLSearchParams(location.search);
     Object.values(KEY_OF).forEach(k => q.delete(k));
@@ -419,7 +453,7 @@
     history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
     if (quiet) return;
     ins.close(); drawTools(); drawRows();
-    if (!f || ['provider', 'model', 'account', 'session'].includes(f.kind)) readNow();
+    if (!f || ASKED.includes(f.kind) || (left && ASKED.includes(left.kind))) readNow();
     $('#latestH').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }
 
@@ -443,10 +477,10 @@
     if (f.id === 'tokens') listLens(body, P.filter(p => p.out), { value: x => x.out, fmt: big, head: ['Provider', 'Output'], sub: x => `in ${big(x.in)} · ${pct(x.cached / Math.max(1, x.in))} cached`, kind: 'provider' });
     if (f.id === 'value') {
       const fg = h('div', 'lx-figs'); [[usd(T.value), 'API value'], [usd(T.paid), 'Paid']].forEach(([v, w]) => { const d = h('div', 'lx-fig'); d.append(h('b', '', v), h('span', '', w)); fg.append(d); }); body.append(fg);
-      listLens(body, A.accounts.map((a, i) => ({ key: a.label, c: pc(mainCmd(a)), a: RANK_A[i % 5], ...a })), { value: x => x.value, fmt: usd, head: ['Account', 'API value'], sub: x => Deck.count(x.requests, 'request'), kind: 'account' });
+      listLens(body, A.accounts.slice().sort((a, b) => b.value - a.value).slice(0, LIST_N).map((a, i) => ({ key: a.label, c: pc(mainCmd(a)), a: RANK_A[i % 5], ...a })), { value: x => x.value, fmt: usd, head: ['Account', 'API value'], sub: x => Deck.count(x.requests, 'request'), kind: 'account' });
     }
     if (f.id === 'failed') listLens(body, P.filter(p => p.failed), { value: x => x.failed, head: ['Provider', 'Failed'], sub: x => `${pct(x.failed / x.requests)} · ${n0(x.limited)} rate limited`, kind: 'provider' });
-    if (f.id === 'sessions') listLens(body, A.sessions.slice(0, 20).map((s, i) => ({ key: s.id, label: s.name, c: pc(mainCmd(s)), a: RANK_A[i % 5], ...s })), { head: ['Session', 'Requests'], sub: x => x.project || '', kind: 'session' });
+    if (f.id === 'sessions') listLens(body, A.sessions.slice(0, LIST_N).map((s, i) => ({ key: s.id, label: s.name, c: pc(mainCmd(s)), a: RANK_A[i % 5], ...s })), { head: ['Session', 'Requests'], sub: x => x.project || '', kind: 'session' });
   } });
   /** a breakdown, ranked by requests or, when asked, by API value, so a costly key with few requests leads */
   let rankBy = 'requests';
@@ -454,7 +488,7 @@
     const list = h('div');
     const paintList = () => {
       list.replaceChildren();
-      const items = w.items().slice().sort((x, y) => (rankBy === 'value' ? (y.value || 0) - (x.value || 0) : y.requests - x.requests)).slice(0, 20);
+      const items = w.items().slice().sort((x, y) => (rankBy === 'value' ? (y.value || 0) - (x.value || 0) : y.requests - x.requests)).slice(0, LIST_N);
       listLens(list, items, { kind: w.id, value: x => (rankBy === 'value' ? x.value : x.requests), fmt: rankBy === 'value' ? usd : n0, head: [w.name.replace(/s$/, ''), rankBy === 'value' ? 'API value' : 'Requests'],
         sub: x => `${rankBy === 'value' ? Deck.count(x.requests, 'request') : usd(x.value)} · ${big(x.out)} out${x.failed ? ` · ${n0(x.failed)} failed` : ''}` });
     };
@@ -588,7 +622,9 @@
   let opened = '';
   function openFromHash() {
     const m = /^#request=(.+)$/.exec(location.hash); if (!m) return;
-    const id = decodeURIComponent(m[1]); if (id === opened) return;
+    let id;
+    try { id = decodeURIComponent(m[1]); } catch (err) { API.recordError('activity.requestAddress', err); return; } // a mistyped address names no request
+    if (id === opened) return;
     const el = $(`.rw[data-request="${CSS.escape(id)}"]`);
     if (el) { opened = id; el.scrollIntoView({ block: 'center' }); openRequest(el); }
   }
@@ -598,7 +634,7 @@
   function paint() {
     $('#acRange').textContent = `Last ${WINS[win].label} · ${new Date(A.since || A.edges[0]).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })} to ${new Date(A.readAt).toLocaleDateString('en-US', { timeZone: ZONE, month: 'short', day: 'numeric' })}`;
     // the clock beside it says the time now; the read's own time shows only once it is no longer now, when splice stops answering
-    $('#acRunning').textContent = readOk === false ? (A.readAt ? `Not answering · last read ${clock(A.readAt)}` : 'Not answering') : `${Deck.count(running, 'request')} running`;
+    $('#acRunning').textContent = readOk === false ? (A.readAt ? `Not answering · last read ${clock(A.readAt)}` : 'Not answering') : A.loading ? 'Reading' : running == null ? 'Could not read what is running' : `${runningPart ? 'At least ' : ''}${Deck.count(running, 'request')} running`;
     if (!ins.open) { drawFigs(); drawStrip(); drawWhere(); }
     drawTools(); drawRows();
     openFromHash();
@@ -628,7 +664,7 @@
     const q = new URLSearchParams(location.search); if (v === '7d') q.delete('win'); else q.set('win', v);
     history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
     ins.close();
-    A = Object.assign({}, A, { edges: edgesFor(Date.now()), since: 0, providers: [], accounts: [], models: [], sessions: [], projects: [], totals: {}, sessionCount: null, projectCount: null, modelCount: null, accountCount: null });
+    A = { ...nothingRead(), readAt: A.readAt }; found = new Map(); foundFor = '';
     paint(); readNow();
   }, { label: 'Window' });
   { const st = $('.ac-head .status'), r = h('div', 'ac-head-r'); st.before(r); r.append(winChoice, st); }

@@ -530,9 +530,17 @@ window.Deck = (() => {
     track.addEventListener('pointerdown', e => {
       track.setPointerCapture(e.pointerId); let i = nearest(e.clientX);
       el.style.setProperty('--at', xOfIndex(i));
-      const move = ev => { i = nearest(ev.clientX); el.style.setProperty('--at', xOfIndex(i)); };
-      const up = () => { track.removeEventListener('pointermove', move); track.removeEventListener('pointerup', up); pick(i); paint(); };
-      track.addEventListener('pointermove', move); track.addEventListener('pointerup', up);
+      const move = ev => { if (ev.pointerId === e.pointerId) { i = nearest(ev.clientX); el.style.setProperty('--at', xOfIndex(i)); } };
+      // let go, it picks; a drag the browser took away picks nothing, and the thumb goes back
+      const end = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        track.removeEventListener('pointermove', move);
+        for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) track.removeEventListener(kind, end);
+        if (ev.type === 'pointerup') pick(i);
+        paint();
+      };
+      track.addEventListener('pointermove', move);
+      for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) track.addEventListener(kind, end);
     });
     el.addEventListener('keydown', e => {
       const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;

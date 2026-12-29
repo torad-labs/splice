@@ -6,8 +6,14 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 // why: how long a test waits for a real tmux to answer; a client answers in milliseconds, so ten seconds is a
@@ -51,5 +57,35 @@ class TmuxCommandTest {
 
         assertTrue(screen.contains("END"), "the session's last line reached the screen that was read")
         assertEquals(FILLED_ROWS, screen.lines().count { it == row }, "every filled row came back whole")
+    }
+
+    /** `sh` stands in for a client here, since tmux cannot be told to hang: what is under test is how a call ends. */
+    @Test
+    fun `a call ends at its deadline though a process the client left behind still holds its output`() {
+        assertTimeoutPreemptively(Duration.ofMillis(DEADLINE_MS)) {
+            assertThrows<IOException> { TmuxCommand("sh", null, 500).run(listOf("-c", "sleep 30 & echo started")) }
+        }
+    }
+
+    @Test
+    fun `a caller interrupted while the client runs leaves no client behind`() {
+        val started = tmp.resolve("client.pid")
+        val script = "echo \$\$ > \"\$0.part\"; mv \"\$0.part\" \"\$0\"; exec sleep 60"
+        val stalled = listOf("-c", script, started.toString())
+        Executors.newSingleThreadExecutor().use { caller ->
+            val call = caller.submit { TmuxCommand("sh", null, DEADLINE_MS * 3).run(stalled) }
+            assertTrue(within { Files.exists(started) }, "the client started")
+            val client = ProcessHandle.of(Files.readString(started).trim().toLong()).orElseThrow()
+
+            call.cancel(true)
+
+            assertTrue(within { !client.isAlive }, "the client is ended with the call")
+        }
+    }
+
+    private fun within(holds: () -> Boolean): Boolean {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DEADLINE_MS)
+        while (System.nanoTime() < until) if (holds()) return true
+        return false
     }
 }

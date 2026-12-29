@@ -48,12 +48,14 @@ import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerInboxServer
 import splice.sessions.peer.helper.PeerRegistryFiles
 import splice.sessions.peer.helper.PeerRegistryRecord
+import splice.sessions.peer.helper.PeerSocketWaits
 import splice.sessions.peer.helper.RecordPeer
 import splice.sessions.peer.helper.SocketBind
 import splice.sessions.peer.store.ConnectionInbox
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
+import splice.sessions.peer.store.JournalAck
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SenderCheck
@@ -64,7 +66,6 @@ import splice.share.client.SessionNames
 import splice.share.client.TailnetPeerReply
 import splice.upstream.Ticker
 import splice.upstream.Waiter
-import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.channels.ServerSocketChannel
@@ -81,7 +82,7 @@ public class TailnetStandIns(
     private val rows: TailnetPeerRows,
     private val clock: WallClock = WallClock { System.currentTimeMillis() },
     private val ticker: Ticker = ProcessTicker(),
-    private val io: CoroutineDispatcher = ProcessDispatchers().io(),
+    private val io: CoroutineDispatcher = PeerSocketWaits,
     waiter: Waiter = ProcessWaiter(),
 ) {
     private val lock = Mutex()
@@ -308,7 +309,7 @@ public class TailnetStandIns(
         private val socket: Path,
         private val scope: CoroutineScope,
     ) : ConnectionInbox, InboxHandler {
-        override fun forConnection(tokenPresented: Boolean): InboxHandler = this
+        override fun forConnection(tokenPresented: Boolean, saved: JournalAck): InboxHandler = this
 
         override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? {
             val outcome = forward(listed, frame, sender)

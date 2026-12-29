@@ -812,15 +812,18 @@ names = [
 ]
 reason = """Both are wizard steps taking a name and reporting success, and they differ in what they touch. HeadSignIn "signs ONE head in, answering whether it ended up authenticated" and is described in its own KDoc as the heaviest seam in the wizard: production opens a browser, binds a loopback port, and blocks until the vendor redirects back. ProfileAdd is "one `splice add profile --yes` call; production is AddCommand with a no-op restart", which ends in an atomic write to splice.toml. A swap either asks for a sign-in against a profile that does not exist yet, or appends a head for a key the operator only meant to authenticate."""
 
-# ── 2 names, suspend (String) -> Unit ─────────────────────────────────────────────────────────────
+# ── 4 names, suspend (String) -> Unit ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend (String)->Unit"
 names = [
     "FrameWrite",
     "SseWrite",
     "CredentialChanged",
+    "JournalAck",
 ]
-reason = """Two frame writers on two different planes. FrameWrite "writes one already-serialized frame to the client" on the L3 turn stream, and its KDoc names its place: "the third rung of this file's write-port ladder: FrameWrite -> ImmediateSseWriter.write -> RawSseWrite + RawSseFlush". Suspending is its contract, not a detail — the write back-pressures on the client socket and a failure out of it is how the head learns the client is gone. SseWrite writes one frame on the MCP transport's own SSE channel (control/api/McpRoutes.kt), read by an MCP client, never by the turn. Sharing a port would let management-plane frames into a client turn — the leak the L3 wire walls exist for — and turn frames into an MCP session. CredentialChanged (2026-11-21) is neither: it is told the key of a head whose credential or model list changed, once that list is published, so the door builds its model catalog again. It carries a name and never a frame, so a frame writer wired in its place would write a head's key into a client's stream or an MCP session, and wired where a frame writer belongs it would rebuild the catalog once for every frame of a turn."""
+reason = """Two frame writers on two different planes. FrameWrite "writes one already-serialized frame to the client" on the L3 turn stream, and its KDoc names its place: "the third rung of this file's write-port ladder: FrameWrite -> ImmediateSseWriter.write -> RawSseWrite + RawSseFlush". Suspending is its contract, not a detail — the write back-pressures on the client socket and a failure out of it is how the head learns the client is gone. SseWrite writes one frame on the MCP transport's own SSE channel (control/api/McpRoutes.kt), read by an MCP client, never by the turn. Sharing a port would let management-plane frames into a client turn — the leak the L3 wire walls exist for — and turn frames into an MCP session. CredentialChanged (2026-11-21) is neither: it is told the key of a head whose credential or model list changed, once that list is published, so the door builds its model catalog again. It carries a name and never a frame, so a frame writer wired in its place would write a head's key into a client's stream or an MCP session, and wired where a frame writer belongs it would rebuild the catalog once for every frame of a turn.
+
+JournalAck takes the ID of a peer message saved to the local journal or recognized as an exact duplicate. It answers the sender on the same connection, before any later delivery receipt. A frame writer would send the bare ID instead of the journal acknowledgment; CredentialChanged would refresh a catalog and leave the sender waiting."""
 
 # ── 4 names, () -> List<String> ───────────────────────────────────────────────────────────────────
 [[groups]]

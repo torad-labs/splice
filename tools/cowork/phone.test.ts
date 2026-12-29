@@ -57,12 +57,11 @@ function phone(window = false) {
   const view = (details: object) => writeFileSync(screen, JSON.stringify({ focus: "editor", draft: "", ...details }));
   const shown = () => JSON.parse(readFileSync(screen, "utf8"));
   view({ page: "other" });
-  const run = (act?: object, port?: number) => {
-    const urgency = window ? [] : ["--now"];
+  const run = (act?: object, port?: number, flags = window ? [] : ["--now"]) => {
     const raw = act ? JSON.stringify(act) : words;
-    const version = act ? "splice-cowork/act/v1" : "splice-cowork/v1";
+    const version = act ? "splice-cowork/act/v1" : flags.includes("--window-only") ? "splice-cowork/window/v1" : "splice-cowork/v1";
     const signature = sign(null, Buffer.from(JSON.stringify([version, target, id, raw])), privateKey).toString("base64");
-    const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + id, ...urgency];
+    const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + id, ...flags];
     const child = spawn(process.execPath, args, { env: {
       HOME: root, PATH: root, XDG_CONFIG_HOME: root, SPLICE_STATE_DIR: root, WAYLAND_DISPLAY: window ? undefined : "private",
       SPLICE_CONTROL_PORT: String(port ?? 0), SPLICE_KEY_HOLD_CMD: join(root, "key-hold"),
@@ -197,6 +196,45 @@ linux("a resting phone reply preserves a draft and reconciles Enter during the p
   rig.view({ page: "target", focused: true, interrupt: "enter" });
   expect(await next()).toMatchObject({ status: "delivered", uuid: "reply" });
   expect(rig.shown().messages).toEqual([words]);
+  rig.untouched();
+});
+
+linux("Send now can stop the exact hidden turn, leaving the other chat's draft and the clipboard alone", async () => {
+  const rig = phone(true);
+  const uri = "app://localhost/cowork/other";
+  rig.view({ uri, draft: "other draft", clipboard: "other clipboard" });
+  rig.log(start("working"));
+  const press = { kind: "stop", turn: "working" };
+  const delivered = await rig.run(press, undefined, ["--now"])();
+  expect(delivered).toMatchObject({ status: "delivered", ownerVerified: true });
+  expect(await rig.run(press, undefined, ["--now"])()).toEqual(delivered);
+  expect(rig.shown().stopped).toEqual(["working"]);
+  expect(rig.shown().drafts[uri]).toBe("other draft");
+  expect(rig.shown().clipboard).toBe("other clipboard");
+  rig.untouched();
+});
+
+linux("a queued Stop cannot reach a replacement turn or answer a new question", async () => {
+  const rig = phone(true);
+  rig.log(start("working"), { type: "result" }, start("next"), question);
+  const press = { kind: "stop", turn: "working" };
+  expect(await rig.run(press, undefined, ["--now"])()).toMatchObject({ status: "gone" });
+  expect(rig.shown().stopped).toBeUndefined();
+  rig.untouched();
+});
+
+linux("a bridge which owns steering can release the same ID to the window without a second handoff", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", draft: "", editable: true });
+  rig.log(start("working"));
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: () => Response.json({ target, id, delivery: "handed" }),
+  });
+  clean.push(() => server.stop(true));
+  expect(await rig.run(undefined, server.port, ["--window-only"])()).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(rig.shown().submitted).toBe(words);
   rig.untouched();
 });
 

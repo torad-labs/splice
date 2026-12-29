@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gatewayMode } from "../../door/lib/claude.ts";
 import { type Splice, type Turn, turn } from "../../server/lib/harness.ts";
 
 export interface Launch {
@@ -96,18 +97,20 @@ export function listsOf(x: Launch, s: Splice): string[] {
 /** Where a gateway-mode session is pointed and the credential it sends: null when the launch is not in gateway mode
  *  (a base URL, a bearer, discovery on, and no provider switch). */
 export function gatewayOf(x: Launch): { base: string; key: string } | null {
-  const base = x.sets.ANTHROPIC_BASE_URL;
-  const key = x.sets.ANTHROPIC_AUTH_TOKEN;
-  if (!base || !key || x.sets.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY !== "1") return null;
-  if (SWITCHES.some((v) => x.sets[v] !== undefined && x.sets[v] !== "" && x.sets[v] !== "0")) return null;
-  return { base, key };
+  return gatewayMode(x.sets) ? { base: x.sets.ANTHROPIC_BASE_URL!, key: x.sets.ANTHROPIC_AUTH_TOKEN! } : null;
 }
 
-/** The gateway of a launch that must be in gateway mode. */
+/** The gateway of a launch that must be in gateway mode. A launch that is not is refused by the names of the variables
+ *  that are wrong: their values hold the session's bearer. */
 export function mustGateway(x: Launch): { base: string; key: string } {
   const g = gatewayOf(x);
-  if (!g) throw new Error(`the launch of ${x.command} is not in gateway mode: ${JSON.stringify(x.sets)}`);
-  return g;
+  if (g) return g;
+  const wrong = [
+    ...["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"].filter((v) => !x.sets[v]).map((v) => `${v} is missing`),
+    ...(x.sets.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY === "1" ? [] : ["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY is not 1"]),
+    ...SWITCHES.filter((v) => x.sets[v] && x.sets[v] !== "0").map((v) => `${v} is set`),
+  ];
+  throw new Error(`the launch of ${x.command} is not in gateway mode: ${wrong.join("; ")}`);
 }
 
 export interface ModelRow {

@@ -10,14 +10,14 @@
 // address and key it would call, the headers it would add, and whether it would emit tool-use summaries. It records
 // that, makes one real request to that address, and prints a scripted stream.
 
-import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Splice } from "../../server/lib/harness.ts";
-import type { Block, Message, SeenTurn } from "./capability.ts";
+import type { Launched } from "../../speed/lib/session.ts";
+import { type Block, type Message, Provider, type SeenTurn, presentedKey } from "./capability.ts";
 
-type Server = ReturnType<typeof Bun.serve>;
+export { sessionOf } from "./capability.ts";
 
 /** How the stand-in's next runs behave. */
 export interface Behaviour {
@@ -355,73 +355,13 @@ function kill(pid: number): void {
   } catch {}
 }
 
-/** A provider that speaks Anthropic's Messages API: it records each request and answers `ok from <name>`, after
- *  `slow(body)` milliseconds. */
-export class Backend {
-  readonly name: string;
-  readonly turns: SeenTurn[] = [];
+/** A provider that answers after `slow(body)` milliseconds. */
+export class Backend extends Provider {
   slow: (body: SeenTurn["body"]) => number = () => 0;
-  private server: Server | null = null;
 
-  constructor(name: string) {
-    this.name = name;
-  }
-
-  start(): this {
-    this.server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (req) => this.answer(req) });
-    return this;
-  }
-
-  stop(): void {
-    this.server?.stop(true);
-  }
-
-  get url(): string {
-    return `http://127.0.0.1:${this.server!.port}`;
-  }
-
-  reply(): string {
-    return `ok from ${this.name}`;
-  }
-
-  /** The requests of session `session`, oldest first, read where the body names it: `metadata.user_id`. */
-  of(session: string): SeenTurn[] {
-    return this.turns.filter((t) => sessionOf(t.body) === session);
-  }
-
-  private async answer(req: Request): Promise<Response> {
-    const path = new URL(req.url).pathname;
-    if (!path.endsWith("/v1/messages")) return Response.json({ type: "error", error: { type: "not_found_error", message: `no route ${path}` } }, { status: 404 });
-    const raw = await req.text();
-    const body = JSON.parse(raw) as SeenTurn["body"];
-    this.turns.push({ headers: Object.fromEntries(req.headers), body, raw, at: Date.now() });
+  protected override async beforeReply(body: SeenTurn["body"]): Promise<void> {
     const wait = this.slow(body);
     if (wait) await Bun.sleep(wait);
-    const usage = { input_tokens: 12, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 4 };
-    if (body.stream !== true) {
-      return Response.json({ id: "msg_check", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: this.reply() }], stop_reason: "end_turn", stop_sequence: null, usage });
-    }
-    const frames = [
-      { type: "message_start", message: { id: "msg_check", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { ...usage, output_tokens: 1 } } },
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: this.reply() } },
-      { type: "content_block_stop", index: 0 },
-      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 4 } },
-      { type: "message_stop" },
-    ];
-    const text = frames.map((f) => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`).join("");
-    return new Response(text, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
-  }
-}
-
-/** The session a request's body names in `metadata.user_id`, the way Claude Code 2.1.326 names it. */
-export function sessionOf(body: SeenTurn["body"]): string | null {
-  const id = (body.metadata as { user_id?: unknown } | undefined)?.user_id;
-  if (typeof id !== "string") return null;
-  try {
-    return String((JSON.parse(id) as { session_id?: unknown }).session_id ?? "") || null;
-  } catch {
-    return null;
   }
 }
 
@@ -562,15 +502,13 @@ export function naming(r: Run, session: string): [string, string][] {
 }
 
 /** `messages` sent as Claude Code sends a turn on a head, with headers of the caller's own beside them. */
-export async function sendWith(l: { sets: Record<string, string>; settings: Record<string, unknown>; cwd: string; env: Record<string, string> }, session: string, messages: Message[], extra: Record<string, string>): Promise<{ status: number; body: string }> {
-  const helper = String(l.settings.apiKeyHelper ?? "");
-  const key = spawnSync("bash", ["-c", helper], { cwd: l.cwd, env: l.env, encoding: "utf8" }).stdout.trim();
+export async function sendWith(l: Launched, session: string, messages: Message[], extra: Record<string, string>): Promise<{ status: number; body: string }> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
     "anthropic-version": "2023-06-01",
     "user-agent": "claude-cli/2.1.326 (external, cli)",
     "x-app": "cli",
-    "x-api-key": key,
+    "x-api-key": presentedKey(l),
     "x-claude-code-session-id": session,
     ...extra,
   };

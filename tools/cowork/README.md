@@ -41,6 +41,13 @@ open decision card even after its turn has ended.
   control or an empty, unfocused AT-SPI EditableText box without taking the
   keyboard. It can also wait for the turn to end. An answer tied to a card or
   question has a different signature and cannot become an ordinary prompt.
+* An explicit `act --now` signed for Stop can open the exact chat to press
+  Stop, including while it is working. The current turn must still match
+  at the press. This does not submit or withdraw the waiting message.
+  Only a definite miss releases it to another route.
+* A bridge that already checks the signed handoff can use `bridge --window-only`
+  with the `splice-cowork/window/v1` signature for that ID, target and text.
+  This skips the second handoff. It keeps the same claim and audit rules.
 * At rest, including when the chat's program ended, Desktop can open the
   requested chat itself. For an option it opens the project's card view and
   follows the exact thread link if Desktop landed on the thread list. For own

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, lane, session, toDoor } from "../door/lib/claude.ts";
+import { ranAs } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
 
@@ -28,11 +29,6 @@ function model(key: string, id: string): string {
 id = "${id}"
 context_window = 65536
 `;
-}
-
-function ranAs(u: Upstream, marker: string): string | null {
-  const seen = u.completions().filter((c) => JSON.stringify(c.body?.messages ?? []).includes(marker));
-  return seen.length ? String(seen.at(-1)!.body?.model) : null;
 }
 
 beforeAll(async () => {

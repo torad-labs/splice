@@ -20,7 +20,8 @@ import { Upstream } from "../../server/lib/upstream.ts";
 export const MODEL = "glm-5.3-flash";
 export const LABEL = "GLM-5.3 Flash";
 export const DESCRIPTION = "Acme's own GLM, served in-house";
-export const SELECTOR = `claude-acme--${MODEL}`;
+/** What the gateway lists the model by: Claude Code drops an id that names another lab, so `glm` reads `zai`. */
+export const SELECTOR = "claude-acme--zai-5.3-flash";
 
 export interface Seen {
   path: string;
@@ -290,6 +291,35 @@ pinned_model = "${MODEL}"
 ${o.head ?? ""}
 ${o.after ?? ""}
 `;
+}
+
+/** A provider called with an API key, on another machine as the team's gateway is, and its head, both named `key`, serving
+ *  the team's model with a declared window of 65536. `provider` is more lines of the provider's table. */
+export function keyProvider(o: { key: string; url: string; port: number; provider?: string }): string {
+  return `
+[providers.${o.key}]
+dialect = "openai-chat"
+base_url = "${o.url}"
+auth = { kind = "api-key", env = "MOCK_UPSTREAM_KEY" }
+local = false
+${o.provider ?? ""}
+
+[[providers.${o.key}.models]]
+id = "${MODEL}"
+context_window = 65536
+
+[heads.${o.key}]
+provider = "${o.key}"
+port = ${o.port}
+discovery_prefix = "claude-${o.key}--"
+pinned_model = "${MODEL}"
+`;
+}
+
+/** The model the upstream ran the turn carrying `marker` as, or null when it ran none. */
+export function ranAs(u: Upstream, marker: string): string | null {
+  const seen = u.completions().filter((c) => JSON.stringify(c.body?.messages ?? []).includes(marker));
+  return seen.length ? String(seen.at(-1)!.body?.model) : null;
 }
 
 /** A Messages request through the door with the launch's address and key, with a body and headers of the check's

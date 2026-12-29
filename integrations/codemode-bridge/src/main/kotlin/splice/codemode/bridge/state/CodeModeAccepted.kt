@@ -6,6 +6,7 @@ import splice.codemode.bridge.CodeModeAcceptedResult
 import splice.codemode.bridge.CodeModeRecordSnapshot
 import splice.codemode.bridge.CodeModeResultSnapshot
 import splice.codemode.bridge.state.heap.CodeModeAcceptedWeight
+import splice.codemode.bridge.stream.CodeModeFunctionOutput
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeResultDisposition
 import splice.upstream.codemode.CodeModeResultOrigin
@@ -51,6 +52,19 @@ internal data class CodeModeAccepted(private val entries: Map<String, CodeModeAc
         }
         return CodeModeAccepted(entries + additions)
     }
+
+    /** The results of [members] as one, in member order: an id two of them hold keeps the last one's result. Media are
+     *  held as a stored record's are, so what a batch replays does not change when its records are restored. */
+    fun merging(members: List<CodeModeAccepted>): CodeModeAccepted = CodeModeAccepted(
+        buildMap {
+            putAll(entries)
+            members.forEach { member ->
+                member.entries.forEach { (id, entry) ->
+                    put(id, entry.copy(media = entry.media?.map(CodeModeFunctionOutput::replay)))
+                }
+            }
+        },
+    )
 
     /** What accepting [supplied] adds to the record, at stored width. */
     fun heapGrowth(

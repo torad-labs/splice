@@ -35,8 +35,8 @@ internal class CodeModeBatchAdmissions(
     ): Boolean {
         check(record !in records) { "duplicate completed code-mode item" }
         val next = records + record
-        val items = snapshot?.let(::modelItems) ?: (captured + call.raw)
-        check(items.take(captured.size) == captured) { "model response batch changed its completed prefix" }
+        val items = snapshot?.let(CodeModeItemPrefix::items) ?: (captured + call.raw)
+        extends(items, captured)
         if (!publication.publish(next, record, call, continuity, items)) {
             // The source was already disposed under its key: leave the batch untouched for the capture to close.
             return false
@@ -54,18 +54,21 @@ internal class CodeModeBatchAdmissions(
     }
 
     fun capture(outcome: TurnOutcome.Success) {
-        val items = modelItems(outcome)
-        check(items.take(captured.size) == captured) { "model response batch changed its completed prefix" }
+        val items = CodeModeItemPrefix.items(outcome)
+        extends(items, captured)
         captured = items
         val owner = records.firstOrNull() ?: return
         val before = owner.nativeBatch?.items.orEmpty()
         if (items == before) return
-        check(items.take(before.size) == before) { "model response batch changed its completed prefix" }
-        val growth = items.drop(before.size).sumOf(CodeModeWeight.STORED::json)
+        extends(items, before)
+        val growth = items.subList(before.size, items.size).sumOf(CodeModeWeight.STORED::json)
         registry.changes.save(owner, growthBytes = growth) {
             it.update { copy(nativeBatch = checkNotNull(nativeBatch).copy(items = items)) }
         }
     }
 
-    private fun modelItems(outcome: TurnOutcome.Success): List<JsonObject> = CodeModeItemPrefix.items(outcome)
+    private fun extends(items: List<JsonObject>, prefix: List<JsonObject>) =
+        check(items.size >= prefix.size && items.subList(0, prefix.size) == prefix) {
+            "model response batch changed its completed prefix"
+        }
 }

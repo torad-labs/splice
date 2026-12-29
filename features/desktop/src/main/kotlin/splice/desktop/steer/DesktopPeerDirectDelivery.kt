@@ -155,10 +155,10 @@ public class DesktopPeerDirectDelivery(
     override fun confirmedAt(peer: String, id: String, sender: String): Long? {
         val peerMail = mail() ?: return null
         val seq = peerMail.seqOfMessage(peer, id) ?: return null
-        val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull() ?: return null
-        val message = journalMail.read(peer, row)?.takeIf { it.seq == seq && it.id == id && it.sender == sender }
-            ?: return null
+        val row = peerMail.inbox(peer, seq - 1L, 1, messageKinds).items.singleOrNull()
         val journaledAt = JsonScalars.long(row, "at") ?: return null
+        val message = row?.let { journalMail.read(peer, it) }
+            ?.takeIf { it.seq == seq && it.id == id && it.sender == sender } ?: return null
         return steer()?.acceptedPeer(message)?.enteredAt?.takeIf { it >= journaledAt }
             ?: DesktopChatAuditCheck(message, store?.get(peer)?.cwd, recovering = true, journaledAt).confirmedAt()
     }

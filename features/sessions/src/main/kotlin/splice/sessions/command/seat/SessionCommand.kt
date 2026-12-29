@@ -19,6 +19,7 @@ internal class SessionCommand(
     private val availability: AvailabilitySource,
     private val times: LocalTimeText = LocalTimeText(),
 ) {
+    private val problems = SeatdProblems(err)
     private val readResume = SessionReadResume(seatd, peers, out, err)
 
     fun run(args: List<String>): Int {
@@ -40,8 +41,8 @@ internal class SessionCommand(
         if (parsed.words.isNotEmpty()) return null
         val jsonOut = SEATD_JSON_FLAG in parsed.switches
         return when (val reply = seatd.list()) {
-            SeatdReply.MissingBinary -> missingSeatd()
-            is SeatdReply.Failed -> failed(reply)
+            SeatdReply.MissingBinary -> problems.missing()
+            is SeatdReply.Failed -> problems.failed(reply)
             is SeatdReply.Ok -> listed(SessionFormatting.parseList(reply.result), jsonOut)
         }
     }
@@ -65,8 +66,8 @@ internal class SessionCommand(
         val name = parsed.words.singleOrNull() ?: return null
         val jsonOut = SEATD_JSON_FLAG in parsed.switches
         return when (val reply = seatd.stop(name)) {
-            SeatdReply.MissingBinary -> missingSeatd()
-            is SeatdReply.Failed -> failed(reply)
+            SeatdReply.MissingBinary -> problems.missing()
+            is SeatdReply.Failed -> problems.failed(reply)
             is SeatdReply.Ok -> {
                 emitStop(name, peers.revoke(name), jsonOut)
                 0
@@ -87,15 +88,5 @@ internal class SessionCommand(
                 err.line("splice session: peer revoke skipped (${peer.reason})")
             }
         }
-    }
-
-    private fun missingSeatd(): Int {
-        err.line("splice session: $SEATD_MISSING_MESSAGE")
-        return 1
-    }
-
-    private fun failed(reply: SeatdReply.Failed): Int {
-        err.line("splice session: ${reply.reason}")
-        return if (reply.exitCode == 0) 1 else reply.exitCode
     }
 }

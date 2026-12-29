@@ -2,6 +2,7 @@
 package splice.upstream.transport
 
 import splice.core.util.HandledFailures
+import splice.core.wire.NETWORK_PORT_MAX
 import splice.upstream.ProviderProbe
 import java.io.IOException
 import java.net.ConnectException
@@ -20,9 +21,6 @@ private const val DEFAULT_HTTPS_PORT = 443
 // why: the same for http (a gateway on the LAN). Dialling 443 there is refused, which would read as a dead path and end
 // a turn whose model is thinking in silence on a live one.
 private const val DEFAULT_HTTP_PORT = 80
-
-// why: the highest TCP port there is; a URL can state a higher one, which nothing can dial.
-private const val MAX_PORT = 65_535
 
 internal class ReachabilityProbe(private val timeoutMs: Long = REACHABILITY_PROBE_TIMEOUT_MS) {
     fun reachable(url: String): ProviderProbe = ProviderProbe {
@@ -53,6 +51,6 @@ internal class ReachabilityProbe(private val timeoutMs: Long = REACHABILITY_PROB
             parsed.scheme.equals("http", ignoreCase = true) -> DEFAULT_HTTP_PORT
             else -> DEFAULT_HTTPS_PORT
         }
-        return if (port > MAX_PORT) null else InetSocketAddress(host, port)
+        return if (port > NETWORK_PORT_MAX) null else InetSocketAddress(host, port)
     }
 }

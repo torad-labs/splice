@@ -77,6 +77,11 @@ public class TokenRenewal(
     @Volatile
     private var lastHeld: String? = null
 
+    /** The file as the renewal in flight found it, under the lock and before its stage read it: what the grant it
+     *  brings back replaces, should the file's state be unreadable by the time that grant is written. */
+    @Volatile
+    private var renewingOver: CredentialFileIdentity? = null
+
     init {
         // Lifecycle ownership: when the scope ends (Daemon.stop cancels probeScope), the renewal in flight is cancelled
         // so it cannot write a token after shutdown. One caller's cancellation only cancels its own await.
@@ -134,7 +139,7 @@ public class TokenRenewal(
      *  fails keeps the grant: [text] serves it and the next renewal or lookup writes it again, and the provider's
      *  read-back returns the renewed token either way. */
     public fun persist(document: String) {
-        retained.write(document)?.let { log(retained.failedLine(it)) }
+        retained.write(document, renewingOver)?.let { log(retained.failedLine(it)) }
     }
 
     /** The credential file's identity (DR-176, V4-70: its mtime, size and content digest), or null when it cannot be
@@ -192,6 +197,7 @@ public class TokenRenewal(
             CredentialLock.withLock(authPath, log = log) {
                 retained.flush()
                 val read = identity()
+                renewingOver = read
                 stage.renew(seen).also { latchRefusal(it, read) }
             }
         }.getOrElse { failure ->

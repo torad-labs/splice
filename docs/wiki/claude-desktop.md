@@ -311,7 +311,7 @@ splice desktop wrapper --install
 `--install` merges the two keys into the managed settings and keeps every other key there:
 
 - If the files already give both keys as wanted, it prints `splice: managed settings at <file> already hold both Splice keys.` and exits 0.
-- If the main file can be read, it adds or replaces only `processWrapper` and `parentSettingsBehavior`, first copying the old file to `<file>.splice-backup-<yyyyMMdd-HHmmss>` (UTC) beside it.
+- If the main file can be read, it adds or replaces only `processWrapper` and `parentSettingsBehavior`, first copying the old file to `<file>.splice-backup-<yyyyMMdd-HHmmss>-<id>` (UTC, and an id of its own) beside it.
 - If nothing is at the main path, it creates the file with the two keys.
 - If the main file can't be read, or a drop-in sets one of the keys to another value, it writes the keys into the drop-in `managed-settings.d/99-splice.json` instead, merging with that file if it is already there. This needs the `managed-settings.d` folder to exist; without it, `--install` prints what to do by hand and exits 1.
 - The settings file it writes has mode 0644, so Desktop and Claude Code can read it.

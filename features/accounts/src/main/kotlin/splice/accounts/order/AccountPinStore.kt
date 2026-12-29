@@ -3,7 +3,6 @@
 package splice.accounts.order
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import splice.core.auth.SavedPins
 import splice.core.util.DaemonLog
@@ -12,7 +11,6 @@ import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** The operator's per-head pin file, kept beside the other daemon state. Its own file, never a field of
@@ -42,23 +40,13 @@ public class AccountPinStore(private val file: Path) {
     }
 
     public fun pins(head: String): SavedPins =
-        read()?.heads?.get(head)?.let { SavedPins(it.head, it.sessions, it.over) } ?: SavedPins()
+        heads(text())[head]?.let { SavedPins(it.head, it.sessions, it.over) } ?: SavedPins()
 
     @Synchronized
     public fun set(head: String, pins: SavedPins) {
         require(head.isNotBlank())
-        // Nothing to keep as the .bak when there is no file, or one splice cannot read: the press still saves.
-        val previous = if (!Files.exists(file)) {
-            null
-        } else {
-            try {
-                Files.readString(file)
-            } catch (failure: IOException) {
-                HandledFailures.record("account_pins.read_previous", failure)
-                null
-            }
-        }
-        val heads = read()?.heads.orEmpty() - head
+        val previous = text()
+        val heads = heads(previous) - head
         val kept = if (pins.head == null && pins.sessions.isEmpty()) {
             heads
         } else {
@@ -92,22 +80,24 @@ public class AccountPinStore(private val file: Path) {
         }
     }
 
-    private fun read(): PinsDocument? {
-        if (!Files.exists(file)) return PinsDocument()
+    /** Every head's pins in [text]: none without one, or when it does not parse. */
+    private fun heads(text: String?): Map<String, HeadPinsDocument> {
+        if (text == null) return emptyMap()
         return try {
-            json.decodeFromString<PinsDocument>(Files.readString(file))
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("account_pins.read_absent", failure)
-            PinsDocument()
-        } catch (failure: SerializationException) {
-            HandledFailures.record("account_pins.parse", failure)
-            null
+            json.decodeFromString<PinsDocument>(text).heads
         } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("account_pins.decode", failure)
-            null
+            HandledFailures.record("account_pins.parse", failure)
+            emptyMap()
+        }
+    }
+
+    /** The file as it stands, or null when there is none, or one splice cannot read (its mode, a directory in its
+     *  place): that restores no pin rather than refuse the head at boot, and leaves nothing to keep as the .bak. */
+    private fun text(): String? {
+        if (!Files.exists(file)) return null
+        return try {
+            Files.readString(file)
         } catch (failure: IOException) {
-            // A file splice cannot read (its mode, a directory in its place) restores no pin either, rather than refuse
-            // the head at boot.
             HandledFailures.record("account_pins.read", failure)
             null
         }

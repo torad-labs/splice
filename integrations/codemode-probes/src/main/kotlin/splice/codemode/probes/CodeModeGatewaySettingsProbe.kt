@@ -11,9 +11,6 @@ import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.CodexCodeModeConfiguration
 import splice.codemode.bridge.diagnostics.CodeModeGatewayBridgeSink
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
-import splice.core.turn.RoundHandoffs
-import splice.core.turn.TurnOutcome
-import splice.core.turn.noRequestUsage
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -109,14 +106,7 @@ internal class CodeModeGatewaySettingsProbe(
                 }
                 else -> null
             }
-            RoundResult.Outcome(
-                TurnOutcome.Success(
-                    false,
-                    false,
-                    noRequestUsage,
-                    handoffs = RoundHandoffs(customCalls = listOfNotNull(call)),
-                ),
-            )
+            RoundResult.Outcome(CodeModeGatewayCalls.response(call))
         }
         return summary(config, request.requestBody, posted, waited, result)
     }
@@ -132,14 +122,7 @@ internal class CodeModeGatewaySettingsProbe(
             "config",
             config,
         ); put("declaration", declaration); put("posted", JsonArray(posted)); put("waited", waited)
-        put(
-            "outcome",
-            when (result) {
-                is RoundResult.Ended -> "Ended"
-                is RoundResult.Outcome -> (result.outcome as? TurnOutcome.Failure)?.evidence?.message
-                    ?: result.outcome::class.simpleName.orEmpty()
-            },
-        )
+        put("outcome", CodeModeGatewayCalls.outcome(result))
     }
 }
 

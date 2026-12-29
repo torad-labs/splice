@@ -31,6 +31,7 @@ abstract class CodeModeSealedItemSupport : CodeModeItemCompletionSupport() {
     protected class SourceSink : WireSink by RecordingSink() {
         val text = StringBuilder()
         val callback = CompletableDeferred<SeenTool>()
+        private var tool: SeenTool? = null
         var opaqueBlocks = 0
             private set
 
@@ -43,11 +44,17 @@ abstract class CodeModeSealedItemSupport : CodeModeItemCompletionSupport() {
         }
 
         override suspend fun openTool(id: String, name: String): WireBlockIndex {
-            callback.complete(SeenTool(id, name))
+            tool = SeenTool(id, name)
             return WireBlockIndex(0)
         }
 
-        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) = Unit
+        override suspend fun inputJsonDelta(index: WireBlockIndex, partialJson: String) {
+            checkNotNull(tool).args.append(partialJson)
+        }
+
+        override suspend fun closeBlock(index: WireBlockIndex) {
+            tool?.let(callback::complete)
+        }
 
         override suspend fun addRedactedThinking(data: String) {
             opaqueBlocks++

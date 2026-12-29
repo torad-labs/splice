@@ -40,9 +40,7 @@ internal class IngressOwnership(
         }
     }
 
-    fun bind(request: HttpRequest): IngressRequest? = synchronized(lock) {
-        pending.remove(request)?.also { it.bound = true }
-    }
+    fun bind(request: HttpRequest): IngressRequest? = synchronized(lock) { pending.remove(request) }
 
     /** Whether [entry] is the only response this connection still owes, so a reply written now cannot jump an older one. */
     fun soleOutstanding(entry: IngressRequest): Boolean = synchronized(lock) {
@@ -123,7 +121,6 @@ internal class IngressRequest(
     /** What the refusal declined, where the status alone does not say it. */
     val declined: Decline? = null,
 ) {
-    var bound = false
     var unread = false
 
     /** The body's last bytes reached Ktor, so reading it to its end cannot wait on the client. */

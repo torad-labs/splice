@@ -59,8 +59,10 @@ class ModelMovesTest {
 
         Files.writeString(file, row("m1", "gpt-6.1", "here") + "\n" + row("m2", "kimi-k3", "there") + "\n")
         assertEquals(1, rewriter.rewrite(file, CallingRoster("gpt-6.1", listOf("gpt-6.1"), "gpt")))
-        Files.writeString(file, Files.readString(file) + row("m3", "gpt-6.1", "back") + "\n")
         assertEquals(listOf("m2"), originals.moves.of("s1").map { it.messageId })
+        Files.writeString(file, Files.readString(file) + row("m3", "kimi-k3", "there again") + "\n")
+        assertEquals(1, rewriter.rewrite(file, CallingRoster("gpt-6.1", listOf("gpt-6.1"), "gpt")))
+        assertEquals(listOf("m2", "m3"), originals.moves.of("s1").map { it.messageId })
     }
 
     @Test
@@ -100,6 +102,14 @@ class ModelMovesTest {
         assertEquals(1, moves.of("s1").size)
         assertEquals(listOf(2_000L), moves.triedAt("s1"), "the attempt is kept once, when he pressed")
         assertEquals(emptyList<Long>(), moves.triedAt("s2"))
+        assertEquals(emptyList<ModelMove>(), moves.of("s2\u0000"), "text no path can hold is no session")
+
+        // of two marks that read the same, the last is the one the attempt wrote
+        val twice = ModelMove("m3", "gpt-5.6", "claudex", 5_000L)
+        val between = ModelMove("m4", "claude-opus-5-5", "claude-splice", 6_000L)
+        listOf(twice, between, twice).forEach { moves.record("s3", it) }
+        moves.unmoved("s3", "claudex", 4_000L)
+        assertEquals(listOf(twice, between), moves.of("s3"))
     }
 
     @Test

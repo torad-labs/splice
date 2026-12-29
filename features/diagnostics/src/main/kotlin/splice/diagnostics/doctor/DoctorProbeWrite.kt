@@ -71,12 +71,12 @@ internal class DoctorProbeWrite(
                 name,
                 CheckStatus.FAIL,
                 "${subject(dir, into)} is not writable (AccessDeniedException)",
-                "chmod u+rwx $into",
+                "chmod u+rwx ${ShellPath(into)}",
                 fixKind = FixKind.COMMAND,
             )
         } catch (e: java.io.IOException) {
             val why = "${subject(dir, into)} is not writable (${SafeFailureText.render(e)})"
-            DoctorCheck(name, CheckStatus.FAIL, why, "check free space: df -h $into")
+            DoctorCheck(name, CheckStatus.FAIL, why, "check free space: df -h ${ShellPath(into)}")
         } finally {
             probe?.let { p ->
                 val cleaned = Cancellables.runCatchingCancellable { Files.deleteIfExists(p) }
@@ -138,7 +138,8 @@ internal class DoctorProbeWrite(
         val (outcome, ts, refusedPort) = failures.last()
         val ageMs = System.currentTimeMillis() - ts
         val refusal = refusedPort?.let { "; couldn't reach its runtime on :$it" }.orEmpty()
-        val last = "last failure: ${AgeText.ago(ageMs)} (${tag(outcome)})$refusal"
+        val whenFailed = if (ts <= 0L) "at an unknown time" else AgeText.ago(ageMs)
+        val last = "last failure: $whenFailed (${tag(outcome)})$refusal"
         val detail = "${failures.size} of last ${rows.size} turn(s) failed; $last$unread"
         // A row with no time (perfRow reads it as 0) is never called old.
         val recent = ts <= 0L || ageMs <= RECENT_FAILURE_MS

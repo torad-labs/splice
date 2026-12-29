@@ -13,16 +13,15 @@ import java.time.Duration
 
 internal object CodeModeParityPayload {
     fun outcome(cellId: String, step: CodeModeStep): JsonObject = buildJsonObject {
-        val kind = kind(step)
+        val observation = observation(step)
         put(
-            kind,
+            observation.kind,
             buildJsonObject {
                 put("cell_id", cellId)
-                put("content_items", JsonArray(content(step)))
-                val timing = timing(step)
-                timing?.hostDuration?.let { put("code_mode_host_duration_ns", nanos(it)) }
-                if (kind == "Result") {
-                    timing?.resultBufferedFor?.let { put("result_buffered_for_ns", nanos(it)) }
+                put("content_items", JsonArray(observation.content))
+                observation.timing?.hostDuration?.let { put("code_mode_host_duration_ns", nanos(it)) }
+                if (observation.kind == "Result") {
+                    observation.timing?.resultBufferedFor?.let { put("result_buffered_for_ns", nanos(it)) }
                     put(
                         "error_text",
                         (step as? CodeModeStep.Completed)?.error?.let(::JsonPrimitive) ?: JsonNull,
@@ -32,25 +31,19 @@ internal object CodeModeParityPayload {
         )
     }
 
-    private fun timing(step: CodeModeStep): NativeCodeModeTiming? = when (step) {
-        is CodeModeStep.Yielded -> step.timing
-        is CodeModeStep.Completed -> step.timing
-        is CodeModeStep.Calls, is CodeModeStep.Notified, is CodeModeStep.WaitingForResults -> null
-    }
-
     private fun nanos(duration: Duration): String = duration.seconds.toBigInteger()
         .multiply(1_000_000_000L.toBigInteger()).add(duration.nano.toBigInteger()).toString()
 
-    private fun kind(step: CodeModeStep): String = when (step) {
-        is CodeModeStep.Yielded -> "Yielded"
-        is CodeModeStep.Completed -> if (step.terminated) "Terminated" else "Result"
-        is CodeModeStep.Calls, is CodeModeStep.Notified, is CodeModeStep.WaitingForResults ->
-            error("Expected a native observation")
-    }
+    private data class Observation(
+        val kind: String,
+        val content: List<JsonObject>,
+        val timing: NativeCodeModeTiming?,
+    )
 
-    private fun content(step: CodeModeStep): List<JsonObject> = when (step) {
-        is CodeModeStep.Yielded -> step.content
-        is CodeModeStep.Completed -> step.content
+    private fun observation(step: CodeModeStep): Observation = when (step) {
+        is CodeModeStep.Yielded -> Observation("Yielded", step.content, step.timing)
+        is CodeModeStep.Completed ->
+            Observation(if (step.terminated) "Terminated" else "Result", step.content, step.timing)
         is CodeModeStep.Calls, is CodeModeStep.Notified, is CodeModeStep.WaitingForResults ->
             error("Expected a native observation")
     }

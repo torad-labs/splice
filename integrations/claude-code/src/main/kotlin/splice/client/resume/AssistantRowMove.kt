@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
 import splice.client.transcript.ASSISTANT_TYPE
@@ -102,12 +103,11 @@ internal class AssistantRowMove {
     /** The line rewritten under [policy], or null when the line stays exactly as it is. */
     fun rewritten(line: String, policy: RowPolicy): String? {
         val move = moveOf(read(line), policy.keeps) ?: return null
-        val stripped = withoutThinking(move.assistant.message[CONTENT])
-        if (policy.target == null && stripped == null) return null
+        if (policy.target == null && !move.strips) return null
         val message = JsonObject(
             move.assistant.message.toMutableMap().apply {
                 policy.target?.let { put(Keys.MODEL, JsonPrimitive(it)) }
-                stripped?.let { put(CONTENT, it) }
+                if (move.strips) put(CONTENT, withoutThinking(getValue(CONTENT).jsonArray))
             },
         )
         return json.encodeToString(
@@ -132,11 +132,7 @@ internal class AssistantRowMove {
     private fun holdsThinking(message: JsonObject): Boolean =
         (message[CONTENT] as? JsonArray)?.any { isThinking(it) } == true
 
-    /** [content] without its thinking blocks, or null when it holds none (or is not a block list) and
-     *  stays exactly as it is. Emptied, it becomes [thinkingRemoved]: the row is never dropped. */
-    private fun withoutThinking(content: JsonElement?): JsonArray? {
-        val blocks = content as? JsonArray ?: return null
-        if (blocks.none { isThinking(it) }) return null
-        return JsonArray(blocks.filterNot { isThinking(it) }.ifEmpty { listOf(thinkingRemoved) })
-    }
+    /** [blocks] without the thinking among them. Emptied, they become [thinkingRemoved]: the row is never dropped. */
+    private fun withoutThinking(blocks: JsonArray): JsonArray =
+        JsonArray(blocks.filterNot { isThinking(it) }.ifEmpty { listOf(thinkingRemoved) })
 }

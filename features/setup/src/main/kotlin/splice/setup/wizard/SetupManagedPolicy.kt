@@ -106,7 +106,7 @@ internal class SetupManagedPolicy(
     ): ManagedPolicyOutcome =
         when (val result = installer.install(launch, allowSudo = allowSudo, replaceForeign = replaceForeign)) {
             is ManagedInstallResult.AlreadyCurrent -> {
-                out.line("Managed settings at ${result.file} already hold both Splice keys.")
+                out.line("Managed settings at ${result.files.joinToString(" and ")} already hold both Splice keys.")
                 ManagedPolicyOutcome.ALREADY_SET
             }
             is ManagedInstallResult.Installed -> reportInstalled(result)

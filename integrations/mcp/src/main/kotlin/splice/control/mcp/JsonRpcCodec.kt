@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.GATEWAY_VERSION
@@ -41,19 +42,27 @@ internal class JsonRpcCodec(private val json: Json = SpliceJson.ignoreUnknown) {
     fun encode(obj: JsonObject): String = json.encodeToString(JsonObject.serializer(), obj)
 
     fun kind(msg: JsonObject): RpcKind {
-        val hasId = msg.containsKey(ID) && msg[ID] !is JsonNull
-        val hasMethod = msg[METHOD] is JsonPrimitive
+        val id = msg[ID] ?: JsonNull
+        val hasId = id != JsonNull
+        val hasMethod = (msg[METHOD] as? JsonPrimitive)?.isString == true
         return when {
-            hasMethod && hasId -> RpcKind.REQUEST
-            hasMethod -> RpcKind.NOTIFICATION
-            hasId && (msg.containsKey("result") || msg.containsKey("error")) -> RpcKind.RESPONSE
+            !namesRequest(id) -> RpcKind.INVALID
+            hasMethod -> if (hasId) RpcKind.REQUEST else RpcKind.NOTIFICATION
+            hasId && ("result" in msg || "error" in msg) -> RpcKind.RESPONSE
             else -> RpcKind.INVALID
         }
     }
 
+    /** MCP takes a string or a number as an id; a message without one reads as null. */
+    private fun namesRequest(id: JsonElement): Boolean =
+        id is JsonPrimitive && (id.isString || id.booleanOrNull == null)
+
+    /** Whether [msg] is the result or the error of request [id], and not a request or an answer of another id. */
+    fun answers(msg: JsonObject, id: JsonElement): Boolean = kind(msg) == RpcKind.RESPONSE && msg[ID] == id
+
     fun method(msg: JsonObject): String = JsonScalars.str(msg, METHOD).orEmpty()
 
-    /** The message with its `id` replaced — the only mutation the host ever performs on a request. */
+    /** The message with its `id` replaced. */
     fun withId(msg: JsonObject, id: JsonElement): JsonObject = buildJsonObject {
         msg.forEach { (k, v) -> if (k != ID) put(k, v) }
         put(ID, id)

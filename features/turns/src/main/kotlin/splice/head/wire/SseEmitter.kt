@@ -152,7 +152,7 @@ internal class SseEmitter(
      *  content_frames_out the watchdog tier and G5's reissue probe read stay the model's alone.
      *
      *  The ending closes it, and the seal is what orders the two: [emitTerminal]/[emitError] claim
-     *  it BEFORE calling [closeProgress], so a line that had already passed the gate and is waiting
+     *  it BEFORE calling ProgressWire.endNotice, so a line that had already passed the gate and is waiting
      *  on ProgressWire.lock re-reads the seal once it holds the lock and writes nothing — the reason
      *  the check is repeated rather than merely guarding the entry. Without that second read a
      *  status line could open a fresh block after the ending had closed the last one.
@@ -218,19 +218,14 @@ internal class SseEmitter(
         }
     }
 
-    /** Close the status-line block before a terminal, so nothing of ours sits open across the end.
-     *  A no-op for the overwhelming majority of turns, which never went quiet enough to open one. */
-    private suspend fun closeProgress() {
-        progress.endNotice()
-    }
-
     /** The ONLY clean ending — derives stop_reason internally (L3). */
     override suspend fun emitTerminal(hasToolUse: Boolean, incomplete: Boolean, usage: Usage) {
         if (!seal.compareAndSet(SealState.OPEN, SealState.ENDING)) return
         var cancelled = false
         try {
             start.ensureStart()
-            closeProgress()
+            // Close the status-line block before the ending, so nothing of ours sits open across it.
+            progress.endNotice()
             frames.frame(
                 MESSAGE_DELTA,
                 envelope.deltaFrame(hasToolUse, incomplete, usagePayload(usage)),
@@ -275,7 +270,7 @@ internal class SseEmitter(
         var cancelled = false
         var handed = false
         try {
-            closeProgress()
+            progress.endNotice()
             handed = true
             // V4-102: the envelope is built once in core so this frame, the non-stream JSON body,
             // the admission 4xx/5xx bodies and :upstream's own fail-fast body cannot drift apart.

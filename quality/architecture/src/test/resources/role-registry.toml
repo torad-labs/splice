@@ -81,6 +81,7 @@ names = [
     "McpWriteExpired",
     "MuseMintWriteGuard",
     "ParseTally",
+    "PeerFileChange",
     "ProtocolAnomaly",
     "PulseTick",
     "RawSseFlush",
@@ -91,6 +92,7 @@ names = [
     "StreamStart",
     "TurnEnd",
     "UpstreamBytes",
+    "UnregisteredWork",
     "WsRoundAbort",
     "NativeGrpcProtocolEvent",
     "NativeGrpcWaitReleased",
@@ -105,8 +107,10 @@ names = [
     "HeadAccountLoginSource",
 ]
 reason = """FollowerOverflow (reply-stream, Nov 19, 2026) is what a follower of a live reply whose queue filled asks of its own writer: stop, and end that one response without draining it. It ends a reader that fell behind and never the turn it was reading, so a TurnEnd, a StopControl or a ShutdownDaemon wired in its place would end a turn or the daemon because a browser tab was slow. \
+UnregisteredWork is what the peer store runs while no peer has a name and none can take it: a purge moves a removed peer's mailbox aside there, so a registration of the same name never loses its own. \
 A nullary effect is the widest shape in the language and the one that says the least: \
 every one of these is an EVENT or an ACTION with its own lifecycle owner, and no two are wired \
+PeerFileChange is one change to a peer's own files, made while the peer store changes nothing else. \
 from the same place. HoldChange mutates credential-owned refusal state under its generation monitor; \
 it is neither a stream-start notification nor dispatched file IO. ClaudePoolChange publishes current stored membership into one booted head, \
 retaining session choices and captured credentials. AccountMembershipRefresh reconciles externally written \

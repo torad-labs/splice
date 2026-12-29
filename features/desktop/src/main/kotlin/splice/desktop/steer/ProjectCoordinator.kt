@@ -34,23 +34,21 @@ public class ProjectCoordinator internal constructor(
         if (request.action == "status") return status(main)
         if (request.action == "enable" && chats.mainFile(main) == null) return HelperStatus("unknown_chat")
         if (request.action !in setOf("enable", "disable")) return HelperStatus("invalid")
-        val conflict = book.edit { rows ->
-            val existing = rows.firstOrNull { it.main.target == main.target || it.main.session == main.session }
-            when {
-                existing != null && existing.main != main -> true
-                request.action == "disable" -> {
-                    rows.removeIf { it.main == main }
-                    false
-                }
-                else -> {
-                    if (existing == null) rows.add(ProjectBinding(main))
-                    false
-                }
-            }
-        }
-        if (conflict) return HelperStatus("different_main")
+        if (!configureBinding(request)) return HelperStatus("different_main")
         changed()
         return status(main)
+    }
+
+    private fun configureBinding(request: HelperRequest): Boolean = book.edit { rows ->
+        val main = request.main
+        val existing = rows.firstOrNull { it.main.target == main.target || it.main.session == main.session }
+        if (existing != null && existing.main != main) return@edit false
+        if (request.action == "disable") {
+            rows.removeIf { it.main == main }
+        } else if (existing == null) {
+            rows.add(ProjectBinding(main))
+        }
+        true
     }
 
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
@@ -96,17 +94,22 @@ public class ProjectCoordinator internal constructor(
     private fun statusOf(binding: ProjectBinding): HelperStatus {
         val worker = binding.worker
             ?: return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
-        val retry = worker.allowance(clock())
         return when {
             permission.containsKey(binding.main.session) -> HelperStatus("permission", worker.target, PERMISSION)
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
             worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, OPEN_HELPER)
             worker.phase == HelperPhase.RINGING -> HelperStatus("waking", worker.target)
             worker.phase != HelperPhase.WORKING -> HelperStatus("starting", worker.target)
-            worker.session?.let { held[it] } != worker.token -> HelperStatus("interrupted", worker.target, OPEN_HELPER)
-            retry != null -> HelperStatus("limited", worker.target, "Waiting for the next Desktop wake slot.", retry)
-            else -> HelperStatus("ready", worker.target)
+            else -> workingStatus(worker)
         }
+    }
+
+    private fun workingStatus(worker: HelperThread): HelperStatus {
+        if (worker.session?.let { held[it] } != worker.token) {
+            return HelperStatus("interrupted", worker.target, OPEN_HELPER)
+        }
+        val retry = worker.allowance(clock()) ?: return HelperStatus("ready", worker.target)
+        return HelperStatus("limited", worker.target, "Waiting for the next Desktop wake slot.", retry)
     }
 
     private fun observe(poll: ProjectPoll, event: ProjectHook) {
@@ -123,12 +126,19 @@ public class ProjectCoordinator internal constructor(
             }
             return
         }
-        val binding = book.read().firstOrNull { it.worker?.session == cli || it.main.session == cli } ?: return
-        val address = if (cli == binding.main.session) binding.main else {
-            binding.worker?.target?.let { chats.thread(binding.main, it) } ?: return
+        val binding = observedBinding(poll, cli) ?: return
+        observeBound(binding, event)
+    }
+
+    private fun observedBinding(poll: ProjectPoll, cli: String): ProjectBinding? {
+        val binding = book.read().firstOrNull { it.worker?.session == cli || it.main.session == cli } ?: return null
+        val address = if (cli == binding.main.session) {
+            binding.main
+        } else {
+            binding.worker?.target?.let { chats.thread(binding.main, it) } ?: return null
         }
-        val file = chats.member(binding.main, address) ?: return
-        if (poll.owns(file, cli)) observeBound(binding, event)
+        val file = chats.member(binding.main, address) ?: return null
+        return binding.takeIf { poll.owns(file, cli) }
     }
 
     private fun observeBound(binding: ProjectBinding, event: ProjectHook) {

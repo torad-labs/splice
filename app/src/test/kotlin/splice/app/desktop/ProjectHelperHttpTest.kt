@@ -68,9 +68,8 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
 
     private suspend fun rig(): SteerRig {
         listOf(main, helper, target).forEach { record(it) }
-        return steerRig(state, keys, xdg, projectOrigin = ProjectOrigin { _, file, id ->
-            Files.readString(file).contains(id)
-        })
+        val origin = ProjectOrigin { _, file, id -> Files.readString(file).contains(id) }
+        return steerRig(state, keys, xdg, projectOrigin = origin)
     }
 
     private inner class Calls(val http: HttpClient, val rig: SteerRig) {

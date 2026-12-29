@@ -131,17 +131,22 @@ public class DesktopDoor(
         val route = routing.of(lineup, ask, default, caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        if (local && !counting && caller is DesktopCaller && helperStep(call, ask)) return
-        val project = if (local && !counting) projects.witness(call, caller, request) else null
+        val project = if (local && !counting) {
+            if (helperStep(call, caller, ask)) return
+            projects.witness(call, caller, request)
+        } else {
+            null
+        }
         val admission = DoorAdmission(caller.window(lineup), project)
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         toProvider.send(call, caller, route, resolved, counting)
     }
 
-    private suspend fun helperStep(call: ApplicationCall, ask: DoorAsk): Boolean {
+    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk): Boolean {
+        if (caller !is DesktopCaller || ask.probe) return false
         val gateway = helpers ?: return false
         val headers = call.request.headers
-        if (ask.probe || ask.autoModeReview || !headers[AGENT_HEADER].isNullOrBlank()) return false
+        if (ask.autoModeReview || !headers[AGENT_HEADER].isNullOrBlank()) return false
         val cli = projects.session(headers, ask.request) ?: return false
         return gateway.answer(call, ask, cli)
     }

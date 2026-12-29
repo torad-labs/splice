@@ -52,16 +52,16 @@ public class HelperGateway(
 
     private fun select(binding: ProjectBinding, cli: String, last: String): Match? {
         val worker = binding.worker ?: return null
-        val bell = binding.bell
-        return when {
-            worker.session == cli -> Match(binding, true)
-            worker.phase == HelperPhase.CREATING && last.contains(PHONE_WAKE + worker.token) -> Match(binding, true)
-            worker.phase == HelperPhase.STARTING && last.contains(PHONE_WAKE + worker.token) -> Match(binding, true)
-            bell == null -> null
-            cli == binding.main.session && last.contains(BELL + bell.predecessor) -> Match(binding, false)
-            cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token) -> Match(binding, false)
-            else -> null
-        }
+        if (worker.session == cli || starting(worker, last)) return Match(binding, true)
+        val bell = binding.bell ?: return null
+        val main = cli == binding.main.session && last.contains(BELL + bell.predecessor)
+        val forwarded = cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token)
+        return if (main || forwarded) Match(binding, false) else null
+    }
+
+    private fun starting(worker: HelperThread, last: String): Boolean {
+        val launching = worker.phase == HelperPhase.CREATING || worker.phase == HelperPhase.STARTING
+        return launching && last.contains(PHONE_WAKE + worker.token)
     }
 
     private suspend fun resolve(match: Match, cli: String): Bound? {
@@ -88,13 +88,8 @@ public class HelperGateway(
     }
 
     private suspend fun next(match: Bound, cli: String, last: String): LocalTool? {
+        if (!match.helper) return delivery(match, cli)
         val binding = match.binding
-        if (!match.helper) {
-            val bell = binding.bell ?: return null
-            if (bell.destination?.session != cli) return null
-            withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
-            return chats.step(match.file)
-        }
         val worker = requireNotNull(binding.worker)
         return when {
             worker.phase == HelperPhase.RINGING -> null
@@ -107,6 +102,13 @@ public class HelperGateway(
             worker.phase == HelperPhase.WORKING -> hold(binding, worker, cli, match.file)
             else -> null
         }
+    }
+
+    private suspend fun delivery(match: Bound, cli: String): LocalTool? {
+        val bell = match.binding.bell ?: return null
+        if (bell.destination?.session != cli) return null
+        withTimeoutOrNull(READY_MS) { coordinator.changes.first { coordinator.accepted(bell) } }
+        return chats.step(match.file)
     }
 
     /** The model connection waits on inbox changes, not a timer poll. A real Read keeps Desktop's turn active. */

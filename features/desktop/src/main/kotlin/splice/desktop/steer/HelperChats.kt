@@ -33,8 +33,10 @@ internal class HelperChats(private val paths: SignedSteerPaths) {
         if (main == target) return parent
         if (main.space != target.space) return null
         val file = paths.projectFile(target.target)?.takeIf { it.parent == parent.parent } ?: return null
-        if (!chats.matchesProject(file, target.space, target.session)) return null
-        return file.takeIf { read(it)?.get(MAIN_PARENT) == JsonPrimitive(main.target) }
+        return file.takeIf {
+            chats.matchesProject(it, target.space, target.session) &&
+                read(it)?.get(MAIN_PARENT) == JsonPrimitive(main.target)
+        }
     }
 
     fun thread(main: ProjectAddress, local: String): ProjectAddress? {

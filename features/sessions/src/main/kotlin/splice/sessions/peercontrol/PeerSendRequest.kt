@@ -17,7 +17,7 @@ import splice.sessions.registry.SessionRecord
 
 // why: a msg_id rides in a frame attribute and a file name: a letter or digit, then letters, digits and `._:-`,
 // 128 at most, which holds a UUID or a producer's own id with its namespace.
-private val CALLER_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+internal val callerIdShape = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 // why: a session-id prefix shorter than 8 characters names too many sessions, as PeerTargets has it.
 private const val PREFIX_TARGET_CHARS = 8
@@ -76,7 +76,7 @@ internal sealed class IdTurn {
 
 internal object PeerSendRequests {
     public fun of(body: JsonObject?, text: String): PeerSendRequest {
-        val id = PeerReplies.string(body, "id")?.takeIf { CALLER_ID.matches(it) }
+        val id = PeerReplies.string(body, "id")?.takeIf { callerIdShape.matches(it) }
         val pid = (body?.get("pid") as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it > 0 }
         val start = body?.get("procStart")
         val procStart = PeerReplies.string(body, "procStart")

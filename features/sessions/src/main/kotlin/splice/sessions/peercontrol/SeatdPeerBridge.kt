@@ -114,17 +114,17 @@ public class SeatdPeerBridge(
 
     internal suspend fun stopSeat(seatName: String): SeatdActionResult {
         val exec = runner.run(listOf("stop", seatName, SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
-        val result = Wire.okResult(exec)
-        return if (result != null) {
-            SeatdActionResult(true, seatName, result, null)
-        } else {
-            SeatdActionResult(false, seatName, null, Wire.failureReason(exec))
-        }
+        return acted(seatName, exec)
     }
 
     internal suspend fun resumeSeat(seatName: String, session: String? = null): SeatdActionResult {
         val extra = session?.let { listOf("--session", it) }.orEmpty()
         val exec = runner.run(listOf("resume", seatName) + extra + SEATD_JSON_FLAG, SEATD_QUICK_TIMEOUT_MS)
+        return acted(seatName, exec)
+    }
+
+    /** What became of a command that changes [seatName]. */
+    private fun acted(seatName: String, exec: SeatdExecResult): SeatdActionResult {
         val result = Wire.okResult(exec)
         return if (result != null) {
             SeatdActionResult(true, seatName, result, null)

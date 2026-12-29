@@ -1,12 +1,9 @@
-// NEW: the TOML dialect/auth/wrapper schema types. Split from Topology.kt
-// so the graph file is not billed for the leaf DTOs (concentration, 2026-08-19).
-// Same-package FQCNs are unchanged.
-// 2026-11-14: a provider table's header keys join them. People whose company gateway sits in front of a provider
-// asked to pass on the headers their Claude Code is set to send (ANTHROPIC_CUSTOM_HEADERS), and for a gateway to see
-// which splice, and which version, a request came through, so it can turn away an old one. forward_headers follows
-// LiteLLM's and Portkey's named forwarding, off until a table names a header. send_version writes RFC 9110's Via line
-// (section 7.6.3), the field a gateway that forwards a request is meant to add, and leaves the caller's own User-Agent
-// as it was.
+// The schema's dialect, auth and wrapper types, and a provider table's header keys.
+// 2026-11-14: people whose company gateway sits in front of a provider asked to pass on the headers their Claude Code
+// is set to send (ANTHROPIC_CUSTOM_HEADERS), and for a gateway to see which splice, and which version, a request came
+// through, so it can turn away an old one. forward_headers follows LiteLLM's and Portkey's named forwarding, off until
+// a table names a header. send_version writes RFC 9110's Via line (section 7.6.3), the field a gateway that forwards a
+// request is meant to add, and leaves the caller's own User-Agent as it was.
 package splice.core.topology
 
 import kotlinx.serialization.SerialName
@@ -68,10 +65,13 @@ public enum class Dialect {
     /** Where a model list this dialect publishes at [url] is asked: an Anthropic list for its largest page. [url]
      *  stays what a kept list is filed under (ProviderConfig.rosterUrl), and one that already names a limit keeps its
      *  own. `splice models`, the daemon's discovery and `splice add` all ask by this one rule. */
-    public fun listPage(url: String): String = when {
-        this != ANTHROPIC_PASSTHROUGH || "limit=" in url -> url
-        '?' in url -> "$url&limit=$ANTHROPIC_PAGE_LIMIT"
-        else -> "$url?limit=$ANTHROPIC_PAGE_LIMIT"
+    public fun listPage(url: String): String {
+        // A fragment never reaches the server, so the parameter goes in front of one.
+        val address = url.substringBefore('#')
+        val named = address.substringAfter('?', "").split('&').map { it.substringBefore('=') }
+        if (this != ANTHROPIC_PASSTHROUGH || "limit" in named) return url
+        val joint = if ('?' in address) '&' else '?'
+        return "$address${joint}limit=$ANTHROPIC_PAGE_LIMIT" + url.substring(address.length)
     }
 
     /** The other name a model this dialect lists as [id] answers to, or null. Anthropic lists a model under its dated

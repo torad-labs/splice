@@ -42,12 +42,12 @@ internal class DirectModeTools(
 
     private suspend fun answer(tool: AgentTool.OfPort, input: JsonObject, policy: ToolSurfaceRules?): DirectAnswer {
         if (policy?.isToolAllowed(tool.name) == false) return DirectAnswer("Tool disallowed by session policy", true)
-        val effective = when (val before = hooks.beforeToolCall(tool.session, tool.name, input)) {
+        val effective = when (val before = hooks.phaseTwo.beforeToolCall(tool.session, tool.name, input)) {
             is HookRuns.ToolBefore.Refused -> return DirectAnswer(before.reason, true)
             is HookRuns.ToolBefore.Go -> before.input
         }
         val raw = tool.answer(effective)
-        val after = hooks.afterToolCall(tool.session, tool.name, effective, raw.text, raw.error)
+        val after = hooks.phaseTwo.afterToolCall(tool.session, tool.name, effective, raw.text, raw.error)
         return when (after) {
             is HookRuns.ToolAfter.Refused -> DirectAnswer(after.reason, true)
             is HookRuns.ToolAfter.Go -> {

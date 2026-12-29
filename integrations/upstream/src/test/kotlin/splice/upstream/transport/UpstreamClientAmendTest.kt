@@ -16,20 +16,11 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.upstream.Waiter
 import splice.upstream.failure.Replies
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 class UpstreamClientAmendTest {
-    private val fakeAuth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "fake", emptyMap())
-    }
-
     private fun clientOver(engine: MockEngine) = UpstreamClient(
         totalTimeoutMs = 5_000,
         client = HttpClient(engine),

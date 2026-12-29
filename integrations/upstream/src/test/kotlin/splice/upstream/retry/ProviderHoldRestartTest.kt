@@ -9,6 +9,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.failure.Lift
 import splice.core.failure.LiftSource
 import splice.core.usage.PlanLimit
+import splice.core.usage.QuotaSnapshot
+import splice.core.usage.QuotaWindow
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -142,6 +144,33 @@ class ProviderHoldRestartTest {
         val restarted = boot(dir)
         assertEquals(resetAt * MS - wall, restarted.providerUnavailableForMs())
         assertEquals(plan, restarted.planHold.live())
+
+        aReadingUnderWayKeepsANewerRefusal(dir.resolve("reading"))
+    }
+
+    /** A usage reading weighed while a refusal is being written waits for it: the refusal's monitor is held here, the
+     *  refusal is recorded once the reading waits on it, and a restart finds both windows. */
+    private fun aReadingUnderWayKeepsANewerRefusal(dir: Path) {
+        val resetAt = wall / MS + SIX_DAYS_S
+        val login = PlanLimit("five_hour", resetAt)
+        val opus = PlanLimit("seven_day_opus", resetAt, model = "claude-opus-5")
+        val holds = ProviderHolds(FileProviderHoldStore(dir.resolve("hold.json"), LogSink { logs += it }))
+        val planHold = PlanHold(ElapsedClock { 0L }, WallClock { wall }, holds)
+        planHold.hold(login, RetryNotice { })
+        val full = QuotaSnapshot(fiveHour = QuotaWindow(usedPercent = 100.0, resetsAt = resetAt, windowSeconds = null))
+        val reading = Thread { planHold.weigh(full) }
+
+        synchronized(holds) {
+            reading.start()
+            while (reading.isAlive && reading.state != Thread.State.BLOCKED) Thread.onSpinWait()
+            assertEquals(Thread.State.BLOCKED, reading.state, "the reading waits for the refusal being written")
+            planHold.hold(opus, RetryNotice { })
+        }
+        reading.join()
+
+        val restarted = boot(dir)
+        assertEquals(login, restarted.planHold.live())
+        assertEquals(listOf(opus), restarted.planHold.models(), "the refusal the reading had not seen is kept")
     }
 
     @Test

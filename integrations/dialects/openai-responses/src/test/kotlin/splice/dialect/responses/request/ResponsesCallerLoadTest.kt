@@ -12,13 +12,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.parse.AnthropicParse
-import splice.core.turn.ReasoningDisplay
-import splice.dialect.responses.ResponsesLiteQuirks
-import splice.dialect.responses.ResponsesQuirks
-import splice.dialect.responses.ResponsesToolChanges
-import splice.dialect.responses.ResponsesToolQuirks
-import splice.dialect.responses.reasoning.InjectPriorReasoning
 
 private const val CALLER = "CallToolByName"
 
@@ -69,13 +62,6 @@ private const val SECOND_LOAD = """
 """
 
 class ResponsesCallerLoadTest {
-    /** A profile that takes no inline tool change and calls an arrived tool through the caller, as Muse's does. */
-    private val quirks = ResponsesQuirks(
-        providerTag = "muse",
-        lite = ResponsesLiteQuirks(),
-        tools = ResponsesToolQuirks(toolChanges = ResponsesToolChanges.THROUGH_CALLER),
-    )
-
     @Test
     fun `the tool list is the first request's, with the caller, before and after a load`() {
         val first = build(listOf("""{"role":"user","content":"Tell the lead the build is green."}"""))
@@ -129,16 +115,9 @@ class ResponsesCallerLoadTest {
 
     private fun build(messages: List<String>, choice: String? = null): JsonObject {
         val forced = choice?.let { ""","tool_choice":$it""" }.orEmpty()
-        val parsed = AnthropicParse.parseAnthropicBody(
+        return callerRequest(
             """{"model":"m","tools":[$TOOLS],"messages":[${messages.joinToString(",")}]$forced}""",
         )
-        val options = BuildOptions(
-            compact = false,
-            models = ModelIds(original = "claude-muse--muse-wonder-full-1.0", upstream = "muse-wonder-full-1.0"),
-            reasoning = RequestedReasoning(effort = null, summary = null, display = ReasoningDisplay.OFF),
-            handoff = ReasoningHandoff(replay = InjectPriorReasoning(false), decode = { null }),
-        )
-        return ResponsesRequestBuilder(quirks).build(parsed.typed, parsed.raw, options).req
     }
 }
 

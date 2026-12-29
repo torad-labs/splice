@@ -115,7 +115,7 @@ internal class PassthroughThinking(
                 rungs,
             )
         return effortRules.onRungs(clientEffort(raw), rungs)
-            ?: thinking.budgetTokens?.let(effortRules::budgetEffort)
+            ?: thinking.budgetTokens?.let { effortRules.onRungs(effortRules.budgetEffort(it), rungs) }
             ?: effortRules.configuredEffort(configEffort, quirks.providerTag, configEffortFallbackWarned, log, rungs)
     }
 

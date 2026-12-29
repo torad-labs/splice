@@ -173,6 +173,34 @@ class InflightGateTest {
         }
         assertEquals(0, gate.snapshot().inflight)
         assertEquals(count.toLong(), gate.snapshot().traffic.released)
+
+        lendsUntilItsOwnReaderEnds(sessions = listOf("shared", "shared"), permits = 2)
+        lendsUntilItsOwnReaderEnds(sessions = listOf("one", "other"), permits = 1)
+    }
+
+    /** Two readers, of [sessions] in order, on two permits or both on one: ending either leaves the other's session
+     *  its loan, and ending both leaves nothing to lend and no permit held. */
+    private suspend fun lendsUntilItsOwnReaderEnds(sessions: List<String>, permits: Int) {
+        for (endedFirst in sessions.indices) {
+            val gate = InflightGate({ permits })
+            val slots = List(permits) { gate.admittedSlot() }
+            val readers = sessions.mapIndexed { index, session -> slots[index % permits].retainSource(session) }
+            slots.forEach { it.release() }
+            readers[endedFirst].release()
+
+            val left = sessions[1 - endedFirst]
+            val ended = sessions[endedFirst]
+            if (ended != left) assertTrue(gate.resumeSource(ended) == null, "$ended has no reader left to resume")
+            val lent = gate.resumeSource(left)
+            assertTrue(lent != null, "the reader of $left still runs after reader $endedFirst of $sessions ended")
+            assertTrue(gate.resumeSource(left) == null, "one reader lends one continuation at a time")
+            lent?.release()
+
+            readers[1 - endedFirst].release()
+            assertTrue(sessions.all { gate.resumeSource(it) == null }, "an ended reader lends nothing")
+            assertEquals(0, gate.snapshot().inflight, "each permit goes back once")
+            assertEquals(permits.toLong(), gate.snapshot().traffic.released)
+        }
     }
 
     @Test

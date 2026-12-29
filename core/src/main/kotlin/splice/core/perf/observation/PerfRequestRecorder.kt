@@ -28,10 +28,13 @@ public class PerfRequestRecorder internal constructor(
 
     public fun usage(values: Map<String, Double>): Boolean = synchronized(lock) { canonicalUsage.record(values) }
 
-    public fun update(scope: PerfScope, links: PerfLinks = this.links): Unit = synchronized(lock) {
+    /** Refines the scope, and the links when [links] names new ones; without, the ones it has now stand. */
+    public fun update(scope: PerfScope, links: PerfLinks? = null): Unit = synchronized(lock) {
         if (!finished) {
             currentScope = PerfDimensions.scope(scope)
-            currentLinks = PerfDimensions.links(links).copy(requestId = currentLinks.requestId)
+            if (links != null) {
+                currentLinks = PerfDimensions.links(links).copy(requestId = currentLinks.requestId)
+            }
             recorder.record(currentScope, PerfEventKind.CHECKPOINT, emptyMap(), currentLinks)
         }
     }

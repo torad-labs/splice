@@ -42,11 +42,13 @@ internal class ModelSelectionTest {
             ModelSelection(legacyCustom.forProvider("codex"), candidates + "gpt-6.3-codex").servedIds,
         )
 
-        // Legacy CUSTOM with empty enabled_ids stays off (NONE).
-        val legacyOff = GatewayModelPolicy(
-            providers = mapOf("codex" to ProviderModelPolicy(ModelServeMode.CUSTOM, emptyList())),
-        )
-        assertEquals(emptySet<String>(), ModelSelection(legacyOff.forProvider("codex"), candidates).servedIds)
+        // Legacy CUSTOM whose enabled_ids name nothing stays off (NONE).
+        for (none in listOf(emptyList(), listOf(" "))) {
+            val legacyOff = GatewayModelPolicy(
+                providers = mapOf("codex" to ProviderModelPolicy(ModelServeMode.CUSTOM, none)),
+            )
+            assertEquals(emptySet<String>(), ModelSelection(legacyOff.forProvider("codex"), candidates).servedIds)
+        }
 
         val resetPolicy = overridden.withProvider("codex", ProviderModelPolicy(ModelServeMode.LATEST))
         assertTrue(resetPolicy.providers.isEmpty(), "resetting to LATEST clears the provider override")

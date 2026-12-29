@@ -124,6 +124,17 @@ class DoctorLocalRuntimeTest {
         assertEquals(4, live.size, "one live row for the listed model, none for the unlisted one")
         assertEquals(CheckStatus.OK, live.first { it.name == "local:ollama/qwen3:4b/live" }.status)
         assertTrue(live.none { it.name == "local:ollama/ghost:1b/live" })
+        // Ollama lists `qwen3:latest` and serves it as `qwen3`, so that row is proven live too.
+        val untagged = LocalHttp { method, url, body ->
+            if (url.endsWith("/v1/models")) {
+                LocalHttpReply(200, """{"data":[{"id":"qwen3:latest"}]}""")
+            } else {
+                up(method, url, body)
+            }
+        }
+        val alias = DoctorLocalRuntime(DoctorTestPorts.local(untagged))
+            .localChecks(TopologyLoader.parse(toml.replace("qwen3:4b", "qwen3")), live = true)
+        assertEquals(CheckStatus.OK, alias.firstOrNull { it.name == "local:ollama/qwen3/live" }?.status, "$alias")
     }
 
     /** `doctor --live` loads the model; the verdict must read the window the runtime then reports,
@@ -192,6 +203,7 @@ class DoctorLocalRuntimeTest {
         assertEquals(1, checks.size)
         assertEquals(CheckStatus.INFO, checks.single().status)
         assertTrue(checks.single().detail.contains("no runtime answering"))
+        assertEquals("start it (Ollama / LM Studio / vLLM), then re-run", checks.single().fix)
     }
 
     /** The gateway serves a provider with no head all the same, so its rows are the ones a turn asks for. */

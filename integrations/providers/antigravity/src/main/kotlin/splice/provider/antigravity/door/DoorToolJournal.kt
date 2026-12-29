@@ -121,23 +121,33 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     fun queue(ask: DoorAgyAsk) {
         val id = "steer-" + digests.of(ask.transcript.said)
         records[id] = buildJsonObject {
-            put("message", ask.latestUserContent ?: JsonPrimitive(""))
+            put("message", ask.latestUserContent)
             put("length", ask.transcript.said.size)
         }
         save()
     }
 
-    fun withMessages(results: List<BridgedToolResult>): List<BridgedToolResult> {
+    /** A human correction belongs to the next model call as user input. Only an image needs the
+     * MCP response as its carrier. Never store a user's words in a replayable tool receipt. */
+    fun pendingUsers(): List<String> = messages().map { message ->
+        DoorToolResults().items(message).joinToString("\n") { item ->
+            JsonScalars.str(item, ASK_TEXT) ?: "(image attached to the tool result)"
+        }
+    }.filter(String::isNotBlank)
+
+    fun withAttachments(results: List<BridgedToolResult>): List<BridgedToolResult> {
         val last = results.lastOrNull() ?: return results
-        val extra = messages().flatMap { DoorToolResults().items(it) }
-        if (extra.isEmpty()) return results
-        return results.dropLast(1) + last.copy(content = last.content + listOf(DoorToolRpc.text(STEER)) + extra)
+        val images = messages().flatMap { DoorToolResults().items(it) }.filter {
+            JsonScalars.str(it, ASK_TYPE) == "image"
+        }
+        if (images.isEmpty()) return results
+        return results.dropLast(1) + last.copy(content = last.content + images)
     }
 
     fun replay(ask: DoorAgyAsk): DoorAgyAsk {
         val extra = messages()
         if (extra.isEmpty()) return ask
-        val blocks = listOfNotNull(ask.latestUserContent, JsonPrimitive(STEER)) + extra
+        val blocks = listOf(ask.latestUserContent, JsonPrimitive(STEER)) + extra
         return ask.copy(
             latestUserContent = JsonArray(
                 blocks.flatMap { block ->

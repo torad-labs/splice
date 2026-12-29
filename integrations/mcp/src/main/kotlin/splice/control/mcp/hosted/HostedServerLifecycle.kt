@@ -171,11 +171,13 @@ internal class HostedServerLifecycle(private val host: HostedServer) {
         host.serverRequests.close()
         val stopped = tearDown(reason, wait)
         host.send.close()
+        host.retired = true
         return stopped
     }
 
     val retirementSettled: Boolean
         get() {
+            if (!host.retired) return false
             val stopping = synchronized(host.stateLock) {
                 val child = host.process
                 val owned = host.generation

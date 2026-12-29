@@ -44,13 +44,15 @@ public class SlotAffinity(private val slotCount: SlotCount) {
     private var slots: Slots? = null
 
     /** The conversation a request belongs to: its session and its OPENING — every message up to and
-     *  including the first that is not the system prompt. Hashed, so the key holds no transcript. */
+     *  including the first that is not the system prompt, or all of them when every one is.
+     *  Hashed, so the key holds no transcript. */
     public fun conversationOf(sessionId: String?, messages: JsonArray): String {
-        val opening = messages.indexOfFirst { JsonScalars.str(it as? JsonObject, "role") != "system" }
+        val first = messages.indexOfFirst { JsonScalars.str(it as? JsonObject, "role") != "system" }
+        val opening = if (first < 0) messages else messages.take(first + 1)
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(sessionId.orEmpty().toByteArray())
         DigestOutputStream(OutputStream.nullOutputStream(), digest).use { output ->
-            messages.take(opening + 1).forEach { JsonWire.write(it, output) }
+            opening.forEach { JsonWire.write(it, output) }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }

@@ -11,9 +11,10 @@ on:
 permissions:
   contents: read
 
+# A run on main finishes and only the newest waiting one follows it, so frequent merges cannot keep it from ever reporting.
 concurrency:
   group: coverage-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   coverage:

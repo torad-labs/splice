@@ -465,13 +465,11 @@ context_window = 256000
 # dialect = "openai-chat"
 # base_url = "http://localhost:11434/v1"   # LM Studio: http://localhost:1234/v1, vLLM: :8000/v1
 # auth = { kind = "api-key", env = "OLLAMA_API_KEY" }
+# pinned_model = "qwen3:4b"
 # [[providers.ollama.models]]
 # id = "qwen3:4b"                          # exactly as `ollama list` / /v1/models spells it
 # label = "Qwen3 4B (local)"
 # context_window = 32768                   # at or under what the runtime serves for this model
-# client_model = "claude-sonnet-4-6"      # the Claude model name Claude Code sees for this row (must start with
-#                                          # claude-, one row per name); the wire still sends id
-# pinned_model = "qwen3:4b"
 
 # A chat_effort_vocabulary opts a provider into explicit client effort instead of budget tiers.
 # Inline shorthand: chat_effort_vocabulary = { default = "max", levels = { none = "low", low = "low", high = "high", max = "max" } }
@@ -889,14 +887,15 @@ context_window = 1000000
 #
 # chatgptApiBase = "https://chatgpt.com/backend-api/codex"  # base URL of the ChatGPT/Codex backend
 # retired: codexAuthPath and grokAuthPath — since 0.4.0 a command signs in with its provider's auth.file in
-#     [providers.<key>.auth], where splice login writes it; boot refuses these keys, their CODEX_AUTH_PATH and
-#     GROK_AUTH_PATH variables and a saved value of either
+#     [providers.<key>.auth], where splice login writes it. Splice starts without either and says so: remove a key set
+#     here, unset CODEX_AUTH_PATH and GROK_AUTH_PATH. A saved value is cleared at the start, after a backup copy
 # progressLine = "true"                                     # bool; splice's own status line on a quiet wire (HOT, per heartbeat)
 # leaveOutUnknownFields = "true"                            # bool; run a turn without the request fields splice does not know (HOT, per request)
 #     and name them in the session, `splice doctor` and the console. "false" refuses such a turn. For one provider only, set it under [providers.<key>.overrides].
 # retired: foldReasoningModels, foldMaxContinue, foldMarkerText and foldMaxTier — since 0.4.0 splice continues on its
-#     own a codex answer whose reasoning the backend cut short, on the models that cut it; boot refuses these keys,
-#     their [daemon] fold_* spellings, their CLAUDEX_FOLD_* variables and a saved value of any of them
+#     own a codex answer whose reasoning the backend cut short, on the models that cut it. Splice starts without these
+#     keys and their [daemon] fold_* spellings and lists each with its line to remove, warns of a CLAUDEX_FOLD_*
+#     variable until it is unset, and clears a saved value after a backup copy
 # toolSurface = "auto"                                      # "auto" lets splice arm tool_search per backend
 # verbosity = "medium"                                      # "low" | "medium" | "high"; unset by default. How long a
 #                                                           #     Responses provider's answers run, sent as text.verbosity
@@ -933,7 +932,8 @@ context_window = 1000000
 #                                                           #     memory only, so a restart ends running scripts.
 #                                                           #     No env alias can override the console's off switch.
 # retired: upstreamRetries — since 0.4.0 splice decides how often a failed request is sent again from what failed;
-#     boot refuses the key, CLAUDEX_UPSTREAM_RETRIES and a saved value
+#     it starts without the key and says to remove it, warns of CLAUDEX_UPSTREAM_RETRIES until it is unset, and clears
+#     a saved value after a backup copy
 # wireTap = "0"                                             # bodies; how many of this provider's most recent upstream
 #                                                           #     REQUEST BODIES to keep, in memory only.
 #                                                           #     0 (the default) keeps none.
@@ -956,7 +956,8 @@ context_window = 1000000
 # traceRetentionDays = "7"                                  # days, at least 1; unset follows history. Global or per route.
 # traceMaxBodyChars = "16777216"                            # chars, at least 1; longer bodies are marked cut. Global or per route.
 # retired: retryBackoffBaseMs, retryBackoffCapMs and retryBackoffJitterPct — since 0.4.0 splice decides how soon a
-#     failed request is sent again from what failed; boot refuses the keys, SPLICE_RETRY_BACKOFF_* and a saved value
+#     failed request is sent again from what failed. It starts without the keys and says to remove them, warns of a
+#     SPLICE_RETRY_BACKOFF_* variable until it is unset, and clears a saved value after a backup copy
 # upstreamTimeoutMs = "1800000"                            # ms, min 30000; (RESTART, provider) progress renews the cap;
 #                                                           #     a live connection is held to its session's wall.
 # firstByteTimeoutMs = "90000"                              # ms, min 10000; (HOT, provider) the watchdog's
@@ -1037,8 +1038,9 @@ context_window = 1000000
 #                                                            #   Shortening it deletes nothing until you say yes in Settings > Your data.
 
 # ── ENVIRONMENT VARIABLES ───────────────────────────────────────────────────────
-# Precedence for every name below is env > TOML > default: an environment variable beats the TOML
-# value, which beats the built-in default. Most are ALIASES of a knob above — the first alias
+# Precedence for every name below is env > TOML > default: an environment variable beats the shared TOML
+# value ([defaults] and [daemon]), which beats the built-in default. A value in [providers.<key>.overrides] or
+# [heads.<key>.overrides] beats the variable for that provider or command. Most are ALIASES of a knob above — the first alias
 # present wins, so exporting one is the same as writing that key in [defaults]. The rest are seam
 # reads (paths, OAuth endpoints, install locations) with no TOML spelling of their own.
 #
@@ -1053,10 +1055,10 @@ context_window = 1000000
 # retired: SPLICE_WIRE_TAP — wireTap keeps conversations, so set it under [providers.KEY.overrides] or [heads.KEY.overrides], never globally
 # retired: SPLICE_TRACE — set trace under [providers.KEY.overrides] or [heads.KEY.overrides], never globally
 # retired: CLAUDEX_UPSTREAM_RETRIES, SPLICE_RETRY_BACKOFF_BASE_MS, SPLICE_RETRY_BACKOFF_CAP_MS,
-#     SPLICE_RETRY_BACKOFF_JITTER_PCT and the four CLAUDEX_FOLD_* variables — their knobs retired in 0.4.0, and
-#     splice refuses to start while any of them is set
-# retired: CODEX_AUTH_PATH and GROK_AUTH_PATH — the sign-in file is the provider's auth.file, and splice refuses to
-#     start while either is set
+#     SPLICE_RETRY_BACKOFF_JITTER_PCT and the four CLAUDEX_FOLD_* variables — their knobs retired in 0.4.0; splice
+#     starts and warns of each one set until it is unset
+# retired: CODEX_AUTH_PATH and GROK_AUTH_PATH — the sign-in file is the provider's auth.file; splice starts and warns
+#     of each one set until it is unset
 #   CLAUDEX_FIRST_BYTE_TIMEOUT_MS firstByteTimeoutMs    CLAUDEX_STREAM_IDLE_MS streamIdleMs
 #   CLAUDEX_STALL_REANCHOR_MS stallReanchorMs
 #   SPLICE_WS_IDLE_CLOSE_MS wsIdleCloseMs    SPLICE_WS_MAX_AGE_MS wsMaxAgeMs

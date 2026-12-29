@@ -26,22 +26,14 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.api.ControlAudit
-import splice.app.control.mount.ControlGuard
-import splice.core.config.Knob
-import splice.core.failure.HeadVoice
+import splice.app.control.peerGuardFor
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.head.admission.AdmissionErrorBody
-import splice.http.ingress.HeapIngress
-import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
-import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
-import splice.sessions.peer.store.SendOutcome
 import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
 import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerServiceSource
@@ -61,7 +53,6 @@ import splice.sessions.registry.SessionStatus
 import splice.sessions.testing.PeerRetirementFixture
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
-import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -81,28 +72,6 @@ class SeatdPeerBridgeAndToolsTest {
             commands += args
             return handler(args)
         }
-    }
-
-    private class RecordingOutbox : PeerOutbox {
-        val sent = mutableListOf<Pair<SessionRecord, PeerSender>>()
-
-        override suspend fun send(
-            target: SessionRecord,
-            text: String,
-            sender: PeerSender,
-            msgId: String?,
-        ): SendOutcome {
-            sent += target to sender
-            return SendOutcome.Submitted(msgId ?: "msg-1")
-        }
-
-        override suspend fun receipt(
-            toAddress: String,
-            origMsgId: String,
-            status: DeliveryStatus,
-            detail: String?,
-            sender: PeerSender,
-        ): Boolean = false
     }
 
     @Test
@@ -438,14 +407,10 @@ class SeatdPeerBridgeAndToolsTest {
         return ScopedFixture(store, mount, callerKey, outbox, runner)
     }
 
+    /** seatd as these tests ask it: a command it was not meant to get, or one with other arguments, fails. */
     private fun multiSeatHandler(args: List<String>): SeatdExecResult {
-        val cmd = args.first()
-        if (cmd == "status") {
-            val body = """{"ok":true,"command":"status","result":{"seat":"${args[1]}","activity":{"state":"idle"}}}"""
-            return SeatdExecResult(0, body, "")
-        }
-        val fixed = FIXED_MULTI_SEAT_REPLIES[cmd]
-        return if (fixed != null) SeatdExecResult(0, fixed, "") else SeatdExecResult(4, "", "unexpected $args")
+        val reply = MULTI_SEAT_REPLIES[args.joinToString(" ")]
+        return if (reply != null) SeatdExecResult(0, reply, "") else SeatdExecResult(4, "", "unexpected $args")
     }
 
     private fun socketRecord(sessionId: String, name: String?, pid: Long, socket: String): SessionRecord =
@@ -473,19 +438,7 @@ class SeatdPeerBridgeAndToolsTest {
         }
         val services = PeerServices(null, PeerMailbox(store, dir.resolve("state"), log))
         val parts = PeerParts(store, registry, deps.outbox, PeerServiceSource { services }, log, seatd = deps.bridge)
-        val guard = ControlGuard(
-            key,
-            ControlAudit(log),
-            log,
-            HeapIngress(
-                JvmHeap.budget,
-                { Knob.MAX_REQUEST_BYTES.count().toInt() },
-                AdmissionErrorBody(HeadVoice("splice", loginCommand = null)),
-                readIdleMs = { Knob.INGRESS_READ_IDLE_MS.count() },
-            ),
-            peers = store,
-        )
-        return PeersMount(parts, guard)
+        return PeersMount(parts, peerGuardFor(key, log, store))
     }
 
     private suspend fun postJson(
@@ -533,10 +486,16 @@ private const val MULTI_SEAT_LIST_JSON: String =
         """{"seat":"restricted-seat","pid":9002,"exited":false,"workDir":"/tmp/other","activity":"idle"}""" +
         """]}}"""
 
-private val FIXED_MULTI_SEAT_REPLIES: Map<String, String> = mapOf(
-    "list" to MULTI_SEAT_LIST_JSON,
-    "read-screen" to """{"ok":true,"command":"readScreen","result":{"frame":"prompt>","hash":"abc123"}}""",
-    "capture" to """{"ok":true,"command":"capture","result":{"text":"scrollback line"}}""",
-    "stop" to """{"ok":true,"command":"stop","result":{"stopped":true}}""",
-    "resume" to """{"ok":true,"command":"resume","result":{"resumed":true}}""",
+/** What seatd answers each whole command line the tools are expected to run. */
+private val MULTI_SEAT_REPLIES: Map<String, String> = mapOf(
+    "list --by none --json" to MULTI_SEAT_LIST_JSON,
+    "status repo-claude-pipe --json" to
+        """{"ok":true,"command":"status","result":{"seat":"repo-claude-pipe","activity":{"state":"idle"}}}""",
+    "read-screen repo-claude-pipe --since prevhash --json" to
+        """{"ok":true,"command":"readScreen","result":{"frame":"prompt>","hash":"abc123"}}""",
+    "capture repo-claude-pipe --lines 50 --json" to
+        """{"ok":true,"command":"capture","result":{"text":"scrollback line"}}""",
+    "stop worker-seat --json" to """{"ok":true,"command":"stop","result":{"stopped":true}}""",
+    "resume worker-seat --session sess-42 --json" to
+        """{"ok":true,"command":"resume","result":{"resumed":true}}""",
 )

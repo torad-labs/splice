@@ -64,7 +64,7 @@ internal class CodeModePayloadIdentityTest {
     }
 
     private fun record(items: List<JsonElement>): CodeModeRecord {
-        val baseline = checkNotNull(history.anchoredBoundary(body(items), emptyList()))
+        val boundary = checkNotNull(history.anchoredBoundary(body(items), emptyList()))
         return CodeModeRecordState(
             id = "synthetic-record",
             key = "synthetic-conversation",
@@ -75,17 +75,11 @@ internal class CodeModePayloadIdentityTest {
                 ) as JsonObject,
                 outerCallId = "synthetic-call",
                 source = "return 1",
-                baseline = CodeModeBaseline(
-                    inputCount = baseline.fullCount,
-                    inputDigest = baseline.fullDigest,
-                    logicalCount = baseline.logicalCount,
-                    logicalDigest = baseline.logicalDigest,
-                    metadataVersion = CODE_MODE_METADATA_VERSION,
-                ),
+                baseline = CodeModeRecordFixtures.baseline(boundary),
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
-            carry = CodeModeNativeContinuity(baseline.nativeSegments, emptyList(), emptyList()),
-        ).live().also { it.update { copy(replayAnchors = baseline.replayAnchors) } }
+            carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
+        ).live().also { it.update { copy(replayAnchors = boundary.replayAnchors) } }
     }
 
     private fun native(content: String): JsonElement =

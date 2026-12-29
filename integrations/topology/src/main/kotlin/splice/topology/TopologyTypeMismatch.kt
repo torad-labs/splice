@@ -54,7 +54,6 @@ internal object TopologyTypeMismatch {
     private const val BROKEN_SECTION = "?"
     private const val UNKNOWN_TABLE = "is not a splice.toml table; remove it"
     private val overrides = Regex("(heads|providers)\\.[^.]+\\.overrides")
-    private val inlineEntry = Regex("[{},][ \\t]*([A-Za-z0-9_-]+)[ \\t]*=[ \\t]*(\\S)")
 
     /** EVERY finding the schema and the source prove, in file order: each wrong type, each table and key the schema
      *  does not declare, and each word a setting does not take. A retired knob is named as retired wherever it sits,
@@ -159,34 +158,17 @@ internal object TopologyTypeMismatch {
     private fun diagnoseLine(line: Line): TopologyFinding? {
         val found = assignment.find(line.masked) ?: return null
         val key = listOf(line.section, written(line, found)).filter(String::isNotEmpty).joinToString(".")
-        val expected = expected(key)
-        val actual = actual(found.groupValues[2].single())
-        return when {
-            expected == null || actual == null -> null
-            !fits(actual, expected) -> wrongType(key, line.at, expected)
-            actual == TomlShape.TABLE -> inlineMismatch(key, line.at, line.masked.substring(found.range.last))
-            else -> null
-        }
+        return wrongType(key, expected(key), actual(found.groupValues[2].single()))?.copy(line = line.at)
     }
 
-    /** Inline tables can hold map values, e.g. extra_headers = { x = { ... } }. Inspect only
-     *  masked entry keys and each value's first structural character, never the value's text. */
-    private fun inlineMismatch(parent: String, line: Int, value: String): TopologyFinding? {
-        for (entry in inlineEntry.findAll(value)) {
-            val key = "$parent.${entry.groupValues[1]}"
-            val expected = expected(key)
-            val actual = actual(entry.groupValues[2].single())
-            if (actual != null && expected != null) {
-                if (!fits(actual, expected)) return wrongType(key, line, expected)
-            }
-        }
-        return null
-    }
+    /** The finding for a value at [key] written as [actual] where the schema takes [expected]; null when it fits, or
+     *  when either shape is not known. */
+    private fun wrongType(key: String, expected: TomlShape?, actual: TomlShape?): TopologyFinding? = expected
+        ?.takeIf { actual != null && !fits(actual, it) }
+        ?.let { TopologyFinding(key, "expects ${it.label}: ${it.fix(key)}") }
 
-    private fun wrongType(key: String, line: Int, expected: TomlShape): TopologyFinding =
-        TopologyFinding(key, "expects ${expected.label}: ${expected.fix(key)}", line)
-
-    /** What sits inside a value: a key an inline table does not take, and a word outside the few a setting takes. */
+    /** What sits inside a value: a key an inline table does not take, a wrong type at any depth of one, and a word
+     *  outside the few a setting takes. */
     private fun within(text: String): List<TopologyFinding> =
         TomlScan(text).entries().filter { it.kind == TomlKind.KEY }.flatMap { entry -> inside(text, entry) }
 
@@ -204,7 +186,7 @@ internal object TopologyTypeMismatch {
             if (member == null) {
                 listOf(TopologyFinding("$path.$name", "is not a splice.toml setting; remove it", inert = true))
             } else {
-                judged(member, held, "$path.$name")
+                mismatch(member, held, "$path.$name")?.let(::listOf) ?: judged(member, held, "$path.$name")
             }
         }
         is JsonArray -> if (at.kind == StructureKind.LIST) {
@@ -213,6 +195,16 @@ internal object TopologyTypeMismatch {
             emptyList()
         }
         is JsonPrimitive -> listOfNotNull(word(at, value, path))
+    }
+
+    /** The wrong type of [value] at [path], a member of an inline table. */
+    private fun mismatch(member: SerialDescriptor, value: JsonElement, path: String): TopologyFinding? {
+        val actual = when (value) {
+            is JsonObject -> TomlShape.TABLE
+            is JsonArray -> TomlShape.ARRAY
+            is JsonPrimitive -> if (value.isString) TomlShape.QUOTED_STRING else actual(value.content.first())
+        }
+        return wrongType(path, expectedByKind[member.kind], actual)
     }
 
     private fun word(field: SerialDescriptor, value: JsonPrimitive, path: String): TopologyFinding? {
@@ -240,7 +232,7 @@ internal object TopologyTypeMismatch {
     private fun expected(key: String): TomlShape? = expectedByKind[fieldDescriptor(names(key))?.kind]
 
     private fun names(key: String): List<String> =
-        segments.findAll(key).map { it.value.replace("\"", "").replace("'", "") }.toList()
+        segments.findAll(key).map { it.value.removeSurrounding("\"").removeSurrounding("'") }.toList()
 
     private fun fieldDescriptor(names: List<String>): SerialDescriptor? =
         descend(Topology.serializer().descriptor, names)

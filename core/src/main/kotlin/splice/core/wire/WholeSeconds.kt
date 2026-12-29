@@ -9,6 +9,7 @@ public object WholeSeconds {
     /** [ms] milliseconds as whole seconds, rounded up; never below zero. */
     public fun of(ms: Long): Long {
         val positive = ms.coerceAtLeast(0L)
-        return TimeUnit.MILLISECONDS.toSeconds(positive + TimeUnit.SECONDS.toMillis(1L) - 1L)
+        val whole = TimeUnit.MILLISECONDS.toSeconds(positive)
+        return if (TimeUnit.SECONDS.toMillis(whole) < positive) whole + 1L else whole
     }
 }

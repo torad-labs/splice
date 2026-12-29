@@ -38,7 +38,7 @@ internal class PromptDriver(
     private val mailbox = prompt.mailbox
     private var promptId = prompt.id
     private var continuations = 0
-    private val counts = UsageCounts()
+    private var inputTokens = 0L
     private val said = StringBuilder()
     private var pendingBanner = false
 
@@ -48,17 +48,14 @@ internal class PromptDriver(
     private val permission = DoorToolPermission(state.snapshot().mcpApplied)
 
     suspend fun drive(): DoorAgyTurnResult {
-        var pausedForTools = false
         try {
             tools.journal.uncertainty()?.let { notice ->
                 said.append(notice)
                 sink.onText(notice)
             }
-            val outcome = stepLoop()
-            pausedForTools = outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse
-            return outcome
+            return stepLoop()
         } catch (cancelled: CancellationException) {
-            if (!pausedForTools) cancelOnDisconnect()
+            cancelOnDisconnect()
             throw cancelled
         }
     }
@@ -80,7 +77,7 @@ internal class PromptDriver(
             interruptedAt = step.prefix
             cancelOnDisconnect()
             sink.onText("\n[Splice] Stopped for the new message.\n")
-            DoorAgyTurnResult.Completed(false, false, counts.input, counts.output, interrupted = true)
+            DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
         }
         LoopStep.Retry -> if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
@@ -118,10 +115,6 @@ internal class PromptDriver(
     private suspend fun deliverLocal(call: BridgedToolCall, answer: DoorToolAnswer) {
         val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(answer.text)), answer.error)
         tools.journal.finish(listOf(result))
-        val status = if (answer.error) "reported an error" else "finished"
-        val receipt = "\n[Splice] ${call.name} $status.\n"
-        said.append(receipt)
-        sink.onText(receipt)
         bridge.supplyResults(mailbox, listOf(result))
     }
 
@@ -150,8 +143,8 @@ internal class PromptDriver(
             DoorAgyTurnResult.Completed(
                 hasToolUse = true,
                 incomplete = false,
-                inputTokens = counts.input,
-                outputTokens = counts.output,
+                inputTokens = inputTokens,
+                outputTokens = OUTPUT_UNREPORTED,
             )
         }
     }
@@ -219,7 +212,7 @@ internal class PromptDriver(
     /** The turn's result; null while it goes on. */
     private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
         if (incoming.id != promptId || tools.throttle.waiting) return null
-        val result = DoorPromptReply.read(incoming.message, counts.input, counts.output)
+        val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
         val signedOut = result is DoorAgyTurnResult.Failed && result.signedOut
         if (!signedOut && tools.throttle.limited(incoming.message)) {
             pendingBanner = false
@@ -272,7 +265,7 @@ internal class PromptDriver(
         when (incoming) {
             is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
             is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
-            is AcpIncoming.Refused -> agy.answer(incoming.id, null)
+            is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
             is AcpIncoming.Answer, AcpIncoming.Ignore -> Unit
         }
     }
@@ -304,7 +297,7 @@ internal class PromptDriver(
             "agent_message_chunk" -> acceptText(acp.contentText(update))
             "usage_update" -> {
                 val used = acp.usageUsed(update) ?: 0L
-                if (used > 0L) counts.input = used
+                if (used > 0L) inputTokens = used
             }
         }
     }
@@ -314,8 +307,6 @@ internal class PromptDriver(
     private fun answerPermission(reqId: JsonElement, params: JsonObject) {
         agy.answer(reqId, permission.decide(params, bridge.registeredToolNames()))
     }
-
-    private data class UsageCounts(var input: Long = 0L, var output: Long = 0L)
 
     private sealed class LoopStep {
         data class Interrupt(val prefix: List<String>) : LoopStep()
@@ -328,6 +319,9 @@ internal class PromptDriver(
 }
 
 private const val LIMIT_BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
+
+/** agy says what a prompt wrote only in the reply that ends it: until then there is no count to give. */
+private const val OUTPUT_UNREPORTED = 0L
 
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L

@@ -22,6 +22,17 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 class CodexIpcSocketTest {
+    /** Runs [check] on a client's connection and the desktop's end of it. */
+    private fun connected(dir: Path, check: (CodexIpcSocket, SocketChannel) -> Unit) {
+        val address = UnixDomainSocketAddress.of(dir.resolve("desktop-ipc.sock"))
+        ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { listener ->
+            listener.bind(address)
+            val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
+            channel.connect(address)
+            CodexIpcSocket(channel).use { socket -> listener.accept().use { peer -> check(socket, peer) } }
+        }
+    }
+
     @Test
     fun `frames UTF-8 messages with a four-byte little-endian length`(@TempDir dir: Path) {
         val listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
@@ -69,38 +80,22 @@ class CodexIpcSocketTest {
 
     @Test
     fun `rejects oversized outbound message before writing`(@TempDir dir: Path) {
-        val listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
-        val path = dir.resolve("desktop-ipc.sock")
-        listener.bind(UnixDomainSocketAddress.of(path))
-        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
-        channel.connect(UnixDomainSocketAddress.of(path))
-        listener.accept().use { peer ->
-            CodexIpcSocket(channel).use { socket ->
-                assertThrows(IOException::class.java) { socket.send("x".repeat(CODEX_IPC_MAX_MESSAGE_BYTES + 1)) }
-                peer.configureBlocking(false)
-                assertEquals(0, peer.read(ByteBuffer.allocate(4)))
-            }
+        connected(dir) { socket, peer ->
+            assertThrows(IOException::class.java) { socket.send("x".repeat(CODEX_IPC_MAX_MESSAGE_BYTES + 1)) }
+            peer.configureBlocking(false)
+            assertEquals(0, peer.read(ByteBuffer.allocate(4)))
         }
-        listener.close()
     }
 
     @Test
     fun `rejects oversized inbound length before payload allocation`(@TempDir dir: Path) {
-        val listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
-        val path = dir.resolve("desktop-ipc.sock")
-        listener.bind(UnixDomainSocketAddress.of(path))
-        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
-        channel.connect(UnixDomainSocketAddress.of(path))
-        listener.accept().use { peer ->
+        connected(dir) { socket, peer ->
             val header = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(CODEX_IPC_MAX_INBOUND_FRAME_BYTES.toInt() + 1)
             header.flip()
             while (header.hasRemaining()) peer.write(header)
-            CodexIpcSocket(channel).use { socket ->
-                assertThrows(IOException::class.java) { socket.receive() }
-            }
+            assertThrows(IOException::class.java) { socket.receive() }
         }
-        listener.close()
     }
 
     @Test
@@ -178,19 +173,11 @@ class CodexIpcSocketTest {
 
     @Test
     fun `a partial header is an error rather than a clean end of stream`(@TempDir dir: Path) {
-        val listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
-        val path = dir.resolve("desktop-ipc.sock")
-        listener.bind(UnixDomainSocketAddress.of(path))
-        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
-        channel.connect(UnixDomainSocketAddress.of(path))
-        listener.accept().use { peer ->
+        connected(dir) { socket, peer ->
             peer.write(ByteBuffer.wrap(byteArrayOf(1, 2)))
             peer.close()
-            CodexIpcSocket(channel).use { socket ->
-                assertThrows(IOException::class.java) { socket.receive() }
-            }
+            assertThrows(IOException::class.java) { socket.receive() }
         }
-        listener.close()
     }
 }
 

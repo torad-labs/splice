@@ -4,7 +4,7 @@
 package splice.server.ledger
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
@@ -55,7 +55,8 @@ internal class UsageReportTest {
         assertEquals(1.8 + 0.12 + 1.5 + 6.0, referenceCost(card), 1e-9)
     }
 
-    private fun totals(reference: ServerReference, fixed: List<FixedCost>): JsonObject {
+    /** The totals of a report over [fixed], whose rows for them must read [written]. */
+    private fun totals(reference: ServerReference, fixed: List<FixedCost>, written: String): JsonObject {
         val people = ServerPeople(folder.resolve("people.json"), Dispatchers.IO)
         val report = UsageReport(people, ServerTeams(), reference, ZoneOffset.UTC)
         val rows = listOf(
@@ -64,14 +65,20 @@ internal class UsageReportTest {
             row(prompt = 0, cached = 0, completion = 0).copy(outcome = "refused"),
         )
         val answer = report.of(rows, window, ReportBy.PERSON, fixed)
-        assertEquals(JsonArray(fixed.map { it.json() }), answer["fixed"])
+        assertEquals(Json.parseToJsonElement(written), answer["fixed"])
         return answer["totals"]!!.jsonObject
     }
 
     @Test
     fun `the totals add the hours of a provider paid by the hour to the rate cards' cost, beside the reference`() {
         val card = ServerReference(inputUsdPerMtok = 3.0, cachedUsdPerMtok = 0.3, outputUsdPerMtok = 15.0)
-        val totals = totals(card, listOf(FixedCost("box", hours = 1.0, costUsd = 2.5)))
+        val fixed = listOf(
+            FixedCost("box", hours = 1.0, costUsd = 2.0),
+            FixedCost("rack", hours = 4.0, costUsd = 0.5, external = true),
+        )
+        val written = """[{"provider":"box","hours":1.0,"cost_usd":2.0},
+            {"provider":"rack","hours":4.0,"cost_usd":0.5,"source":"external"}]"""
+        val totals = totals(card, fixed, written)
         assertEquals(10.0, totals["cost_usd"]!!.jsonPrimitive.double, 1e-9)
         assertEquals(2.5, totals["fixed_usd"]!!.jsonPrimitive.double, 1e-9)
         assertEquals(12.5, totals["actual_usd"]!!.jsonPrimitive.double, 1e-9)
@@ -80,7 +87,7 @@ internal class UsageReportTest {
 
     @Test
     fun `with no provider paid by the hour the totals carry no fixed cost, and no reference while none is set`() {
-        val totals = totals(ServerReference(), emptyList())
+        val totals = totals(ServerReference(), emptyList(), "[]")
         assertEquals(0.0, totals["fixed_usd"]!!.jsonPrimitive.double)
         assertEquals(10.0, totals["actual_usd"]!!.jsonPrimitive.double, 1e-9)
         assertEquals(JsonNull, totals["reference_cost_usd"])

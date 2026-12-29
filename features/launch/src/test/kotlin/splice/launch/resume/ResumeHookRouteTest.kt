@@ -251,9 +251,10 @@ class ResumeHookRouteTest {
         assertTrue(Files.readString(transcript).contains("\"$PINNED\""), "a resume still rewrites")
 
         val other = write(shared.resolve("-elsewhere").resolve("$OTHER.jsonl"), FOREIGN_ROW + "\n")
-        val elsewhere = Files.createDirectories(home.resolve("elsewhere")).toString()
+        val index = own.resolve("splice-sessions.json")
+        val before = Files.readString(index)
         assertNull(route(own).handle("codex", hookJson(OTHER, other, "startup")))
-        assertNull(SessionOwnership(own).newestFor(elsewhere), "a hook without a cwd enters nothing")
+        assertEquals(before, Files.readString(index), "a hook without a cwd enters nothing")
     }
 
     private fun head(own: Path, served: List<String>): LaunchHead = LaunchHead(

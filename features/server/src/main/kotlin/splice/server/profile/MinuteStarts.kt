@@ -14,8 +14,13 @@ internal class MinuteStarts {
 
     /** What happened in the minute before [now] counts, all told. */
     fun count(now: Long): Long {
-        while (starts.isNotEmpty() && now - starts.first().first >= minute.toMillis()) starts.removeFirst()
+        forget(now)
         return starts.sumOf { it.second }
+    }
+
+    /** Lets go of what happened a minute or more before [now], for an owner that adds without ever counting. */
+    fun forget(now: Long) {
+        while (starts.isNotEmpty() && now - starts.first().first >= minute.toMillis()) starts.removeFirst()
     }
 
     /** The whole seconds, rounded up, until what the minute counts is under [cap] at [now], so one more fits; null

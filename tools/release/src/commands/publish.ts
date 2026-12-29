@@ -14,17 +14,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publish, resolveAccess, s3Store, SITE } from "../lib/downloads.ts";
+import { stagedGatewayVersion } from "../lib/shim.ts";
 import { ACCEPTED_ARTIFACT } from "../lib/workflow.ts";
 
 export const usage =
   "publish <version> --dist <dir> | --run <id>  put an accepted release on splice.torad.ai/download (Cloudflare R2)";
-
-/** The launcher's own release marker, the line release.yml derives the tag from. */
-function launcherVersion(dist: string): string | null {
-  const path = join(dist, "splice-launch");
-  if (!existsSync(path)) return null;
-  return /^SPLICE_GATEWAY_VERSION="([^"]+)"/m.exec(readFileSync(path, "utf8"))?.[1] ?? null;
-}
 
 const SIGNER = "torad-labs/splice/.github/workflows/release.yml";
 
@@ -47,14 +41,14 @@ function unattested(dist: string, repoRoot: string): Error | undefined {
 
 /** Publish [dist] as v[version] on the site; an Error says why nothing was listed. */
 export async function publishDist(dist: string, version: string): Promise<Error | undefined> {
-  const named = launcherVersion(dist);
+  const named = stagedGatewayVersion(join(dist, "splice-launch"));
   if (named !== version) return new Error(`${dist}/splice-launch names ${named ?? "no version"}, not ${version}`);
   const access = resolveAccess();
   if (access instanceof Error) return access;
   try {
     return await publish(s3Store(access), { version, dist, now: () => new Date() });
   } catch (failed) {
-    // An upload that failed halfway: files may be up, but the list was not written, so no client sees them.
+    // An upload that failed halfway: files may be up, but publish had not come to the list, so no client sees them.
     return new Error(`${failed instanceof Error ? failed.message : String(failed)} (releases.json was not changed)`);
   }
 }

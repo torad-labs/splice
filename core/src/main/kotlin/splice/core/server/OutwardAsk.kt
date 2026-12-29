@@ -31,7 +31,11 @@ public data class OutwardAsk(
 /** What a request to a server that is no head of this machine carries: of the caller's own headers the ones named
  *  in [carried], lowercase, as the caller sent them, and then the server's [own], each in place of whatever the
  *  caller sent under its name. Every other header the caller sent stays on this machine. */
-public data class OutwardHeaders(val carried: Set<String>, val own: Map<String, String>)
+public data class OutwardHeaders(val carried: Set<String>, val own: Map<String, String>) {
+    /** [own] holds the provider's key, so what is printed (a log line, an exception) names its headers and never their
+     *  values, as a credential's text does ([splice.core.auth.Credentials]). */
+    override fun toString(): String = "OutwardHeaders(carried=$carried, own=${own.mapValues { "<redacted>" }})"
+}
 
 /** One server a request is asked of: where the request goes there ([target]), and how its client hears the server
  *  named when it gives no answer or breaks one off (`upstream gpu-1 of box`). */

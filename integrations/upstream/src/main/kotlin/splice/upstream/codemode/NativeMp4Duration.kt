@@ -42,11 +42,11 @@ internal object NativeMp4Duration {
     /** A whole file is as long as its samples; a fragmented one states a length for the track. */
     private fun declared(data: NativeAudioBytes, track: NativeIsoBox, fragmented: Boolean): NativeAudioTime? {
         val header = NativeIsoBoxes.descend(data, track, listOf("mdia", "mdhd"))
-            ?.takeIf { data.has(it.payload, 1) } ?: return null
+            ?.takeIf { it.payload < it.end } ?: return null
         val version = data.byte(header.payload)
         val scaleOffset = header.payload + if (version == 1) ISO_VERSION_ONE_TIMESCALE else ISO_VERSION_ZERO_TIMESCALE
         val durationBytes = if (version == 1) ISO_LONG_BYTES else ISO_WORD_BYTES
-        if (!data.has(scaleOffset, ISO_WORD_BYTES + durationBytes)) return null
+        if (scaleOffset + ISO_WORD_BYTES + durationBytes > header.end) return null
         val scale = data.big(scaleOffset, ISO_WORD_BYTES).takeIf { it > 0 } ?: return null
         val ticks = if (fragmented) data.big(scaleOffset + ISO_WORD_BYTES, durationBytes) else samples(data, track)
         return ticks?.takeIf { it >= 0 }?.let { NativeAudioTime(it, scale) }
@@ -57,10 +57,15 @@ internal object NativeMp4Duration {
             ?.takeIf { it.end - it.payload >= ISO_TIME_ENTRIES } ?: return null
         val entries = data.big(table.payload + ISO_WORD_BYTES, ISO_WORD_BYTES)
         if (entries * ISO_LONG_BYTES > table.end - table.payload - ISO_TIME_ENTRIES) return null
-        return (0 until entries.toInt()).sumOf { index ->
+        // Counted unsigned and checked, as Symphonia counts them: a total that overflows is no length.
+        var total = 0UL
+        repeat(entries.toInt()) { index ->
             val at = table.payload + ISO_TIME_ENTRIES + index * ISO_LONG_BYTES
-            data.big(at, ISO_WORD_BYTES) * data.big(at + ISO_WORD_BYTES, ISO_WORD_BYTES)
+            val ticks = data.big(at, ISO_WORD_BYTES).toULong() * data.big(at + ISO_WORD_BYTES, ISO_WORD_BYTES).toULong()
+            if (total > ULong.MAX_VALUE - ticks) return null
+            total += ticks
         }
+        return total.takeIf { it <= Long.MAX_VALUE.toULong() }?.toLong()
     }
 }
 

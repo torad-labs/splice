@@ -21,11 +21,13 @@ type FetchFn = (
 ) => Promise<{ status: number; ok: boolean; text: string }>
 type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
-type SubmitFn = (opts: { text: string; asUser: boolean; wait: false }) => Promise<unknown>
+type SubmitFn = (opts: { text: string; asUser?: true; wait: false }) => Promise<unknown>
 type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
 
 export const register: Register = on => {
   let activeTurnId: string | null = null
+  let relayTurn = ''
+  let carrying = false
   let generation = 0
   let sessionId: string | null = null
   let mainToolDepth = 0
@@ -54,6 +56,48 @@ export const register: Register = on => {
   const authHeader = async (readAuth: ReadAuthFn): Promise<string> => {
     const header = await readAuth()
     return header.slice(header.indexOf(':') + 1).trim()
+  }
+
+  // Only a Project coordinator has this host tool. Its CLI can stay connected between turns.
+  // Never submit thread mail to that CLI as a prompt or let a model choose the sender or destination.
+  const listenForThreads = (
+    turn: string,
+    hasTool: () => Promise<boolean>,
+    fetchFn: FetchFn,
+    readAuth: ReadAuthFn,
+    send: (thread: string, message: string) => Promise<{ isError: boolean }>,
+    schedule: (ms: number, fn: () => void) => unknown,
+  ) => {
+    relayTurn = turn
+    if (carrying || !sessionId) return
+    carrying = true
+    const poll = async () => {
+      let delay = 2_000
+      try {
+        const auth = await authHeader(readAuth)
+        const source = { session: sessionId, turn: relayTurn }
+        const post = (fields: Record<string, unknown>) => fetchFn(`${MAILBOX}/thread`, {
+          method: 'POST',
+          headers: { authorization: auth, 'content-type': 'application/json' },
+          body: JSON.stringify({ ...source, ...fields }),
+          timeoutMs: 5_000,
+        })
+        // Keep each request short: the host may have another SDK input ready while the mod is waiting.
+        const response = await post({ timeout_ms: 400 })
+        if (response.status === 200) {
+          const { id, thread, text } = JSON.parse(response.text)
+          const result = await send(thread, text)
+          await post({ id, refused: result.isError })
+        }
+        if (response.ok) delay = 0
+      } finally {
+        schedule(delay, poll)
+      }
+    }
+    schedule(0, async () => {
+      carrying = await hasTool()
+      if (carrying) await poll()
+    })
   }
 
   const sendReceipt = async (
@@ -100,7 +144,7 @@ export const register: Register = on => {
     }
     submittedInTurn.set(item.id, item.turnId)
     try {
-      await submitFn({ text: item.text, asUser: item.asUser, wait: false })
+      await submitFn({ text: item.text, asUser: item.asUser || undefined, wait: false })
       const stillTracked = submittedInTurn.delete(item.id)
       if (!stillTracked) return
       if (activeTurnId === item.turnId) {
@@ -124,12 +168,7 @@ export const register: Register = on => {
   ) => {
     while (activeTurnId !== null && generation === myGen) {
       while (mainToolDepth > 0 && activeTurnId !== null && generation === myGen && heldQueue.length > 0) {
-        const nextItem = heldQueue.shift()!
-        if (nextItem.turnId !== activeTurnId) {
-          await sendReceipt(fetchFn, readAuth, nextItem.id, 'missed')
-          continue
-        }
-        await submitNow(fetchFn, readAuth, submitFn, nextItem)
+        await submitNow(fetchFn, readAuth, submitFn, heldQueue.shift()!)
       }
       notifyDrainIdle()
       if (activeTurnId === null || generation !== myGen) return
@@ -149,6 +188,8 @@ export const register: Register = on => {
     while (activeTurnId !== null && generation === myGen && sessionId) {
       try {
         const auth = await authHeader(readAuth)
+        // Splice keeps one waiter for a session: a request for an ended turn would send the next turn's away.
+        if (activeTurnId === null || generation !== myGen) return
         const url = `${MAILBOX}/next?session=${encodeURIComponent(sessionId)}`
         const resp = await fetchFn(url, {
           method: 'GET',
@@ -184,18 +225,30 @@ export const register: Register = on => {
     }
   }
 
+  // Claude Code refuses a module that passes its `$` to a helper declared in here, so each caller hands over functions.
+  const startLoops = (fetchFn: FetchFn, readAuth: ReadAuthFn, submitFn: SubmitFn, sleepFn: SleepFn) => {
+    const myGen = ++generation
+    void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
+    void runLoop(fetchFn, readAuth, sleepFn, myGen)
+  }
+
   on('session.start', async ($, e, next) => {
     const answer = await next(e)
     const info = await $.session.info()
     sessionId = sessionIdFromPath(info?.transcriptPath)
     if (sessionId && info?.state?.status === 'busy' && activeTurnId === null) {
       activeTurnId = `busy-${Date.now()}`
-      const myGen = ++generation
       const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
       const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      const submitFn: SubmitFn = opts => $.prompt.submit(opts)
-      void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-      void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+      startLoops(fetchFn, readAuth, opts => $.prompt.submit(opts), ms => $.clock.sleep(ms))
+      listenForThreads(
+        activeTurnId,
+        async () => (await $.tool.list()).some(tool => tool.name === 'mcp__session_info__send_message'),
+        fetchFn,
+        readAuth,
+        (thread, message) => $.mcp.call('session_info', 'send_message', { session_id: thread, message }),
+        (ms, fn) => $.clock.after(ms, fn),
+      )
     }
     return answer
   })
@@ -209,12 +262,17 @@ export const register: Register = on => {
     activeTurnId = e?.turnId ?? `turn-${Date.now()}`
     mainToolDepth = 0
     if (sessionId) {
-      const myGen = ++generation
       const fetchFn: FetchFn = (u, init) => $.http.fetch(u, init)
       const readAuth: ReadAuthFn = () => $.fs.read(AUTH_FILE)
-      const submitFn: SubmitFn = opts => $.prompt.submit(opts)
-      void runDrainLoop(fetchFn, readAuth, submitFn, myGen)
-      void runLoop(fetchFn, readAuth, ms => $.clock.sleep(ms), myGen)
+      startLoops(fetchFn, readAuth, opts => $.prompt.submit(opts), ms => $.clock.sleep(ms))
+      listenForThreads(
+        activeTurnId,
+        async () => (await $.tool.list()).some(tool => tool.name === 'mcp__session_info__send_message'),
+        fetchFn,
+        readAuth,
+        (thread, message) => $.mcp.call('session_info', 'send_message', { session_id: thread, message }),
+        (ms, fn) => $.clock.after(ms, fn),
+      )
     }
     return next(e)
   })

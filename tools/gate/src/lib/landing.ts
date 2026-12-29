@@ -9,10 +9,12 @@
 // yes: `cancelled` means the check never ran to its end, which is not a pass either.
 //
 // The LATEST run per workflow and event is that workflow's answer, so a rerun that went green
-// replaces the red attempt before it, and a push run and a pull-request run are two answers.
+// replaces the red attempt before it, and a push run and a pull-request run are two answers. A workflow
+// is its id: two workflow files can carry one name, and one's green says nothing of the other.
 
 export interface WorkflowRun {
   readonly id: number;
+  readonly workflow_id: number;
   readonly name: string;
   readonly event: string;
   readonly status: string;
@@ -34,7 +36,7 @@ export function verdict(sha: string, runs: readonly WorkflowRun[]): Verdict {
   const latest = new Map<string, WorkflowRun>();
   for (const run of runs) {
     if (run.head_sha !== sha) continue;
-    const key = `${run.name}|${run.event}`;
+    const key = `${run.workflow_id}|${run.event}`;
     const seen = latest.get(key);
     if (!seen || run.id > seen.id) latest.set(key, run);
   }

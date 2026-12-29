@@ -14,9 +14,6 @@
 # does not exist the label step is skipped with a warning (operator may create
 # the label out-of-band to enable labeling). gh/API failures are logged skips,
 # never red checks.
-#
-# Upgrade path (documented only, not implemented): if edit-distance fuzzy matching is
-# too weak, swap in embedding similarity via the existing OPENROUTER_API_KEY.
 set -euo pipefail
 
 n="${1:?usage: find-duplicates.sh <issue-number>}"
@@ -83,5 +80,5 @@ if [ "$label_present" -eq 1 ]; then
     warn "failed to add label potential-duplicate to issue #$n"
   fi
 else
-  warn "label potential-duplicate does not exist; skipping label (comment posted)"
+  warn "label potential-duplicate does not exist; skipping label"
 fi

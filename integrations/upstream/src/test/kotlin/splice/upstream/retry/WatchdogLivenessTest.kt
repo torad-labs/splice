@@ -5,27 +5,21 @@
 // a verdict served on a transport that had no way to answer it, which is how a silent-but-alive
 // backend — a model reasoning, a prefill still running — became a client-visible error.
 //
-// Three facts are pinned here. The first is the fix; the second is the guard that keeps the fix from
-// eating a neighbouring feature, and it exists because a first cut of this row DID break it; the
-// third is what remains of the tier once it stops being a verdict.
+// Two facts are pinned here:
 //
-//   1. A LIVE PATH HOLDS. The round is polled on, never reaped short of the whole-turn cap, and the
-//      hold RECORDS WHAT PROVED IT — "last server ping" is a false statement on a transport that has
-//      no heartbeat, and a log line that says it anyway is the kind of confidently-wrong comment
-//      this campaign keeps finding.
-//   2. A LIVE PATH DOES NOT GATE THE STALL TIER. That tier is a HEAL — cancel the round and resume it
-//      from its own salvage, invisible to the client — not a verdict, so consulting the pulse about
-//      it would silently disable V4-116 on every transport that reports a live path. Three
-//      MidStreamTearContinuesTest cases caught exactly that during this row, which is why the guard
-//      gets an arm of its own instead of being left to those three to cover by accident.
-//   3. THE WHOLE-TURN CAP STILL ENDS A HELD ROUND, and is the ONLY thing that does: no idle tier ever
-//      reaches the client as an error.
+//   1. A LIVE PATH HOLDS. The round is polled on, never reaped by its tier, and the hold RECORDS WHAT PROVED IT:
+//      "last server ping" is a false statement on a transport that has no heartbeat.
+//   2. THE PROVIDER PROBE DECIDES WHERE THE SOCKET CANNOT, and only a definite refusal ends the round. A probe that
+//      could not get an answer holds it.
 //
-// CLOCK POLICY: real clock and real sleeps, matching WatchdogStallTierTest — what is under test is
-// idleness as InflightGate.Slot measures it, and that clock is its own. Budgets are scaled so the
-// slowest arm here is a couple of seconds.
+// Every idle tier asks the path the same way, the stall re-anchor tier included, so the pre-output tier stands for them
+// here. What ends a held round, the whole-turn cap at the session's wall, is WatchdogTest's.
+//
+// CLOCK POLICY: real clock and real sleeps, on budgets short enough that each arm takes well under a second. The gate
+// and the watchdog can also share one injected clock, as WatchdogTest's idle arms do.
 package splice.upstream.retry
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -110,60 +104,39 @@ class WatchdogLivenessTest {
     // the stream) is inconclusive. Collapsing the two would turn a local network hiccup into a dead
     // turn, which is the class of mistake this whole row exists to remove.
     @Test
-    fun `a refusing provider probe ends a round the socket alone would have held`() {
-        runBlocking {
-            val slot = InflightGate({ 0 }).admittedSlot()
-            val dog = TurnWatchdog(budget(firstByteMs = 300, idleMs = 300, capMs = 30_000))
-            val target = launch { delay(10.seconds) }
-            val poller = dog.launchIn(
-                this,
-                slot,
-                target,
-                ClientFrameEmitted { false },
-                PathLiveness(
-                    openConnection(),
-                    PathEvidence.OPEN_CONNECTION,
-                    ProviderProbe { false },
-                ),
-            )
+    fun `a refusing provider probe ends a round the socket alone would have held`() =
+        silentRound(ProviderProbe { false }) { dog, target ->
             val ended = withTimeoutOrNull(5.seconds) { target.join() }
 
             assertNotNull(ended, "a refused path must end the round rather than hold it")
             assertTrue(dog.fired is WatchdogFired.Idle, "the refusal is what the tier judged on: ${dog.fired}")
             assertNull(dog.held, "a path the provider refused must not be held")
-
-            poller.cancel()
-            slot.release()
         }
-    }
 
+    // A probe that could not get an answer reports TRUE by contract, so this arm is indistinguishable from a reachable
+    // one BY DESIGN: that is the class the row refuses to let reap. It does not throw: [ProviderProbe] answers, and the
+    // production probe translates its own failures into this same answer where the specific exception types are known
+    // (see UpstreamTransport.reachabilityProbe).
     @Test
-    fun `a probe that cannot tell holds - only a definite refusal may reap`() {
-        runBlocking {
-            val slot = InflightGate({ 0 }).admittedSlot()
-            val dog = TurnWatchdog(budget(firstByteMs = 300, idleMs = 300, capMs = 30_000))
-            val target = launch { delay(10.seconds) }
-            val poller = dog.launchIn(
-                this,
-                slot,
-                target,
-                ClientFrameEmitted { false },
-                PathLiveness(
-                    openConnection(),
-                    PathEvidence.OPEN_CONNECTION,
-                    // A probe that could not get an answer reports TRUE by contract, so this arm is
-                    // indistinguishable from a reachable one BY DESIGN — that is the class the row
-                    // refuses to let reap. It does not throw: [ProviderProbe] answers, and the
-                    // production probe translates its own failures into this same answer where the
-                    // specific exception types are known (see UpstreamTransport.reachabilityProbe).
-                    ProviderProbe { true },
-                ),
-            )
+    fun `a probe that cannot tell holds - only a definite refusal may reap`() =
+        silentRound(ProviderProbe { true }) { dog, target ->
             withTimeout(15.seconds) { while (dog.held == null) delay(POLL_MS) }
 
             assertNull(dog.fired, "a probe that could not tell is not evidence of death")
             assertTrue(target.isActive, "the round must still be running")
             assertNotNull(dog.held, "an unanswered probe must fall back to holding")
+        }
+
+    /** A round silent on an open connection from its start, whose provider answers [probe]: [judged], then let go. */
+    private fun silentRound(probe: ProviderProbe, judged: suspend (TurnWatchdog, Job) -> Unit) {
+        runBlocking {
+            val slot = InflightGate({ 0 }).admittedSlot()
+            val dog = TurnWatchdog(budget(firstByteMs = 300, idleMs = 300, capMs = 30_000))
+            val target = launch { delay(10.seconds) }
+            val path = PathLiveness(openConnection(), PathEvidence.OPEN_CONNECTION, probe)
+            val poller = dog.launchIn(this, slot, target, ClientFrameEmitted { false }, path)
+
+            judged(dog, target)
 
             poller.cancel()
             target.cancel()

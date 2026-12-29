@@ -95,18 +95,9 @@ internal class DoctorDaemonChecks(private val heads: DoctorHeadChecks) {
     )
 }
 
-// V4-177's state-layout row lives HERE and not in its own file, deliberately. splice.app.cli sits
-// AT the package ratchet's recorded baseline (84 files, ConcentrationLawTest), so an 86th
-// Doctor* file in it is a package regression the gate names by number — and the gate's other
-// remedy, raising PACKAGE_MAX_FILES, is a dated edit recording that the clump grew. It is still its
-// own CLASS rather than a private member, which is the part that mattered: daemonChecks() builds
-// StatePaths off the ambient environment, so a row that only appears when NO state variable is set
-// is unreachable from a test that drives doctor with a hermetic env. A class takes the StatePaths
-// as an argument and every branch becomes a two-line test.
-//
-// The real clump is the Doctor* cluster itself — 25 of this package's 85 files — and it wants
-// splice.app.cli.doctor the way SetupSignIn wanted splice.app.cli.setup in V4-156. That is a
-// 25-file move and it is not this row's; it is filed as a followup instead of done here.
+// V4-177's state-layout row is its own CLASS rather than a private member: daemonChecks() builds StatePaths off the
+// ambient environment, so a row that only appears when NO state variable is set is unreachable from a test that drives
+// doctor with a hermetic env. A class takes the StatePaths as an argument.
 
 /** One reader, so file-private next to its use — the same placement CHECK_TOPOLOGY got. */
 private const val CHECK_STATE_LAYOUT = "state layout"

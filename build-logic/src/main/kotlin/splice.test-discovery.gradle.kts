@@ -23,10 +23,7 @@ import splice.discovery.TestDiscovery.audit
 import splice.discovery.TestDiscovery.census
 import splice.discovery.TestDiscovery.summaryLine
 
-/** Every Test task of every subproject. The same shape as splice.gate-ladder's own
- *  `everyTestTask` — script plugins do not share top-level vals across files, so this is
- *  redeclared here rather than imported. Resolved when the graph is built, after every project is
- *  configured (see that file's own comment on why this must stay a provider). */
+/** Every Test task of every subproject. A provider, so the tasks are listed after every project is configured. */
 val everyTestTask = provider { subprojects.flatMap { it.tasks.withType<Test>() } }
 
 /** module (Gradle project path) -> its src/test/kotlin directory — the DENOMINATOR the original

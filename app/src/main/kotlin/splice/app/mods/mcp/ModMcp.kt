@@ -83,7 +83,7 @@ internal class ModMcp(
         if (server(name, head, caller) != null) return
         val folders = runner.projectFolders ?: return
         val root = folders.projects.ownerOf(name) ?: return
-        if (folders.projects.serve(root)) folders.ready(root, PROJECT_WAKE_MS)
+        folders.projects.admitted(root)?.let { folders.ready(it, PROJECT_WAKE_MS) }
     }
 
     override fun server(name: String, head: String?, caller: String?): InProcessMcpServer? {

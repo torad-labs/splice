@@ -1,20 +1,28 @@
-// NEW: emits a `response` hook's rewritten JSON body into a WireSink and extracts plain text from assembled blocks.
+// NEW: reads a `response` hook's rewritten JSON body as blocks, emits them into a WireSink and extracts plain text from
+// assembled blocks.
 package splice.harness.hook
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.upstream.sse.WireSink
 
 internal class HookRewriteEmit {
-    suspend fun emit(target: WireSink, body: JsonObject) {
-        val blocks = (body["content"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-        if (blocks != null) {
-            blocks.forEach { emitBlock(target, it) }
-        } else {
-            JsonScalars.str(body, "text")?.takeIf { it.isNotEmpty() }?.let { target.addTextBlock(it) }
-        }
+    /** The blocks a rewrite's [body] holds: its `content`, or its `text` as one text block. */
+    fun blocksOf(body: JsonObject): List<JsonObject> =
+        (body["content"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+            ?: listOfNotNull(JsonScalars.str(body, "text")?.takeIf(String::isNotEmpty)?.let(::textBlock))
+
+    suspend fun emit(target: WireSink, blocks: List<JsonObject>) {
+        blocks.forEach { emitBlock(target, it) }
+    }
+
+    private fun textBlock(text: String): JsonObject = buildJsonObject {
+        put("type", "text")
+        put("text", text)
     }
 
     fun textOf(blocks: List<JsonObject>): String = blocks.mapNotNull { block ->

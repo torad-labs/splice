@@ -2,10 +2,17 @@ package splice.core.model
 
 /** Resolves the three client-visible input buckets; upstream accounting and output stay in real units. */
 public class WindowUsage(private val catalog: ModelCatalog) {
+    /** A stated divisor can scale either way; a plausible divisor can only raise counts. */
+    public fun of(id: String, evidence: ClientWindow, learned: Long? = null): UsageSizing =
+        SnapshotSizing(catalog.live()).of(id, evidence, learned)
+}
+
+/** One sizing over one roster: the window, the divisor and the reserve of a refresh are never mixed with those of the
+ *  roster before it. */
+private class SnapshotSizing(private val catalog: ModelCatalog) {
     private val selectors = SelectorWindow(catalog)
 
-    /** A stated divisor can scale either way; a plausible divisor can only raise counts. */
-    public fun of(id: String, evidence: ClientWindow, learned: Long? = null): UsageSizing {
+    fun of(id: String, evidence: ClientWindow, learned: Long?): UsageSizing {
         val declared = catalog.contextWindowFor(id)
         val divisor = divisor(id, evidence, declared)
         val raw = UsageSizing(divisor.tokens, declaredWindow = declared, source = divisor.source)

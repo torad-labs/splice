@@ -10,9 +10,10 @@
 //     are the assertion: a default install must go to splice.torad.ai's stable `latest` and a
 //     pinned one to its exact tag. The stubs are Bun scripts rather than shell (PR 6: no new shell
 //     in the tree); they take the same argv positions curl and gh are called with.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { daemonEnv } from "../../../e2e/src/daemon-env.ts";
 
 export interface Sandbox {
   readonly dir: string;
@@ -29,11 +30,18 @@ export interface InstallResult {
   readonly output: string;
 }
 
-export function makeSandbox(prefix = "release-accept-"): Sandbox {
+/** What the installed command answered, and how it ended: a verb can print the right words and still fail. */
+export interface InstalledRun {
+  readonly code: number;
+  readonly stdout: string;
+}
+
+/** Held with `using`, the sandbox is removed however its scope ends. */
+export function makeSandbox(prefix = "release-accept-"): Sandbox & Disposable {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const sandbox = { dir, home: join(dir, "home"), share: join(dir, "share"), bin: join(dir, "bin"), work: join(dir, "work") };
   for (const path of [sandbox.home, sandbox.share, sandbox.bin, sandbox.work]) mkdirSync(path, { recursive: true });
-  return sandbox;
+  return { ...sandbox, [Symbol.dispose]: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 /** An executable Bun script at `path`. `#!<bun>` by absolute path: the stub must resolve even when
@@ -54,7 +62,6 @@ export function sandboxEnv(sandbox: Sandbox): Record<string, string> {
   };
 }
 
-/** `bash -s < <assets>/install.sh` from the sandbox's work directory, output merged. */
 /** The name a release gives this machine's own jar, or null where it publishes none (an Intel Mac). It is
  *  install.sh's `platform_jar`, for the code that says what an install must have asked for. */
 export function platformJar(): string | null {
@@ -63,11 +70,13 @@ export function platformJar(): string | null {
   return system && machine && `${system}-${machine}` !== "darwin-amd64" ? `splice-${system}-${machine}.jar` : null;
 }
 
+/** The installer sees [env] and the machine's own conventions, never a selector the operator exported (SPLICE_JAR,
+ *  SPLICE_CONFIG, a channel): one of those would install something other than these assets. */
 export function runInstall(assets: string, sandbox: Sandbox, env: Record<string, string>): InstallResult {
   const script = readFileSync(join(assets, "install.sh"));
   const proc = Bun.spawnSync(["bash", "-s"], {
     cwd: sandbox.work,
-    env: { ...Bun.env, ...env },
+    env: daemonEnv(env),
     stdin: new Uint8Array(script),
     stdout: "pipe",
     stderr: "pipe",
@@ -76,28 +85,30 @@ export function runInstall(assets: string, sandbox: Sandbox, env: Record<string,
   return { ok: proc.exitCode === 0, code: proc.exitCode ?? 1, output };
 }
 
-/** The installed command, run for its stdout alone — `"$sandbox/bin/splice" version`. */
-export function runInstalled(sandbox: Sandbox, argv: readonly string[], env: Record<string, string>): string {
+/** The installed command, `"$sandbox/bin/splice" version`, in the same environment as runInstall. */
+export function runInstalled(sandbox: Sandbox, argv: readonly string[], env: Record<string, string>): InstalledRun {
   const proc = Bun.spawnSync([join(sandbox.bin, "splice"), ...argv], {
-    env: { ...Bun.env, ...env },
+    env: daemonEnv(env),
     stdout: "pipe",
     stderr: "pipe",
   });
-  return proc.stdout.toString().trim();
+  return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString().trim() };
 }
 
 /**
  * A bundle that MUST NOT install: the run has to fail AND must not have printed success. A failure
  * that still says "splice: installed" is the shape the operator acts on, so it is checked
- * separately from the exit code.
+ * separately from the exit code. It also has to fail for `reason`, the installer's own words: a
+ * machine without a tool the installer needs refuses every bundle.
  */
-export function assertFailedWithoutSuccess(assets: string, label: string): string | null {
-  const sandbox = makeSandbox();
+export function assertFailedWithoutSuccess(assets: string, label: string, reason: string): string | null {
+  using sandbox = makeSandbox();
   const result = runInstall(assets, sandbox, { ...sandboxEnv(sandbox), SPLICE_RELEASE_BASE_URL: `file://${assets}`, PATH: `${sandbox.bin}:${Bun.env.PATH ?? ""}` });
   if (result.ok) return `release accept: ${label} unexpectedly succeeded\n${result.output}`;
   if (result.output.includes("splice: installed")) {
     return `release accept: ${label} printed success while failing\n${result.output}`;
   }
+  if (!result.output.includes(reason)) return `release accept: ${label} failed for another reason\n${result.output}`;
   return null;
 }
 
@@ -109,7 +120,7 @@ export interface FakeNetwork {
   readonly curlLog: string;
 }
 
-export function fakeNetwork(): FakeNetwork {
+export function fakeNetwork(): FakeNetwork & Disposable {
   const dir = mkdtempSync(join(tmpdir(), "release-accept-net-"));
   writeStub(
     join(dir, "curl"),
@@ -134,7 +145,12 @@ export function fakeNetwork(): FakeNetwork {
       'appendFileSync(process.env.SPLICE_FAKE_GH_LOG, `${process.argv.slice(2).join(" ")}\\n`);\n' +
       "process.exit(1);\n",
   );
-  return { dir, ghLog: join(dir, "gh.log"), curlLog: join(dir, "curl.log") };
+  return {
+    dir,
+    ghLog: join(dir, "gh.log"),
+    curlLog: join(dir, "curl.log"),
+    [Symbol.dispose]: () => rmSync(dir, { recursive: true, force: true }),
+  };
 }
 
 /** The stub's pre-commit answers, so install.sh reaches the failure each stub is there to cause: the

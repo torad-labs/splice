@@ -19,9 +19,11 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
+import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
+import splice.lifecycle.CapturedStdout
 import splice.setup.TestHost
 import splice.setup.auth.CliSignIn
 import splice.upstream.transport.LocalHttp
@@ -74,7 +76,7 @@ class StatusCommandTest {
 
         UserHome.within(home) {
             val withWarning =
-                printed {
+                CapturedStdout.of {
                     StatusCommand(
                         TestHost.out,
                         TestHost.err,
@@ -83,7 +85,7 @@ class StatusCommandTest {
                     ).status(TestHost.env)
                 }
             val without =
-                printed {
+                CapturedStdout.of {
                     StatusCommand(
                         TestHost.out,
                         TestHost.err,
@@ -103,16 +105,7 @@ class StatusCommandTest {
     fun `with the daemon stopped what the gateway serves is unknown and no provider row is guessed`(
         @TempDir home: Path,
     ) {
-        writeConfig(home)
-        val status = StatusCommand(
-            TestHost.out,
-            TestHost.err,
-            TestHost.jar,
-            healthProbe = { HealthProbe.Down },
-            gateway = GatewaySource { _, _ -> error("the gateway is not asked while the daemon is stopped") },
-        )
-
-        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+        val out = probed(home, HealthProbe.Down)
 
         val unknown = "what the gateway serves is unknown: the daemon is not running; `splice launch claude` starts it"
         assertTrue(out.contains(unknown), out)
@@ -155,7 +148,7 @@ class StatusCommandTest {
             healthProbe = { probe },
             gateway = GatewaySource { _, _ -> error("only this version's daemon is asked for its gateway") },
         )
-        return UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+        return UserHome.within(home) { CapturedStdout.of { status.status(EnvReader { null }) } }
     }
 
     private fun assertNotStopped(out: String) {
@@ -167,20 +160,12 @@ class StatusCommandTest {
     fun `status points to claude-splice when installed side-by-side without wrapping default claude`(
         @TempDir home: Path,
     ) {
-        writeConfig(home)
         val share = Files.createDirectories(home.resolve(".local/share/splice"))
         val shim = Files.writeString(share.resolve("splice-launch"), "#!/bin/sh\n")
         val bin = Files.createDirectories(home.resolve(".local/bin"))
         Files.createSymbolicLink(bin.resolve("claude-splice"), shim)
-        val status = StatusCommand(
-            TestHost.out,
-            TestHost.err,
-            TestHost.jar,
-            healthProbe = { HealthProbe.Down },
-            gateway = GatewaySource { _, _ -> error("the gateway is not asked while the daemon is stopped") },
-        )
 
-        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+        val out = probed(home, HealthProbe.Down)
 
         assertTrue(out.contains("the daemon is not running; `claude-splice` starts it"), out)
         assertFalse(out.contains("then /model to pick a model"), out)
@@ -199,7 +184,7 @@ class StatusCommandTest {
             gateway = GatewaySource { _, _ -> GatewayRead.Unknown("the daemon did not answer /api/gateway") },
         )
 
-        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+        val out = UserHome.within(home) { CapturedStdout.of { status.status(EnvReader { null }) } }
 
         assertTrue(out.contains("what the gateway serves is unknown: the daemon did not answer /api/gateway"), out)
         assertFalse(out.lines().any { it.trimStart().startsWith("provider") }, out)
@@ -215,6 +200,9 @@ class StatusCommandTest {
             base_url = "http://127.0.0.1:8999/work"
             auth = { kind = "api-key", env = "WORK_KEY" }
             ca_file = "missing.pem"
+
+            [capabilities.ledger]
+            worker = { kind = "http", url = "http://127.0.0.1:8998/apply" }
             """.trimIndent(),
         )
         val heads = HealthHeads(total = 0, ready = 0, failed = 0)
@@ -224,14 +212,17 @@ class StatusCommandTest {
             TestHost.err,
             TestHost.jar,
             healthProbe = { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = heads)) },
-            accountPools = AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed("""{"accounts":[]}""") },
+            accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Unread("the daemon did not answer", null) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, url, _ -> error("disabled endpoint: $url") }),
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },
         )
 
-        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+        val out = UserHome.within(home) { CapturedStdout.of { status.status(EnvReader { null }) } }
 
         assertTrue(out.contains("missing.pem"), out)
+        assertTrue(out.contains("accounts  not readable: the daemon did not answer"), out)
+        assertTrue(out.contains("capability  ledger  off"), out)
+        assertFalse(out.contains("\u001B"), "no colour was asked for: $out")
     }
 
     /** Nov 30, 2026: heads are not something a person sees. A splice.toml that still declares one prints its
@@ -252,7 +243,7 @@ class StatusCommandTest {
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },
         )
 
-        val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+        val out = UserHome.within(home) { CapturedStdout.of { status.status(EnvReader { null }) } }
 
         val row = out.lines().single { it.contains("deepseek") }
         assertTrue(row.contains("DeepSeek") && row.trimEnd().endsWith("ready"), row)
@@ -272,18 +263,6 @@ class StatusCommandTest {
                 "base_url = \"https://example.invalid\"\nauth = { kind = \"api-key\" }\n" +
                 "[[providers.deepseek.models]]\nid = \"m\"\ncontext_window = 8192\n" + extra,
         )
-    }
-
-    private fun printed(block: () -> Unit): String {
-        val buffer = java.io.ByteArrayOutputStream()
-        val original = System.out
-        System.setOut(java.io.PrintStream(buffer, true))
-        try {
-            block()
-        } finally {
-            System.setOut(original)
-        }
-        return buffer.toString()
     }
 
     @Test

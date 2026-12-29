@@ -37,10 +37,8 @@ export interface Skill {
   body: string;
 }
 
-/** The skill `/name` runs in this session, read from the session's own skills folder, or null when it has none. */
-export function skill(l: Launched, name: string): Skill | null {
-  const file = join(l.dir, "skills", name, "SKILL.md");
-  if (!existsSync(file)) return null;
+/** A skill or command file: its frontmatter and the text after it. */
+export function readSkill(file: string): Skill {
   const text = readFileSync(file, "utf8");
   const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
   if (!m) return { meta: {}, body: text };
@@ -50,6 +48,12 @@ export function skill(l: Launched, name: string): Skill | null {
     if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim().replace(/^["']|["']$/g, "");
   }
   return { meta, body: m[2] ?? "" };
+}
+
+/** The skill `/name` runs in this session, read from the session's own skills folder, or null when it has none. */
+export function skill(l: Launched, name: string): Skill | null {
+  const file = join(l.dir, "skills", name, "SKILL.md");
+  return existsSync(file) ? readSkill(file) : null;
 }
 
 /** The text Claude Code submits when the person runs `/name args`: the skill's body with its arguments in place. */

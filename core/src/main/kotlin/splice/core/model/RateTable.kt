@@ -4,6 +4,8 @@
 package splice.core.model
 
 import splice.core.client.ClientVersionParser
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 /** The newest Claude Code a splice release was run against, as the price file names it: [claudeCode] passed on
  *  release [fromSplice], so that release and every later one may say it was tested with it. */
@@ -17,9 +19,7 @@ public class RateTable internal constructor(private val text: String) {
         .map { line -> line.removePrefix(DIRECTIVE).split(' ').filter(String::isNotEmpty) }
 
     /** The day the file last changed, as the file says it: `2026-11-12`. A copy is older than another by this. */
-    public val updated: String = checkNotNull(
-        directives.singleOrNull { it.firstOrNull() == UPDATED }?.getOrNull(1)?.takeIf(day::matches),
-    ) { "$RATES_FILE names no $UPDATED day" }
+    public val updated: String = dayOf(directives.singleOrNull { it.firstOrNull() == UPDATED }?.getOrNull(1))
 
     /** The newest Claude Code a release was run against, when the file names one. */
     public val tested: TestedClient? = directives.firstOrNull { it.firstOrNull() == TESTED }?.let(::testedOf)
@@ -38,6 +38,15 @@ public class RateTable internal constructor(private val text: String) {
     /** Whether [other] is a reading of the same text, so that taking it would change no price. */
     internal fun sameAs(other: RateTable): Boolean = text == other.text
 
+    private fun dayOf(word: String?): String {
+        val none = "$RATES_FILE names no $UPDATED day"
+        return try {
+            LocalDate.parse(checkNotNull(word) { none }).toString()
+        } catch (wrong: DateTimeParseException) {
+            throw IllegalStateException(none, wrong)
+        }
+    }
+
     private fun testedOf(words: List<String>): TestedClient {
         val versions = ClientVersionParser()
         val invalid = "invalid $RATES_FILE $TESTED line"
@@ -54,7 +63,9 @@ public class RateTable internal constructor(private val text: String) {
             val values = line.split('\t')
             check(values.size == columns.size) { INVALID }
             val cells = columns.zip(values).toMap()
-            (cells.getValue("host") to cells.getValue("model")) to card(RateRow(cells))
+            val key = cells.getValue("host") to cells.getValue("model")
+            check(key.first.isNotBlank() && key.second.isNotBlank()) { INVALID }
+            key to card(RateRow(cells))
         }
         check(parsed.size == rows.size) { "duplicate $RATES_FILE row" }
         return parsed
@@ -66,20 +77,26 @@ public class RateTable internal constructor(private val text: String) {
         output = row.price("output"),
         cacheWrite = row.optional("cache_write"),
         cacheWriteHourly = row.optional("cache_write_1h"),
-        longContext = row.optional("tier_over")?.let { over ->
-            LongContextRates(
-                overInputTokens = over.toLong(),
-                input = row.price("tier_input"),
-                cacheRead = row.price("tier_cache_read"),
-                output = row.price("tier_output"),
-                cacheWrite = row.optional("tier_cache_write"),
-                cacheWriteHourly = row.optional("tier_cache_write_1h"),
-            )
-        },
-        peak = row.optional("peak_factor")?.let { factor ->
-            PeakHours(factor, row.hours("peak_hours_utc"), row.days("peak_days"))
-        },
+        longContext = longContext(row),
+        peak = peak(row),
     )
+
+    private fun longContext(row: RateRow): LongContextRates? {
+        val over = row.tokens("tier_over") ?: return row.without("tier_")
+        return LongContextRates(
+            overInputTokens = over,
+            input = row.price("tier_input"),
+            cacheRead = row.price("tier_cache_read"),
+            output = row.price("tier_output"),
+            cacheWrite = row.optional("tier_cache_write"),
+            cacheWriteHourly = row.optional("tier_cache_write_1h"),
+        )
+    }
+
+    private fun peak(row: RateRow): PeakHours? {
+        val factor = row.optional("peak_factor") ?: return row.without("peak_")
+        return PeakHours(factor, row.hours("peak_hours_utc"), row.days("peak_days"))
+    }
 }
 
 /** One line of the file, its cells by column name. An empty cell is a price the vendor does not publish. */
@@ -91,11 +108,25 @@ internal class RateRow(private val cells: Map<String, String>, private val inval
 
     fun price(column: String): Double = checkNotNull(optional(column)) { invalid }
 
-    /** `1-4,6-10`: each span's end is exclusive, so DeepSeek's 01:00 to 04:00 is `1-4`. */
+    /** A whole count of tokens. */
+    fun tokens(column: String): Long? = optional(column)?.let { count ->
+        count.toLong().also { check(it.toDouble() == count) { invalid } }
+    }
+
+    /** No card of the columns that start with [prefix]: every one of them has to be empty, since a price nothing
+     *  reads is a damaged row. */
+    fun without(prefix: String): Nothing? {
+        check(cells.none { (column, cell) -> column.startsWith(prefix) && cell.isNotEmpty() }) { invalid }
+        return null
+    }
+
+    /** `1-4,6-10`: each span's end is exclusive, so DeepSeek's 01:00 to 04:00 is `1-4`. A span lies inside one day. */
     fun hours(column: String): List<IntRange> = cells.getValue(column).split(',').map { span ->
         val ends = span.split('-').map { checkNotNull(it.toIntOrNull()) { invalid } }
         check(ends.size == 2) { invalid }
-        ends.first() until ends.last()
+        val (start, end) = ends
+        check(start in 0 until end && end <= HOURS_A_DAY) { invalid }
+        start until end
     }
 
     /** `weekdays` is Monday to Friday; an empty cell is every day. */
@@ -137,4 +168,4 @@ private const val WEEKDAYS = "weekdays"
 // tier's token threshold in the hundreds of thousands; a cell past ten million is a damaged file, not a price.
 private const val MAX_NUMBER = 10_000_000.0
 
-private val day = Regex("""\d{4}-\d{2}-\d{2}""")
+private const val HOURS_A_DAY = 24

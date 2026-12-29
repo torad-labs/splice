@@ -26,12 +26,14 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 internal class CcdSessionModeTest {
+    /** Keeps each session under the name the daemon's store gives its file. */
     private class MemoryStore : ModeStore {
         private val data = mutableMapOf<String, String>()
-        override fun read(session: String): String? = data[session]
+        override fun read(session: String): String? = data[file(session)]
         override fun write(session: String, text: String) {
-            data[session] = text
+            data[file(session)] = text
         }
+        private fun file(session: String) = session.replace(Regex("[^A-Za-z0-9_-]"), "_")
     }
 
     private fun session(id: String = "sess-1") = ModeSession(
@@ -85,27 +87,31 @@ internal class CcdSessionModeTest {
         assertEquals(listOf(taskId), tasks.map { JsonScalars.str(it, "task_id") })
 
         val claimRoute = restarted.routes.first { it.path.endsWith("/claim") }
-        val c1 = claimRoute.handler.handle(
-            ModeRequest(
-                method = "POST",
-                path = "/api/suggested-tasks/$taskId/claim",
-                query = emptyMap(),
-                body = buildJsonObject { put("surface", "console") },
-                store = store,
-            ),
-        )
+        val claimPath = "/api/suggested-tasks/$taskId/claim"
+        val c1 = post(claimRoute, claimPath, buildJsonObject { put("surface", "console") }, store)
         assertEquals(HttpStatus.OK, c1.status)
-        val c2 = claimRoute.handler.handle(
-            ModeRequest(
-                method = "POST",
-                path = "/api/suggested-tasks/$taskId/claim",
-                query = emptyMap(),
-                body = buildJsonObject { put("surface", "phone") },
-                store = store,
-            ),
-        )
+        val c2 = post(claimRoute, claimPath, buildJsonObject { put("surface", "phone") }, store)
         assertEquals(HttpStatus.CONFLICT, c2.status)
         assertEquals("in_flight", JsonScalars.str(c2.body.jsonObject, "error"))
+
+        // Neither session's tasks may share a file with the mode's own index.
+        for (sid in listOf("_index", ".index")) {
+            val id = spawn(restarted, store, sid, "Work in $sid")
+            val taken = post(
+                claimRoute,
+                "/api/suggested-tasks/$id/claim",
+                buildJsonObject { put("surface", "console") },
+                store,
+            )
+            assertEquals(HttpStatus.OK, taken.status, sid)
+        }
+
+        val badFolder = buildJsonObject {
+            put("prompt", "x")
+            put("cwd", "/a\u0000b")
+        }
+        val refused = restarted.answer(ModeCall("spawn_task", badFolder, session("sess-a"), store))
+        assertTrue(refused is ModeAnswer.Error && "not a valid path" in refused.text, "$refused")
     }
 
     private fun post(
@@ -171,7 +177,8 @@ internal class CcdSessionModeTest {
     @Test
     fun `queue evicts oldest pending past 20 and mark_chapter records chapters`() {
         val store = MemoryStore()
-        val mode = CcdSessionMode()
+        val clock = HandClock()
+        val mode = CcdSessionMode(clock)
         for (i in 1..22) {
             spawn(mode, store, "sess-cap", "Task $i")
         }
@@ -181,7 +188,28 @@ internal class CcdSessionModeTest {
         )
         val tasks = (listed.body.jsonObject["tasks"] as JsonArray).map { it.jsonObject }
         assertEquals(20, tasks.count { JsonScalars.str(it, "state") == "pending" })
-        assertEquals(2, tasks.count { JsonScalars.str(it, "state") == "dismissed" })
+        val dismissed = tasks.filter { JsonScalars.str(it, "state") == "dismissed" }
+        assertEquals(listOf("Task 1", "Task 2"), dismissed.map { JsonScalars.str(it, "title") })
+
+        val claim = mode.routes.first { it.path.endsWith("/claim") }
+        val console = buildJsonObject { put("surface", "console") }
+        for (i in 1..MAX_PENDING_SUGGESTIONS + 1) {
+            val id = spawn(mode, store, "sess-claims", "Task $i")
+            assertEquals(HttpStatus.OK, post(claim, "/api/suggested-tasks/$id/claim", console, store).status)
+        }
+        val input = buildJsonObject {
+            put("title", "Unclaimed")
+            put("prompt", "x")
+        }
+        val queued = mode.answer(ModeCall("spawn_task", input, session("sess-claims"), store)) as ModeAnswer.Text
+        assertTrue("at position 1." in queued.text && "Task " !in queued.text, queued.text)
+        val claimed = rows(mode, store, "/api/suggested-tasks", "tasks", "sess-claims")
+        assertEquals(MAX_PENDING_SUGGESTIONS + 1, claimed.count { JsonScalars.str(it, "state") == "in_flight" })
+
+        clock.now = clock.now.plusSeconds(CLAIM_LEASE_SECONDS)
+        val lapsed = rows(mode, store, "/api/suggested-tasks", "tasks", "sess-claims")
+        assertEquals(MAX_PENDING_SUGGESTIONS, lapsed.count { JsonScalars.str(it, "state") == "pending" })
+        assertEquals(2, lapsed.count { JsonScalars.str(it, "state") == "dismissed" })
 
         val chapAns = mode.answer(
             ModeCall(
@@ -270,10 +298,13 @@ internal class CcdSessionModeTest {
         val taskId = spawn(mode, store, "sess-old", "Fix the docs")
         val claim = mode.routes.first { it.path.endsWith("/claim") }
         post(claim, "/api/suggested-tasks/$taskId/claim", buildJsonObject { put("surface", "console") }, store)
-        store.write("sess-old", store.read("sess-old")!!.replace(Regex(""","claimed_at":"[^"]*""""), ""))
+        val kept = store.read("sess-old")!!
+        for (time in listOf("", ""","claimed_at":"bad"""")) {
+            store.write("sess-old", kept.replace(Regex(""","claimed_at":"[^"]*""""), time))
 
-        val task = rows(mode, store, "/api/suggested-tasks", "tasks", "sess-old").single()
-        assertEquals("pending", JsonScalars.str(task, "state"))
+            val task = rows(mode, store, "/api/suggested-tasks", "tasks", "sess-old").single()
+            assertEquals("pending", JsonScalars.str(task, "state"), time)
+        }
     }
 
     @Test

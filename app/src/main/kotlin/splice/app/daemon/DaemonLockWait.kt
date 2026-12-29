@@ -14,6 +14,7 @@
 // way the CLI's own port polls do.
 package splice.app.daemon
 
+import splice.core.util.MonoClock
 import splice.daemonclient.DaemonProbe
 
 /** Answers whether a daemon is serving on [port]; injected so the wait is testable without a socket. */
@@ -30,7 +31,9 @@ internal class DaemonLockWait(
 ) {
     /** Poll [lock] until it is ours, a live peer answers on [controlPort], or the window expires. */
     fun acquire(lock: DaemonLock, controlPort: Int): LockOutcome {
-        repeat(polls) {
+        // By the clock, not by counting polls: a listener that never answers holds each probe for a while of its own.
+        val deadline = MonoClock.nowMs() + windowMs()
+        while (MonoClock.nowMs() < deadline) {
             if (lock.tryAcquire()) return LockOutcome.WON
             if (peer.serving(controlPort)) return LockOutcome.PEER_SERVING
             Thread.sleep(pollIntervalMs)

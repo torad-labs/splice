@@ -50,8 +50,6 @@ need() {
 }
 jar_release() { java -jar "$1" version | sed -n 's/^splice //p'; }
 shim_marker() { sed -nE 's/^SPLICE_SHIM_VERSION="([^"]+)"$/\1/p' "$1"; }
-health() { curl -fsS -m 5 "$CONTROL/health"; }
-health_field() { health | bun "$LIB_TS" field - "$1"; }
 
 versions() {
   local old new
@@ -73,21 +71,7 @@ need "baseline tag, candidate gateway and shim versions match their artifacts" v
 export MOCK_CHAT_LOG="$CHAT_LOG"
 need "loopback Codex and openai-chat mocks up" start_mocks
 read_mock_ports
-start_subs() {
-  MOCK_SUBS_LOG="$SUBS_LOG" MOCK_SUBS_CODEX_ORIGIN="http://127.0.0.1:$CODEX_MOCK_PORT" \
-    nohup bun "$REPO/tools/e2e/docker/mock_subs.ts" 0 > "$OUT/mock_subs.out" 2> "$OUT/mock_subs.err" &
-  printf '%s\n' "$!" > "$OUT/mock_subs.pid"
-  await_port mock_subs.out
-}
-await_port() {
-  for _ in $(seq 1 50); do
-    [ ! -s "$OUT/$1" ] || return 0
-    sleep 0.2
-  done
-  echo "$1 did not announce a port"
-  return 1
-}
-need "loopback Grok and Kimi login and turn mocks up" start_subs
+need "loopback Grok and Kimi login and turn mocks up" start_subs_mock
 need "subscription mock port readable" mock_values subs mock_subs.out port
 SUBS=$(mock_field mock_subs.out port)
 export GROK_OAUTH_ISSUER="http://127.0.0.1:$SUBS/grok"
@@ -107,7 +91,7 @@ start_release_http() {
   nohup bun "$HELPER" serve "$ARTIFACTS" "$HTTP_LOG" "$CODEX_MOCK_PORT" "$CODEX_MOCK_AUTH_FILE" \
     > "$OUT/mock_release.out" 2> "$OUT/mock_release.err" &
   printf '%s\n' "$!" > "$OUT/mock_release.pid"
-  await_port mock_release.out
+  await_mock release
 }
 need "loopback HTTP release server starts inside the offline container" start_release_http
 need "candidate HTTP release port readable" mock_values release mock_release.out port
@@ -224,26 +208,6 @@ release_install() {
   cat "$installer" | SPLICE_RELEASE_BASE_URL="file://$dir" bash
 }
 
-grok_login() {
-  local log="$PRIVATE/grok-login.log" pid found=""
-  splice login claude-grok </dev/null > "$log" 2>&1 &
-  pid=$!
-  for _ in $(seq 1 100); do
-    found=$(sed -nE 's/.*[?&]state=([^&[:space:]]+).*/\1/p' "$log" | head -1)
-    [ -z "$found" ] || break
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.3
-  done
-  if [ -z "$found" ] || ! curl -fsS -m 10 -o /dev/null \
-      "http://127.0.0.1:56121/callback?code=grok-e2e-code&state=$found"; then
-    kill "$pid" 2>/dev/null || true
-    echo "released Grok login did not complete its browser callback"
-    return 1
-  fi
-  wait "$pid" && [ -s "$CONFIG/auth/grok.json" ] &&
-    [ "$(stat -c %a "$CONFIG/auth/grok.json")" = 600 ]
-}
-
 kimi_login() {
   timeout 120 splice login claude-kimi </dev/null > "$PRIVATE/kimi-login.log" 2>&1 &&
     [ -s "$CONFIG/auth/kimi.json" ] && [ "$(stat -c %a "$CONFIG/auth/kimi.json")" = 600 ]
@@ -256,7 +220,7 @@ store_chat() {
 
 check_serving() { # version shim artifact; also record the serving PID for the following handover
   local current pid fd
-  wait_health 60 || return 1
+  wait_health 60 "${#HEADS[@]}" || return 1
   current=$(health_field version) && [ "$current" = "$1" ] || return 1
   [ "$(health_field wantShimVersion)" = "$2" ] && [ "$(splice version)" = "splice $1" ] || return 1
   [ "$(shim_marker "$HOME/.local/share/splice/splice-launch")" = "$2" ] &&
@@ -331,7 +295,7 @@ snapshot() {
 unchanged() { (cd "$HOME" && sha256sum -c --strict "$PRIVATE/unchanged.sums"); }
 patch_knob() {
   curl_mgmt -f -X PATCH -H 'Content-Type: application/json' --data '{"maxQueued":"64"}' \
-    "$CONTROL/api/config" > "$PRIVATE/patch.json" && grep -q '"maxQueued"' "$STATE/config.json"
+    "$CONTROL/api/config" > "$PRIVATE/patch.json" && bun "$HELPER" saved-knob "$STATE/config.json"
 }
 
 wrapper_at() { local i="$1"; shift; (cd "$WORK" && wrapper_turn "${HEADS[i]}" "${REPLIES[i]}" "$@"); }
@@ -341,7 +305,7 @@ need "write the released five-head topology with the team-managed block" seed_to
 need "install $FROM_TAG through its own piped release installer" release_install "$FROM" "$FROM/install.sh"
 need "old installer links all five wrappers" wrapper_exists
 need "old CLI stores the chat key, with no key set in the daemon environment" store_chat
-need "old CLI writes grok.json through browser OAuth" grok_login
+need "old CLI writes grok.json through browser OAuth" grok_browser_login "$PRIVATE/grok-login.log" "$CONFIG/auth/grok.json"
 need "old CLI writes kimi.json through device OAuth" kimi_login
 need "start the published daemon" splice restart
 need "H6a: published daemon serves all five heads on its own jar and shim" check_serving "$FROM_VERSION" "$FROM_SHIM" "$FROM_JAR"
@@ -362,7 +326,8 @@ history_turn() {
 need "H6a: seed the original session" history_turn "Create the rehearsal record." 'H6A_PRIMARY_[0-9a-f-]{36}' --session-id "$SID"
 need "H6a: seed an unrelated session" history_turn "Create the unrelated record." 'H6A_OTHER_[0-9a-f-]{36}'
 for i in 1 2 3 4; do need "old ${HEADS[i]} completes a turn" wrapper_at "$i"; done
-# Capture the pre-upgrade usage and perf the real wrapper turns generated.
+# Capture the pre-upgrade usage and perf the real wrapper turns generated. 0.6.4 booked a turn under its head and
+# every later release under its provider, which is the one book the candidate serves.
 perf_log() {
   if [ "$FROM_VERSION" = 0.6.4 ]; then
     printf '%s' "$STATE/claudex-perf.jsonl"
@@ -370,11 +335,15 @@ perf_log() {
     printf '%s' "$STATE/codex-perf.jsonl"
   fi
 }
+served_turns() { # record:<file> | floor:<file> — the Codex turns the running daemon serves
+  [ "$FROM_VERSION" != 0.6.4 ] || { echo "0.6.4 booked Codex turns under its head, which the candidate does not serve"; return 0; }
+  curl_mgmt -f "$CONTROL/api/perf/summary?window=24h" | bun "$LIB_TS" perf-served codex "$1"
+}
 old_readings() {
   local kimi_key=kimi
   [ "$FROM_VERSION" != 0.6.4 ] || kimi_key=claude-kimi
   curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head "$kimi_key" 1 42 "record:$PRIVATE/kimi-before" &&
-    bun "$LIB_TS" perf-rows "$(perf_log)" 1
+    bun "$LIB_TS" perf-rows "$(perf_log)" 1 && served_turns "record:$PRIVATE/codex-turns"
 }
 need "published daemon wrote and serves quota and perf readings" old_readings
 need "snapshot every existing config file, credentials and the fixed transcript" snapshot
@@ -432,7 +401,7 @@ need "A: first wrapper replaced old daemon with ready candidate on expected shim
 retained_readings() {
   curl_mgmt -f "$CONTROL/api/usage" | bun "$LIB_TS" usage-head kimi 1 42 "record:$PRIVATE/kimi-candidate" &&
     cmp -s "$PRIVATE/kimi-before" "$PRIVATE/kimi-candidate" &&
-    bun "$LIB_TS" perf-rows "$(perf_log)" 1
+    bun "$LIB_TS" perf-rows "$(perf_log)" 1 && served_turns "floor:$PRIVATE/codex-turns"
 }
 need "before any new Kimi or Codex turn, the candidate serves the old readings" retained_readings
 need "return through candidate rollback so the old CLI can drive B" rollback
@@ -495,10 +464,17 @@ launch_door() {
   grep -Eq 'ok after auth|END|KIMI OK' <<<"$out"
 }
 
+# Two vendors answer with the same text, so each selector is proven by its own vendor's log: the line it adds.
+VENDOR_LOGS=("$HTTP_LOG" "$SUBS_LOG" "$SUBS_LOG" "$CHAT_LOG" "$CHAT_LOG")
+VENDOR_LINES=(codex-responses '"path":"/grok/responses"' '"path":"/kimi/v1/messages"' '"model":"mock-chat"' '"model":"mock-chat-2"')
+vendor_requests() { grep -cF -- "${VENDOR_LINES[$1]}" "${VENDOR_LOGS[$1]}"; }
 door_turns() { # route and file-held key; assert the same session's explicit selector and tier routes
-  local path="$1" key="$2" i session="upgrade-064-${1#/}"
+  local path="$1" key="$2" i before session="upgrade-064-${1#/}"
   for i in 0 1 2 3 4; do
+    before=$(vendor_requests "$i")
     bun "$HELPER" turn "$CONTROL$path" "$key" "$session" "${MODELS[i]}" "${REPLIES[i]}" || return 1
+    [ "$(vendor_requests "$i")" -gt "$before" ] ||
+      { echo "$path: ${MODELS[i]} was answered, but not by its own vendor (${VENDOR_LINES[i]})"; return 1; }
   done
   local -a lane=()
   [ "$path" != /door ] || lane=("$STATE/claude-lane.json")
@@ -532,7 +508,7 @@ doctor_green() {
   local out
   out=$(splice doctor 2>&1 | strip_ansi) || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out"
-  ! grep -q '✗' <<<"$out"
+  prereqs_ok "$out" && ! grep -q '✗' <<<"$out"
 }
 status_all() {
   local out name

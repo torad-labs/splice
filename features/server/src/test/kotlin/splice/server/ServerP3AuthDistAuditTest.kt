@@ -19,8 +19,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerClient
 import splice.core.topology.ServerForwardAuth
 import splice.core.util.LogSink
-import splice.server.profile.ServerMode
-import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -47,11 +45,11 @@ internal class ServerP3AuthDistAuditTest {
             admins = listOf("ops@team.example"),
             forwardAuth = ServerForwardAuth(allow = listOf("ada@team.example", "@eng.example")),
         )
-        val mode = rig.open(state, listOf(StandInHead(1)), config)
-        val opsKey = mintKey(mode, "ops@team.example")
-        val adaKey = mintKey(mode, "ada@team.example")
-        val engKey = mintKey(mode, "dev@eng.example")
-        val guestKey = mintKey(mode, "guest@other.example")
+        rig.open(state, listOf(StandInHead(1)), config)
+        val opsKey = rig.keyFor("ops@team.example")
+        val adaKey = rig.keyFor("ada@team.example")
+        val engKey = rig.keyFor("dev@eng.example")
+        val guestKey = rig.keyFor("guest@other.example")
 
         val unauth = send("GET", "/server/forward-auth")
         assertEquals(401, unauth.statusCode())
@@ -90,8 +88,8 @@ internal class ServerP3AuthDistAuditTest {
         val config = rig.config.copy(
             client = ServerClient(minimum = "0.10.0", downloadUrl = "https://releases.team.example/splice"),
         )
-        val mode = rig.open(state, listOf(StandInHead(1)), config)
-        val key = mintKey(mode, "ada@team.example")
+        rig.open(state, listOf(StandInHead(1)), config)
+        val key = rig.keyFor("ada@team.example")
 
         val profileRes = send("GET", "/server/profile", "x-api-key" to key)
         assertEquals(200, profileRes.statusCode())
@@ -126,12 +124,12 @@ internal class ServerP3AuthDistAuditTest {
             """.trimIndent(),
         )
 
-        fun bootstrap(version: String, fetch: Int, unattended: String = "0"): Int {
+        fun bootstrap(version: String, fetch: Int, unattended: String = "0", into: Path = destination): Int {
             val child = ProcessBuilder("sh", "-c", script).apply {
                 environment().putAll(
                     mapOf(
                         "PATH" to "$bin:/usr/bin:/bin",
-                        "SPLICE_BIN_DIR" to destination.toString(),
+                        "SPLICE_BIN_DIR" to into.toString(),
                         "VERSION" to version,
                         "FETCH_STATUS" to fetch.toString(),
                         "JOIN_LOG" to log.toString(),
@@ -146,7 +144,12 @@ internal class ServerP3AuthDistAuditTest {
             return code
         }
         assertTrue(bootstrap("0.9.9", 0) != 0)
-        assertTrue(bootstrap("0.11.0", 22) != 0)
+        // The download fails after printing a whole installer, into a folder no earlier run installed in: nothing of a
+        // failed download may run.
+        val untouched = state.resolve("failed bin")
+        assertTrue(bootstrap("0.11.0", 22, into = untouched) != 0)
+        assertTrue(Files.notExists(untouched), "a failed download was installed")
+        assertTrue(Files.notExists(log), "a failed download joined the team")
         assertEquals(0, bootstrap("0.11.0", 0, "1"))
         assertEquals(0, bootstrap("0.11.0", 0, ""))
         assertTrue(Files.notExists(log))
@@ -163,7 +166,7 @@ internal class ServerP3AuthDistAuditTest {
     fun `audit log records admin key, person, team and budget changes and serves them on admin API`() = runBlocking {
         val config = rig.config.copy(admins = listOf("ops@team.example"))
         val mode = rig.open(state, listOf(StandInHead(1)), config)
-        val opsKey = mintKey(mode, "ops@team.example")
+        val opsKey = rig.keyFor("ops@team.example")
 
         val created = send(
             "POST",
@@ -201,8 +204,8 @@ internal class ServerP3AuthDistAuditTest {
         val file = state.resolve("server/audit.jsonl")
         Files.createDirectories(file.parent)
         Files.writeString(file, "$legacy\n")
-        val mode = rig.open(state, emptyList(), rig.config.copy(admins = listOf("control")))
-        val admin = mintKey(mode, "control")
+        rig.open(state, emptyList(), rig.config.copy(admins = listOf("control")))
+        val admin = rig.keyFor("control")
         val issued = send(
             "POST",
             "/server/api/keys",
@@ -219,11 +222,6 @@ internal class ServerP3AuthDistAuditTest {
         assertEquals(listOf("control", "user"), sources)
         val newKey = Json.parseToJsonElement(issued.body()).jsonObject.getValue("key").jsonPrimitive.content
         assertTrue(admin !in audit.body() && newKey !in audit.body())
-    }
-
-    private suspend fun mintKey(mode: ServerMode, person: String): String {
-        val created = mode.keyApi.create(buildJsonObject { put("person", person) }) as ServerAnswer.Done
-        return created.body["key"]!!.jsonPrimitive.content
     }
 
     private fun send(

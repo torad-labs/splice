@@ -16,9 +16,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.util.ElapsedClock
@@ -30,12 +27,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 class UpstreamClientDeadlineTest {
-    private val fakeAuth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "fake", emptyMap())
-    }
-
     private fun clientOver(
         engine: MockEngine,
         totalTimeoutMs: Long,

@@ -58,7 +58,7 @@ public enum class SystemPromptMode(public val wire: String) {
  * strip pattern gone stale on a client upgrade, were invisible: the paragraphs rode upstream forever
  * and no log, row or counter said so. A layer is configured once and trusted on every turn
  * afterwards, so "configured" and "actually changed the bytes" must be separately greppable in the
- * perf JSONL. [SYSTEM_PROMPT_LAYERS] below [SYSTEM_PROMPT_APPLIED] is the false landing.
+ * perf JSONL. [SYSTEM_PROMPT_APPLIED] below [SYSTEM_PROMPT_LAYERS] is the false landing.
  */
 public const val SYSTEM_PROMPT_LAYERS: String = "system_prompt_layers"
 

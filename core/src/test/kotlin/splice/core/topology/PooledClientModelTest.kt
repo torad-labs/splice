@@ -64,5 +64,14 @@ class PooledClientModelTest {
         val pooled = pinned.catalogFor(selection, discovered = live, liveDiscovered = live, publishedOnly = true)
         assertEquals("boreal-2-27b", pooled.pinnedModel)
         assertEquals(mapOf("claude-sonnet-4-6" to "boreal-2-27b"), pooled.presented.overrides)
+
+        // With the declared id published by no server, the pin must become the id that is.
+        val spelled = listOf(
+            DiscoveredModel("boreal-a", aliases = listOf("boreal-2-27b")),
+            DiscoveredModel("boreal-b", aliases = listOf("boreal-2-27b")),
+        )
+        val aliased = pinned.catalogFor(selection, discovered = spelled, liveDiscovered = spelled, publishedOnly = true)
+        assertEquals("boreal-a", aliased.pinnedModel)
+        assertEquals(mapOf("claude-sonnet-4-6" to "boreal-a"), aliased.presented.overrides)
     }
 }

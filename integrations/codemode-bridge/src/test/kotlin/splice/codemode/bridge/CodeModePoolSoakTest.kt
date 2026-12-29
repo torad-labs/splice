@@ -44,7 +44,9 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
     private val liveness = mutableMapOf<String, Boolean>()
     private val atPrompt = mutableSetOf<String>()
     private val refusals = mutableListOf<String>()
-    private val seatKeys = mutableMapOf<String, String>()
+
+    /** What each seat's scripts stored, by the session key the host was given. */
+    private val seatValues = mutableMapOf<String, String>()
     private val endedKeys = mutableSetOf<String>()
     private var calls = 0
     private var soakMinute = 0
@@ -85,7 +87,7 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         try {
             liveness += listOf("seat" to true, "other" to true)
             atPrompt += "seat"
-            val callback = start(manager, "seat", "seat/main", source = STORE_SOURCE)
+            val callback = start(manager, "seat", "seat/main", source = storeSource("7"))
             clock.now += 1.minutes.inWholeMilliseconds
             start(manager, "other", "other/main")
             assertEquals(emptyList<String>(), refusals)
@@ -120,8 +122,8 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         assertTrue(finished > 0, "no returning seat read its own script's result ($toldReclaimed told of a reclaim)")
         assertTrue(logLines.none { "pool refusal" in it }, logLines.filter { "pool refusal" in it }.toString())
         assertTrue(runtime.starts > POOL_CELLS * 4, "the soak ran past the pool many times: ${runtime.starts}")
-        val lostSeatValues = seatKeys.values.toSet().filter { it !in runtime.values }
-        assertEquals(emptyList<String>(), lostSeatValues, "a live seat lost its native session values")
+        val kept = seatValues.keys.associateWith { runtime.values[it]?.get("v") }
+        assertEquals(seatValues.toMap(), kept, "a live seat lost its native session values")
         assertTrue(endedKeys.any { it in runtime.closedSessions }, "an ended session's values are freed")
     }
 
@@ -149,8 +151,10 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         when ((minute + seat) % SEAT_SCRIPT_EVERY) {
             0 -> {
                 val conversation = "$session/main-$minute"
-                pendingSeatResults[session] = conversation to start(manager, session, conversation)
-                seatKeys[conversation] = runtime.lastSessionKey
+                val value = "${minute * SEATS + seat}"
+                pendingSeatResults[session] =
+                    conversation to start(manager, session, conversation, source = storeSource(value))
+                seatValues[runtime.lastSessionKey] = value
             }
             2 -> pendingSeatResults.remove(session)?.let { (conversation, callback) ->
                 resolve(manager, session, conversation, callback)
@@ -248,6 +252,8 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         return output.ifEmpty { "no output for $id; outcome $outcome; posts $posts" }
     }
 
+    private fun storeSource(value: String) = "store('v', $value); await tools.Read({})"
+
     private fun exec(id: String, source: String) =
         TurnOutcome.Success(false, false, Usage(), handoffs = RoundHandoffs(customCalls = listOf(outer(id, source))))
 }
@@ -265,7 +271,7 @@ private const val FINISHED = "script finished"
 // The seat's next user message: a new turn, not a replay of the one its reclaimed script began in.
 private const val NEXT_REQUEST =
     """{"input":[{"role":"developer","content":"s"},{"role":"user","content":"next"}]}"""
-private const val STORE_SOURCE = "store('v', 7); await tools.Read({})"
+private val STORE_SOURCE = Regex("""store\('v', (\d+)\); await tools\.Read\(\{\}\)""")
 private const val LOAD_SOURCE = "text(load('v'))"
 
 /** A native host whose sessions keep values until closed; at most [capacity] cells are open at once. It runs the two
@@ -294,7 +300,7 @@ private class ValueKeepingRuntime(private val capacity: Int) : NativeCodeModeLif
         starts++
         lastSessionKey = sessionKey
         val stored = values.getOrPut(sessionKey) { mutableMapOf() }
-        if (source == STORE_SOURCE) stored["v"] = "7"
+        STORE_SOURCE.matchEntire(source)?.let { stored["v"] = it.groupValues[1] }
         val loaded = if (source == LOAD_SOURCE) "loaded ${stored["v"] ?: "nothing"}" else null
         return ValueCell("cell-$starts", loaded).also(cells::add)
     }

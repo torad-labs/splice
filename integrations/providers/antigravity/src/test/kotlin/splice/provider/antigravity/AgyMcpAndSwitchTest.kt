@@ -135,6 +135,49 @@ internal class AgyMcpAndSwitchTest {
     }
 
     @Test
+    fun `an SDK server is reached by its own name whatever characters the name has`() {
+        val rig = AgyRig(tmp)
+        val name = "notes?/draft #1 é"
+        var status = JsonArray(emptyList())
+        rig.run(ScriptedAgy()) {
+            control("init-1", """{"subtype":"initialize","sdkMcpServers":["$name"]}""")
+            answer("init-1")
+            val reply = initializeSdk(rig, name, MCP_INIT_OK)
+            assertEquals(Json.parseToJsonElement(MCP_INIT_OK), Json.parseToJsonElement(reply))
+            control("st-1", """{"subtype":"mcp_status"}""")
+            status = answer("st-1").obj("response").array("mcpServers")
+        }
+        val listed = status.single().jsonObject
+        assertEquals(name to "connected", listed.str("name") to listed.str("status"))
+    }
+
+    @Test
+    fun `an SDK server that refuses to initialize is not listed as connected and agy gets its error`() {
+        val rig = AgyRig(tmp)
+        var status = JsonArray(emptyList())
+        rig.run(ScriptedAgy()) {
+            control("init-1", """{"subtype":"initialize","sdkMcpServers":["ccd_session"]}""")
+            answer("init-1")
+            val reply = initializeSdk(rig, "ccd_session", MCP_INIT_REFUSED)
+            assertEquals(Json.parseToJsonElement(MCP_INIT_REFUSED), Json.parseToJsonElement(reply))
+            control("st-1", """{"subtype":"mcp_status"}""")
+            status = answer("st-1").obj("response").array("mcpServers")
+        }
+        assertEquals(listOf("pending"), status.map { it.jsonObject.str("status") })
+    }
+
+    /** agy's MCP `initialize` of SDK server [name], which Desktop answers with [answer]; what agy got back. */
+    private suspend fun AgyDriver.initializeSdk(rig: AgyRig, name: String, answer: String): String = coroutineScope {
+        val server = rig.asked("session/new").single().array("mcpServers").single().jsonObject
+        val token = server.array("headers").single().jsonObject.str("value")
+        val reply = async(Dispatchers.IO) { post(checkNotNull(server.str("url")), token, MCP_INIT) }
+        val asked = nextMcpMessage()
+        assertEquals(name, asked.obj("request").str("server_name"))
+        send(mcpReply(asked.str("request_id").orEmpty(), answer))
+        reply.await().body()
+    }
+
+    @Test
     fun `Claude config-file MCP servers load with expansion and Desktop overrides collisions`() {
         val rig = AgyRig(tmp)
         Files.createDirectories(rig.home.resolve(".claude"))
@@ -246,11 +289,6 @@ private fun JsonObject.array(key: String): JsonArray = getValue(key).jsonArray
 
 private fun JsonElement.primitiveText(): String = (this as JsonPrimitive).content
 
-private const val FILES =
-    """"files":{"command":"/usr/local/bin/files-mcp","args":["--root","/w"],"env":{"T":"sekret-1"}}"""
-private const val FILES_ACP =
-    """{"name":"files","command":"/usr/local/bin/files-mcp","args":["--root","/w"],""" +
-        """"env":[{"name":"T","value":"sekret-1"}]}"""
 private const val DOCS =
     """"docs":{"type":"http","url":"https://mcp.example.test/docs",""" +
         """"headers":{"Authorization":"Bearer sekret-2"}}"""
@@ -263,4 +301,6 @@ private const val MCP_INIT =
     """{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"""
 private const val MCP_INIT_OK =
     """{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}"""
+private const val MCP_INIT_REFUSED =
+    """{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"no such window"}}"""
 private const val MCP_NOTIF = """{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"""

@@ -65,11 +65,10 @@ internal class ConversationSummaryParts(
     private fun release(key: String, entry: Entry) {
         synchronized(lock) {
             entry.leases--
-            if (convos[key] === entry) {
-                convos.remove(key)
-                entry.at = clock()
-                convos[key] = entry
-            }
+            // A leased entry is never evicted, so this moves the round's own entry to the newest place.
+            convos.remove(key)
+            entry.at = clock()
+            convos[key] = entry
             sweepLocked(clock())
             trimLocked()
         }

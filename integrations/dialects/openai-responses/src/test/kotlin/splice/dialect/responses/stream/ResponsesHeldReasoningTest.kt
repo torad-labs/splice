@@ -1,11 +1,8 @@
 package splice.dialect.responses.stream
 
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -21,8 +18,8 @@ class ResponsesHeldReasoningTest {
     fun `unfinished whitespace from distinct indexes shares the pending character cap`() = runTest {
         val sink = RecordingSink()
         val prefix = "\u2003".repeat(BufferCapacity.MAX_BUFFERED_CHARS / 2)
-        val outcome = drive(
-            listOf(raw(0, prefix), raw(1, prefix), answer(), completed()),
+        val outcome = driveHeldText(
+            listOf(raw(0, prefix), raw(1, prefix), answer(), sparseCompleted),
             sink,
         )
 
@@ -39,7 +36,7 @@ class ResponsesHeldReasoningTest {
         val sink = RecordingSink()
         // Each EM SPACE occupies one UTF-16 char and three UTF-8 bytes. The shared cap uses chars.
         val prefix = "\u2003".repeat(BufferCapacity.MAX_BUFFERED_CHARS / 2 - 1)
-        val outcome = drive(listOf(raw(0, prefix), raw(1, prefix), answer(), completed()), sink)
+        val outcome = driveHeldText(listOf(raw(0, prefix), raw(1, prefix), answer(), sparseCompleted), sink)
 
         assertTrue(outcome is TurnOutcome.Success, "under-cap held chars must allow the answer: $outcome")
         assertEquals(listOf("answer"), textDeltas(sink))
@@ -51,7 +48,7 @@ class ResponsesHeldReasoningTest {
     fun `literal raw prefix survives a sparse ending without item completion`(ending: String) = runTest {
         val sink = RecordingSink()
         val events = listOf(raw(0, "<"), answer()) + terminalEvents(ending)
-        val outcome = drive(events, sink)
+        val outcome = driveHeldText(events, sink)
 
         assertEquals(listOf("<"), thinkingDeltas(sink), "the model's literal prefix must reach the client once")
         assertEquals(1, sink.calls.count { it.startsWith("openThinking#") }, "one nonempty reasoning row")
@@ -71,15 +68,12 @@ class ResponsesHeldReasoningTest {
     @ValueSource(strings = ["", " \n\u2003", "<!-- -->"])
     fun `sparse termination does not turn empty raw prefixes into reasoning rows`(prefix: String) = runTest {
         val sink = RecordingSink()
-        val outcome = drive(listOf(raw(0, prefix), answer(), completed()), sink)
+        val outcome = driveHeldText(listOf(raw(0, prefix), answer(), sparseCompleted), sink)
 
         assertTrue(outcome is TurnOutcome.Success)
         assertEquals(listOf("answer"), textDeltas(sink))
         assertNoReasoningRows(sink)
     }
-
-    private suspend fun drive(events: List<JsonObject>, sink: RecordingSink): TurnOutcome =
-        ResponsesStreamTranslator(ctx(emit = true)).driveTurn(events.asFlow(), sink)
 
     private fun assertNoReasoningRows(sink: RecordingSink) {
         assertFalse(sink.calls.any { it.startsWith("openThinking#") }, "no empty thinking rows")
@@ -99,25 +93,7 @@ class ResponsesHeldReasoningTest {
         put("delta", text)
     }
 
-    private fun answer(): JsonObject = event(
+    private fun answer(): JsonObject = ev(
         """{"type":"response.output_text.delta","output_index":2,"delta":"answer"}""",
     )
-
-    private fun completed(): JsonObject = event(
-        """{"type":"response.completed","response":{"status":"completed","output":[]}}""",
-    )
-
-    private fun terminalEvents(kind: String): List<JsonObject> = when (kind) {
-        "completed" -> listOf(completed())
-        "failed" -> listOf(
-            event(
-                """{"type":"response.failed","response":{"error":{"code":"server_error",""" +
-                    """"message":"fixture failure"}}}""",
-            ),
-        )
-        "eof" -> emptyList()
-        else -> error("unknown fixture ending")
-    }
-
-    private fun event(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 }

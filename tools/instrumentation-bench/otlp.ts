@@ -18,8 +18,15 @@ function fields(bytes: Uint8Array, budget: Budget): Field[] {
   }
   return result;
 }
-const data = (values: Field[], field: number) => values.filter(v => v.number === field && v.value instanceof Uint8Array).map(v => v.value as Uint8Array);
+const LENGTH_DELIMITED = 2, FIXED64 = 1;
+const data = (values: Field[], field: number, wire = LENGTH_DELIMITED) => values.filter(v => v.number === field && v.wire === wire).map(v => v.value as Uint8Array);
 const one = (values: Field[], field: number) => data(values, field)[0];
+const fixed64 = (values: Field[], field: number) => data(values, field, FIXED64)[0];
+/** A repeated 64-bit field: packed segments and single values, in the order they were sent. */
+const repeated64 = (values: Field[], field: number) => {
+  const segments = values.filter(v => v.number === field && (v.wire === LENGTH_DELIMITED || v.wire === FIXED64)).map(v => v.value as Uint8Array);
+  return segments.length ? Buffer.concat(segments) : undefined;
+};
 const string = (bytes?: Uint8Array) => bytes ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : '';
 const uint64 = (bytes?: Uint8Array) => bytes?.length === 8 ? new DataView(bytes.buffer, bytes.byteOffset, 8).getBigUint64(0, true) : null;
 const double = (bytes: Uint8Array) => bytes.length === 8 ? new DataView(bytes.buffer, bytes.byteOffset, 8).getFloat64(0, true) : NaN;
@@ -41,18 +48,18 @@ function metric(item: Field[], budget: Budget, timestamp: (n: bigint) => void, k
   const kinds = [5, 7, 9].filter(key => one(item, key)); fail(kinds.length === 1, 'otlp_metric_type_unsupported');
   const kind = kinds[0]!; const points = data(fields(one(item, kind)!, budget), 1); fail(points.length > 0, 'otlp_metric_points_missing');
   for (const bytes of points) {
-    const point = fields(bytes, budget); const at = uint64(one(point, 3)); fail(at !== null && at > 0, 'otlp_metric_timestamp_invalid'); timestamp(at!);
+    const point = fields(bytes, budget); const at = uint64(fixed64(point, 3)); fail(at !== null && at > 0, 'otlp_metric_timestamp_invalid'); timestamp(at!);
     for (const key of attributeKeys(point, kind === 9 ? 9 : 7, budget)) keys.add(key);
     if (kind === 9) {
-      const count = uint64(one(point, 4)) ?? 0n;
-      const packed = one(point, 6), bounds = one(point, 7);
+      const count = uint64(fixed64(point, 4)) ?? 0n;
+      const packed = repeated64(point, 6), bounds = repeated64(point, 7);
       if (packed || bounds) {
         fail(packed && packed.length % 8 === 0 && (!bounds || bounds.length % 8 === 0) && packed.length / 8 === (bounds?.length ?? 0) / 8 + 1, 'otlp_histogram_shape_invalid');
         let total = 0n; for (let offset = 0; offset < packed!.length; offset += 8) total += uint64(packed!.subarray(offset, offset + 8))!;
         fail(total === count, 'otlp_histogram_count_mismatch');
         let prior = -Infinity; if (bounds) for (let offset = 0; offset < bounds.length; offset += 8) { const bound = double(bounds.subarray(offset, offset + 8)); fail(Number.isFinite(bound) && bound > prior, 'otlp_histogram_bounds_invalid'); prior = bound; }
       }
-    } else { const floating = one(point, 4), integer = one(point, 6); fail(Boolean(floating) !== Boolean(integer), 'otlp_metric_value_missing'); if (floating) fail(Number.isFinite(double(floating)), 'otlp_metric_value_invalid'); }
+    } else { const floating = fixed64(point, 4), integer = fixed64(point, 6); fail(Boolean(floating) !== Boolean(integer), 'otlp_metric_value_missing'); if (floating) fail(Number.isFinite(double(floating)), 'otlp_metric_value_invalid'); }
   }
   return { name, points: points.length };
 }
@@ -70,11 +77,11 @@ export function decodeOtlp(bytes: Uint8Array, signal: OtlpSignal): OtlpEvidence 
         if (signal === 'metrics') { const parsed = metric(item, budget, timestamp, keys); names.add(parsed.name); points += parsed.points; }
         else if (signal === 'traces') {
           fail(safeId(one(item, 1), 16) && safeId(one(item, 2), 8), 'otlp_span_identity_invalid');
-          const from = uint64(one(item, 7)), until = uint64(one(item, 8)); fail(from !== null && until !== null && from > 0 && until >= from, 'otlp_span_interval_invalid');
+          const from = uint64(fixed64(item, 7)), until = uint64(fixed64(item, 8)); fail(from !== null && until !== null && from > 0 && until >= from, 'otlp_span_interval_invalid');
           fail(/^splice[._][a-zA-Z0-9_.-]{1,100}$/.test(string(one(item, 5))), 'otlp_span_name_invalid');
           timestamp(from!); timestamp(until!); for (const key of attributeKeys(item, 9, budget)) keys.add(key);
         } else {
-          const at = uint64(one(item, 1)); fail(at !== null && at > 0, 'otlp_log_timestamp_invalid'); timestamp(at!);
+          const at = uint64(fixed64(item, 1)); fail(at !== null && at > 0, 'otlp_log_timestamp_invalid'); timestamp(at!);
           const body = one(item, 5); fail(body && /^[A-Z_]{1,64}$/.test(string(one(fields(body, budget), 1))), 'otlp_log_body_not_lifecycle');
           for (const key of attributeKeys(item, 6, budget)) keys.add(key);
         }

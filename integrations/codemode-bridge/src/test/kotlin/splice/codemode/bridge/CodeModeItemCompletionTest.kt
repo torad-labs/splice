@@ -224,12 +224,6 @@ class CodeModeItemCompletionTest : CodeModeItemCompletionSupport() {
         }
     }
 
-    private fun assertSameTool(expected: SeenTool, actual: SeenTool) {
-        assertEquals(expected.id, actual.id, "reconnect replays the durable callback id")
-        assertEquals(expected.name, actual.name, "reconnect replays the callback tool name")
-        assertEquals(expected.args.toString(), actual.args.toString(), "reconnect replays the callback arguments")
-    }
-
     private inner class PrefaceReplayFixture(extra: String) {
         val codec = CodexCodeModeHistoryCodec(Json)
         private val before = element("""{"role":"user","content":"before"}""")

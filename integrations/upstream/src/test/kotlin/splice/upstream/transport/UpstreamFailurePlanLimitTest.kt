@@ -6,7 +6,6 @@
 // daemon.log:39520). A bare 429 gets bounded retries without inventing a plan window.
 package splice.upstream.transport
 
-import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
@@ -15,60 +14,33 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.auth.AuthDescription
-import splice.core.auth.Credentials
-import splice.core.auth.RefreshableAuthProvider
 import splice.core.usage.PlanLimit
-import splice.core.util.ElapsedClock
-import splice.upstream.Waiter
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.Replies
 import splice.upstream.testing.OpenAiTestReplies as OpenAiReplies
 
 private const val MS = 1_000L
-private const val SIX_DAYS_S = 6L * 24 * 3_600
-
-// ChatGPT's live weekly-limit body (Sep 28), reset made relative.
-private fun usageLimitBody(reset: Long) =
-    """{"error":{"type":"usage_limit_reached","plan_type":"pro","resets_at":$reset,""" +
-        """"resets_in_seconds":$SIX_DAYS_S,"limit_window_minutes":10080}}"""
 
 private const val BURST_BODY = """{"error":{"type":"rate_limit_exceeded","message":"slow down"}}"""
 
 class UpstreamFailurePlanLimitTest {
-    private val auth = object : RefreshableAuthProvider {
-        override suspend fun credentials(): Credentials? = Credentials.ApiKey("k", "x-api-key", "")
-        override suspend fun refresh(): Credentials? = null
-        override suspend fun describe(): AuthDescription = AuthDescription(true, "body-reader", emptyMap())
-    }
-
     /** A body-reading provider's reader, as codex's is (CodexReplies): a usage_limit_reached body with a reset ahead
      *  names a 7-day window. */
     private val bodyReader = Replies(
         OpenAiReplies,
         object : ProviderDeviation {
-            override fun planLimit(reply: FailedReply): PlanLimit? =
-                Regex(""""resets_at":(\d+)""").find(reply.body)?.groupValues?.get(1)?.toLong()
-                    ?.takeIf { reply.body.contains("usage_limit_reached") && it > reply.answeredAt.epochSecond }
-                    ?.let { PlanLimit("seven_day", it) }
+            override fun planLimit(reply: FailedReply): PlanLimit? = weeklyLimitIn(reply)
         },
     )
 
     private fun ctx(replies: Replies) = PostContext(
         url = "https://api.example.test/v1/responses",
-        auth = auth,
+        auth = bodyReaderAuth,
         extraHeaders = { emptyMap() },
         replies = replies,
         recovery = PostRecovery(clientFrameEmitted = { false }),
         observers = PostObservers(onRetry = { }),
-    )
-
-    private fun client(engine: MockEngine) = UpstreamClient(
-        totalTimeoutMs = 900_000L,
-        client = HttpClient(engine),
-        pacing = RetryPacing(waiter = Waiter { }),
-        clock = ElapsedClock { 0L },
     )
 
     private fun secondsNow(): Long = System.currentTimeMillis() / MS
@@ -76,10 +48,10 @@ class UpstreamFailurePlanLimitTest {
     @Test
     fun `the turn that meets a 429 naming a spent window carries that window`() = runTest {
         val reset = secondsNow() + SIX_DAYS_S
-        val engine = MockEngine { respond(usageLimitBody(reset), HttpStatusCode.TooManyRequests, headersOf()) }
+        val engine = MockEngine { respond(liveBody(reset), HttpStatusCode.TooManyRequests, headersOf()) }
 
         val failure = assertEnds<UpstreamFailed> {
-            client(engine).posted(ctx(bodyReader), "{}") { error("unreachable") }
+            planLimitClient(engine).posted(ctx(bodyReader), "{}") { error("unreachable") }
         }
 
         assertEquals(429, failure.evidence.status)
@@ -93,7 +65,7 @@ class UpstreamFailurePlanLimitTest {
         }
 
         val failure = assertEnds<UpstreamFailed> {
-            client(engine).posted(ctx(bodyReader), "{}") { error("unreachable") }
+            planLimitClient(engine).posted(ctx(bodyReader), "{}") { error("unreachable") }
         }
 
         assertEquals(429, failure.evidence.status)

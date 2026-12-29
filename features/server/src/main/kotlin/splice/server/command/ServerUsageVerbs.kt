@@ -3,8 +3,7 @@
 //
 //   usage rows [--person <email>] [--json]                   every request of the window, oldest first
 //   usage export --now                                       copy the ledger to [server.export] now
-//   usage report [--by person|team|current-team|day|model|device] [--format json|csv|md]
-//                                                            the window's requests, tokens and cost by group
+//   usage report [--by K] [--format json|csv|md]             the window's requests, tokens and cost by group
 //
 // A report is read from the daemon as JSON and drawn here in the format asked (UsageTables), so it is the same text the
 // control plane answers for that format.

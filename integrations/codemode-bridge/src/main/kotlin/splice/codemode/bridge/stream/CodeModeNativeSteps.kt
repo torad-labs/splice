@@ -4,21 +4,17 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.codemode.bridge.CodeModeAdvanceRequest
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodeModeSavedImages
 import splice.codemode.bridge.CodexCodeModeRegistry
 import splice.codemode.bridge.callbacks.CodexCodeModeIncrementalOutcomes
-import splice.codemode.bridge.state.CodeModeWeight
+import splice.codemode.bridge.state.notification.CodeModeExecNotification
 import splice.core.turn.TurnOutcome
 import splice.core.turn.UsageField
 import splice.core.turn.noRequestUsage
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.dialect.responses.request.AssistantPhase
-import splice.dialect.responses.request.ResponsesAssistantText
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeHistory
@@ -36,25 +32,10 @@ internal class CodeModeNativeSteps(
     suspend fun notify(request: CodeModeAdvanceRequest, cell: CodeModeCell, step: CodeModeStep.Notified) {
         if (step.text.isBlank()) return
         val text = history.text(step.text)
-        val receipt = ResponsesAssistantText.item(text, AssistantPhase.COMMENTARY)
         val callId = observation(cell)?.notificationCallId ?: request.record.origin.outerCallId
-        val notification = buildJsonObject {
-            put("type", "custom_tool_call_output")
-            put("call_id", callId)
-            put("name", "exec")
-            put("output", text)
-        }
-        registry.changes.save(
-            request.record,
-            growthBytes = CodeModeWeight.STORED.json(receipt) + CodeModeWeight.STORED.json(notification),
-        ) {
-            it.update {
-                copy(
-                    deliveredOnly = deliveredOnly + receipt,
-                    progress = progress.copy(nativeNotifications = progress.nativeNotifications + notification),
-                )
-            }
-        }
+        val notification = CodeModeExecNotification(callId, text)
+        // No undo: the cell has already moved past this step, so a failed save leaves it for the record's next one.
+        registry.changes.save(request.record, growthBytes = notification.bytes) { notification.append(it) }
         observation(cell)?.notification(text)
         request.sink.addTextBlock(text)
     }

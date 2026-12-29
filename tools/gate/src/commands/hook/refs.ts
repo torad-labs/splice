@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { commitOf } from "../../lib/push-lane.ts";
 
 export const ZERO_SHA = /^0+$/;
 
@@ -33,21 +34,27 @@ export interface PushedRef {
 
 const CANONICAL = /^(?:git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|https:\/\/github\.com(?::443)?\/)torad-labs\/splice(?:\.git)?\/?$/;
 
-/** Count all updates before dropping deletions or malformed rows: neither can make a batch a single push. */
+/** Count all updates before dropping deletions or malformed rows: neither can make a batch a single push. Throws when rows came
+ *  and none has git's four fields: that is a push the hook cannot read, not one of deletions. */
 export function pushedRefs(stdin: string, destination?: string): PushedRef[] {
   const rows = stdin.split("\n").filter((line) => line.trim() !== "");
   const singleCanonical = rows.length === 1 && destination !== undefined && CANONICAL.test(destination);
-  return rows
-    .map((line) => line.trim().split(/\s+/))
-    .filter((fields) => fields.length === 4)
+  const updates = rows.map((line) => line.trim().split(/\s+/)).filter((fields) => fields.length === 4);
+  if (rows.length > 0 && updates.length === 0) throw new Error(`git's stdin names ${rows.length} ref update(s) and none has its four fields`);
+  return updates
     .map((fields) => ({ local: fields[0] ?? "", tip: fields[1] ?? "", remoteRef: fields[2] ?? "", remote: fields[3] ?? "", singleCanonical }))
     .filter((ref) => !ZERO_SHA.test(ref.tip));
 }
 
+export function shellQuote(text: string): string {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
 /** The push that cannot carry an unjudged commit: the sha spelled out, so git has no ref left to re-read. One command
- *  per ref the push moves, each with the sha that ref was judged at. */
+ *  per ref the push moves, each with the sha that ref was judged at. A remote's path and a ref name can hold what a shell reads,
+ *  so both are quoted. */
 export function explicitPush(remoteName: string, refs: readonly PushedRef[]): string {
-  return refs.map((ref) => `git push ${printableRemote(remoteName)} ${ref.tip}:${ref.remoteRef || ref.local}`).join(" && ");
+  return refs.map((ref) => `git push ${shellQuote(printableRemote(remoteName))} ${shellQuote(`${ref.tip}:${ref.remoteRef || ref.local}`)}`).join(" && ");
 }
 
 /** The destination as it may be PRINTED: scheme, host and path. With no remote named, git hands the hook the remote's URL,
@@ -62,13 +69,6 @@ export function printableRemote(remote: string): string {
   }
   const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.*)$/.exec(remote);
   return scp ? `${scp[1]}:${scp[2]}` : remote;
-}
-
-/** The commit a ref or sha resolves to now, peeled through an annotated tag, or undefined when git cannot say. */
-function refTipNow(root: string, ref: string): string | undefined {
-  const read = git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  const text = read.stdout.toString("utf8").trim();
-  return read.status === 0 && text.length > 0 ? text : undefined;
 }
 
 /** THE MOVED-TIP CHECK. A judgement takes minutes, and the sessions share one checkout: a peer committing meanwhile moves
@@ -95,8 +95,8 @@ function refTipNow(root: string, ref: string): string | undefined {
 export function movedRefs(root: string, refs: readonly PushedRef[]): string[] {
   const moved: string[] = [];
   for (const ref of refs) {
-    const judged = refTipNow(root, ref.tip);
-    const now = refTipNow(root, ref.local);
+    const judged = commitOf(root, ref.tip);
+    const now = commitOf(root, ref.local);
     if (judged === undefined || now === undefined) {
       moved.push(`${ref.local} cannot be read, so the tip this push would send cannot be confirmed`);
     } else if (now !== judged) {

@@ -285,6 +285,7 @@ class CodeModeBatchBillingTest : CodeModeResponseBatchSupport() {
             turn(),
             disableParallel = false,
         ).intercept(BASE_REQUEST, RecordingSink(), post).turn()
+        assertEquals(ending::class, outcome::class, "the turn must end the way its response did")
         val billed = when (outcome) {
             is TurnOutcome.Failure -> outcome.salvagedUsage.outputTokens
             is TurnOutcome.ClientAbandoned -> outcome.salvagedUsage.outputTokens

@@ -16,6 +16,7 @@ import java.io.OutputStream
 import java.net.Socket
 import java.net.SocketAddress
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
@@ -62,7 +63,7 @@ internal class CountedSocket(private val ledger: SocketLedger) : Socket() {
      * returns, and a socket that still lingers answers the upstream's next byte with a reset.
      */
     override fun close() {
-        key?.let(ledger::remove)
+        key?.let { ledger.remove(it, this) }
         try {
             if (isConnected && !isClosed) {
                 HandledFailures.recordResult(
@@ -108,8 +109,9 @@ internal class SocketLedger {
         sockets[key] = socket
     }
 
-    fun remove(key: SocketKey) {
-        sockets.remove(key)
+    /** Forgets [socket] under [key], never a later socket that took the same addresses. */
+    fun remove(key: SocketKey, socket: CountedSocket) {
+        val _ = sockets.remove(key, socket)
     }
 
     /** The counted socket under [socket]: itself when plain, the one it is layered over when TLS. */
@@ -178,10 +180,11 @@ internal class ProcNetTcp(
      *  of those sockets is listed. */
     fun sample(keys: Set<SocketKey>): ProcQueueRead {
         val statuses = linkedMapOf<Path, Throwable?>()
+        val (readable, absent) = tables.partition(Files::isReadable)
         val unacked = HashMap<SocketKey, Long>()
         val parser = ProcSocketRows(keys)
         var read = 0
-        for (table in tables.filter(Files::isReadable)) {
+        for (table in readable) {
             val _ = Cancellables.runCatchingCancellable { tableRead.open(table).use(parser::read) }.fold(
                 onSuccess = { rows ->
                     statuses[table] = null
@@ -193,12 +196,17 @@ internal class ProcNetTcp(
             if (unacked.keys.containsAll(keys)) break
         }
         allocatedRows = parser.allocatedRows
-        return ProcQueueRead(if (read == 0) null else SendQueueTable(unacked), statuses)
+        // A missing table matters only while a socket it may list was not found in another.
+        val missed = if (read == 0 || !unacked.keys.containsAll(keys)) absent else emptyList()
+        return ProcQueueRead(if (read == 0) null else SendQueueTable(unacked), statuses, missed)
     }
 
     /** Each client retains its stop/recovery logging even though their data read was shared. */
     fun observe(sample: ProcQueueRead) {
         sample.statuses.forEach { (table, failure) -> noted(table, failure) }
+        // A table this system never had is no loss; one that read before is.
+        sample.absent.filter { reading[it] == true }
+            .forEach { noted(it, NoSuchFileException(it.toString(), null, "gone or no longer readable")) }
     }
 
     /** Logs [table] stopping, with [failure], when it read at its last try or was never tried, and its
@@ -220,8 +228,13 @@ internal class ProcNetTcp(
 // so a connection to an IPv4 upstream is listed there too, and the IPv4 table is read only for one that is not.
 private val LINUX_TABLES = listOf(Path.of("/proc/net/tcp6"), Path.of("/proc/net/tcp"))
 
-/** A tick's table and read outcomes, forwarded to each participant's own logger. */
-internal data class ProcQueueRead(val table: SendQueueTable?, val statuses: Map<Path, Throwable?>)
+/** A tick's table and read outcomes, forwarded to each participant's own logger. [absent]: the tables it needed that
+ *  are missing or that this process may not read. */
+internal data class ProcQueueRead(
+    val table: SendQueueTable?,
+    val statuses: Map<Path, Throwable?>,
+    val absent: List<Path>,
+)
 
 // why: an IPv6 address is 16 bytes (RFC 8200), the size an IPv4-mapped one is recognised by.
 private const val IPV6_BYTES = 16

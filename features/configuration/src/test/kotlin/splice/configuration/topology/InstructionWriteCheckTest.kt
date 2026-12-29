@@ -33,23 +33,7 @@ private const val SYSTEM_PROMPT = "system_prompt"
 private const val SYSTEM_PROMPT_FILE = "system_prompt_file"
 private const val REGULAR = "instruction file must be a regular file"
 
-private val BASE = """
-    [providers.ex]
-    dialect = "openai-chat"
-    base_url = "https://api.example.com/v1"
-    auth = { kind = "api-key", env = "EX_KEY" }
-
-    [[providers.ex.models]]
-    id = "m1"
-    context_window = 128000
-
-    [heads.ex]
-    provider = "ex"
-    port = 8801
-    discovery_prefix = "ex/"
-    pinned_model = "m1"
-    system_prompt = "keep this standing prompt"
-""".trimIndent() + "\n"
+private val prompted = exampleTopology + "system_prompt = \"keep this standing prompt\"\n"
 
 class InstructionWriteCheckTest {
 
@@ -80,7 +64,7 @@ class InstructionWriteCheckTest {
     }
 
     private fun assertRefused(name: String, sentence: String, mode: String = "append") {
-        val routes = routes(BASE)
+        val routes = routes(prompted)
         val before = Files.readString(file)
         val reply = routes.write(body(routes, pointedAt(name, mode.takeIf { it != "append" })))
         assertEquals(HttpStatusCode.OK, reply.status, reply.body)
@@ -141,7 +125,7 @@ class InstructionWriteCheckTest {
     @Test
     fun `a valid file writes and the inline prompt it replaces is gone`() {
         Files.writeString(tmp.resolve("good.md"), "Good instructions.\n")
-        val routes = routes(BASE)
+        val routes = routes(prompted)
         val request = Json.parseToJsonElement(body(routes, pointedAt("good.md"))).jsonObject
         val topology = request.getValue("topology").jsonObject
         val providers = topology.getValue("providers").jsonObject
@@ -152,14 +136,16 @@ class InstructionWriteCheckTest {
         val answer = Json.parseToJsonElement(reply.body).jsonObject
         assertTrue(answer.getValue("ok").jsonPrimitive.boolean, reply.body)
         val written = Files.readString(file)
-        assertTrue(written.contains("system_prompt_file = \"good.md\""), written)
+        val saved = TopologyLoader.parse(written)
+        assertEquals("good.md", saved.heads.getValue(HEAD).systemPromptFile)
+        assertEquals("good.md", saved.providers.getValue("ex").systemPromptFile)
         assertFalse(written.contains("keep this standing prompt"), written)
     }
 
     /** The gateway serves a provider's own prompt, so its file is held to the same check as a head's. */
     @Test
     fun `a provider's missing instruction file is refused on the provider`() {
-        val routes = routes(BASE)
+        val routes = routes(prompted)
         val topology = Json.parseToJsonElement(routes.read().body).jsonObject.getValue("topology").jsonObject
         val providers = topology.getValue("providers").jsonObject
         val provider =
@@ -171,12 +157,12 @@ class InstructionWriteCheckTest {
         val finding = answer.getValue("findings").jsonArray.single().jsonObject
         assertEquals("providers.ex.system_prompt_file", finding.getValue("path").jsonPrimitive.content)
         assertEquals("instruction file does not exist", finding.getValue("message").jsonPrimitive.content)
-        assertEquals(BASE, Files.readString(file))
+        assertEquals(prompted, Files.readString(file))
     }
 
     @Test
     fun `an already-stored unchanged file that is now missing does not block an unrelated write`() {
-        val stored = BASE.replace("system_prompt = \"keep this standing prompt\"", "system_prompt_file = \"gone.md\"")
+        val stored = exampleTopology + "system_prompt_file = \"gone.md\"\n"
         val routes = routes(stored)
         val reply = routes.write(body(routes) { JsonObject(it + ("port" to JsonPrimitive(8802))) })
         val answer = Json.parseToJsonElement(reply.body).jsonObject
@@ -188,7 +174,7 @@ class InstructionWriteCheckTest {
 
     @Test
     fun `changing the file of a head that already stored one is checked`() {
-        val stored = BASE.replace("system_prompt = \"keep this standing prompt\"", "system_prompt_file = \"old.md\"")
+        val stored = exampleTopology + "system_prompt_file = \"old.md\"\n"
         val routes = routes(stored)
         val reply = routes.write(body(routes, pointedAt("gone.md")))
         val answer = Json.parseToJsonElement(reply.body).jsonObject

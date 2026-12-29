@@ -8,34 +8,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.lifecycle.DeniedFolder
 import splice.storage.config.RunningJar
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermissions
 
 class StopKeyTest {
 
-    private fun <T> withDenied(dir: Path, block: () -> T): T = try {
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("---------"))
-        block()
-    } finally {
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-    }
-
-    private fun capturingStdout(block: () -> Unit): String {
-        val savedOut = System.out
-        val out = ByteArrayOutputStream()
-        try {
-            System.setOut(PrintStream(out, true))
-            block()
-        } finally {
-            System.setOut(savedOut)
-        }
-        return out.toString()
-    }
+    private val lines = mutableListOf<String>()
 
     /** A loopback /health so DaemonProbe.healthVersion answers and stopIfRunning reaches the key
      *  branch at all — without it the verb short-circuits on "nothing is running" and the arm
@@ -63,16 +44,12 @@ class StopKeyTest {
         Files.writeString(stateDir.resolve("mgmt-key"), "the-real-key")
         val server = runningDaemon()
         val port = server.address.port
-        var stopped = true
-        val printed = try {
-            capturingStdout {
-                stopped = withDenied(stateDir) {
-                    restart(stateDir).stopIfRunning(port, emptyList())
-                }
-            }
+        val stopped = try {
+            DeniedFolder.within(stateDir) { restart(stateDir).stopIfRunning(port, emptyList()) }
         } finally {
             server.stop(0)
         }
+        val printed = lines.joinToString("\n")
 
         assertFalse(stopped, "a key it cannot read is still not a key it can stop with")
         assertTrue(printed.contains("unreadable"), printed)
@@ -91,12 +68,12 @@ class StopKeyTest {
         val stateDir = Files.createDirectories(tmp.resolve("state"))
         val server = runningDaemon()
         val port = server.address.port
-        var stopped = true
-        val printed = try {
-            capturingStdout { stopped = restart(stateDir).stopIfRunning(port, emptyList()) }
+        val stopped = try {
+            restart(stateDir).stopIfRunning(port, emptyList())
         } finally {
             server.stop(0)
         }
+        val printed = lines.joinToString("\n")
 
         assertFalse(stopped, printed)
         // The control that keeps the fix from becoming "call everything unreadable": proven absence
@@ -109,9 +86,9 @@ class StopKeyTest {
         if (name == "CLAUDEX_STATE_DIR") stateDir.toString() else null
     }
 
-    /** The verb over a temp state dir; its lines reach System.out, which [capturingStdout] reads. */
+    /** The verb over a temp state dir, saying its lines into [lines]. */
     private fun restart(stateDir: Path) = RestartCommand(
-        TerminalOutput(::println),
+        TerminalOutput { lines += it },
         TerminalOutput(System.err::println),
         stateEnv(stateDir),
         RunningJar { null },

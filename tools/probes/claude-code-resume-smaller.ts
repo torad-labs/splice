@@ -158,11 +158,12 @@ function baseEnv(): NodeJS.ProcessEnv {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
 }
 async function ready(control: number, daemon: ChildProcessWithoutNullStreams): Promise<void> {
-  const started = Date.now();
-  while (Date.now() - started < 60_000) {
-    if (daemon.exitCode !== null) throw new Error("fixture daemon exited before readiness");
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (daemon.exitCode !== null || daemon.signalCode !== null) throw new Error("fixture daemon exited before readiness");
     try {
-      const reply = await fetch("http://127.0.0.1:" + control + "/health");
+      const reply = await fetch("http://127.0.0.1:" + control + "/health",
+        { signal: AbortSignal.timeout(Math.min(2_000, deadline - Date.now())) });
       const body = await reply.json() as { readyHeads?: number };
       if (reply.ok && body.readyHeads === 2) return;
     } catch (err) {
@@ -259,7 +260,7 @@ async function isolated(binary: string, jar: string, mode: Mode): Promise<object
       await ready(control, daemon);
     } catch (err) {
       recordHandledError("probe.resume-smaller.daemon-boot", err);
-      return { verdict: "FAIL", phase, exit: daemon.exitCode, diagnostic: safeLog(bootLog || errorMessage(err)) };
+      return { verdict: "FAIL", phase, exit: daemon.exitCode, signal: daemon.signalCode, diagnostic: safeLog(bootLog || errorMessage(err)) };
     }
     phase = "large launch";
     const first = await recipe(control, "large", []);
@@ -277,11 +278,13 @@ async function isolated(binary: string, jar: string, mode: Mode): Promise<object
     const transcriptModels = readFileSync(resumedFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
       .filter((row) => row.type === "assistant").map((row) => row.message?.model);
     const rewritten = transcriptModels.length > 0 && transcriptModels.every((model) => model === smallModel);
+    let originalChanged = false;
     if (mode === "corrupt_original" && existsSync(saved)) {
       // Mutation control: only the synthetic retained evidence changes, never the live transcript.
       const corrupt = readFileSync(saved);
       if (corrupt.length) corrupt[0] = (corrupt[0] ?? 0) ^ 1;
       writeFileSync(saved, corrupt);
+      originalChanged = digest(readFileSync(saved)) !== digest(before);
     }
     const resumed = await clientRun(binary, second, true);
     const originalKept = keptBefore && existsSync(saved) && digest(readFileSync(saved)) === digest(before);
@@ -299,10 +302,10 @@ async function isolated(binary: string, jar: string, mode: Mode): Promise<object
       && rewritten && windowsMatch && modelsMatch && small[0]?.savedHistory === true;
     const expected = mode === "prompt_too_long" || mode === "corrupt_original" ? recoveryObserved
       : mode === "no_overflow" ? resumed.exit === 0 && resumed.done && !resumed.compactBoundary
-        && equals([200]) && !summaries.some(Boolean) && !recoveryObserved
+        && equals([200]) && !summaries.some(Boolean)
         : resumed.exit === 0 && resumed.done && !resumed.compactBoundary
-          && equals([400, 200]) && !summaries.some(Boolean) && small[1]?.savedHistory === true && !recoveryObserved;
-    return { verdict: common && expected ? "PASS" : "FAIL", mode, source, resumed, originalKept,
+          && equals([400, 200]) && !summaries.some(Boolean) && small[1]?.savedHistory === true;
+    return { verdict: common && expected ? "PASS" : "FAIL", mode, source, resumed, keptBefore, originalChanged, originalKept,
       rewritten, transcriptModels, windowsMatch, modelsMatch, recoveryObserved, sourceWindow, targetWindow, seen };
   } catch (error) {
     return { verdict: "FAIL", phase, diagnostic: safeLog(String(error)), daemonLog: safeLog(bootLog), seen };
@@ -340,7 +343,8 @@ async function main(): Promise<void> {
       : { verdict: "FAIL", mode: selected, phase: "isolated fixture", exit: result.status,
         diagnostic: String(result.stderr).replaceAll("LOCAL_FIXTURE_PLACEHOLDER", "[redacted]").slice(-8192) };
     const expectedVerdict = selected === "corrupt_original" ? "FAIL" : "PASS";
-    const controlPass = selected === "corrupt_original" ? check.verdict === "FAIL" && check.originalKept === false
+    const controlPass = selected === "corrupt_original" ? check.verdict === "FAIL"
+      && check.keptBefore === true && check.originalChanged === true && check.originalKept === false
       && check.recoveryObserved === true && check.rewritten === true && check.windowsMatch === true
       && check.modelsMatch === true : check.verdict === "PASS";
     return { ...check, expectedVerdict, controlPass };

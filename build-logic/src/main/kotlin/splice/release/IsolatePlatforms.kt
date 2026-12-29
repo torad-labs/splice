@@ -8,25 +8,40 @@ package splice.release
  * mode from the host the jar carries.
  */
 object IsolatePlatforms {
-    /** Every platform the release publishes a native code-mode host for. */
-    val every: List<String> = listOf("linux-amd64", "linux-aarch64", "darwin-aarch64", "windows-amd64")
+    /** Every platform the release publishes a native code-mode host for, with the target its host is built for. */
+    val targets: Map<String, String> = mapOf(
+        "linux-amd64" to "x86_64-unknown-linux-musl",
+        "linux-aarch64" to "aarch64-unknown-linux-musl",
+        "darwin-aarch64" to "aarch64-apple-darwin",
+        "windows-amd64" to "x86_64-pc-windows-msvc",
+    )
 
-    /** The platform of the machine running Gradle: the one host a local run can load. */
-    fun host(os: String, arch: String): String {
-        val system = os.lowercase()
-        val processor = arch.lowercase()
-        return when {
-            system.startsWith("windows") -> "windows-amd64"
-            system.startsWith("mac") -> "darwin-aarch64"
-            processor == "aarch64" || processor == "arm64" -> "linux-aarch64"
-            else -> "linux-amd64"
+    /** Every platform the release publishes a native code-mode host for. */
+    val every: List<String> = targets.keys.toList()
+
+    /** The platform of the machine running Gradle: the one host a local run can load. Null on a machine no host is
+     *  published for (an Intel Mac). */
+    fun host(os: String, arch: String): String? {
+        val name = os.lowercase()
+        val system = when {
+            name.startsWith("windows") -> "windows"
+            name.startsWith("mac") -> "darwin"
+            name.startsWith("linux") -> "linux"
+            else -> null
         }
+        val processor = when (arch.lowercase()) {
+            "amd64", "x86_64" -> "amd64"
+            "aarch64", "arm64" -> "aarch64"
+            else -> null
+        }
+        return "$system-$processor".takeIf { it in every }
     }
 
     /**
      * The platforms a build ships. [allPlatforms] is the `splice.allPlatforms` property when it was given, and otherwise
      * whether this is a hosted run (`CI` set), which is a release path. A local release or beta gives the property.
+     * A developer's build on a machine with no host ships none.
      */
     fun shipped(allPlatforms: Boolean?, hosted: Boolean, os: String, arch: String): List<String> =
-        if (allPlatforms ?: hosted) every else listOf(host(os, arch))
+        if (allPlatforms ?: hosted) every else listOfNotNull(host(os, arch))
 }

@@ -1,7 +1,5 @@
-// Split out of TurnOutcome.kt (2026-10-13, the concentration ratchet): the token bill a round
-// reports — its buckets, its cache write and where it came from. An outcome carries a Usage; the
-// bill is its own idea, read by the perf row, the budget and the client payload alike. Declarations
-// unchanged and same-package, so every caller keeps splice.core.turn.{Usage,UsageField,...}.
+// The token bill a round reports: its buckets, its cache write and where it came from. The perf row, the budget and
+// the client payload all read it.
 package splice.core.turn
 
 import kotlinx.serialization.Serializable

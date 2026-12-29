@@ -18,10 +18,11 @@
 //   const   — a file-local `const val NAME = "LITERAL"` passed to the seam, resolved to its literal;
 //   knob    — every name in a `Knob` entry's `envNames` list in Knob.kt, read through the same seam
 //             at ConfigService's `knob.envNames.firstNotNullOfOrNull { name -> envReader(name) }`.
-// FOUR GUARDS refuse a vacuous pass: a direct `System.getenv("X")` CALL anywhere in main sources is
+// A call through a receiver (`statePaths.envReader("X")`) is a read when its argument names a variable;
+// any other is a function that shares the seam's name (`LaunchTelemetry.env(spec)`).
+// THREE GUARDS refuse a vacuous pass: a direct `System.getenv("X")` CALL anywhere in main sources is
 // red by file:line (a read this scan CANNOT see means the denominator is incomplete); zero seam
-// call sites is a failure; zero names in Knob.kt's envNames is a failure; zero names overall is a
-// failure rather than a pass.
+// call sites is a failure; zero names in Knob.kt's envNames is a failure.
 //
 // COMPUTED ARGUMENTS are excluded WITH A REASON: the name they read is not splice's to document
 // (an operator-authored `env = "..."`, a per-head `HEADKEY_API_KEY` family). A computed site yields
@@ -56,7 +57,7 @@ internal object EnvVarsDocumented {
     val PRECEDENCE_CHAIN = Regex("env[ \\t]*>[ \\t]*TOML[ \\t]*>[ \\t]*default", RegexOption.IGNORE_CASE)
 
     // The seam's two spellings in main sources, called or `.invoke`d.
-    private val SEAM_CALL = Regex("(?<![\\w.])(env|envReader)[ \\t]*(?:\\.invoke[ \\t]*)?\\(")
+    private val SEAM_CALL = Regex("(?<!\\w)(env|envReader)[ \\t]*(?:\\.invoke[ \\t]*)?\\(")
 
     // A direct read the seam scan cannot see. `System::getenv` (a reference handed to an EnvReader)
     // is injection and deliberately NOT matched.
@@ -64,7 +65,6 @@ internal object EnvVarsDocumented {
     private val CONST_DECL = Regex("\\bconst\\s+val\\s+([A-Za-z_]\\w*)\\s*(?::[^=]+)?=\\s*\"([^\"]*)\"")
     private val STRING_ARG = Regex("^\\s*\"([^\"]*)\"\\s*$")
     private val IDENT_ARG = Regex("^\\s*([A-Za-z_]\\w*)\\s*$")
-    private val ENUM_DECL = Regex("\\benum\\s+class\\s+Knob\\b")
     private val ENTRY_HEAD = Regex("^\\s*([A-Z][A-Z0-9_]*)\\s*\\(", RegexOption.DOT_MATCHES_ALL)
 
     /** One env var name and the first place it is read. */
@@ -117,49 +117,33 @@ internal object EnvVarsDocumented {
     /** One seam call: a literal name, a const-backed name, a computed site, or a pass-through. */
     private fun scanCall(rel: String, code: String, call: MatchResult, constants: Map<String, String>, scan: Scan) {
         val at = call.range.first
+        val where = "$rel:${KotlinText.lineOf(code, at)}"
         val openIndex = code.indexOf('(', call.range.last)
         val end = KotlinText.closeParen(code, openIndex)
         if (end == null) {
-            scan.problems += "$rel:${KotlinText.lineOf(code, at)}: a seam call's argument list does not close — the " +
-                "argument cannot be read"
+            scan.problems += "$where: a seam call's argument list does not close — the argument cannot be read"
             return
         }
         val arg = code.substring(openIndex + 1, end)
         val ident = IDENT_ARG.find(arg)?.groupValues?.get(1)
         // `EnvReader(env)` / `foo(envReader)` style pass-throughs are not reads.
         if (ident == "env" || ident == "envReader") return
+        val read = namedRead(arg, ident?.let { constants[it] }, where)
+        if (read == null && code.getOrNull(at - 1) == '.') return
         scan.sites += 1
-        val where = "$rel:${KotlinText.lineOf(code, at)}"
+        if (read != null) scan.names += read else scan.computed += "$where  ${call.groupValues[1]}(${arg.trim()})"
+    }
+
+    /** The read of a variable the argument names, by a literal or by the [const] it stands for. */
+    private fun namedRead(arg: String, const: String?, where: String): EnvName? {
         val literal = STRING_ARG.find(arg)?.groupValues?.get(1)
-        val const = ident?.let { constants[it] }
-        when {
-            literal != null -> scan.names += EnvName(literal, "literal", where)
-            const != null -> scan.names += EnvName(const, "const", where)
-            else -> scan.computed += "$where  ${call.groupValues[1]}(${arg.trim()})"
-        }
+        return literal?.let { EnvName(it, "literal", where) } ?: const?.let { EnvName(it, "const", where) }
     }
 
     private fun List<EnvName>.associateByFirst(): Map<String, EnvName> {
         val out = linkedMapOf<String, EnvName>()
         for (env in this) out.putIfAbsent(env.name, env)
         return out
-    }
-
-    /** The enum's entry-list text, found by paren matching exactly as the checker did, or the
-     *  problem that stops the parse. */
-    private fun knobEntries(code: String, knobRel: String): Pair<String?, String?> {
-        val decl = ENUM_DECL.find(code)
-            ?: return null to "$knobRel: no `enum class Knob` declaration found — the enum has moved or been " +
-                "renamed, so this run has no knob denominator and must not pass"
-        val ctorEnd = KotlinText.closeParen(code, code.indexOf('(', decl.range.last + 1))
-            ?: return null to "$knobRel: the Knob primary constructor could not be parsed"
-        val brace = code.indexOf('{', ctorEnd)
-        val bodyEnd = KotlinText.closeParen(code, brace)
-        return if (bodyEnd == null) {
-            null to "$knobRel: the Knob enum body could not be parsed"
-        } else {
-            KotlinText.splitTopLevel(code.substring(brace + 1, bodyEnd), ';')[0] to null
-        }
     }
 
     /** The body of the entry's `listOf(...)` argument, or null with the reason it cannot be read. */
@@ -218,7 +202,7 @@ internal object EnvVarsDocumented {
                     "cannot pass",
             )
         }
-        val (entriesText, stop) = knobEntries(KotlinText.blankComments(knob.readText()), knobRel)
+        val (entriesText, stop) = KnobKeysDocumented.enumEntries(KotlinText.blankComments(knob.readText()), knobRel)
         if (entriesText == null) return emptyList<EnvName>() to listOfNotNull(stop)
         val names = mutableListOf<EnvName>()
         val problems = mutableListOf<String>()
@@ -236,9 +220,6 @@ internal object EnvVarsDocumented {
         val (knobNames, knobProblems) = scanKnobAliases(knob, knobRel)
         val reads = seam.names + knobNames
         val all = (seam.problems + knobProblems).toMutableList()
-        if (reads.isEmpty() && all.isEmpty()) {
-            all += "parsed 0 environment variable names — refusing to pass vacuously over an empty denominator"
-        }
         // Selecting the file twice can put credentials in a different directory from the topology.
         // Forwarding selectors to a child and reading XDG for other applications are not selections.
         val owner = CONFIG_OWNER
@@ -432,6 +413,15 @@ class EnvVarsDocumentedLawTest {
             )
             assertTrue(d.computed[0].contains("env(envVar)"), d.computed[0])
 
+            // Only code is read: a quote inside a raw string hides nothing after it, and neither a raw
+            // string nor a nested comment is code.
+            write(COMPLIANT_DOC, extra = OTHER_SOURCE_REL to LEXER_SOURCE)
+            assertEquals(
+                listOf("SEEN_AFTER_CHAR", "SEEN_AFTER_COMMENT", "SEEN_AFTER_RAW"),
+                den().names.keys.filter { it.startsWith("SEEN") || it.startsWith("HIDDEN") }.sorted(),
+            )
+            File(root, OTHER_SOURCE_REL).delete()
+
             // The BORING case: one literal, one knob alias, and the count must come out at two.
             write(BORING_DOC, BORING_SEAM, BORING_KNOB, null)
             assertEquals(emptyList<String>(), audit(), "the one-var tree must be GREEN")
@@ -444,7 +434,7 @@ class EnvVarsDocumentedLawTest {
     @Test
     fun `config selection has one reader even when the variable is already documented`(@TempDir root: File) {
         with(Tree(root)) {
-            val other = "app/src/main/kotlin/splice/app/cli/Other.kt"
+            val other = OTHER_SOURCE_REL
             val forward = """fun pass(env: MutableMap<String, String>, path: String) { env["SPLICE_CONFIG"] = path }"""
             write(COMPLIANT_DOC, extra = other to forward)
             assertEquals(emptyList<String>(), audit())
@@ -455,6 +445,9 @@ class EnvVarsDocumentedLawTest {
             """.trimIndent()
             write(COMPLIANT_DOC, extra = other to reader)
             assertHit(audit(), "$other:2", "ConfigPaths") { "a second reader must fail by location" }
+
+            write(COMPLIANT_DOC, extra = other to "class Other { fun file() = this.env(\"SPLICE_CONFIG\") }")
+            assertHit(audit(), "$other:1", "ConfigPaths") { "a reader called through a receiver must fail too" }
 
             write(COMPLIANT_DOC, SEAM_SOURCE.replace("SPLICE_CONFIG", "XDG_CONFIG_HOME"), extra = other to forward)
             assertHit(audit(), "SPLICE_CONFIG", "ConfigPaths") { "a missing owner must fail" }
@@ -522,6 +515,8 @@ class EnvVarsDocumentedLawTest {
 
             write(COMPLIANT_DOC, NO_SEAM_SOURCE, KNOB_SOURCE, null)
             assertHit(audit(), "has lost the seam") { "zero seam call sites must be RED" }
+            write(COMPLIANT_DOC, "fun plan(spec: Spec) = LaunchTelemetry.env(spec)", KNOB_SOURCE, null)
+            assertHit(audit(), "has lost the seam") { "a function that shares the seam's name is no seam call" }
 
             write(COMPLIANT_DOC, SEAM_SOURCE, EMPTY_KNOB_SOURCE)
             assertHit(audit(), "refusing to pass vacuously") { "zero knob aliases must be RED" }
@@ -535,6 +530,7 @@ class EnvVarsDocumentedLawTest {
     private companion object {
         const val SEAM_SOURCE_REL = EnvVarsDocumented.CONFIG_OWNER
         const val COMPUTED_SOURCE_REL = "app/src/main/kotlin/splice/app/cli/Computed.kt"
+        const val OTHER_SOURCE_REL = "app/src/main/kotlin/splice/app/cli/Other.kt"
         const val KNOB_REL = "core/src/main/kotlin/${EnvVarsDocumented.KNOB_IN_CORE}"
 
         const val SEAM_SOURCE = """package splice.app.cli
@@ -560,6 +556,13 @@ internal object Computed {
     fun complain(): String = "malformed env (expected string values)"
 }
 """
+        const val RAW_QUOTE = "\"\"\""
+        const val LEXER_SOURCE = "val raw = " + RAW_QUOTE + "one \" quote, env(\"HIDDEN_IN_RAW\")" + RAW_QUOTE + "\n" +
+            "val a = env(\"SEEN_AFTER_RAW\")\n" +
+            "/* outer /* inner */ env(\"HIDDEN_IN_COMMENT\") */\n" +
+            "val b = env(\"SEEN_AFTER_COMMENT\")\n" +
+            "val quotes = listOf('\"', '\\'')\n" +
+            "val c = env(\"SEEN_AFTER_CHAR\")\n"
         const val KNOB_SOURCE = """package splice.core.config
 
 public enum class Knob(

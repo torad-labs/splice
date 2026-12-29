@@ -39,7 +39,7 @@ internal class SetupEffects(
     private val choices: MutableMap<String, List<String>> = mutableMapOf(),
     private val add: ProfileAdd = CommandAdd(host.steps, choices),
     val restart: DaemonRestart = host.restart,
-    private val launchers: SetupLaunchers = SetupLaunchers(env),
+    val launchers: SetupLaunchers = SetupLaunchers(env),
     val seatd: SeatdCompanion = SeatdInstaller(env),
     val desktop: DesktopEffects = DesktopEffects(
         on = EnableDesktop(host, env),
@@ -47,8 +47,6 @@ internal class SetupEffects(
 ) {
     fun heads(profiles: AddProfiles, prompts: SetupPrompts, env: EnvReader): SetupHeads =
         SetupHeads(profiles, prompts, add, restart, env, host.out)
-
-    fun launchers(): SetupLaunchers = launchers
 
     /** Upkeep, never an offer: the shim is laid again where it is missing or stale. Returns what the lay did. */
     fun refreshGeminiShim(): GeminiShimLaid = GeminiShim(env).lay()

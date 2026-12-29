@@ -17,7 +17,11 @@ internal object PerfMetricSchema {
         put("aggregation", aggregation(metric.type))
         put("path_support", JsonArray(metric.paths.map(::JsonPrimitive)))
         put("missing_reasons", JsonArray(metric.missingReasons.map(::JsonPrimitive)))
-        put("cardinality", "256 scopes per family; overflow explicit; no request, session, project or account labels")
+        put(
+            "cardinality",
+            "${PerfObservationLimits.MAX_METRIC_SCOPES} scopes per family; overflow explicit; " +
+                "no request, session, project or account labels",
+        )
         put("projections", JsonArray(metric.projections.map { JsonPrimitive(it.name) }))
         put("events", JsonArray(metric.events.map { JsonPrimitive(it.name) }))
     }

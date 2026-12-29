@@ -11,16 +11,19 @@ A peak here is the memory high-water mark of the run's own processes (cgroup `me
 
 ## Where gradle runs
 
-These runner settings apply to builds, not ordinary feature-branch publication.
+These runner settings apply to builds and to the gate commands that read the whole tree, not ordinary feature-branch
+publication.
 
 A checkout can send its Gradle runs to another machine. Name a runner command in the checkout's git config:
 `git config splice.gradleRunnerLinux <command>` for Linux work, `git config splice.gradleRunnerMacos <command>` for macOS
 work, and optionally `git config splice.gradleRunnerPortable <command>` for platform-agnostic work (each value may
-carry leading arguments, such as `ssh build-host --` or `my-runner --platform linux --`). A runner runs
+carry leading arguments, such as `ssh build-host --` or `my-runner --platform linux --`). The command must wait for the job
+and end with its status: one that queues the job and returns has judged nothing, and the gate says so. A runner runs
 its trailing arguments on that platform (`<command> sh -c …`); for platform-specific work the slot verifies both the
 remote OS and architecture. The runner copies the current
 tree, serializes runs in its remote checkout, and needs Bun, Node and JDK 21 there, with access to the package registry
-when the copied tree carries no `node_modules`. Pre-push sends the clean pushed
+when the copied tree carries no `node_modules`. `git config splice.gradleRunnerShort <command>` names the one for short jobs (the legs a push sends and
+`bun tools/gate rules`), so a shared queue can start them beside long builds. Pre-push sends the clean pushed
 commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
 
 A standalone fat-jar build can use either platform (using `splice.gradleRunnerPortable` when set, else preferring this
@@ -31,6 +34,20 @@ releasing the remote checkout and replaces the local jar only after
 the build and transfer succeed. CI and checkouts that name no runner build in place. A named runner that is not on PATH is missing: nothing builds
 here in its place. With a runner named,
 tasks that need a local path or make an artifact the slot cannot return require an explicit `SPLICE_GRADLE_HERE=1`.
+
+`bun tools/gate rules` and `bun tools/gate tests` judge only the files the checkout changed against `origin/main`, committed
+or not, and do that here. When a changed file can turn an unchanged one red (a rule, `sgconfig.yml`, the gate itself, the
+pinned packages), they read the whole tree on the runner on their own, and `--all` asks for that. The whole tree is also
+what the pull request's checks read. `SPLICE_GRADLE_HERE=1` in front reads it here.
+`bun tools/gate run`
+sends its Gradle phase, its release rehearsal and, with `--since`, the direct legs that do not read the history. The two that read it, `prTitle`
+and `attribution`, run here, because a runner's copy of the tree has none. A runner that
+is missing or ends without a result is named, with the command that runs it here.
+
+Checks of seconds stay on this machine: `typecheck`, `dead-ends`, `no-python` and the linters a push runs over its
+changed Kotlin. `git config splice.checksGroup <command>` names a command prefix that keeps them inside a limit you set, such as
+a group of processes that shares a few cores. The gate puts them there itself. `SPLICE_GRADLE_HERE=1` in front of any gate
+command runs all of it here, in that group.
 
 If a tier requires the matching platform and only the other runner is available, pre-push reports
 `PRE-PUSH: SENT, GRADLE NOT RUN` and leaves that tier to the pull request's checks. A named runner's failed
@@ -57,7 +74,11 @@ The hook checks that the ref still names that tip. It reports **SENT**, not a bu
 Open or update the PR: branch publication alone does not start required PR CI. The merge
 candidate gets the diff-selected source checks, compilers, tests and platform jobs there.
 
-Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks.
+Pre-commit keeps the staged Kotlin checks, rule cases, module boundaries and allowlist checks. In a checkout that names a
+runner it starts no JVM: ktlint and detekt judge the push's changed Kotlin files once instead, on this machine, and a finding
+stops the push. There a worktree whose own gate is older than this is judged by a shared one, checked out under
+`.git/splice-gate` by `bun tools/gate hook install`; every other worktree is judged by its own. Run the install again from an
+updated `main` when the gate changes.
 TypeScript's whole-project census runs in CI, not on each edit. For local feedback against
 main, use `bun tools/gate run --since origin/main` on the committed change. The unqualified
 `bun tools/gate run` is the full clean gate and release rehearsal.

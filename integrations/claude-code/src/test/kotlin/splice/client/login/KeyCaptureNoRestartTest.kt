@@ -30,10 +30,10 @@ class KeyCaptureNoRestartTest {
         false
     }
 
-    /** A `splice` that drains stdin for `--stdin` and appends its arguments, one call per line. */
+    /** A `splice` that keeps what `--stdin` hands it beside [calls], and appends its arguments, one call per line. */
     private fun fakeSplice(bin: Path, calls: Path) {
         val body = "#!/usr/bin/env bash\n" +
-            "if [[ \" \$* \" == *' --stdin '* ]]; then cat >/dev/null; fi\n" +
+            "if [[ \" \$* \" == *' --stdin '* ]]; then cat >> '$calls.stdin'; fi\n" +
             "printf '%s\\n' \"\$*\" >> '$calls'\n"
         Files.createDirectories(bin)
         Files.writeString(bin.resolve("splice"), body).toFile().setExecutable(true)
@@ -42,29 +42,55 @@ class KeyCaptureNoRestartTest {
     private fun recorded(calls: Path): List<String> =
         if (Files.exists(calls)) Files.readAllLines(calls) else emptyList()
 
-    @Test
-    fun `a pasted key is stored and nothing restarts`(@TempDir tmp: Path) {
+    /** What the capture hook prints for [input]. `wait` in the EXIT trap outlives the script's own `exit 0`: every job
+     *  it put in the background has finished, and so has recorded its call, before this process ends. */
+    private fun hooked(tmp: Path, calls: Path, input: String): String {
         assumeTrue(bashAvailable(), "bash is required to execute the generated hook")
-        val calls = tmp.resolve("calls.log")
         fakeSplice(tmp.resolve("bin"), calls)
         val hook = tmp.resolve("capture.sh")
         val capture = TokenCaptureSpec("OPENROUTER_API_KEY", "sk-or-[A-Za-z0-9_-]{20,}", "OpenRouter")
         Files.writeString(hook, LoginHookScripts.captureHookScript(capture))
+        val out = tmp.resolve("out.txt")
+        val process = ProcessBuilder("bash", "-c", "trap wait EXIT; . \"\$1\"", "bash", hook.toString())
+            .directory(tmp.toFile())
+            .redirectOutput(out.toFile())
+            .redirectError(tmp.resolve("err.txt").toFile())
+            .apply {
+                environment()["PATH"] = "${tmp.resolve("bin")}:${System.getenv("PATH")}"
+                environment()["HOME"] = tmp.toString()
+            }.start()
+        try {
+            process.outputStream.use { it.write(input.toByteArray()) }
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "the hook did not exit")
+        } finally {
+            process.destroyForcibly()
+        }
+        return Files.readString(out)
+    }
 
-        // `wait` in the EXIT trap outlives the script's own `exit 0`: every job it put in the background
-        // has finished, and so has recorded its call, before this process ends.
-        val shell = listOf("bash", "-c", "trap wait EXIT; . \"\$1\"", "bash", hook.toString())
-        val process = ProcessBuilder(shell).directory(tmp.toFile()).apply {
-            environment()["PATH"] = "${tmp.resolve("bin")}:${System.getenv("PATH")}"
-            environment()["HOME"] = tmp.toString()
-        }.start()
-        process.outputStream.use { it.write("""{"prompt":"$TOKEN"}""".toByteArray()) }
-        val out = process.inputStream.readBytes().decodeToString()
-        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "the hook did not exit")
+    @Test
+    fun `a pasted key is stored whole, its turn is blocked and nothing restarts`(@TempDir tmp: Path) {
+        val calls = tmp.resolve("calls.log")
+        val out = hooked(tmp, calls, """{"prompt":"$TOKEN"}""")
 
         assertEquals(listOf("key set OPENROUTER_API_KEY --stdin"), recorded(calls))
-        val reason = Json.parseToJsonElement(out).jsonObject["reason"]!!.jsonPrimitive.content
+        assertTrue(Files.readString(tmp.resolve("calls.log.stdin")) == TOKEN, "the key stored is the key pasted")
+        val answer = Json.parseToJsonElement(out).jsonObject
+        assertEquals("block", answer["decision"]!!.jsonPrimitive.content)
+        val reason = answer["reason"]!!.jsonPrimitive.content
         assertTrue(reason.contains("the next request uses it, no restart"), reason)
         assertTrue(!reason.contains("restarting"), reason)
+    }
+
+    @Test
+    fun `a key another field of the hook's input holds is not the prompt, so nothing is stored`(@TempDir tmp: Path) {
+        val calls = tmp.resolve("calls.log")
+        for (input in listOf(
+            """{"metadata":{"prompt":"$TOKEN"},"prompt":"hello"}""",
+            """{"prompt":"what is $TOKEN for?"}""",
+        )) {
+            assertEquals("", hooked(tmp, calls, input), input)
+        }
+        assertEquals(emptyList<String>(), recorded(calls))
     }
 }

@@ -238,11 +238,12 @@ The daemon decides once at boot whether the hub runs. Three checks, in order: Li
 beside `splice.jar` and executable; `systemctl --user is-system-running` answers `running` or `degraded` within
 2 s. The first failure is the logged reason, published on `/health` as `mcpHub` and `mcpHubOffReason`. Off means
 the host runs in the daemon, the supported fallback. A launch offers hub addresses only after a front has run
-here (`<state>/mcp-hub/front.json` exists) and while it answers on 3095. Otherwise the session prints `this
+here (`<state>/mcp-hub/front.json` exists) and while it answers on its port. Otherwise the session prints `this
 session starts its own MCP servers` and Claude Code runs its own.
 
 `docs/specs/mcp-hub.md` is the approved design plus proofs on Claude Code 2.1.296. Read it for the why.
-Where it says "will", trust the code and `CHANGELOG.md` 160-186. The hub port 3095 is a constant in the code.
+Where it says "will", trust the code and `CHANGELOG.md` 160-186. The hub's port is 3095 unless `SPLICE_MCP_HUB_PORT`
+names another (1 to 65535; a value outside that reads as 3095).
 
 Source: `docs/wiki/mcp-hub-and-sync.md#where-the-hub-runs`; `CHANGELOG.md` 232-258; `integrations/mcp/.../hub/McpHubGate.kt` 23-52;
 `app/.../McpHubWiring.kt` 100-111; `app/.../ControlLaunchWiring.kt` 43; `features/diagnostics/.../DoctorClientVersion.kt` 28-62;
@@ -374,14 +375,21 @@ Source: `docs/wiki/modes-and-extensions.md#code-mode-for-chatgpt`; `core/.../top
 
 ### 4.1 One turn, in plain words
 
-1. The person starts a head's command, for example `claudex`. It is a symlink to the launch shim `splice-launch`.
+1. The person starts `claude` (or `claude-splice`, or an older command such as `claudex`). It is a symlink to the launch
+   shim `splice-launch`.
 2. The shim checks the daemon's version, cold-starts the daemon if down, asks it for a launch recipe over
-   loopback, and execs the real `claude` with the recipe's environment. That environment carries
-   `ANTHROPIC_BASE_URL` (the head's port), a derived turn key, `CLAUDE_CONFIG_DIR=~/.claude-<head>`,
+   loopback, and execs the real `claude` with the recipe's environment.
+   - On the gateway: `ANTHROPIC_BASE_URL` is the control port's `/door`, and the key is the terminal's own, which rotating
+     the management key does not change. `claude` runs over the person's own Claude folder. An older command such as
+     `claudex` starts on the gateway too, and keeps its own folder, `CLAUDE_CONFIG_DIR=~/.claude-<head>`.
+   - Straight to a head: a command that forwards the person's own Claude login, which the gateway does not carry, and a
+     session an earlier release started. `ANTHROPIC_BASE_URL` is the head's own port, `CLAUDE_CONFIG_DIR` its folder, and
+     the turn key, where it has one, is derived for that head.
+   Both carry
    `API_TIMEOUT_MS`, `API_FORCE_IDLE_TIMEOUT=0`, `CLAUDE_CODE_RETRY_WATCHDOG=1`, `CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES=2`,
    `CLAUDE_STREAM_IDLE_TIMEOUT_MS` (the same value as `API_TIMEOUT_MS`), `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS=300000` and the model
    window variables.
-3. Claude Code posts `POST /v1/messages` to the head's loopback port. The head checks the key, admits the turn
+3. Claude Code posts `/v1/messages` to that address. Splice checks the key, admits the turn
    (`maxInflight`, `maxQueued`) and applies the standing prompt layers.
 4. The provider module builds the request in the provider's dialect: `anthropic-passthrough`,
    `openai-chat` or `openai-responses`, with the auth kind's credential.
@@ -437,8 +445,8 @@ The manager reads nothing in the state dir by hand: it holds `mgmt-key` and `con
 
 The example file's `state_dir` comment (lines 15-17) now says the same default, `~/.splice/state` (`StatePaths.kt` 202); logs sit in the folder beside it. `mcp_share`, `update_channel`, `auto_update` and the `[compaction]` tables are read live; see `docs/wiki/configuration-reference.md#which-changes-take-effect-live`.
 
-On this machine the state dir is `~/.claude-codex/state`, so the logs are in `~/.claude-codex/logs`. Run
-`splice doctor`: it reports which root is live and warns about a root it could not read.
+To learn which of these this machine uses, run `splice doctor`: it reports which root is live and warns about a root it
+could not read.
 
 Source: `core/.../config/StatePaths.kt` 45-55, 153-258; `core/.../topology/Topology.kt` 130;
 `app/src/main/resources/splice.example.toml` 13-17, 1041-1045; `docs/wiki/disk-and-privacy.md#what-splice-keeps-on-your-disk`.
@@ -542,7 +550,7 @@ Source: `features/launch/.../install/UninstallCommand.kt`, `features/lifecycle/.
 |---|---|
 | daemon log | `splice logs [--provider <key>] [--tail N]`. Default 50 lines. Works with the daemon stopped, needs no key. Reads `<logs>/daemon.log` (rotates at 64 MB to `daemon.log.1`) |
 | boot crashes | `<logs>/daemon-boot.log`: JVM output when splice started the daemon. Under a `splice.service` unit it is in the systemd journal instead |
-| status | `splice status`: one row per head, daemon line first |
+| status | `splice status`: one row per provider the gateway knows, daemon line first |
 | sessions | `splice sessions`: each session, its head, live / stale / gone |
 | findings | `splice doctor`, `splice check-config` |
 | requests | the console's Activity page, outcome words from 1.5 |
@@ -558,10 +566,13 @@ Source: `features/diagnostics/.../logs/LogsCommand.kt` 1-45, 163-169; `docs/wiki
 ### 6.2 What `splice status` says
 
 First line: `daemon running on <port>`, or `daemon stopped (starts on first launch)`, which is normal and not an error.
-Per head, the last column reads `ready` (or `ready (your login)`); `splice install` (wrapper link missing);
-`<command> login` (no credential); `out of quota until <time>`; `runtime not answering on <endpoint>` (a local
-model server is down); or `not running: <reason>` (the daemon could not build or bind the head).
-Source: `StatusCommand.kt` 56-72; `StatusTable.kt` 110-171.
+Then one row per provider, whether or not a command of its own runs it: its key, how many models are served, and how it
+stands. That reads `ready` (`ready in Claude Desktop` for one only Desktop runs), with a note where a plan window is full;
+`left out: <reason>` (the gateway serves nothing of it, for example because it is signed out); `not running: <reason>`
+(splice could not start it, so fix what the reason names and restart); `out of quota until <time>`; `refusing every turn:
+<reason>`; `runtime not answering on <endpoint>` (a local model server is down); or `no models available`.
+A command that is not found is another matter and has no row: `splice install` links the commands into `~/.local/bin`.
+Source: `features/setup/.../status/StatusTable.kt`; `GatewayStatusTest.kt`.
 
 ### 6.3 Playbook
 
@@ -571,12 +582,12 @@ their own terminal; you type nothing secret.
 | symptom | check | fix |
 |---|---|---|
 | A part is off, or the whole daemon refuses to start | `splice check-config`: exit 3 lists every finding. Then `splice status` for `not running: <reason>`, then `splice logs --tail 100` for `[<key>][boot] SKIPPED` | Whole-file findings refuse boot; a single head that fails to build is skipped with its reason. Ask, back up, edit `splice.toml`, rerun `splice check-config` until exit 0, then the person restarts. In a terminal, a `splice` verb that hits a refusal offers an interactive fix session. Outside a terminal it only prints the list |
-| Port in use | `splice status` reasons: `port N is claimed by A and B; give each head its own port`, or `head 'k' has an invalid port N`. Another program: `ss -ltnp` (Linux) or `lsof -iTCP:<port> -sTCP:LISTEN` shows the holder. `splice listeners` prints the ports splice wants | Give each head a unique `port` in `[heads.<key>]`. For the control port set `[daemon] control_port` (or `SPLICE_CONTROL_PORT`). Port 3095 is the hub's and is fixed. Ask, edit, `splice check-config`, restart |
+| Port in use | `splice status` reasons: `port N is claimed by A and B; give each head its own port`, or `head 'k' has an invalid port N`. Another program: `ss -ltnp` (Linux) or `lsof -iTCP:<port> -sTCP:LISTEN` shows the holder. `splice listeners` prints the ports splice wants | Give each head a unique `port` in `[heads.<key>]`. For the control port set `[daemon] control_port` (or `SPLICE_CONTROL_PORT`). The MCP hub listens on 3095, or on the port `SPLICE_MCP_HUB_PORT` names; look for the holder of that one. Ask, edit, `splice check-config`, restart |
 | 401 from a provider | Requests word: Signed out (splice holds nothing) or Credentials refused (provider rejected it). `splice doctor` auth section | OAuth head: person types `splice login <head>` (add `--label <name>` for another account). API-key head: person types `splice key set <ENV_NAME>` or `<command> login`; a saved key applies on the next request, no restart. `splice key list` shows names only. If the line is `This session's splice key is not valid.`, relaunch that Claude Code session (1.5) |
 | Quota exhausted on an account | Status row `out of quota until <time>`; Requests shows the window's lock and reset; Sessions card says At limit; `splice doctor` accounts section | It clears at the reset by itself. A head with an account pool moves to a free login. Options for the person: add an account (`splice login <head> --label <name>`), use Continue on to move the session to another head on the Sessions page, or wait |
 | Over budget | Requests word Over budget (`error:budget-blocked`) | Budgets are set in the console. The person raises or clears it |
 | A session does not come back after a restart | `splice sessions` (live or stale), `splice logs --provider <key>`, the session card on Sessions (Stalled, Resumes in, Won't resume, At limit, Signed out) | Claude Code retries by itself. If the turn was cut after text began, the person re-sends. `claude-<head> -r <id>` resumes the transcript. A session that never recovers is a bug: report the log lines |
-| Console says Locked or unauthorized | the page shows `Locked` and `splice console` with a Copy button: the browser holds no key splice accepts | Person types `splice console`. It starts the daemon if needed and opens the console with the key in the address fragment. Do it again after the management key is rotated or deleted |
+| Console says Locked or unauthorized | the page shows `Locked` and `splice console` with a Copy button: the browser holds no key splice accepts | Person types `splice console`. It starts the daemon if needed and opens the console with a sign-in code in the address, which works once, within two minutes, and is not a key. An address kept from before Oct 26, 2026 held the management key itself and signs nothing in now. Do it again after the management key is rotated or deleted |
 | `splice console` cannot start the daemon | message `the daemon isn't running and couldn't be started`, or `the daemon has no management key yet; run splice restart` | read `<logs>/daemon-boot.log`, run `splice check-config`, then 6.3 first row |
 | Usage chart slow or half drawn | first open after idle reads each head's totals: chips read Not counted yet or Not read while a head is still being read | wait and reopen. A long `historyRetentionDays` (default 35 on a fresh install) makes the week read bigger; shorten it only on the person's yes, in Settings > Your data, because it asks before deleting. A head that errors keeps its chip: check that head |
 | A model is missing from the picker | `splice models [provider]` lists what the endpoint serves beside what is declared. Check the head's `models` allowlist, the provider's `discovery = { include/exclude }`, and `model_slots` | A `models` list is an allowlist: add the id, or use `model_slots` to map tiers without restricting. A discovery `exclude` hides it. The endpoint's list is read at start and hourly. A provider or head edit needs `splice check-config` and a restart; a pure `context_window` edit does not |

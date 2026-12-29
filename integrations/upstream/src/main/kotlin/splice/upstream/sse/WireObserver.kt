@@ -17,9 +17,9 @@ import splice.upstream.transport.HeaderRedaction
 import splice.upstream.transport.RequestBody
 
 /** One send, as it left and as it came back. [attempt] counts sends within one [UpstreamClient.post]
- *  (a round), from 1. Exactly one of the two endings is present in [response]: a status (with its headers, and
- *  error text when it was not 2xx), or a [failure] (the transport threw before or during the response: class and
- *  message, and the status is null). */
+ *  (a round), from 1. [response] holds the status and headers once they arrived, and [failure] the transport throwable
+ *  that ended the send (class and message). A send lost before its headers has only a failure; one whose stream broke
+ *  while it was read has both. */
 public data class WireAttempt(
     val attempt: Int,
     val request: WireRequest,
@@ -40,7 +40,8 @@ public data class WireRequest(
 )
 
 /** One send as it came back: the [status] with its [headers], and [errorText] when it was not 2xx (the 2xx body is
- *  the stream the caller consumed). A send the transport lost has a null [status], no headers and no text. */
+ *  the stream the caller consumed). A send the transport lost before its headers has a null [status],
+ *  no headers and no text. */
 public data class WireResponse(
     val status: Int?,
     val headers: Map<String, String>,

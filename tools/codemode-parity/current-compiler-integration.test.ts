@@ -48,6 +48,12 @@ test("an absent subset fact retains conservative project targets and explicit fa
   const f=await fixture();f.index.references=[];const result=f.run();
   expect(result.selections.get(f.a.id)?.state).toBe("required");expect(result.selections.get(f.b.id)?.state).toBe("required");
   expect(result.compiler).toEqual([]);expect(result.compilerFallbacks.some(value=>value.astTargets.includes(f.a.id))).toBe(true);
+  // A bound target that is a whole file names no declaration, so the site keeps its guesses as well.
+  const m=await fixture(),text=m.immutable.get(foreign)!,range={file:foreign,start:0,end:Buffer.byteLength(text.source)};
+  m.census.push({...range,id:`${foreign}#source-file@0`,kind:"source-file",sha256:text.sha256});m.index.declarations[1]={owner:"target",kind:"Mod",range};
+  const bound=m.run();expect(bound.compiler[0]!.resolution.status).toBe("bound");
+  expect(bound.selections.get(m.a.id)?.state).toBe("required");expect(bound.selections.get(m.b.id)?.state).toBe("required");
+  expect(bound.compilerFallbacks.some(value=>value.expression==="make().run")).toBe(true);
 });
 test("a nearby compiler span cannot suppress an unbound receiver guess",async()=>{
   const f=await fixture();f.index.references[0]!.range!.end--;const result=f.run();

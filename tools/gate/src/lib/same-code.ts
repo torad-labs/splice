@@ -1,7 +1,7 @@
 // Compare source text, not the name sets used for test reach. Keep entire literals (including templates),
 // backticks and escapes. Never interpret Java: javac expands Unicode escapes even inside a comment.
 import { isComment } from "./kotlin-source/ast.ts";
-import { kotlinParser, type TsNode } from "./kotlin-source/core.ts";
+import { parseKotlin, type TsNode } from "./kotlin-source/core.ts";
 import { closed } from "./kotlin-source/strings.ts";
 
 /** Only ordinary Kotlin source sets. A .kt in a resource tree can be data, including its comments. */
@@ -24,7 +24,7 @@ function codeOf(text: string): string | undefined {
   // A lone CR ends a line comment. Keep offsets into the original, unnormalized literals.
   const source = text.replace(/\r(?!\n)/g, "\n");
   if (!closed(source, false)) return undefined;
-  const tree = kotlinParser.parse(source);
+  const tree = parseKotlin(source);
   if (!tree) return undefined;
   try {
     if (tree.rootNode.hasError) return undefined;

@@ -80,7 +80,8 @@ internal class StreamWiring(
     /** The port the pinger's frames go through for an emitter that writes to [write]. */
     fun progressTo(write: FrameWrite): FrameWrite = progressWrite ?: write
 
-    /** Retries share progress accounting, but do not choose HTTP success before the upstream answers. */
+    /** A retry's line is accounted as progress, never as model output; its own write commits HTTP success at once,
+     *  so the client reads it while the wait it names runs. */
     fun retryTo(write: FrameWrite): FrameWrite = retryWrite ?: progressTo(write)
 }
 

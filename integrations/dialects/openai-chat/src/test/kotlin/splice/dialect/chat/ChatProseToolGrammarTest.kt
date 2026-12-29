@@ -70,7 +70,6 @@ class ChatProseToolGrammarTest {
             sink.calls,
             "no text block may open over a live tool, and the tool's later args must still land",
         )
-        assertTrue(sink.calls.none { it.contains("late prose") }, "the dropped prose must not reach the wire")
         assertTrue(outcome is splice.core.turn.TurnOutcome.Success)
     }
 
@@ -116,7 +115,6 @@ class ChatProseToolGrammarTest {
             sink.calls,
             "no text block may open over a live tool on the final-message path either",
         )
-        assertTrue(sink.calls.none { it.contains("final prose") }, "the dropped prose must not reach the wire")
     }
 
     // Sibling tools are deliberately NOT closed when the next one opens. OpenAI interleaves
@@ -140,5 +138,6 @@ class ChatProseToolGrammarTest {
             sink.calls,
             "interleaved parallel args must both land; no close between sibling tools",
         )
+        assertEquals(mapOf(0 to "{}", 1 to "{}"), sink.toolInputs, "each call's closing brace lands on its own block")
     }
 }

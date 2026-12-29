@@ -45,41 +45,52 @@ internal class LoginScript(
         appendLine("#!/usr/bin/env bash")
         appendLine("# NEW (splice): /login answered by splice before it reaches the model; the turn is blocked.")
         appendLine("input=\"$d(cat)\"")
-        if (receipt.isNotEmpty()) append(received())
+        append(ordinary())
         // `/splice:login` holds no `/login`, so its own spelling is looked for too.
-        appendLine("[[ ${d}input == *\"/login\"* || ${d}input == *\":login\"* || ${d}input == *$quoted* ]] || exit 0")
-        // A /login command line is a few hundred bytes; a large paste that merely mentions /login is an ordinary
-        // prompt and is never scanned, which keeps the hook well inside its budget.
-        appendLine("[ \"$d{#input}\" -le $MAX_SCAN_BYTES ] || exit 0")
-        append(LoginHookJson.scanner())
+        val asked = listOf("'/login'", "':login'", quoted).joinToString(" || ", transform = LoginHookJson::holds)
+        append(LoginHookJson.promptAmong(asked, ordinary = "ordinary"))
         appendLine("if ! json_prompt; then")
-        appendLine("  printf '%s' ${shellSingleQuote(block(UNPARSED))}")
+        appendLine("  printf '%s' ${shellSingleQuote(LoginHookJson.block(UNPARSED))}")
         appendLine("  exit 0")
         appendLine("fi")
         appendLine("re=${shellSingleQuote("^$verb([[:space:]]|\$)")}")
-        appendLine("[[ ${d}prompt =~ ${d}re ]] || exit 0")
-        if (elsewhere == null) append(accounts()) else appendLine("printf '%s' ${shellSingleQuote(block(elsewhere))}")
+        appendLine("[[ ${d}prompt =~ ${d}re ]] || ordinary")
+        if (elsewhere == null) {
+            append(accounts())
+        } else {
+            appendLine("printf '%s' ${shellSingleQuote(LoginHookJson.block(elsewhere))}")
+        }
         appendLine("exit 0")
     }
 
-    /** A sign-in started in a terminal (`<head> login`) runs apart from the session, so its outcome is told here, on
-     *  every prompt, once: the receipt is read and taken away. One older than its freshness window is taken away
-     *  unsaid, judged through a link as every other reader judges it. */
+    /** `ordinary`, which lets a prompt that is no /login through, with the outcome of a sign-in started in a terminal
+     *  (`<head> login`), told on the next such prompt, once. A /login answered above leaves it for that prompt. The
+     *  receipt is claimed by renaming it, so of two prompts at once one tells it, and one written meanwhile is kept for
+     *  the next. One older than its freshness window is taken away unsaid, judged through a link as every other reader
+     *  judges it. */
+    private fun ordinary(): String = buildString {
+        val d = "$"
+        appendLine("ordinary() {")
+        if (receipt.isNotEmpty()) append(received())
+        appendLine("  exit 0")
+        appendLine("}")
+    }
+
     private fun received(): String = buildString {
         val d = "$"
-        appendLine("receipt=${shellSingleQuote(receipt)}")
-        appendLine("if [ -f \"${d}receipt\" ]; then")
+        appendLine("  receipt=${shellSingleQuote(receipt)}")
+        appendLine("  claimed=\"${d}receipt.claimed-$$\"")
+        appendLine("  if [ -f \"${d}receipt\" ] && mv -f \"${d}receipt\" \"${d}claimed\" 2>/dev/null; then")
         val window = LoginOutcomeFile.FRESH_WINDOW_MINUTES
-        appendLine("  stale=\"$d(find -L \"${d}receipt\" -mmin +$window -print 2>/dev/null)\"")
-        appendLine("  said=\"$d(cat \"${d}receipt\" 2>/dev/null)\"")
-        appendLine("  rm -f \"${d}receipt\"")
-        appendLine("  [ -n \"${d}stale\" ] && said=''")
-        append(escaped("  "))
-        appendLine("  if [ -n \"${d}said\" ]; then")
-        appendLine("    ${spliced(context("splice login: $SLOT"))}")
-        appendLine("    exit 0")
+        appendLine("    stale=\"$d(find -L \"${d}claimed\" -mmin +$window -print 2>/dev/null)\"")
+        appendLine("    said=\"$d(cat \"${d}claimed\" 2>/dev/null)\"")
+        appendLine("    rm -f \"${d}claimed\"")
+        appendLine("    [ -n \"${d}stale\" ] && said=''")
+        append(escaped("    "))
+        appendLine("    if [ -n \"${d}said\" ]; then")
+        appendLine("      ${spliced(context("splice login: $SLOT"))}")
+        appendLine("    fi")
         appendLine("  fi")
-        appendLine("fi")
     }
 
     /** `splice console` run where the session runs, and its outcome said: the page opened, or its own words. */
@@ -91,30 +102,28 @@ internal class LoginScript(
         appendLine("  said='splice is not on the PATH of this session'")
         appendLine("fi")
         appendLine("case \"${d}said\" in")
-        appendLine("  *'$OPENED'*) printf '%s' ${shellSingleQuote(block(ACCOUNTS_OPENED))} ;;")
+        appendLine("  *'$OPENED'*) printf '%s' ${shellSingleQuote(LoginHookJson.block(ACCOUNTS_OPENED))} ;;")
         appendLine("  *)")
         append(escaped("    "))
-        appendLine("    ${spliced(block("$NOT_OPENED$SLOT$RUN_IT"))} ;;")
+        appendLine("    ${spliced(LoginHookJson.block("$NOT_OPENED$SLOT$RUN_IT"))} ;;")
         appendLine("esac")
     }
 
     /** `$said`, the one value decided at run time, escaped in pure bash for the JSON string it lands in: backslash
-     *  first or it would double the escapes added after it; raw newlines, returns and tabs are illegal there, so they
-     *  fold to spaces. */
+     *  first or it would double the escapes added after it; raw control characters are illegal there (a newline, a
+     *  colour's ESC), so they fold to spaces. */
     private fun escaped(indent: String): String = buildString {
         val d = "$"
         appendLine(indent + "said=\"$d{said//\\\\/\\\\\\\\}\"")
         appendLine(indent + "said=\"$d{said//\\\"/\\\\\\\"}\"")
-        appendLine(indent + "said=\"$d{said//$d'\\n'/ }\"")
-        appendLine(indent + "said=\"$d{said//$d'\\r'/ }\"")
-        appendLine(indent + "said=\"$d{said//$d'\\t'/ }\"")
+        appendLine(indent + "said=\"$d{said//[[:cntrl:]]/ }\"")
     }
 
     /** A printf of [json], encoded whole, with `$said` in place of [SLOT], so the run-time text rides between two
      *  single-quoted words and cannot break either the shell or the JSON. */
     private fun spliced(json: String): String {
         val parts = json.split(SLOT, limit = 2)
-        return "printf '%s' ${shellSingleQuote(parts[0])}\"\$said\"${shellSingleQuote(parts.getOrElse(1) { "" })}"
+        return "printf '%s' ${shellSingleQuote(parts[0])}\"\$said\"${shellSingleQuote(parts[1])}"
     }
 
     /** What the hook adds to the session's context, as real JSON. */
@@ -125,15 +134,6 @@ internal class LoginScript(
                 put("hookEventName", "UserPromptSubmit")
                 put("additionalContext", text)
             }
-        },
-    )
-
-    /** The hook's decision as real JSON: the turn blocked, and [reason] shown to the person. */
-    private fun block(reason: String): String = Json.encodeToString(
-        JsonObject.serializer(),
-        buildJsonObject {
-            put("decision", "block")
-            put("reason", reason)
         },
     )
 }
@@ -163,6 +163,3 @@ private const val UNPARSED = "/login was seen, but this hook's input carries no 
 
 // Where the run-time text is spliced into the JSON once it is encoded: characters JSON keeps as they are.
 private const val SLOT = "@@SPLICE_SAID@@"
-
-// why: a /login command line is a few hundred bytes; a prompt past this is an ordinary one, never scanned
-private const val MAX_SCAN_BYTES = 16384

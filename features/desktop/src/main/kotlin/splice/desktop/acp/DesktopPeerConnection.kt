@@ -24,6 +24,7 @@ import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peercontrol.DesktopPeerReceipt
+import splice.sessions.peercontrol.ReceiptOutcome
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
@@ -175,12 +176,16 @@ internal class DesktopPeerConnection(
         return PeerWire.envelope(frame.text, address, name)
     }
 
-    private suspend fun sendReceipt(frame: InboundFrame.Message, status: DeliveryStatus, detail: String?) {
+    private suspend fun sendReceipt(
+        frame: InboundFrame.Message,
+        status: DeliveryStatus,
+        detail: String?,
+    ): ReceiptOutcome {
         val to = frame.claimedAddress
         val id = frame.msgId
         if (to == null || id == null) {
             if (status.lost) untold(frame, status, detail)
-            return
+            return ReceiptOutcome.NO_RECIPIENT
         }
         val sent = Cancellables.runCatchingCancellable {
             context.outbox.receipt(to, id, status, detail, context.sender)
@@ -192,6 +197,7 @@ internal class DesktopPeerConnection(
             },
         )
         if (!sent) context.log("[antigravity] peer receipt ${status.wire} could not be sent\n")
+        return if (sent) ReceiptOutcome.SENT else ReceiptOutcome.FAILED
     }
 
     /** A lost message whose sender has no inbox here, such as a shell on another machine: only the log can say so. */

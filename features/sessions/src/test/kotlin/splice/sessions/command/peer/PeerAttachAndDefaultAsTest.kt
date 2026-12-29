@@ -83,7 +83,7 @@ class PeerAttachAndDefaultAsTest {
 
         val badOwnerHook = runAttach(
             noHarnessProcesses(dir),
-            envOf(dir, 1),
+            peerEnvOf(dir, 1),
             listOf("--owner", "4194303999", "--hook"),
             payload = "{}",
         )
@@ -94,18 +94,18 @@ class PeerAttachAndDefaultAsTest {
     @Test
     fun `attach refuses unowned anonymous runs and plain shells, and accepts explicit --name`(@TempDir dir: Path) {
         val processes = noHarnessProcesses(dir)
-        val noOwner = runAttach(processes, envOf(dir, 1), emptyList())
+        val noOwner = runAttach(processes, peerEnvOf(dir, 1), emptyList())
         assertEquals(VerbExit.BAD_USAGE, noOwner.code, noOwner.err)
         assertTrue("--owner" in noOwner.err && "--name" in noOwner.err, noOwner.err)
 
         val hookPayload = """{"hook_event_name":"SessionStart","session_id":"ab12cd34-1111-2222-3333-444444444444",""" +
             """"cwd":"${dir.toAbsolutePath()}"}"""
-        val noOwnerHook = runAttach(processes, envOf(dir, 1), listOf("--hook"), hookPayload)
+        val noOwnerHook = runAttach(processes, peerEnvOf(dir, 1), listOf("--hook"), hookPayload)
         assertEquals(VerbExit.REFUSED, noOwnerHook.code, noOwnerHook.err)
         assertEquals("", noOwnerHook.out)
 
         for (shell in listOf("bash", "zsh", "sh", "fish", "dash")) {
-            val badShell = runAttach(processes, envOf(dir, 1), listOf("--harness", shell, "--name", "bot"))
+            val badShell = runAttach(processes, peerEnvOf(dir, 1), listOf("--harness", shell, "--name", "bot"))
             assertEquals(VerbExit.BAD_USAGE, badShell.code, "shell $shell should be refused")
             assertTrue("plain shell" in badShell.err, badShell.err)
         }
@@ -333,7 +333,7 @@ class PeerAttachAndDefaultAsTest {
             val peer = runBlocking { store.register(request, emptySet()) as PeerRegistration.Registered }
             val key = Files.readAllBytes(peer.keyFile)
             DesktopPeerAttachServer(dir, store).use { server ->
-                val base = envOf(dir, server.port)
+                val base = peerEnvOf(dir, server.port)
                 for (env in listOf(base + (PEER_NAME_ENV to "desktop"), base)) {
                     val result = runAttach(processes, env, listOf("--json"))
                     assertEquals(VerbExit.DONE, result.code, result.err)
@@ -423,26 +423,6 @@ class PeerAttachAndDefaultAsTest {
     }
 }
 
-private fun runPeer(
-    args: List<String>,
-    env: Map<String, String>,
-    stdin: String = "",
-    terminal: Boolean = true,
-): PeerRun {
-    val out = StringBuilder()
-    val err = StringBuilder()
-    val code = runBlocking {
-        PeerCommand(
-            out = TerminalOutput { out.appendLine(it) },
-            err = TerminalOutput { err.appendLine(it) },
-            env = EnvReader { env[it] },
-            stdin = PeerStdin { stdin },
-            terminal = StreamTerminal { terminal },
-        ).run(args)
-    }
-    return PeerRun(code, out.toString(), err.toString())
-}
-
 private fun withServer(
     dir: Path,
     reply: StubReply,
@@ -459,22 +439,10 @@ private fun withServer(
     }
     server.start()
     return try {
-        block(envOf(dir, server.address.port))
+        block(peerEnvOf(dir, server.address.port))
     } finally {
         server.stop(0)
     }
-}
-
-private fun envOf(dir: Path, port: Int): Map<String, String> {
-    val state = Files.createDirectories(dir.resolve("state"))
-    Files.writeString(state.resolve("mgmt-key"), "test-mgmt-key")
-    val config = dir.resolve("splice.toml")
-    Files.writeString(config, "[daemon]\nstate_dir = \"${state.toAbsolutePath()}\"\n")
-    return mapOf(
-        "SPLICE_CONFIG" to config.toAbsolutePath().toString(),
-        "SPLICE_STATE_DIR" to state.toAbsolutePath().toString(),
-        "SPLICE_CONTROL_PORT" to port.toString(),
-    )
 }
 
 private data class StubReply(val status: Int, val body: String)
@@ -483,5 +451,3 @@ private class RequestCapture {
     var auth: String = ""
     var body: String = ""
 }
-
-private data class PeerRun(val code: Int, val out: String, val err: String)

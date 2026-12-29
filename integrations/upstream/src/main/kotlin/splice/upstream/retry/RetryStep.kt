@@ -14,8 +14,7 @@ public sealed class RetryStep {
     /** Move the turn to another of the head's logins, before any content reached the client. */
     public data object SwitchLogin : RetryStep()
 
-    /** Hold the turn until [until], or until a probe finds the cause lifted where no time was stated. Until slice 5
-     *  brings holds, a hold step ends the turn at once with today's R wire and the interim line for its kind. */
+    /** Hold the turn until [until], or until a probe finds the cause lifted where no time was stated. */
     public data class Hold(val until: Instant?, val probes: Probes) : RetryStep() {
         /** A retry hint is not a quota reset for a client to sleep until. */
         internal val handoffReset: Instant? get() = until.takeUnless { probes == Probes.RETRY_AFTER }

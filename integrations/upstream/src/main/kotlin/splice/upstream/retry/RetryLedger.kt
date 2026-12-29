@@ -68,7 +68,9 @@ public class RetryLedger(private val probes: LoginProbeClock? = null) {
         }
 
     /** An accepted response proves the held cause lifted; a later restart must not wake the old reset. */
-    public fun served() {
+    public fun served(): Unit = endHold()
+
+    private fun endHold() {
         holding = false
         heldUntil = null
         heldFailure = null
@@ -142,9 +144,7 @@ public class RetryLedger(private val probes: LoginProbeClock? = null) {
 
     /** [step] was taken for [cause]: its budget is spent once, and its wait counted. */
     public fun took(step: RetryStep, cause: FailureCause) {
-        holding = false
-        heldUntil = null
-        heldFailure = null
+        endHold()
         val spend = RetryEngine.spendOf(step, cause, this)
         spent[spend.ordinal] += 1
         if (step is RetryStep.Again) waitedMs[spend.ordinal] += step.afterMs

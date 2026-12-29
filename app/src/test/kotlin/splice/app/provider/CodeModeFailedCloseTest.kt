@@ -59,7 +59,8 @@ class CodeModeFailedCloseTest {
 
             val answer = rig.turn(talk, gpt.exec("cell:c1 read"))
 
-            assertTrue("code-mode state could not be saved" in answer.describe(), answer.describe())
+            val told = answer.error?.message.orEmpty()
+            assertTrue("save its code-mode state because storage I/O failed" in told, "$told\n${answer.describe()}")
         }
     }
 }

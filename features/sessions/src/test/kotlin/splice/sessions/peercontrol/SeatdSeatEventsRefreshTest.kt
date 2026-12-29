@@ -89,7 +89,8 @@ class SeatdSeatEventsRefreshTest {
             routing {
                 get("/api/peers") {
                     coroutineScope {
-                        val look = launch(start = CoroutineStart.UNDISPATCHED) { rig.manage.list(call) }
+                        // off IO, where the call runs: there `seatd list` would run in place, with no return before it ends
+                        val look = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { rig.manage.list(call) }
                         looks.send(Unit)
                         look.join()
                     }

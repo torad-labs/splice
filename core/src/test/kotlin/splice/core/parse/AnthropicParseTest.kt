@@ -39,7 +39,7 @@ class AnthropicParseTest {
         assertEquals("toolu_1", toolUse.id)
         assertEquals("run", toolUse.name)
         assertEquals("ls", toolUse.input["command"]?.jsonPrimitive?.content)
-        assertTrue(assistant.filterIsInstance<RedactedThinkingBlock>().single().data.isNotEmpty())
+        assertEquals("c3BsaWNlLXJlYXNvbmluZw==", assistant.filterIsInstance<RedactedThinkingBlock>().single().data)
 
         val userTurn = req.messages[2].content
         val result = userTurn.filterIsInstance<ToolResultBlock>().single()

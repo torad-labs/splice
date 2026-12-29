@@ -130,7 +130,8 @@ public data class GateHealth(
  *  from converts to, because that number is [Long.MAX_VALUE] and a console handed it draws a limit of
  *  292 million years. An absent limit is nothing, not a very large one. */
 public data class GateWatchdog(
-    /** The hard floor for a provider that never arms the re-anchor tier: breaching it ends the round. */
+    /** The silence after which the watchdog asks whether the path is alive: a path that answers is held, and only a
+     *  dead one is ended. */
     val streamIdleMs: Long = 0,
     val firstByteTimeoutMs: Long? = null,
     val stallReanchorMs: Long? = null,

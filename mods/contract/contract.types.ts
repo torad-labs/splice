@@ -81,7 +81,7 @@ export function observerTypes(on: On): void {
   });
 }
 
-export function servingTypes(on: On<"serve">): void {
+export function servingToolCallTypes(on: On<"serve">): void {
   on("tool.call", { server: "reviews", tool: "resolve" }, async (_, e, next) => {
     e.arguments;
     return next(e);

@@ -16,12 +16,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.accounts.pool.HeadAccountPoolSource
-import splice.accounts.pool.HeadAccountPoolView
-import splice.accounts.pool.HeadAccountView
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.ModelRates
 import splice.core.util.WallClock
 import splice.usage.UsageBilling
 import splice.usage.UsageHead
@@ -33,23 +27,6 @@ import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 
 class PerfReplyPriceTest {
-    private val pool = HeadAccountPoolSource {
-        HeadAccountPoolView(
-            "plan",
-            listOf(HeadAccountView("plan", true, true, true, "pro"), HeadAccountView("key", false, false, true, null)),
-            null,
-        )
-    }
-
-    private val catalog = ModelCatalog(
-        discoveryPrefix = "synthetic--",
-        models = listOf(
-            ModelEntry("m", contextWindow = 100_000, rates = ModelRates(1.0, 0.1, 4.0)),
-            ModelEntry("free", contextWindow = 100_000),
-        ),
-        defaultContextWindow = 100_000,
-    )
-
     private fun JsonObject.text(name: String) = getValue(name).takeIf { it != JsonNull }?.jsonPrimitive?.content
 
     private fun ApplicationTestBuilder.wired() {
@@ -58,8 +35,8 @@ class PerfReplyPriceTest {
             label = "Synthetic",
             usage = HeadUsageSource { UsageView(0, 0, null) },
             warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-            sinks = UsageHeadSinks(accountPool = pool),
-            statusline = UsageHeadStatusline(catalog = catalog),
+            sinks = UsageHeadSinks(accountPool = PerfFixtures.planAndKeyPool),
+            statusline = UsageHeadStatusline(catalog = PerfFixtures.pricedAndFree),
         )
         val lookup = object : UsageHeadLookup {
             override fun byName(name: String): List<UsageHead> = listOf(head)

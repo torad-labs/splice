@@ -7,6 +7,7 @@ import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
@@ -24,8 +25,28 @@ internal object CodeModeHoldFiles {
     /** The hold file beside [journal]. */
     fun beside(journal: Path): Path = journal.resolveSibling(name(journal) + HELD_SUFFIX)
 
-    /** An exclusive lock on [hold], created if missing; null when it cannot be taken. */
+    /** An exclusive lock on [hold], created if missing; null when it cannot be taken. A holder letting go removes the
+     *  file it locks, so a lock on a file [hold] no longer names holds nothing and is taken again. */
     fun take(hold: Path): FileLock? {
+        while (true) {
+            if (Files.notExists(hold)) Files.write(hold, ByteArray(0), StandardOpenOption.CREATE)
+            val named = identity(hold)
+            val lock = lock(hold)
+            if (named != null && identity(hold) == named) return lock
+            lock?.channel()?.close()
+        }
+    }
+
+    /** Which file [hold] names now, or null when it names none. A stat alone: closing a second channel on the file
+     *  would drop this process's lock on it. */
+    private fun identity(hold: Path): Any? = try {
+        Files.getAttribute(hold, "fileKey")
+    } catch (failure: NoSuchFileException) {
+        HandledFailures.record("codex.hold_files.identity_vanished", failure)
+        null
+    }
+
+    private fun lock(hold: Path): FileLock? {
         val channel = FileChannel.open(hold, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
         val lock = try {
             channel.tryLock()
@@ -40,13 +61,9 @@ internal object CodeModeHoldFiles {
         return lock
     }
 
-    /** Lets [lock] go and removes its file. */
+    /** Removes the file [lock] holds, then lets the lock go, so nobody can lock a file about to be removed. */
     fun release(lock: FileLock, hold: Path) {
-        try {
-            lock.channel().close()
-        } finally {
-            Files.deleteIfExists(hold)
-        }
+        lock.channel().use { Files.deleteIfExists(hold) }
     }
 
     /** True while another daemon, or another holder in this one, keeps the lock on [hold]. A missing file is free.
@@ -62,7 +79,7 @@ internal object CodeModeHoldFiles {
         } catch (failure: OverlappingFileLockException) {
             HandledFailures.record("codex.hold_files.probe_overlap", failure)
             true
-        } catch (failure: java.nio.file.NoSuchFileException) {
+        } catch (failure: NoSuchFileException) {
             HandledFailures.record("codex.hold_files.probe_vanished", failure)
             false
         }

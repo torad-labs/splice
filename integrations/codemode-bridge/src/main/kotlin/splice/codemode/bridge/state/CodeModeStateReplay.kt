@@ -55,7 +55,7 @@ internal class CodeModeStateReplay(
         try {
             key = requireNotNull(
                 (checkpoint[REPLAY_RECORDS]?.jsonArray.orEmpty() + checkpoint[REPLAY_EXPIRED]?.jsonArray.orEmpty())
-                    .map { checkNotNull(JsonScalars.str(it.jsonObject["key"])) }.distinct().singleOrNull(),
+                    .map { requireNotNull(JsonScalars.str(it.jsonObject["key"])) }.distinct().singleOrNull(),
             ) { "code-mode checkpoint has no unique conversation key" }
             val validated = json.decodeFromJsonElement<CodeModePersistedState>(checkpoint)
             checkpoint[REPLAY_RECORDS]?.jsonArray.orEmpty().forEach { cell ->

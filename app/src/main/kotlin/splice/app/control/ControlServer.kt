@@ -240,7 +240,12 @@ internal class ControlServer(
     )
 
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md): its door and `splice desktop`.
-    private val desktop = DesktopRoutes(ports, guard, ClaudeLink { launchService?.wrap })
+    private val desktop = DesktopRoutes(
+        ports,
+        guard,
+        ClaudeLink { launchService?.wrap },
+        threads = desktopPeerDelivery?.threads,
+    )
 
     // Nov 21, 2026: the capabilities that need only the ports and the guard (the console's pilot, the modes, a
     // server's keys and budgets) are built beside the mount shape, so adding one is not an edit of this file.

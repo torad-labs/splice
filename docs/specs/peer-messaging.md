@@ -364,8 +364,13 @@ There is one JSON object per line, appended and flushed with `force(true)` befor
   records the original peer ID is the envelope's `claimedName`; the registry's `name` can be a
   different display title. Live and recovered mail include the original message ID. The sender gets
   a final receipt after an entered steer, a matching command start, an explicit Project inbox
-  acknowledgement, or a terminal loss. Mail for an idle or ended chat stays unread until its next
-  turn. No window or input device is used. Recovery reconciles existing receipts, never resubmits.
+  acknowledgement, or a terminal loss. When a thread has no active waiter, the mod in its running
+  main chat can send the verified inbox head through Desktop's native `session_info.send_message`.
+  Desktop records the main chat as the transporting peer; the body names the original authenticated
+  sender and mail ID. The main model never receives a prompt to forward. A dispatch is not a receipt:
+  the target's peer input and command start must match. Until a main chat is available, mail stays
+  queued. Recovery checks existing evidence before offering unread thread mail. No window or input
+  device is used. The relay never handles signed human input, tool approvals, or decision answers.
 - **`replyTo`.** A message's `from` carries `replyTo` only when the envelope named another address than the
   frame (1.3), as a Claude Code peer's sends do. Receipts go to `address`; a reply goes to `replyTo` when it
   is there.

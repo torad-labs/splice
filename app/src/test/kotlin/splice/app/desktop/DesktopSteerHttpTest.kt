@@ -57,13 +57,16 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.steer.DesktopDeliveryTiming
 import splice.desktop.steer.DesktopPeerDirectDelivery
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.DesktopThreadRelay
 import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.DesktopPeerReceipt
 import splice.sessions.peerhost.PeerMailbox
@@ -374,6 +377,7 @@ internal class DesktopSteerHttpTest {
         val dpPeer: String,
         val peerDir: Path,
         val mailbox: PeerMailbox,
+        val chatFile: Path,
     )
 
     private fun desktopPeerFixture(stateDir: Path, xdg: Path): DesktopPeerFixture {
@@ -409,8 +413,133 @@ internal class DesktopSteerHttpTest {
         Files.writeString(peerDir.resolve("journal.jsonl"), "$msg1\n$msg2\n")
         val mailbox = PeerMailbox(PeerStore(tempDir.resolve("settings-peer")), stateDir, LogSink {})
         assertEquals(2L, mailbox.counts(dpPeer).unread)
-        return DesktopPeerFixture(stateDir, xdg, cliId, dpPeer, peerDir, mailbox)
+        return DesktopPeerFixture(stateDir, xdg, cliId, dpPeer, peerDir, mailbox, chatFile)
     }
+
+    private class ProjectThreadFixture(val peer: DesktopPeerFixture, val store: PeerStore) {
+        val main = "local_${UUID.randomUUID()}"
+        val mainCli = UUID.randomUUID().toString()
+        val thread = peer.chatFile.fileName.toString().removeSuffix(".json")
+        val dir: Path = peer.chatFile.resolveSibling(thread.removePrefix("local_").take(8))
+        val audit: Path = dir.resolve("audit.jsonl")
+        val journal: Path = peer.peerDir.resolve("journal.jsonl")
+
+        fun writeParent(space: String = "space-123") {
+            Files.writeString(
+                peer.chatFile.resolveSibling("$main.json"),
+                """{"sessionId":"$main","cliSessionId":"$mainCli","sessionType":"main_chat",""" +
+                    """"spaceId":"$space","hostLoopMode":true,"isArchived":false}""",
+            )
+        }
+
+        fun delivery() = DesktopPeerDirectDelivery(
+            steer = { null },
+            mail = { peer.mailbox },
+            log = LogSink {},
+            store = store,
+            timing = DesktopDeliveryTiming(steerStatusPollMs = 20L, unknownAuditWaitMs = 250L),
+        )
+
+        fun input(text: String, from: String = main) = buildJsonObject {
+            put("type", "user")
+            put("uuid", "in-thread")
+            put("timestamp", "2026-12-20T01:01:01Z")
+            put("origin", buildJsonObject { put("kind", "peer"); put("from", from) })
+            val content = "<cross-session-message from=\"$from\">\n$text\n</cross-session-message>"
+            put("message", buildJsonObject { put("content", content) })
+        }.toString() + "\n"
+    }
+
+    private suspend fun threadFixture(): ProjectThreadFixture {
+        val peer = desktopPeerFixture(tempDir.resolve("thread-state"), tempDir.resolve("thread-xdg"))
+        val fixture = ProjectThreadFixture(peer, PeerStore(tempDir.resolve("thread-settings")))
+        val cwd = Files.createDirectories(fixture.dir.resolve("host-cwd"))
+        fixture.store.register(PeerRequest(peer.dpPeer, cwd = cwd.toString(), sendTo = listOf("*")), emptySet())
+        Files.writeString(
+            peer.chatFile,
+            """{"sessionId":"${fixture.thread}","cliSessionId":"${peer.cliId}","spaceId":"space-123",""" +
+                """"mainChatSessionId":"${fixture.main}","hostLoopMode":true,"isArchived":false}""",
+        )
+        Files.writeString(peer.chatFile.resolveSibling("spaces.json"), """{"spaces":[{"id":"space-123"}]}""")
+        fixture.writeParent()
+        val journal = Files.readString(fixture.journal)
+            .replace(""""name":"eli"""", """"name":"Display Title","claimedName":"eli"""")
+        Files.writeString(fixture.journal, journal)
+        return fixture
+    }
+
+    @Test
+    fun `only the recorded main can dispatch verified mail and only the target command start delivers it`() =
+        UserHome.within(tempDir.resolve("thread-home")) {
+            val fx = threadFixture()
+            fx.delivery().use { delivery ->
+                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
+                testApplication {
+                    routing { rig.routes.register(this) }
+                    suspend fun poll(session: String, extra: String = "") = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"$session","turn":"t1","timeout_ms":100$extra}""")
+                    }
+                    val held = CopyOnWriteArrayList<Pair<DeliveryStatus, String?>>()
+                    delivery.deliver(fx.peer.dpPeer, "msg-busy", "eli", "Please review PR #42") { status, reason ->
+                        held += status to reason
+                    }
+                    delivery.deliver(fx.peer.dpPeer, "msg-idle", "eli", "Wake up", null)
+                    withTimeout(5_000L) { while (held.isEmpty()) yield() }
+                    assertEquals(DeliveryStatus.HELD, held.first().first)
+                    assertTrue(held.first().second.orEmpty().contains("main chat"))
+                    assertEquals(HttpStatusCode.NoContent, poll(fx.peer.cliId).status)
+                    fx.writeParent("unrelated")
+                    assertEquals(HttpStatusCode.NoContent, poll(fx.mainCli).status)
+                    fx.writeParent()
+                    val dispatch = Json.parseToJsonElement(poll(fx.mainCli).bodyAsText()).jsonObject
+                    assertEquals(fx.thread, dispatch.getValue("thread").jsonPrimitive.content)
+                    val text = dispatch.getValue("text").jsonPrimitive.content
+                    assertEquals("Message from the session eli (mail msg-busy):\n\nPlease review PR #42", text)
+                    val id = dispatch.getValue("id")
+                    assertEquals(HttpStatusCode.NoContent, poll(fx.mainCli, ""","id":$id,"refused":false""").status)
+                    assertEquals(HttpStatusCode.NoContent, poll(fx.mainCli).status)
+                    assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                    val start = """{"type":"command_lifecycle","command_uuid":"in-thread","state":"started"}"""
+                    Files.writeString(fx.audit, fx.input(text) + start + "\n")
+                    withTimeout(5_000L) { while (fx.peer.mailbox.readCursor(fx.peer.dpPeer) < 1) yield() }
+                    assertEquals(DeliveryStatus.DELIVERED, held.last().first)
+                    val next = Json.parseToJsonElement(poll(fx.mainCli).bodyAsText()).jsonObject
+                    assertTrue(next.getValue("text").jsonPrimitive.content.contains("mail msg-idle"))
+                    assertEquals(1L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                }
+            }
+        }
+
+    @Test
+    fun `recovered thread mail survives refusal without retry on the same turn or bypassing an unverified row`() =
+        UserHome.within(tempDir.resolve("thread-recovery")) {
+            val fx = threadFixture()
+            fx.delivery().use { delivery ->
+                val rig = steerRig(fx.peer.stateDir, null, fx.peer.xdg, threads = delivery.threads)
+                testApplication {
+                    routing { rig.routes.register(this) }
+                    suspend fun request(turn: String, extra: String = "") = client.post("/hooks/steer/thread") {
+                        header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"session":"${fx.mainCli}","turn":"$turn","timeout_ms":500$extra}""")
+                    }
+                    delivery.startRecovery()
+                    val first = Json.parseToJsonElement(request("initial").bodyAsText()).jsonObject
+                    request("initial", ""","id":${first["id"]},"refused":true""")
+                    assertEquals(HttpStatusCode.NoContent, request("initial").status)
+                    assertEquals(0L, fx.peer.mailbox.readCursor(fx.peer.dpPeer))
+                    val valid = Files.readString(fx.journal)
+                    Files.writeString(fx.journal, valid.replace("registered", "unknown"))
+                    assertEquals(HttpStatusCode.NoContent, request("later").status)
+                    Files.writeString(fx.journal, valid)
+                    val next = Json.parseToJsonElement(request("later").bodyAsText()).jsonObject
+                    assertEquals(first["text"], next["text"])
+                    assertTrue(first["id"] != next["id"])
+                }
+            }
+        }
 
     private data class SteerRig(
         val routes: DesktopRoutes,
@@ -424,6 +553,7 @@ internal class DesktopSteerHttpTest {
         keys: KeyPair?,
         xdgConfigHome: Path? = null,
         controlPort: Int = 0,
+        threads: DesktopThreadRelay? = null,
     ): SteerRig {
         Files.createDirectories(stateDir)
         if (keys != null) {
@@ -482,7 +612,7 @@ internal class DesktopSteerHttpTest {
         )
         val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(mgmtKey, log = {}).guard()
-        val routes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }))
+        val routes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }), threads = threads)
         return SteerRig(routes, requireNotNull(daemon.opened?.steer), mgmtKey.get(), turnKey.get())
     }
 

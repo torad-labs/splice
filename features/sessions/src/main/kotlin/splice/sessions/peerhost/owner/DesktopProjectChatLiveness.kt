@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import splice.core.util.HandledFailures
+import splice.core.util.JsonScalars
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -20,6 +21,10 @@ private const val HOST_CWD_NAME: String = "host-cwd"
 private const val SESSIONS_DIR_NAME: String = "local-agent-mode-sessions"
 private const val SPACES_JSON: String = "spaces.json"
 private const val SHORT_ID_LENGTH: Int = 8
+private const val SPACE_ID = "spaceId"
+
+/** A thread and the main chat that Desktop recorded for it in this account and Project. */
+public data class DesktopThread(val session: String, val main: String, val mainCli: String?)
 
 /**
  * Checks whether a Desktop project chat (`dp-...`) still exists and is not archived.
@@ -32,6 +37,32 @@ public class DesktopProjectChatLiveness {
     public fun isLive(peerName: String, cwd: String?): Boolean {
         val location = desktopChatLocation(peerName, cwd) ?: return true
         return checkAccountDir(location.accountDir, location.shortId, peerName)
+    }
+
+    /** Unlike a liveness check, a relay needs positive evidence for both ends. */
+    public fun thread(peerName: String, cwd: String?): DesktopThread? {
+        val at = desktopChatLocation(peerName, cwd) ?: return null
+        val candidates = scanCandidates(at.accountDir, at.shortId) ?: return null
+        val chat = findMatchingChat(candidates, peerName)?.let { hostChat(it.chat, it.fileName) } ?: return null
+        val parent = JsonScalars.str(chat, "mainChatSessionId")?.takeIf(localId::matches) ?: return null
+        return threadIn(at.accountDir, chat, parent)
+    }
+
+    private val localId = Regex("local_[a-fA-F0-9-]{36}")
+
+    private fun threadIn(account: Path, chat: JsonObject, parent: String): DesktopThread? {
+        val session = JsonScalars.str(chat, "sessionId") ?: return null
+        val file = account.resolve("$parent.json")
+        val entry = file.takeIf { Files.isRegularFile(it, NOFOLLOW_LINKS) }?.let(::readJsonOrNull)
+        val main = hostChat(entry, parent) ?: return null
+        if (session == parent || JsonScalars.str(main, "sessionType") != "main_chat") return null
+        val space = chat[SPACE_ID]
+        if (main[SPACE_ID] != space || !spaceIsLive(account.resolve(SPACES_JSON), space)) return null
+        return DesktopThread(session, parent, JsonScalars.str(main, "cliSessionId"))
+    }
+
+    private fun hostChat(chat: JsonObject?, session: String?): JsonObject? = chat?.takeIf {
+        it["hostLoopMode"] == JsonPrimitive(true) && !isArchived(it) && JsonScalars.str(it, "sessionId") == session
     }
 
     private data class ChatLocation(val accountDir: Path, val shortId: String)
@@ -72,19 +103,25 @@ public class DesktopProjectChatLiveness {
     }
 
     private fun isChatAndSpaceLive(accountDir: Path, chat: JsonObject?): Boolean =
-        chat != null && !isArchived(chat) && spaceIsLive(accountDir.resolve(SPACES_JSON), chat["spaceId"])
+        chat != null && !isArchived(chat) && spaceIsLive(accountDir.resolve(SPACES_JSON), chat[SPACE_ID])
 
-    private data class ChatLookup(val chat: JsonObject? = null, val transientFailure: Boolean = false)
+    private data class ChatLookup(
+        val chat: JsonObject? = null,
+        val fileName: String? = null,
+        val transientFailure: Boolean = false,
+    )
 
     private fun findMatchingChat(candidates: List<Path>, peerName: String): ChatLookup? {
         for (file in candidates) {
             val chat = readJsonOrNull(file) ?: return ChatLookup(transientFailure = true)
-            val spaceId = chat["spaceId"] ?: continue
+            val spaceId = chat[SPACE_ID] ?: continue
             val suffix = UUID.nameUUIDFromBytes("$file:$spaceId".toByteArray())
                 .toString()
                 .replace("-", "")
                 .take(DESKTOP_PEER_SUFFIX_LENGTH)
-            if ("$DESKTOP_PEER_PREFIX$suffix" == peerName) return ChatLookup(chat = chat)
+            if ("$DESKTOP_PEER_PREFIX$suffix" == peerName) {
+                return ChatLookup(chat, file.fileName.toString().removeSuffix(".json"))
+            }
         }
         return null
     }

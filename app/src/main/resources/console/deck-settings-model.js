@@ -537,8 +537,8 @@ window.SETTINGS_LIVE = (() => {
     S.running.cutRequests = S.restartState.handsOver ? count(routes.filter(r => r.hands_over === false)) : S.running.requests;
     S.running.sessions = ((ss && ss.sessions) || []).filter(s => s.availability === 'live').length;
     if (al) S.alerts = { command: S.alerts.command, desktop: !!al.desktop, webhook: al.webhook_url || null };
-    // budgets.json as splice read it: why no budget applies, or each row that is not in force
-    if (bud) S.budgetProblems = [bud.unreadable, ...(bud.wrong_rows || []).map(w => w.reason)].filter(Boolean);
+    // budgets.json as splice read it: that no budget applies (unreadable is the log's sentence, which doctor prints), or each row that is not in force
+    if (bud) S.budgetProblems = [bud.unreadable && "splice can't read budgets.json, so no budget applies until the file is fixed. Run splice doctor to see why.", ...(bud.wrong_rows || []).map(w => w.reason)].filter(Boolean);
     S.topology = topo && topo.topology ? topo.topology : S.topology;
     const daemon = (S.topology && S.topology.daemon) || {};
     S.alerts.command = daemon.alert_command ? true : null;

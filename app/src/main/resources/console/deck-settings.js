@@ -229,7 +229,7 @@
     return JSON.stringify({
       part, gate: gate || null, configRead: S.configRead,
       knobs: S.knobs, commands: S.commands, week: S.week, mcp: S.mcp, data: S.data,
-      projects: S.projects, alerts: S.alerts, version: S.version, running: S.running,
+      projects: S.projects, alerts: S.alerts, budgetProblems: S.budgetProblems, version: S.version, running: S.running,
       restartState: S.restartState, upgradeRun: S.upgradeRun, pending: S.pending(),
     });
   }

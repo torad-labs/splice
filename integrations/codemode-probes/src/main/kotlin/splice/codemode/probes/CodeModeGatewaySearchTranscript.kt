@@ -11,7 +11,7 @@ import splice.core.util.JsonWire
 import splice.core.wire.ANTHROPIC_ASSISTANT_ROLE
 import splice.upstream.codemode.CodeModeResult
 
-/** One search probe conversation told twice: as Claude Code's messages, and as the Responses input the turn
+/** One probe conversation told twice: as Claude Code's messages, and as the Responses input the turn
  *  builder must carry for them. */
 internal class CodeModeGatewaySearchTranscript(private val fixture: CodeModeGatewayProbeSupport) {
     fun client(callbacks: List<JsonObject>): List<JsonElement> = listOf(
@@ -67,35 +67,19 @@ internal class CodeModeGatewaySearchTranscript(private val fixture: CodeModeGate
         fixture.user("begin-${fixture.nonce}"),
     ) +
         callbacks.flatMap { callback ->
-            listOf(
-                buildJsonObject {
-                    put(
-                        CODE_MODE_GATEWAY_SEARCH_REQUESTS_TYPE,
-                        "function_call",
-                    ); put(
-                        "call_id",
-                        callback.getValue(CALL_ID),
-                    ); put(
-                        CALL_NAME,
-                        callback.getValue(CALL_NAME),
-                    )
-                    put(
-                        CALL_ARGUMENTS,
-                        JsonWire.string(callback.getValue(CALL_ARGUMENTS)),
-                    )
-                },
-                buildJsonObject {
-                    put(
-                        CODE_MODE_GATEWAY_SEARCH_REQUESTS_TYPE,
-                        "function_call_output",
-                    ); put("call_id", callback.getValue(CALL_ID))
-                    put(
-                        "output",
-                        results.getValue(
-                            checkNotNull(JsonScalars.str(callback, CALL_ID)),
-                        ).output,
-                    )
-                },
-            )
+            answered(callback, results.getValue(checkNotNull(JsonScalars.str(callback, CALL_ID))))
         }
+
+    /** One answered client call as the Responses items the model reads: the call, then its output. */
+    fun answered(callback: JsonObject, result: CodeModeResult): List<JsonElement> = listOf(
+        buildJsonObject {
+            put(CODE_MODE_GATEWAY_SEARCH_REQUESTS_TYPE, "function_call"); put("call_id", result.id)
+            put(CALL_NAME, callback.getValue(CALL_NAME))
+            put(CALL_ARGUMENTS, JsonWire.string(callback.getValue(CALL_ARGUMENTS)))
+        },
+        buildJsonObject {
+            put(CODE_MODE_GATEWAY_SEARCH_REQUESTS_TYPE, "function_call_output"); put("call_id", result.id)
+            put("output", result.output)
+        },
+    )
 }

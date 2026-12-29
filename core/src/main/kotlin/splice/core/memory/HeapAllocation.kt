@@ -5,6 +5,8 @@ import splice.core.util.MonoClock
 
 /** Mutated only under the ancestry ledger's one lock. */
 internal class HeapAllocation(
+    /** The ledger the bytes are charged to, whichever handle asks. */
+    var home: HeapLedger,
     var bytes: Long,
     var category: HeapCategory,
     state: HeapOwnerState,

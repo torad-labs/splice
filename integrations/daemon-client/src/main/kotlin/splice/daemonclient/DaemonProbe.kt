@@ -16,6 +16,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.daemonclient.health.DaemonAuthReading
 import splice.daemonclient.health.DaemonHealthReading
+import splice.daemonclient.health.HeadRuntimeReading
 import splice.daemonclient.http.DaemonConnection
 import java.net.ConnectException
 import java.net.HttpURLConnection
@@ -23,18 +24,13 @@ import java.net.SocketTimeoutException
 
 /**
  * HTTP probes of a running daemon — the lock loser health-checks the winner, and doctor/restart
- * read the same /health and /api surfaces. It left app's DaemonLock.kt for integrations/daemon-client
- * (LAYOUT-01) because both sides of that sentence read it: the lock loser in app and every CLI verb
- * that asks the running daemon anything. Nested payload types so they are not a column-0 type bill
- * (concentration, 2026-08-19). Doctor keeps `HealthView` via a typealias in DoctorCheckTypes.
+ * read the same /health and /api surfaces.
  */
 public object DaemonProbe {
 
     internal val json = SpliceJson.ignoreUnknown
 
-    internal fun interface ResponseRead<T> {
-        operator fun invoke(connection: HttpURLConnection): T
-    }
+    private val runtimes = HeadRuntimeReading()
 
     /** What listens on [port], as its /health says. Unlike AdminSupport.daemonUp this accepts a STALE
      *  daemon: restart must be able to stop one. */
@@ -43,12 +39,7 @@ public object DaemonProbe {
             val connection = DaemonConnection.open("http://127.0.0.1:$port/health", PROBE_TIMEOUT_MS)
             try {
                 val status = connection.responseCode
-                val text = if (status in HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_MULT_CHOICE) {
-                    body(connection)
-                } else {
-                    ""
-                }
-                healthAnswer(status, text)
+                healthAnswer(status, if (status in ControlPlaneClient.OK_RANGE) body(connection) else "")
             } finally {
                 connection.disconnect()
             }
@@ -62,7 +53,7 @@ public object DaemonProbe {
 
     /** Classifies an answer already received; the HTTP path alone owns the probe's timing window. */
     internal fun healthAnswer(status: Int, body: String): HealthProbe =
-        if (status !in HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_MULT_CHOICE) {
+        if (status !in ControlPlaneClient.OK_RANGE) {
             HealthProbe.Odd("it answered HTTP $status")
         } else {
             Cancellables.runCatchingCancellable { HealthProbe.Up(parseHealth(body)) }
@@ -81,8 +72,6 @@ public object DaemonProbe {
      *  literal string "null". */
     public fun parseHealth(body: String): HealthView = DaemonHealthReading.parse(body)
 
-    /** One held turn off /health, or null where it names no login. */
-
     public fun healthVersion(port: Int): String? = healthView(port)?.version
 
     public fun headsRuntime(port: Int, bearer: String): Reading<List<HeadRuntime>> =
@@ -96,19 +85,7 @@ public object DaemonProbe {
         return (obj["heads"] as? JsonArray).orEmpty().mapNotNull { el ->
             val head = el as? JsonObject ?: return@mapNotNull null
             val health = head["health"] as? JsonObject ?: return@mapNotNull null
-            val providerTurns = JsonScalars.long(health, "provider_rate_limit_turns")?.takeIf { it >= 0 }
-            val heldTurns = JsonScalars.long(health, "cooldown_held_turns")?.takeIf { it >= 0 }
-            val rates = if (providerTurns == null || heldTurns == null) {
-                null
-            } else {
-                splice.core.head.RateLimitHealth(providerTurns, heldTurns)
-            }
-            HeadRuntime(
-                key = JsonScalars.str(head, "key") ?: return@mapNotNull null,
-                localOriginErrors = JsonScalars.long(health, "localOriginErrors") ?: 0L,
-                providerErrors = JsonScalars.long(health, "providerErrors") ?: 0L,
-                rateLimit = rates,
-            )
+            runtimes.read(JsonScalars.str(head, "key") ?: return@mapNotNull null, health)
         }
     }
 
@@ -124,7 +101,8 @@ public object DaemonProbe {
         Unanswered.readOrRefused {
             request("http://127.0.0.1:$port/api/heads", bearer = bearer) { connection ->
                 val obj = json.parseToJsonElement(body(connection)).jsonObject
-                (obj["heads"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.int(it as? JsonObject, "port") }
+                val heads = requireNotNull(obj["heads"] as? JsonArray) { "no list of heads" }
+                heads.map { requireNotNull(JsonScalars.int(it as? JsonObject, "port")) { "a head with no port" } }
             }
         }
 
@@ -140,20 +118,16 @@ public object DaemonProbe {
     public fun parseAuthSeen(body: String): Map<String, HeadAuthSeen> =
         json.parseToJsonElement(body).jsonObject.mapValues { (_, v) -> DaemonAuthReading.read(v.jsonObject) }
 
-    /** A verdict that is sent but unreadable (a newer word, a dated state with no date) is not "nothing to
-     *  verify": only a daemon that sent none predates verdicts (V4-293). */
-
     internal fun <T> request(
         url: String,
         method: String = "GET",
         bearer: String? = null,
-        read: ResponseRead<T>,
+        read: ControlPlaneClient.Answer<T>,
     ): T? {
         val connection = DaemonConnection.open(url, PROBE_TIMEOUT_MS, method, bearer)
         return try {
             // 2xx (the shutdown endpoint answers 202 Accepted); anything else is a miss.
-            val ok = connection.responseCode in HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_MULT_CHOICE
-            if (ok) read(connection) else null
+            if (connection.responseCode in ControlPlaneClient.OK_RANGE) read(connection) else null
         } finally {
             connection.disconnect()
         }

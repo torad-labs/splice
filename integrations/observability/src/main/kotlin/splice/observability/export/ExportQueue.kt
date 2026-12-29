@@ -7,22 +7,33 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal data class ExportQueued(val event: ExportEvent?, val span: SpanData?, val lease: PerfWorkBudget.Lease)
 
-internal class ExportQueue : AutoCloseable {
+internal class ExportQueue(private val exportsLogs: Boolean = false) : AutoCloseable {
     private val queue = ArrayBlockingQueue<ExportQueued>(QUEUE_CAPACITY)
     private var closed = false
     val dropped = AtomicLong()
     val enqueued = AtomicLong()
 
+    /** The log signal's counts: an event queued for the log export is pending from here until its export ends. */
+    val logs = ExportSignalStatus()
+
     @Synchronized
     fun offer(event: ExportEvent?, span: SpanData?): Boolean {
-        val lease = if (closed) null else PerfWorkBudget.acquire(QUEUED_EXPORT_EVENT_BYTES)
-        if (lease == null) { dropped.incrementAndGet(); return false }
-        if (!queue.offer(ExportQueued(event, span, lease))) {
-            lease.close()
+        // Only this method adds, one caller at a time, so a free place found here is still free below.
+        val free = !closed && queue.remainingCapacity() > 0
+        val lease = if (free) PerfWorkBudget.acquire(QUEUED_EXPORT_EVENT_BYTES) else null
+        val logged = exportsLogs && event != null
+        if (lease == null) {
             dropped.incrementAndGet()
+            if (logged) logs.dropped.incrementAndGet()
             return false
         }
+        // Counted before the worker can see it, so a drain that ends at once never takes off what was not yet added.
         enqueued.incrementAndGet()
+        if (logged) {
+            logs.enqueued.incrementAndGet()
+            logs.pending.incrementAndGet()
+        }
+        queue.add(ExportQueued(event, span, lease))
         return true
     }
 

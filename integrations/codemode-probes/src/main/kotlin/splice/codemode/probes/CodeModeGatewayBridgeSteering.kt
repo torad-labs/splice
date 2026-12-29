@@ -10,7 +10,9 @@ internal class CodeModeGatewayBridgeSteering(private val fixture: CodeModeGatewa
         for (kind in listOf("newUser", "editedOldResult", "rewind", "compaction")) {
             val directory = fixture.location.dir.parent.resolve(kind)
             val scoped = CodeModeGatewayProbeSupport(fixture.nonce, directory)
-            observed[kind] = CodeModeGatewayBridgeProbe(scoped).steering(kind)
+            observed[kind] = CodeModeGatewayBridgeSteeringCase(
+                CodeModeGatewayBridgeProbeState(scoped, parallelCallbacks = false),
+            ).run(kind)
         }
         observed["replayOwnership"] = CodeModeGatewayReplayOwnership(
             CodeModeGatewayProbeSupport(fixture.nonce, fixture.location.dir.parent.resolve("replayOwnership")),

@@ -23,8 +23,8 @@ public class AccountsCommand(
             err.line("splice: the daemon gave no account availability; `splice status` says whether it is running")
             return false
         }
-        val shown = if (availableOnly) report.filterAvailable() else report
         if (json) {
+            val shown = if (availableOnly) report.filterAvailable() else report
             out.line(AccountAvailabilityJson.encodeString(shown))
         } else {
             formatter.tableLines(report, availableOnly).forEach(out::line)

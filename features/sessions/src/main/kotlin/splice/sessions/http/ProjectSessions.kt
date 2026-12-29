@@ -15,12 +15,14 @@ public class ProjectSessions(
     private val roots: List<SessionHistoryRoot>,
     private val viewEnabled: SessionTranscriptViewEnabled = SessionTranscriptViewEnabled { true },
 ) : SessionSource {
+    private val join = SessionJoin()
+
     override fun read(): List<SessionRecord> = list().sessions
 
     override fun list(): SessionListing {
         val live = registry.list()
         if (!viewEnabled()) return live
-        val joined = SessionJoin.items(history.scan(roots).sessions, live.sessions).map { it.record }
+        val joined = join.items(history.scan(roots).sessions, live.sessions).map { it.record }
         return SessionListing(live.sessions.filter { it.sessionId == null } + joined, live.error)
     }
 }

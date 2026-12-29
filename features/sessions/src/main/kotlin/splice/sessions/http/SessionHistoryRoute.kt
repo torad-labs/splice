@@ -58,6 +58,8 @@ public class SessionHistoryRoute(
     private val viewEnabled: SessionTranscriptViewEnabled = SessionTranscriptViewEnabled { true },
     private val repoOf: SessionRepoNameOf = SessionRepoNameOf { null },
 ) {
+    private val join = SessionJoin()
+
     public fun page(query: String?, cursor: String?, limit: Int?): JsonReply {
         if (!viewEnabled()) return SessionTranscriptOff.reply
         return enabledPage(query, cursor, limit)
@@ -73,7 +75,7 @@ public class SessionHistoryRoute(
     }
 
     private fun rows(scan: SessionHistoryScan, live: List<SessionRecord>, query: String): List<HistoryItem> =
-        SessionJoin.items(scan.sessions, live)
+        join.items(scan.sessions, live)
             .filter { item -> item.matches(query) || item.matchesRepo(query, repoOf.root(item.record)) }
             .sortedWith(compareByDescending<HistoryItem> { it.at }.thenByDescending { it.id })
 

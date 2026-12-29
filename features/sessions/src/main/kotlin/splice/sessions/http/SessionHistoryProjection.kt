@@ -55,7 +55,7 @@ internal data class JoinedSession(val entry: SessionHistoryEntry?, val live: Ses
 
 /** Durable history joined to the live registry: each session once, its last history entry with its first registration,
  *  in history's order with the sessions only the registry knows after it. A registration without an id joins nothing. */
-internal object SessionJoin {
+internal class SessionJoin {
     fun items(history: List<SessionHistoryEntry>, live: List<SessionRecord>): List<HistoryItem> {
         val joined = linkedMapOf<String, JoinedSession>()
         history.forEach { entry -> joined[entry.sessionId] = JoinedSession(entry, null) }

@@ -54,8 +54,9 @@ test("a streamed completion ends with [DONE]; usage is asked of the upstream but
   expect(plain.headers.get("content-type")).toContain("text/event-stream");
   const data = chunks(await plain.text());
   expect(data.at(-1)).toBe("[DONE]");
-  const parsed = data.filter((d) => d !== "[DONE]").map((d) => JSON.parse(d) as { choices: unknown[]; usage?: unknown });
+  const parsed = data.filter((d) => d !== "[DONE]").map((d) => JSON.parse(d) as { choices: { delta?: { content?: string } }[]; usage?: unknown });
   expect(parsed.every((c) => c.choices.length > 0)).toBe(true);
+  expect(parsed.map((c) => c.choices[0]!.delta?.content ?? "").join("")).toBe(srv.up.reply());
   const sent = srv.up.completions()[before]!.body as { stream_options?: { include_usage?: boolean } };
   expect(sent.stream_options?.include_usage).toBe(true);
   const asked = await chat({ stream: true, stream_options: { include_usage: true } });
@@ -79,6 +80,7 @@ test("a streamed completion is relayed as it comes, not when it ends", async () 
       seen += dec.decode(value, { stream: true });
       if (!firstWordAt && seen.includes("from-a")) firstWordAt = performance.now() - t0;
     }
+    expect(firstWordAt).toBeGreaterThan(0);
     expect(performance.now() - t0 - firstWordAt).toBeGreaterThan(4_000);
   } finally {
     srv.up.behaviour.words = 5;

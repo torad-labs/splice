@@ -2,7 +2,8 @@
 // completion whose upstream breaks partway ends with an error event in OpenAI's shape and no [DONE], which the OpenAI
 // SDKs raise; a JSON answer cut partway is a 502 with OpenAI's error body.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { COMMAND, MODEL, Server } from "./lib/server.ts";
+import { completion } from "./lib/openai.ts";
+import { Server } from "./lib/server.ts";
 
 let srv: Server;
 let key = "";
@@ -14,12 +15,7 @@ afterAll(async () => {
   await srv?.dispose();
 }, 60_000);
 
-const chat = (body: Record<string, unknown>) =>
-  fetch(`${srv.base}/${COMMAND}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }], ...body }),
-  });
+const chat = (body: Record<string, unknown>) => fetch(completion(srv, key, body));
 
 // What a client read of a body before it ended, whole or torn.
 async function readAll(r: Response): Promise<string> {

@@ -17,6 +17,7 @@
 // (HeaderRedaction.redactText), as the headers themselves do: the ChatGPT backend's response.metadata event names its
 // turn state, and a websocket frame echoes it.
 // The text that ended an attempt goes the same way, because a provider's refusal quotes the headers it refused.
+// The key an attempt sent goes from its reply wherever the provider repeats it. A request body stays as it was sent.
 package splice.head.wire
 
 import kotlinx.serialization.json.JsonObject
@@ -34,6 +35,7 @@ import splice.core.turn.TurnMeta
 import splice.core.util.ERR_SNIPPET
 import splice.core.util.Utf8Digest
 import splice.core.util.WallClock
+import splice.upstream.failure.SentKey
 import splice.upstream.sse.WireAttempt
 import splice.upstream.sse.WireObserver
 import splice.upstream.transport.HeaderRedaction
@@ -67,9 +69,15 @@ public class TurnTrace internal constructor(
     private val streamed = BoundedText(store.maxBodyChars, store.heap)
     private var collected: ClientAnswerSource? = null
     private var failureSentenceText: String? = null
+    private var answering: SentKey? = null
     private var rounds = 0
     private var attempts = 0
     private var wsStartedAt = 0L
+
+    /** The attempt in flight is answered by a stream; [sent] is the credential it carried. */
+    public fun answering(sent: SentKey) {
+        synchronized(lock) { answering = sent }
+    }
 
     /** The upstream's raw response text as it is consumed, for the attempt in flight. */
     public fun responseText(text: CharSequence) {
@@ -83,7 +91,10 @@ public class TurnTrace internal constructor(
             if (attempt.attempt == 1) rounds += 1
             attempts += 1
             val (text, truncated) = response.take()
-            attemptRecord(attempt, text, truncated)
+            val sent = answering
+            answering = null
+            val said = if (truncated) sent?.maskCut(text) else sent?.mask(text)
+            attemptRecord(attempt, said ?: text, truncated)
         }
         store.write(record)
     }

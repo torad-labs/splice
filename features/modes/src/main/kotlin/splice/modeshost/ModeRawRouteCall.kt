@@ -182,7 +182,7 @@ public class ModeRawRouteCall(
             }
             attempt.exceptionOrNull()?.let { failure ->
                 val operation = if (failure is IOException) "modes.route.stream_closed" else "modes.route.stream_failed"
-                HandledFailures.record(operation, failure)
+                ModeFailure.recordStream(operation, failure)
             }
         }
     }

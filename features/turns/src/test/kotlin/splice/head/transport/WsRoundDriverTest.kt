@@ -128,6 +128,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import splice.upstream.failure.SentKey
 
 private class WsFakeAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("tok-ws", "acct-ws")
@@ -625,7 +626,7 @@ class WatchdogProgressRoundTest {
         val events = TearAwareEvents(provider, {}).run(
             inputs.drive,
             channel,
-            ZeroEventCapture(),
+            ZeroEventCapture(SentKey { _, _ -> true }),
             inputs.frameEmittedThisRound,
         )
         val signals = splice.upstream.TurnSignals(

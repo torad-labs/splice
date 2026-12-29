@@ -49,10 +49,10 @@ public object HeaderRedaction {
         """"(?<name>$HEADER_NAME)"\s*+:\s*+(?<value>$JSON_STRING|\[(?:[^"\]]++|$JSON_STRING)*+(?:]|\z))""",
     )
 
-    /** Match through the opening value quote. [nestedEnd] finds the same delimiter without retrying a
+    /** Match through the opening value quote or bracket. [nestedEnd] finds the end without retrying a
      *  potentially long backreference at every character of the value. */
     private val nestedHeaderMember = Regex(
-        """(\\++)"(?<name>$HEADER_NAME)\1"\s*+:\s*+(?<value>\1")""",
+        """(\\++)"(?<name>$HEADER_NAME)\1"\s*+:\s*+(?<value>\1"|\[)""",
     )
 
     /** Neither local launch proof can have a credential-like name: the client copies those to its own services. */
@@ -71,7 +71,8 @@ public object HeaderRedaction {
         redactMembers(redactMembers(text, nested = false), nested = true)
 
     // A name and its quotes cannot contain a colon, so colon order is match order. Even a kept
-    // member consumes its entire match. Only a changed value advances the separate copy cursor.
+    // member consumes its entire match, except an array: a header inside it is judged on its own.
+    // Only a changed value advances the separate copy cursor.
     private fun redactMembers(text: String, nested: Boolean): String {
         val member = (if (nested) nestedHeaderMember else headerMember).toPattern().matcher(text)
         var result: StringBuilder? = null
@@ -81,8 +82,14 @@ public object HeaderRedaction {
         while (colon >= 0) {
             val start = memberStart(text, colon, nested)
             if (start >= resume && member.region(start, text.length).lookingAt()) {
-                resume = if (nested) nestedEnd(text, member) else member.end()
-                val replacement = replacement(text, member, nested, resume)
+                val secret = isSecret(member.group("name"))
+                val value = member.start("value")
+                resume = when {
+                    !secret && text[value] == '[' -> value + 1
+                    nested -> nestedEnd(text, member)
+                    else -> member.end()
+                }
+                val replacement = if (secret) replacement(text, member, nested, resume) else null
                 if (replacement != null) {
                     result = (result ?: StringBuilder(text.length))
                         .append(text, copied, member.start("value"))
@@ -96,8 +103,7 @@ public object HeaderRedaction {
     }
 
     private fun replacement(text: String, member: Matcher, nested: Boolean, end: Int): String? {
-        if (!isSecret(member.group("name"))) return null
-        val quote = if (nested) member.group("value") else "\""
+        val quote = if (nested) member.group(1) + "\"" else "\""
         val masked = "$quote$REDACTED$quote"
         val start = member.start("value")
         return if (end - start == masked.length && text.startsWith(masked, start)) null else masked
@@ -143,11 +149,34 @@ public object HeaderRedaction {
         return start
     }
 
-    // The first quote with at least this many slashes ends the value, including a suffix
-    // of a longer run. Shorter runs are content, and a cut anywhere else consumes the rest.
     private fun nestedEnd(text: String, member: Matcher): Int {
         val slashes = member.end(1) - member.start(1)
-        var quote = text.indexOf('"', member.end())
+        val array = text[member.start("value")] == '['
+        return if (array) nestedArrayEnd(text, member.end(), slashes) else nestedStringEnd(text, member.end(), slashes)
+    }
+
+    // The first ']' outside the array's strings ends it. So does a quote with fewer slashes: it
+    // closes the string the array is quoted in, so the text was cut inside the array.
+    private fun nestedArrayEnd(text: String, from: Int, slashes: Int): Int {
+        var at = from
+        while (at < text.length) {
+            when (text[at]) {
+                ']' -> return at + 1
+                '"' -> {
+                    val opening = beforeSlashes(text, at)
+                    if (at - opening < slashes) return opening
+                    at = nestedStringEnd(text, at + 1, slashes)
+                }
+                else -> at++
+            }
+        }
+        return text.length
+    }
+
+    // The first quote with at least this many slashes ends the value, including a suffix
+    // of a longer run. Shorter runs are content, and a cut anywhere else consumes the rest.
+    private fun nestedStringEnd(text: String, from: Int, slashes: Int): Int {
+        var quote = text.indexOf('"', from)
         while (quote >= 0 && quote - beforeSlashes(text, quote) < slashes) {
             quote = text.indexOf('"', quote + 1)
         }

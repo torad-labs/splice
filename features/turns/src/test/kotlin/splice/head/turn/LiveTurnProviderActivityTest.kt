@@ -62,6 +62,7 @@ import splice.upstream.retry.TurnWatchdog
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
+import splice.upstream.failure.SentKey
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveTurnProviderActivityTest {
@@ -161,7 +162,7 @@ class LiveTurnProviderActivityTest {
             TearAwareEvents(rig.provider, {}).run(
                 drive,
                 body,
-                ZeroEventCapture(),
+                ZeroEventCapture(SentKey { _, _ -> true }),
                 ClientFrameEmitted { false },
             ).toList()
         }

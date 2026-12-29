@@ -151,7 +151,7 @@ internal class UpstreamRequest(
             ctx.upstreamAccepted()
             RetryOutcome.Done(block(UpstreamResponse(resp, sent = sent)))
         } else {
-            val text = UpstreamResponse(resp).bodyTextLimited(MAX_ERROR_BODY_BYTES)
+            val text = UpstreamResponse(resp, sent = sent).bodyTextLimited(MAX_ERROR_BODY_BYTES)
             recorder?.errorText(sent.mask(text))
             // Failure-handling slice 3: ONE reply, read ONCE, where its status, headers and body are all in hand.
             val reply = FailedReply(

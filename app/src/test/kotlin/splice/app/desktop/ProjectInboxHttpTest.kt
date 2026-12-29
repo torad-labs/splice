@@ -107,7 +107,9 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
         keys,
         xdg,
         clock = WallClock { now },
-        projectOrigin = ProjectOrigin { _, file, cli -> file.fileName.toString() == "$target.json" && cli == session },
+        projectOrigin = ProjectOrigin { _, file, cli ->
+            ProcessHandle.current().takeIf { file.fileName.toString() == "$target.json" && cli == session }
+        },
     )
 
     private suspend fun HttpResponse.value(name: String = "delivery"): String {

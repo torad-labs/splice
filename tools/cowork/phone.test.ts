@@ -57,11 +57,11 @@ function phone(window = false) {
   const view = (details: object) => writeFileSync(screen, JSON.stringify({ focus: "editor", draft: "", ...details }));
   const shown = () => JSON.parse(readFileSync(screen, "utf8"));
   view({ page: "other" });
-  const run = (act?: object, port?: number, flags = window ? [] : ["--now"]) => {
+  const run = (act?: object, port?: number, flags = window ? [] : ["--now"], requestId = id) => {
     const raw = act ? JSON.stringify(act) : words;
     const version = act ? "splice-cowork/act/v1" : flags.includes("--window-only") ? "splice-cowork/window/v1" : "splice-cowork/v1";
-    const signature = sign(null, Buffer.from(JSON.stringify([version, target, id, raw])), privateKey).toString("base64");
-    const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + id, ...flags];
+    const signature = sign(null, Buffer.from(JSON.stringify([version, target, requestId, raw])), privateKey).toString("base64");
+    const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + requestId, ...flags];
     const child = spawn(process.execPath, args, { env: {
       HOME: root, PATH: root, XDG_CONFIG_HOME: root, SPLICE_STATE_DIR: root, WAYLAND_DISPLAY: window ? undefined : "private",
       SPLICE_CONTROL_PORT: String(port ?? 0), SPLICE_KEY_HOLD_CMD: join(root, "key-hold"),
@@ -463,3 +463,22 @@ linux("Enter clearing the box before Send reconciles the original reply, not a s
   expect(rig.shown().submitted).toBeUndefined();
   rig.untouched();
 });
+
+for (const page of ["target", "other"]) {
+  linux(`Send now, ${page} window focused: a turn started during the window wait, then the same message lands once`, async () => {
+    const rig = phone(true);
+    const flags = ["--now", "--window-only"];
+    rig.view({ page, focused: true, clipboard: "keep", draft: page === "target" ? "" : "other words" });
+    rig.log(start("thread-update"));
+    // A signed window delivery does not have authority to interrupt an arbitrary turn.
+    // Give the exact blocker back to the signer before waiting on focus or touching the box.
+    expect(await rig.run(undefined, undefined, flags)()).toMatchObject({ status: "busy", turn: "thread-update" });
+    expect(rig.shown().submitted).toBeUndefined();
+    expect(await rig.run({ kind: "stop", turn: "thread-update" }, undefined, ["--now"], "stop-thread")()).toMatchObject({ status: "delivered" });
+    const sent = await rig.run(undefined, undefined, flags)();
+    expect(sent).toMatchObject({ status: "delivered", uuid: "reply" });
+    expect(await rig.run(undefined, undefined, flags)()).toEqual(sent);
+    expect(rig.shown()).toMatchObject({ stopped: ["thread-update"], messages: [words], clipboard: "keep" });
+    rig.untouched();
+  });
+}

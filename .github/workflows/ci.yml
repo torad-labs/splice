@@ -78,7 +78,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.3
       - name: Install collector dependencies
         if: contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         run: bun install --frozen-lockfile
@@ -263,6 +263,10 @@ jobs:
         env:
           WORKER: ${{ matrix.worker }}
         run: bun tools/gate ci worker "$WORKER"
+      # The cache this job saves serves every worker of every pull request, so it needs their test libraries too.
+      - name: Fetch every module's libraries for the shared cache
+        if: github.ref == 'refs/heads/main' && matrix.worker == 'source'
+        run: SPLICE_CI_ROOT="$GITHUB_WORKSPACE" ./gradlew -I tools/gate/ci.init.gradle --no-configuration-cache --console=plain fetchDependencies
       # The worker's own `rules` leg is the verdict. This only shows its findings on the diff, so it never fails. GitHub
       # keeps about 10 errors and 10 warnings of a step; the rest are in the log.
       - name: Annotate wall violations
@@ -350,7 +354,7 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.3
       - name: install workspaces
         run: bun install --frozen-lockfile
       - name: verify stock Bash

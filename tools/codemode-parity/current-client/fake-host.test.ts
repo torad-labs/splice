@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import * as grpc from "@grpc/grpc-js";
 import * as loader from "@grpc/proto-loader";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 
 const schema = new URL("../../../integrations/codemode/src/main/resources/splice/codemode/native/grpc/codex.code_mode.v1.proto", import.meta.url).pathname;
 const definition: any = grpc.loadPackageDefinition(loader.loadSync(schema, { keepCase: true, longs: String, enums: Number, defaults: false, oneofs: true }));
@@ -12,12 +12,15 @@ afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 async function peer(fault: string): Promise<any> {
   const child = Bun.spawn([new URL("fake-host.ts", import.meta.url).pathname], { env: { ...process.env, SPLICE_GRPC_FAULT: fault, SPLICE_GRPC_TRACE_PATH: "/dev/null" }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   cleanups.push(() => child.kill("SIGKILL"));
+  const sockets: Socket[] = [];
   const bridge = createServer(socket => {
+    sockets.push(socket);
     socket.on("data", chunk => { child.stdin.write(chunk); child.stdin.flush(); });
     void (async () => { for await (const chunk of child.stdout) socket.write(chunk); })();
   });
   await new Promise<void>(ready => bridge.listen(0, "127.0.0.1", ready));
-  cleanups.push(() => bridge.close());
+  // The client may still be sending as it closes, and the peer is killed next: nothing more may be written to it.
+  cleanups.push(() => { bridge.close(); for (const socket of sockets) socket.destroy(); });
   const client = new definition.codex.code_mode.v1.CodeModeHost(`127.0.0.1:${(bridge.address() as AddressInfo).port}`, grpc.credentials.createInsecure());
   cleanups.push(() => client.close());
   return client;

@@ -82,7 +82,8 @@ internal class TailnetLosses(
     }
 
     /** Sends [text] to [peer]. The other machine takes only so many unnamed messages a minute, so a session that ends
-     *  with many waiting has its lines sent one after another, each when there is room for it. */
+     *  with many waiting has its lines sent one after another, each when there is room for it. A line there is no room
+     *  for after [ROOM_TRIES] is given up on, so that the next one gets its turn. */
     private suspend fun tell(peer: RemotePeer, text: String) {
         val body = buildJsonObject {
             put("to", peer.target)
@@ -90,14 +91,16 @@ internal class TailnetLosses(
         }
         val reply = sending.computeIfAbsent(peer.machine) { Mutex() }.withLock {
             var answer = tailnet.send(peer.machine, body)
-            while (overRate(answer)) {
+            var tries = 1
+            while (overRate(answer) && tries < ROOM_TRIES) {
+                tries++
                 waiter.wait(ROOM_FOR_ONE_MS)
                 answer = tailnet.send(peer.machine, body)
             }
             answer
         }
         val refused = when (reply) {
-            is TailnetPeerReply.Answered -> PeerReplies.string(reply.body, "error")
+            is TailnetPeerReply.Answered -> TailnetAnswers.refusal(reply)
             is TailnetPeerReply.Unavailable -> reply.reason
         }
         val outcome = refused?.let { "could not be told its message was lost: $it" } ?: "was told its message was lost"
@@ -119,3 +122,6 @@ private const val CARRIED_KEPT = 4_096
 
 // why: the other machine's rate gives one sender a send a second (PeerLimit's 60 a minute).
 private const val ROOM_FOR_ONE_MS = 1_000L
+
+// why: room comes back a send a second, so a machine still without any after a minute is not going to say when.
+private const val ROOM_TRIES = 60

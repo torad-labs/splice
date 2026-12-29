@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.EnvReader
+import splice.core.wire.HttpStatus
 import splice.share.client.PeerDestination
 import splice.share.client.PeerDestinations
 import splice.share.client.REMOTE_POLL_MS
@@ -44,6 +45,18 @@ public interface TailnetPeerSends {
     /** A message just came from [peer], a named peer or a plain session on its machine: list it now, so a reply by
      *  its name goes back. */
     public fun heard(peer: RemotePeer)
+}
+
+/** What another machine's answer to a message says of it. */
+internal object TailnetAnswers {
+    /** Why the machine did not take the message, in its own words when it gave any; null when it took it, which its
+     *  status alone says. */
+    fun refusal(answer: TailnetPeerReply.Answered): String? =
+        if (answer.status in HttpStatus.OK..HttpStatus.MAX_SUCCESS) {
+            null
+        } else {
+            PeerReplies.string(answer.body, "error") ?: "HTTP ${answer.status}"
+        }
 }
 
 /** The real one: Tailscale names this machine and lists the owner's others, and their share listeners answer. */

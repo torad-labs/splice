@@ -114,7 +114,7 @@ internal class HeaderRules {
  *  their first delta past 90% of the turn, the whole thinking and tool input landing in its last tens of
  *  milliseconds. A streaming proxy wants each event as it is made; the bytes saved are not worth one held event. */
 private const val ACCEPT_ENCODING = "Accept-Encoding"
-private const val IDENTITY = "identity"
+private const val UNENCODED = "identity"
 
 /** Every header one upstream POST carries: the credential's auth header, then the provider's and the turn's own, merged
  *  case-insensitively, and the identity answer encoding last. One composition for every sender: a turn's attempt and the
@@ -124,7 +124,7 @@ public object UpstreamHeaders {
 
     public fun compose(creds: Credentials, extra: Map<String, String>): Map<String, String> =
         rules.dedupeCaseInsensitive(rules.authHeaders(creds) + extra)
-            .filterKeys { !it.equals(ACCEPT_ENCODING, ignoreCase = true) } + (ACCEPT_ENCODING to IDENTITY)
+            .filterKeys { !it.equals(ACCEPT_ENCODING, ignoreCase = true) } + (ACCEPT_ENCODING to UNENCODED)
 }
 
 /** What one attempt puts on the wire: the credential, the headers it adds, the body bytes, and the recorder that

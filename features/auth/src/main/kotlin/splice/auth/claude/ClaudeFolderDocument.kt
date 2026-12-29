@@ -13,8 +13,8 @@ import splice.core.util.LogSink
 import splice.upstream.credentials.TokenRenewal
 import java.nio.file.Path
 
-// why: the fields Claude Code writes in .credentials.json. splice rewrites only these three and keeps the rest of the
-// document byte for byte, so the folder stays a folder Claude Code itself could read.
+// why: the fields Claude Code writes in .credentials.json. splice rewrites only these three and keeps every other
+// field, so the folder stays a folder Claude Code itself could read.
 private const val OAUTH_FIELD = "claudeAiOauth"
 private const val ACCESS_TOKEN = "accessToken"
 private const val REFRESH_TOKEN = "refreshToken"

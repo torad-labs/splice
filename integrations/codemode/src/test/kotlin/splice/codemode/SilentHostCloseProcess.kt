@@ -35,7 +35,7 @@ internal open class SilentHostCloseProcess : Process() {
     private val requests = object : ByteArrayOutputStream() {
         override fun flush() {
             if (size() == 0) return
-            val frame = HostProtocol.parse(CodeModeWire.read(DataInputStream(ByteArrayInputStream(toByteArray()))))
+            val frame = HostProtocol.parse(CodeModeTransport.read(DataInputStream(ByteArrayInputStream(toByteArray()))))
             reset()
             val type = CodeModeFields.requiredString(frame.payload, "type")
             if (type == "session-open") {
@@ -64,12 +64,12 @@ internal open class SilentHostCloseProcess : Process() {
                 }
                 else -> CodeModeWire.completedFrame("fixture", null)
             }
-            CodeModeWire.write(writer, HostProtocol.reply(frame, reply))
+            CodeModeTransport.write(writer, HostProtocol.reply(frame, reply))
         }
     }
 
     init {
-        CodeModeWire.write(writer, CodeModeWire.readyFrame())
+        CodeModeTransport.write(writer, CodeModeWire.readyFrame())
     }
 
     fun releaseOpen() {
@@ -77,7 +77,7 @@ internal open class SilentHostCloseProcess : Process() {
         heldOpen = null
         holdEngineOpen = false
         engines.add(frame.session)
-        CodeModeWire.write(writer, HostProtocol.reply(frame, HostProtocol.count(engines.size)))
+        CodeModeTransport.write(writer, HostProtocol.reply(frame, HostProtocol.count(engines.size)))
         writeRelease.countDown()
     }
 

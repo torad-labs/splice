@@ -24,24 +24,15 @@ public class AccountOrderStore(private val file: Path) {
         encodeDefaults = true
     }
 
-    public fun order(head: String): List<String> = read().orders[head].orEmpty()
+    public fun order(head: String): List<String> = decode(text()).orders[head].orEmpty()
 
     @Synchronized
     public fun set(head: String, labels: List<String>) {
         require(head.isNotBlank())
         require(labels.none(String::isBlank) && labels.distinct().size == labels.size)
-        val document = read()
+        val previous = text()
+        val document = decode(previous)
         val next = document.copy(orders = document.orders + (head to labels.toList()))
-        val previous = if (!Files.exists(file)) {
-            null
-        } else {
-            try {
-                Files.readString(file)
-            } catch (failure: NoSuchFileException) {
-                HandledFailures.record("account_order.read_previous", failure)
-                null
-            }
-        }
         if (previous != null) {
             SecureFile.writeAtomic0600(
                 file.resolveSibling(file.fileName.toString() + ".bak"),
@@ -51,13 +42,17 @@ public class AccountOrderStore(private val file: Path) {
         SecureFile.writeAtomic0600(file, json.encodeToString(next))
     }
 
-    private fun read(): OrderDocument {
-        if (!Files.exists(file)) return OrderDocument()
+    private fun decode(text: String?): OrderDocument =
+        if (text == null) OrderDocument() else json.decodeFromString(text)
+
+    /** The file as it stands, or null when there is none. */
+    private fun text(): String? {
+        if (!Files.exists(file)) return null
         return try {
-            json.decodeFromString(Files.readString(file))
+            Files.readString(file)
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("account_order.read", failure)
-            OrderDocument()
+            null
         }
     }
 }

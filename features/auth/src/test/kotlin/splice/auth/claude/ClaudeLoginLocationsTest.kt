@@ -59,20 +59,18 @@ class ClaudeLoginLocationsTest {
 
     @Test
     fun `a provider that does not forward the Claude login has no native place`() {
-        for (auth in listOf("[providers.claude.auth]\nkind = \"api-key\"")) {
-            val topology = TopologyLoader.parse(
-                """
-                [providers.claude]
-                dialect = "anthropic-passthrough"
-                base_url = "https://api.anthropic.com"
-                $auth
-                """.trimIndent(),
-            )
-            assertEquals(
-                emptyList<ClaudeLoginLocation>(),
-                ClaudeLoginLocations(StatePaths(home.resolve("state"), homeDir = home)).read(topology),
-                auth,
-            )
-        }
+        val topology = TopologyLoader.parse(
+            """
+            [providers.claude]
+            dialect = "anthropic-passthrough"
+            base_url = "https://api.anthropic.com"
+            [providers.claude.auth]
+            kind = "api-key"
+            """.trimIndent(),
+        )
+        assertEquals(
+            emptyList<ClaudeLoginLocation>(),
+            ClaudeLoginLocations(StatePaths(home.resolve("state"), homeDir = home)).read(topology),
+        )
     }
 }

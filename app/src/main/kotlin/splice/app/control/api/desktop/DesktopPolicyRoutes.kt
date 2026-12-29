@@ -12,11 +12,9 @@
 // thread. No answer is kept by a cache.
 package splice.app.control.api.desktop
 
-import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
-import io.ktor.server.response.respondText
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -26,6 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.control.NoStoreReply
 import splice.core.util.SafeFailureText
 import splice.desktop.setup.DesktopOverrideRepair
 import splice.desktop.setup.DesktopPolicySettings
@@ -45,23 +44,24 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
     private val io = ProcessDispatchers().io()
 
     suspend fun read(call: ApplicationCall) {
-        val desktop = target() ?: return reply(call, HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
+        val desktop = target() ?: return notWired.send(call)
         val body = withContext(io) { snapshot(desktop, restart = desktop.restartPending() == true) }
-        reply(call, HttpStatusCode.OK, body)
+        NoStoreReply(HttpStatusCode.OK, body).send(call)
     }
 
     suspend fun patch(call: ApplicationCall) {
-        val desktop = target() ?: return reply(call, HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
+        val desktop = target() ?: return notWired.send(call)
         val raw = call.receiveText()
         val repair = DesktopOverrideRepair(raw, call.request.queryParameters["repair"])
         val patch = settings.patch(raw)
-            ?: return reply(call, HttpStatusCode.BadRequest, refused("expected a JSON object of policy keys"))
+            ?: return NoStoreReply(HttpStatusCode.BadRequest, refused("expected a JSON object of policy keys"))
+                .send(call)
         patch.refusal()?.let { why ->
             val keys = JsonObject(patch.refused.mapValues { JsonPrimitive(it.value) })
-            return reply(call, HttpStatusCode.BadRequest, JsonObject(refused(why) + ("keys" to keys)))
+            return NoStoreReply(HttpStatusCode.BadRequest, JsonObject(refused(why) + ("keys" to keys))).send(call)
         }
         val answer = mutation.withLock { withContext(io) { changed(desktop, patch, repair) } }
-        reply(call, answer.status, answer.body)
+        answer.send(call)
     }
 
     /** [patch] kept and published, answered with the policy after it; or refused with nothing changed. */
@@ -69,12 +69,12 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
         desktop: DesktopPolicyTarget,
         patch: DesktopPolicySettings.Edits,
         repair: DesktopOverrideRepair,
-    ): Answer {
+    ): NoStoreReply {
         val store = desktop.policyLayers.overrides
-            ?: return Answer(HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
+            ?: return notWired
         val read = store.read()
         repair.conflict(store.file, (read as? PolicyOverridesRead.Unreadable)?.why)?.let {
-            return Answer(HttpStatusCode.Conflict, it)
+            return NoStoreReply(HttpStatusCode.Conflict, it)
         }
         val held = (read as? PolicyOverridesRead.Held)?.values ?: JsonObject(emptyMap())
         val answer = saved(desktop, patch.applyTo(held), patch)
@@ -86,19 +86,19 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
         desktop: DesktopPolicyTarget,
         values: JsonObject,
         patch: DesktopPolicySettings.Edits,
-    ): Answer {
+    ): NoStoreReply {
         try {
             desktop.policyLayers.overrides?.write(values)
         } catch (failure: IOException) {
             val why = "the Desktop policy was not saved: ${SafeFailureText.render(failure)}"
-            return Answer(HttpStatusCode.InternalServerError, refused(why))
+            return NoStoreReply(HttpStatusCode.InternalServerError, refused(why))
         }
         val published = try {
             desktop.publishPolicy(patch.reset)
         } catch (failure: IOException) {
             val why = "the policy is saved, but Claude Desktop was not given it: ${SafeFailureText.render(failure)}; " +
                 "splice tries again the next time it publishes the configuration"
-            return Answer(HttpStatusCode.InternalServerError, refused(why))
+            return NoStoreReply(HttpStatusCode.InternalServerError, refused(why))
         }
         val restart = (published ?: 0) > 0 || desktop.restartPending() == true
         val count = published?.let(::JsonPrimitive) ?: JsonNull
@@ -107,7 +107,7 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
             put("applied", JsonArray(patch.applied.map(::JsonPrimitive)))
             if (patch.refused.isNotEmpty()) put("keys", JsonObject(patch.refused.mapValues { JsonPrimitive(it.value) }))
         }
-        return Answer(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + result))
+        return NoStoreReply(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + result))
     }
 
     private suspend fun snapshot(desktop: DesktopPolicyTarget, restart: Boolean): JsonObject {
@@ -115,15 +115,10 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
         return settings.snapshot(desktop.policyLayers, read, restart, desktop.gatewayModels())
     }
 
-    /** A status and the body it is answered with. */
-    private data class Answer(val status: HttpStatusCode, val body: JsonObject)
+    private val notWired: NoStoreReply
+        get() = NoStoreReply(HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
 
     private fun refused(why: String): JsonObject = buildJsonObject { put("error", why) }
-
-    private suspend fun reply(call: ApplicationCall, status: HttpStatusCode, body: JsonObject) {
-        call.response.headers.append("Cache-Control", "no-store")
-        call.respondText(body.toString(), ContentType.Application.Json, status)
-    }
 }
 
 // What the routes answer before the daemon has wired its Desktop part.

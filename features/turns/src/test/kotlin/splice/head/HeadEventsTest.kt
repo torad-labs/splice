@@ -42,8 +42,6 @@ import splice.core.session.ActivityAction
 import splice.core.session.HeadEvents
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
-import splice.core.usage.QuotaSnapshot
-import splice.core.usage.QuotaWindow
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.perf.PerfStats
@@ -218,8 +216,8 @@ private class Rig(root: Path, private val credentialsPresent: Boolean = true) {
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
 
     init {
-        primaryQuota.record(quota(10.0))
-        backupQuota.record(quota(37.0))
+        primaryQuota.record(plusPlanQuota(10.0))
+        backupQuota.record(plusPlanQuota(37.0))
     }
 
     suspend fun start() {
@@ -258,15 +256,8 @@ private class Rig(root: Path, private val credentialsPresent: Boolean = true) {
         }
     }
 
-    private fun turnRows() = rowLines().map { Json.parseToJsonElement(it).jsonObject }.filter { "local_step" !in it }
-
-    /** Only newline-terminated rows: the writer appends asynchronously, so the last line can still be mid-write,
-     *  and a reader of an append-only log takes a row once its newline is there. */
-    private fun rowLines(): List<String> {
-        if (!Files.exists(perfFile)) return emptyList()
-        val text = Files.readString(perfFile)
-        return text.substring(0, text.lastIndexOf('\n') + 1).lines().filter { it.isNotBlank() }
-    }
+    private fun turnRows() =
+        wholeRows(perfFile).map { Json.parseToJsonElement(it).jsonObject }.filter { "local_step" !in it }
 
     suspend fun close() {
         head.stop()
@@ -283,15 +274,6 @@ private class Rig(root: Path, private val credentialsPresent: Boolean = true) {
             cooldown = RateLimitCooldown(ProcessElapsedNow()),
             credentialPresent = credentialsPresent,
         )
-
-    private fun quota(used: Double): QuotaSnapshot {
-        val reset = System.currentTimeMillis() / 1_000L + 3_600L
-        return QuotaSnapshot(
-            fiveHour = QuotaWindow(used, reset, 18_000L),
-            sevenDay = QuotaWindow(20.0, reset + 82_800L, 604_800L),
-            plan = "plus",
-        )
-    }
 
     private fun provider(): CodexProvider = CodexProvider(
         tuning = ProviderTuning(

@@ -60,11 +60,15 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
         if (isSelf(ready.snap, ready.caller, ready)) {
             return PeerReplies.refuse(HttpStatusCode.Conflict, "the target is this peer itself")
         }
+        val seen = store.snapshot
         val stopped = ready.bridge.stopSeat(ready.seatName)
         if (!stopped.ok) {
             return PeerReplies.unavailable(HttpStatusCode.BadGateway, stopped.error ?: "could not stop seat session")
         }
-        val retiredName = ready.peer?.name?.takeIf { store.revoke(it) }
+        // The stop takes a while: a peer registered under the name, or moved to another seat, since then stays.
+        val retiredName = ready.peer?.name?.takeIf { name ->
+            store.revoke(name) { now -> samePeerAndSeat(name, seen, now) }
+        }
         if (retiredName != null) {
             parts.helpers?.stop(retiredName)
             parts.log("[peers] stopped seat '${LogSafe.str(ready.seatName)}' and retired ${LogSafe.str(retiredName)}\n")
@@ -78,6 +82,11 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
             },
         )
     }
+
+    private fun samePeerAndSeat(name: String, seen: PeerSnapshot, now: PeerSnapshot): Boolean =
+        now.peers[name]?.sessionId == seen.peers[name]?.sessionId &&
+            now.nativeOwners[name] == seen.nativeOwners[name] &&
+            now.labels[name]?.seat == seen.labels[name]?.seat
 
     private suspend fun executeResume(ready: SessionTarget.Ready, arguments: JsonObject): PeerAnswer {
         val session = JsonScalars.str(arguments, "session")?.trim()?.takeIf(String::isNotEmpty)

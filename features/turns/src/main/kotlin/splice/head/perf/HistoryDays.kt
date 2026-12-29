@@ -97,6 +97,11 @@ public class HistoryDays(private val zone: ZoneId = ZoneId.systemDefault()) {
     internal fun held(stateDir: Path, archiveDir: Path): HistoryHeld = synchronized(scanLock) {
         val failures = ArrayList<String>()
         val files = records(stateDir, failures) + records(archiveDir, failures)
+        // Only a listing that was whole says which files are gone.
+        if (failures.isEmpty()) {
+            val present = files.mapTo(HashSet()) { "$it" }
+            cached.keys.removeIf { seen -> seen.substringBefore('\u0000') !in present }
+        }
         val merged = MinuteBuilder()
         files.forEach { file -> tally(file, failures).into(merged) }
         val minutes = merged.build()

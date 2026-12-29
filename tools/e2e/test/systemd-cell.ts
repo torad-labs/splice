@@ -118,7 +118,8 @@ export class SupervisorCells {
           NONCE: randomUUID(), OTHER_NONCE: randomUUID(),
         },
         script: prelude + script,
-        timeoutMs: 270_000,
+        // Ends a cell that hangs. A slow runner has needed four times the usual minute and a half.
+        timeoutMs: 900_000,
       });
       if (res.code !== 0) {
         const managerLog = join(cell.hostOut, "systemd-user.err");

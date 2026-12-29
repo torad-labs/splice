@@ -151,7 +151,7 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
      *  folders, so absence is quiet; any other filesystem failure is still a handled failure. */
     private fun real(path: Path): Path? = when (val resolved = PathProbe.resolution(path)) {
         is PathResolution.Found -> resolved.path
-        PathResolution.Absent -> null
+        is PathResolution.Absent -> null
         is PathResolution.Failed -> {
             HandledFailures.record("seatd_on_machine.real_path", resolved.failure)
             null

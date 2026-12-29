@@ -5,7 +5,6 @@
 package splice.storage.io
 
 import splice.core.util.HandledFailures
-import splice.core.util.LogSink
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
@@ -18,7 +17,7 @@ import java.nio.file.attribute.FileTime
 public sealed class PathResolution {
     public data class Found(public val path: Path) : PathResolution()
 
-    public data object Absent : PathResolution()
+    public data class Absent(public val failure: NoSuchFileException) : PathResolution()
 
     public data class Failed(public val failure: IOException) : PathResolution()
 }
@@ -39,8 +38,7 @@ public object PathProbe {
     public fun resolution(path: Path): PathResolution = try {
         PathResolution.Found(path.toRealPath())
     } catch (failure: NoSuchFileException) {
-        HandledFailures.record("path_probe.resolution_absent", failure, LogSink {})
-        PathResolution.Absent
+        PathResolution.Absent(failure)
     } catch (failure: IOException) {
         PathResolution.Failed(failure)
     }

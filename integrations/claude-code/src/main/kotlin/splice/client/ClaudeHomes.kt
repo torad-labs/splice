@@ -26,7 +26,7 @@ import kotlin.io.path.name
 internal class RealPathOrSelf {
     operator fun invoke(path: Path): Path = when (val resolved = PathProbe.resolution(path)) {
         is PathResolution.Found -> resolved.path
-        PathResolution.Absent -> path
+        is PathResolution.Absent -> path
         is PathResolution.Failed -> {
             HandledFailures.record("claude_homes.real_path", resolved.failure)
             path

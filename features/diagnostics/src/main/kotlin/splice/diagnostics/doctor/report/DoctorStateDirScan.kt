@@ -38,7 +38,9 @@ internal class DoctorStateDirScan(private val root: Path) {
             root.toRealPath()
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("doctor_state_dir_scan.root_absent", failure)
-            return StateDirUsage(sizeBytes = 0L, fileCount = 0, oldest = null, unreadable = 0)
+            // A link whose target is gone is a state dir that cannot be read, not one that was never made.
+            val unreadable = if (Files.isSymbolicLink(root)) 1 else 0
+            return StateDirUsage(sizeBytes = 0L, fileCount = 0, oldest = null, unreadable = unreadable)
         } catch (failure: IOException) {
             // The root exists but cannot be resolved (a parent without search permission): one
             // unreadable entry, never the empty footprint an absent dir reports.

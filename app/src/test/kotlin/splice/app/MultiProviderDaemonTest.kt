@@ -37,12 +37,15 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
-/** A minimal OpenAI Chat Completions upstream (records the auth header the daemon sent). */
+/** One request the chat upstream received: where it went and the auth header it carried. */
+private data class ChatAsked(val path: String, val authorization: String?)
+
+/** A minimal OpenAI Chat Completions upstream (records the auth header the daemon sent, and where). */
 private class ChatUpstream {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val pool = Executors.newCachedThreadPool()
     val baseUrl get() = "http://127.0.0.1:${server.address.port}"
-    val auths = mutableListOf<String>()
+    val asked = CopyOnWriteArrayList<ChatAsked>()
 
     init {
         server.executor = pool
@@ -56,7 +59,7 @@ private class ChatUpstream {
     }
 
     private fun handle(ex: HttpExchange) {
-        ex.requestHeaders.getFirst("Authorization")?.let { auths.add(it) }
+        asked.add(ChatAsked(ex.requestURI.path, ex.requestHeaders.getFirst("Authorization")))
         val _ = ex.requestBody.readBytes() // drain the request; content is irrelevant
         ex.responseHeaders.add("Content-Type", "text/event-stream")
         ex.sendResponseHeaders(200, 0)
@@ -346,6 +349,7 @@ class MultiProviderDaemonTest {
 
     @Test
     fun `the openrouter head is wired as openai-chat, its turn hits the chat upstream with its key`() = runBlocking {
+        val before = chatMock.asked.size
         val sse = client.post("http://127.0.0.1:$chatPort/v1/messages") {
             header("Content-Type", "application/json")
             header("Authorization", "Bearer $key")
@@ -356,7 +360,9 @@ class MultiProviderDaemonTest {
         }.bodyAsText()
         assertTrue(sse.contains("hi from chat")) // the chat translator drove the turn
         assertTrue(sse.contains("event: message_stop"))
-        assertTrue(chatMock.auths.any { it == "Bearer or-daemon-key" }) // openrouter's api key, not codex's
+        // The turn itself carries openrouter's api key, not codex's; the daemon's other requests are not this turn.
+        val turns = chatMock.asked.drop(before).filter { it.path.endsWith("/chat/completions") }
+        assertEquals(setOf("Bearer or-daemon-key"), turns.map { it.authorization }.toSet())
     }
 
     @Test

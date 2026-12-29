@@ -119,6 +119,9 @@ class PooledAccountHoldPersistenceTest {
         val again = requireNotNull(pools.build(wired, trackers(tmp), files.forPool("head", wired)))
 
         assertEquals(0L, again.providerResetForMs, "the new login is not held, so the command is not out of logins")
+        assertEquals("backup", chosen(again).label, "the new login serves")
+        val primary = again.members.single { it.label == "primary" }
+        assertTrue(primary.cooldown.providerUnavailableForMs() > 0L, "the login that stayed is still held")
     }
 }
 

@@ -141,6 +141,7 @@ internal class ModFolderWatch(
     }
 
     private fun withdrawFrom(path: Path): Unit = synchronized(runner) {
+        if (stopped) return
         roster.values.filter { ours(it) && it.mod.source == path.toString() }.forEach(::withdraw)
     }
 
@@ -250,11 +251,12 @@ internal class ModFolderWatch(
         }
     }
 
-    /** Fences the watch for good and withdraws its packages, which no later look would. */
-    fun release(): List<ModSupervisor> = synchronized(runner) {
+    /** Fences the watch for good and withdraws its packages, which no later look would. Called under the runner lock
+     *  its folder is let go in: the packages are found by their folder, so a later watch of it must not have begun. */
+    fun release(): List<ModSupervisor> {
         val held = fence()
         roster.values.filter(::ours).forEach(::withdraw)
-        held + retiring
+        return held + retiring
     }
 
     fun fence(): List<ModSupervisor> {

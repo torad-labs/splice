@@ -10,6 +10,7 @@ import splice.mods.install.ModProject
 import splice.mods.install.ProjectModFiles
 import splice.storage.config.StatePaths
 import java.nio.file.Path
+import java.util.function.Supplier
 
 // why: each served project polls its folder; bound the scanners one daemon runs.
 private const val MAX_PROJECT_FOLDERS = 64
@@ -23,6 +24,9 @@ internal class ModFolderWatches(
     private val log: LogSink,
 ) {
     fun open(source: ModFolderSource): ModFolderWatch = ModFolderWatch(source, runner, installed, roster, catalog, log)
+
+    /** Runs [change] while no watch publishes or withdraws a package. */
+    fun <T> locked(change: Supplier<T>): T = synchronized(runner) { change.get() }
 }
 
 /** Each trusted project's `.splice/mods`, watched as the global folder is from the first session served there. */
@@ -67,26 +71,30 @@ public class ModProjectFolders internal constructor(
     internal suspend fun join(): Unit = synchronized(folders) { folders.values.toList() }.forEach { it.job?.join() }
 
     private fun watch(root: Path): ModFolderWatch? {
-        var idle: List<ModFolderWatch> = emptyList()
-        val opened = synchronized(folders) {
-            val running = scope ?: return null
-            folders[root]?.let { return it }
-            if (folders.size >= MAX_PROJECT_FOLDERS) {
-                idle = folders.keys.filter { !projects.served(it) }.mapNotNull(folders::remove)
-            }
-            if (folders.size >= MAX_PROJECT_FOLDERS) {
-                log("[mods] not serving ${root.fileName}: too many projects\n")
-                null
-            } else {
-                val source = ModFolderSource(paths, ProjectModFiles(root, paths, projects), ModProject(root, projects))
-                watches.open(source).also {
-                    folders[root] = it
-                    it.start(running)
-                }
-            }
-        }
-        // Not under the lock on the folders: the runner takes that one while it holds its own.
-        idle.flatMap(ModFolderWatch::release).distinct().forEach { it.stop("idle") }
+        val idle = mutableListOf<ModSupervisor>()
+        // The runner's lock first, as its own fence takes them. A folder is let go and its packages withdrawn under
+        // both, so one served again meanwhile is watched anew only after that.
+        val opened = watches.locked { synchronized(folders) { open(root, idle) } }
+        idle.distinct().forEach { it.stop("idle") }
         return opened
+    }
+
+    /** The watch of [root], opened where it has none; [idle] takes what the folders let go for it leave to stop. */
+    private fun open(root: Path, idle: MutableList<ModSupervisor>): ModFolderWatch? {
+        val running = scope ?: return null
+        folders[root]?.let { return it }
+        if (folders.size >= MAX_PROJECT_FOLDERS) {
+            val unused = folders.keys.filter { !projects.served(it) }
+            unused.mapNotNull(folders::remove).flatMapTo(idle, ModFolderWatch::release)
+        }
+        if (folders.size >= MAX_PROJECT_FOLDERS) {
+            log("[mods] not serving ${root.fileName}: too many projects\n")
+            return null
+        }
+        val source = ModFolderSource(paths, ProjectModFiles(root, paths, projects), ModProject(root, projects))
+        return watches.open(source).also {
+            folders[root] = it
+            it.start(running)
+        }
     }
 }

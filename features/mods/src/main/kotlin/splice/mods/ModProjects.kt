@@ -187,16 +187,20 @@ public class ModProjects(
      *  its main checkout, so sessions in every worktree share one project. */
     public fun serve(root: Path): Boolean {
         val real = PathProbe.real(root)
-        val target = projectRoot(real)
-        if (!trusted(real, target)) return false
+        // One at a time from finding the project to counting it: of two sibling worktrees first used together, the
+        // second then finds the first.
+        val begun = synchronized(this) {
+            val target = projectRoot(real)
+            if (!trusted(real, target)) return false
+            target.takeIf(::begins)
+        }
         // Told outside this lock: a listener stops the mods of projects let go, and a mod that is ending holds its own
         // lock as it asks for its name here.
-        if (begins(target)) listeners.forEach { it(target) }
+        if (begun != null) listeners.forEach { it(begun) }
         return true
     }
 
     /** Counts a use of [target]; whether that is what starts serving it. */
-    @Synchronized
     private fun begins(target: Path): Boolean {
         val now = clock()
         if (used.put(target, now)?.let { now - it < PROJECT_IDLE_MS } == true) return false

@@ -37,12 +37,15 @@ public const val CONSOLE_NO_BROWSER: String = "--no-browser"
 // A daemon busy with turns still hands out a code well inside this.
 private const val MINT_MS = 10_000
 
+/** How far opening the console got: the browser took the page, only the page is there to open, or neither. A browser
+ *  that took it may still never sign in, so none of these says the console is signed in. */
+internal enum class ConsoleOpened { BROWSER, PAGE_ONLY, NOTHING }
+
 internal class ConsoleCommand(
     browser: BrowserOpener? = null,
     private val out: TerminalOutput,
-    browserOut: TerminalOutput = out,
 ) {
-    private val browser: BrowserOpener = browser ?: SystemBrowserOpener(browserOut)
+    private val browser: BrowserOpener = browser ?: SystemBrowserOpener(out)
     private val json = SpliceJson.ignoreUnknown
 
     /** What a code may be made of before it goes into the page: URL-safe characters only, so no answer, whoever sent
@@ -56,23 +59,24 @@ internal class ConsoleCommand(
             out.line("splice: the daemon isn't running and couldn't be started.")
             return false
         }
-        return openOn(port, local.mgmtKey(), TopologyStatePaths(env).current().stateDir, openBrowser)
+        val stateDir = TopologyStatePaths(env).current().stateDir
+        return openOn(port, local.mgmtKey(), stateDir, openBrowser) != ConsoleOpened.NOTHING
     }
 
-    public fun openOn(port: Int, key: MgmtKeyRead, stateDir: Path, openBrowser: Boolean): Boolean {
+    public fun openOn(port: Int, key: MgmtKeyRead, stateDir: Path, openBrowser: Boolean): ConsoleOpened {
         // The pages earlier splices wrote carry the management key itself: none outlives a run, whatever it comes to.
         listOf(CONSOLE_LAUNCH_PAGE, DASHBOARD_PAGE).forEach { Files.deleteIfExists(stateDir.resolve(it)) }
         val url = "http://127.0.0.1:$port"
-        val code = codeFor(url, key) ?: return false
+        val code = codeFor(url, key) ?: return ConsoleOpened.NOTHING
         val page = launchPage(stateDir, url, code)
         val where = "this page in a browser within two minutes to sign in. It signs in one browser, once: " +
             page.toUri()
-        when {
-            openBrowser && browser.openPage(page) -> out.line("splice: opened the console at $url")
-            openBrowser -> out.line("splice: no browser opened. Open $where")
-            else -> out.line("splice: open $where")
+        if (openBrowser && browser.openPage(page)) {
+            out.line("splice: opened the console at $url")
+            return ConsoleOpened.BROWSER
         }
-        return true
+        out.line(if (openBrowser) "splice: no browser opened. Open $where" else "splice: open $where")
+        return ConsoleOpened.PAGE_ONLY
     }
 
     /** A single-use code for the management key on disk, or null, with the reason said, when there is no key to ask

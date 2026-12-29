@@ -37,7 +37,6 @@ import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
 import splice.core.auth.RefreshAttempt
 import splice.core.parse.AnthropicParse
-import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.provider.muse.MuseKeyMintCall
 import splice.provider.muse.MuseMintAttempt
@@ -49,7 +48,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.function.Supplier
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.seconds
 
 private const val RUNS = 300
 private const val MUSE = "claude-muse"
@@ -91,12 +89,7 @@ private val CLIENT_MCP = listOf(
 )
 
 /** MCP tools a server brings mid-conversation, as the Claude Docs server did on Oct 27. */
-private val ADDED_MCP = listOf(
-    "mcp__claude_ai_Claude_Docs__batch",
-    "mcp__claude_ai_Claude_Docs__guide",
-    "mcp__claude_ai_Claude_Docs__update",
-    "mcp__figma__get_design",
-)
+private val ADDED_MCP = DocsServer.ADDED + "mcp__figma__get_design"
 
 /** One generated request, the tools its conversation holds at its end (each with its schema's property names), the
  *  same request with every tool_addition and tool_removal block taken out, and the conversation's first request. */
@@ -379,23 +372,7 @@ private class ToolChangeHeads(root: Path, scope: CoroutineScope) {
             museArm = MuseResponsesArm(paths, log, scope, noMint),
         )
         val config = ConfigService(paths, envReader = { null })
-        providers = MODELS.keys.associateWith { key ->
-            val head = topology.heads.getValue(key)
-            val provider = topology.providers.getValue(head.provider)
-            assembly.buildProvider(
-                ProviderBuild(
-                    key = key,
-                    head = head,
-                    providerCfg = provider,
-                    catalog = provider.catalogFor(head),
-                    faultPlan = UpstreamFaultPlan(
-                        watchdog = WatchdogBudget(30.seconds, 30.seconds, 60.seconds),
-                        loginCommand = "$key login",
-                    ),
-                    cfg = config.getConfig(key),
-                ),
-            ).provider
-        }
+        providers = assembly.providersOf(MODELS.keys, topology, config)
     }
 
     /** The request [head] would send upstream for Claude Code's [body]. */

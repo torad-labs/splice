@@ -57,11 +57,12 @@ internal class ChatFinalToolFold(private val toolCalls: ChatToolCalls) {
             toolCalls.completeOpenedArgs(echoed, args, sink)
             return
         }
-        // Pending slot from deltas that never carried a name — adopt the echo's name, and the rest of its
-        // arguments (all of them when the deltas buffered none: name AND args both final-only, finding 3).
+        // Pending slot from deltas that never carried a name: take the rest of the echo's arguments (all of them when
+        // the deltas buffered none, finding 3), whether or not the echo names the tool, since the flush opens a call
+        // nobody named under the "tool" fallback with the arguments held here.
+        toolCalls.completePendingArgs(pending, args)
         if (name.isNotEmpty() && pending.name.isEmpty()) {
             pending.name = name
-            toolCalls.completePendingArgs(pending, args)
             toolCalls.openPendingTool(echoed, pending, sink)
         }
     }

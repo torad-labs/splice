@@ -40,7 +40,7 @@ internal class NativeCodexMcpRpcSession(
     private val log: LogSink,
 ) {
     private val json: Json = Json
-    private val lines = McpChildLines(process.inputStream.bufferedReader(StandardCharsets.UTF_8))
+    private val lines = McpChildLines(process.inputStream)
     private val writer: BufferedWriter = process.outputStream.bufferedWriter(StandardCharsets.UTF_8)
     private val ownedProcess = NativeCodexMcpOwnedProcess(log)
     private val closed = AtomicBoolean(false)

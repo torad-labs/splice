@@ -84,6 +84,14 @@ public class McpHarnessDiscovery(
         return ExecutablePath().find(AGY_BINARY, env) != null
     }
 
+    /** The harnesses whose file has a server turned on that is splice's own, as harness sync writes one. */
+    public fun syncedHarnesses(): Set<McpHarness> = buildSet {
+        val agy = readJsonObject(agyConfigFile())?.get(DISCOVERY_SERVERS_KEY) as? JsonObject
+        val agyServers = agy?.values.orEmpty().filterIsInstance<JsonObject>().filterNot(normalizer::isDisabled)
+        if (agyServers.any(normalizer::isSpliceLoopbackEntry)) add(McpHarness.AGY)
+        if (codexEntries(codexConfigFile()).values.any(normalizer::isSpliceLoopbackEntry)) add(McpHarness.CODEX)
+    }
+
     /** Discovers all user MCP servers from [sources] in priority order. */
     public fun discover(sources: List<McpImportSource> = defaultSources()): List<DiscoveredMcpServer> =
         sources.flatMap(::discoverSource)
@@ -113,22 +121,26 @@ public class McpHarnessDiscovery(
         }
     }
 
-    private fun readCodexServers(file: Path): List<DiscoveredMcpServer> {
-        if (!Files.isRegularFile(file)) return emptyList()
+    /** The servers turned on in the Codex config [file], by name. */
+    private fun codexEntries(file: Path): Map<String, JsonObject> {
+        if (!Files.isRegularFile(file)) return emptyMap()
         val text = try {
             Files.readString(file)
         } catch (failure: IOException) {
             HandledFailures.record("mcp_harness_discovery.read_codex_config", failure)
-            return emptyList()
+            return emptyMap()
         }
-        return codexToml.parse(text).entries.mapNotNull { (name, entry) ->
+        return codexToml.parse(text)
+    }
+
+    private fun readCodexServers(file: Path): List<DiscoveredMcpServer> =
+        codexEntries(file).entries.mapNotNull { (name, entry) ->
             if (name == PEER_MCP_SERVER || normalizer.isSpliceLoopbackEntry(entry)) {
                 null
             } else {
                 DiscoveredMcpServer(name, McpImportSource.CODEX, file, entry)
             }
         }
-    }
 
     private fun readJsonObject(file: Path): JsonObject? {
         if (!Files.isRegularFile(file)) return null

@@ -184,9 +184,12 @@ describe("qualification multi-item admission guard (not product parity)", () => 
   });
   test("rejects second execution held until terminal and a late first callback result", () => {
     const held = batchObservation(); held.upstreamRequests[0]!.nativeInput[4].output[2].text = "native-batch-second-epoch:3001";
-    expect(() => assertNativeBatch(held)).toThrow();
-    const late = batchObservation(); late.marks[late.marks.length - 2] = { event: "client_callback_result_received", epochMs: 3001 };
-    expect(() => assertNativeBatch(late)).toThrow();
+    expect(() => assertNativeBatch(held)).toThrow("second source execution was held until the response terminal");
+    const late = batchObservation(); late.marks.find(mark => mark.results?.[0]?.tool_use_id === "callback-once")!.epochMs = 3001;
+    expect(() => assertNativeBatch(late)).toThrow("Read callback preceded acceptance of the first script's Bash result");
+    late.marks.find(mark => mark.frame?.content_block?.name === "Read")!.epochMs = 3002;
+    late.marks.find(mark => mark.results?.[0]?.tool_use_id === "callback-read")!.epochMs = 3003;
+    expect(() => assertNativeBatch(late)).toThrow("fixture did not return the first callback before the held response terminal");
   });
   test("rejects retried sources, a short hold, or an effect after terminal", () => {
     const retried = batchObservation(); retried.scriptAttempts = 2;
@@ -233,6 +236,8 @@ describe("qualification worker-loss guard (not product parity)", () => {
     expect(() => assertCandidateWorkerLoss(success)).toThrow();
     const unmatched = workerLossTrace(); unmatched[2]!.frame.id = 8;
     expect(() => assertCandidateWorkerLoss(unmatched)).toThrow();
+    const [kill, wait, reply] = workerLossTrace();
+    expect(() => assertCandidateWorkerLoss([kill!, reply!, wait!])).toThrow("did not serialize its worker-loss operation response");
   });
 });
 

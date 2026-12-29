@@ -5,12 +5,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.UserHome
-import splice.core.terminal.TerminalOutput
-import splice.daemonclient.DaemonHealth
-import splice.storage.config.RunningJar
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -27,30 +21,14 @@ class BootLogAbsenceTest {
     fun `an unreadable boot log is said, not swallowed`(@TempDir tmp: Path) {
         Files.createDirectories(tmp.resolve(".splice"))
         Files.writeString(tmp.resolve(".splice").resolve("logs"), "not a directory")
-        val printed = withHomeCapturingStdout(tmp) { spawn().printBootLogTail() }
+        val printed = BootLogRig.printedFrom(tmp)
         assertTrue(printed.contains("boot log"), printed)
         assertTrue(printed.contains("unreadable"), printed)
     }
 
     @Test
     fun `a genuinely absent boot log stays quiet`(@TempDir tmp: Path) {
-        val printed = withHomeCapturingStdout(tmp) { spawn().printBootLogTail() }
+        val printed = BootLogRig.printedFrom(tmp)
         assertEquals("", printed)
-    }
-
-    private fun spawn() = DaemonSpawn(TerminalOutput(::println), DaemonHealth(), RunningJar { null })
-
-    private fun withHomeCapturingStdout(home: Path, block: () -> Unit): String {
-        val savedOut = System.out
-        val out = ByteArrayOutputStream()
-        try {
-            UserHome.within(home) {
-                System.setOut(PrintStream(out, true))
-                block()
-            }
-        } finally {
-            System.setOut(savedOut)
-        }
-        return out.toString()
     }
 }

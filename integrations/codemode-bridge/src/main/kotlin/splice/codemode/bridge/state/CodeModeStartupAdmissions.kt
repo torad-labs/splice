@@ -85,7 +85,7 @@ internal class CodeModeStartupAdmissions(
         val admittedGeneration = entries.remove(record.id)
         val rejected = admittedGeneration != generation || record !in records || record.error != null
         if (rejected) {
-            cleanup.rejected(cell)
+            cleanup.dispose(cell)
             if (record in records) {
                 CodeModeRecordErrors.replace(
                     record,
@@ -103,7 +103,7 @@ internal class CodeModeStartupAdmissions(
                 store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
             } catch (failure: CodeModePersistenceException) {
                 record.update { copy(phase = CodeModePhase.LOST) }
-                cleanup.rejected(cell)
+                cleanup.dispose(cell)
                 throw failure
             }
             cells[record.id] = cell

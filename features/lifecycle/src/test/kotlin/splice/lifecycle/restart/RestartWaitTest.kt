@@ -145,10 +145,11 @@ internal class RestartWaitTest : UnitRestartRig() {
     }
 
     private val shutdowns = AtomicInteger()
+    private val waits = SupervisorJob()
 
     /** The daemon's restart routes over [compactions], on a scope that runs a wait at once, in the caller. */
     private fun ApplicationTestBuilder.mount(compactions: CompactionsInFlight) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val scope = CoroutineScope(waits + Dispatchers.Unconfined)
         val log = LogSink { lines += it }
         val routes = DaemonRoutes(DaemonRestarts(RestartAfterCompactions(compactions, scope, log, pollMs = 1)))
         routing {
@@ -157,6 +158,12 @@ internal class RestartWaitTest : UnitRestartRig() {
                 routes.restartJson(call, { shutdowns.incrementAndGet() }, { true })
             }
         }
+    }
+
+    /** Asks for a restart and lets the wait it started end: an answer may reach the client before that. */
+    private suspend fun ApplicationTestBuilder.restarted() {
+        client.post("/api/daemon/restart")
+        waits.children.forEach { it.join() }
     }
 
     private suspend fun ApplicationTestBuilder.status(): String =
@@ -173,7 +180,7 @@ internal class RestartWaitTest : UnitRestartRig() {
     fun `a wait that ends at once drains the daemon`() = testApplication {
         val read = once(CompactionSlot("a", 1))
         mount { read() }
-        client.post("/api/daemon/restart")
+        restarted()
         assertEquals("draining", status())
         assertEquals(1, shutdowns.get())
     }
@@ -188,7 +195,7 @@ internal class RestartWaitTest : UnitRestartRig() {
                 override fun hold(forMs: Long, heads: Collection<String>?): String? = error("the gate is closed")
             },
         )
-        client.post("/api/daemon/restart")
+        restarted()
         assertEquals("idle", status())
         assertTrue(lines.any { "the wait for compactions failed" in it }, "$lines")
         client.post("/api/daemon/restart")

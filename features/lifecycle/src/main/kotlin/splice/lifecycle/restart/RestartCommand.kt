@@ -57,9 +57,9 @@ public class RestartCommand(
 
     /** [expectedVersion] is what the restarted daemon must report: this CLI's own, or the release an
      *  upgrade just activated (the old CLI running `splice upgrade` is not the version coming up).
-     *  [waitForCompactions] false is the upgrade's own call, which has waited already; [now] waits for none either. [sockets] hands
-     *  splice's ports to systemd before a restart through splice.service, so that restart and every later one queue
-     *  the requests that arrive while the daemon is down (ListenerSockets). */
+     *  [waitForCompactions] false is the upgrade's own call, which has waited already; [now] waits for none either.
+     *  [sockets] hands splice's ports to systemd before a restart through splice.service, so that restart and every
+     *  later one queue the requests that arrive while the daemon is down (ListenerSockets). */
     public fun restart(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,

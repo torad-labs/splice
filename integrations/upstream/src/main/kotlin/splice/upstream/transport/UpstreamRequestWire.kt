@@ -104,8 +104,8 @@ internal class HeaderRules {
             .toMap()
 }
 
-/** Every upstream answer is asked for uncompressed, whatever a provider's headers say: it is merged last, so
- *  a configured Accept-Encoding cannot replace it. splice decodes no content encoding itself, and OkHttp
+/** Every upstream answer is asked for uncompressed, whatever a provider's headers say: every other Accept-Encoding,
+ *  in any casing, is dropped before this one is added. splice decodes no content encoding itself, and OkHttp
  *  inflates only an encoding it asked for, so a configured gzip would hand raw gzip to the event parser.
  *  With no Accept-Encoding of ours, OkHttp's BridgeInterceptor asks for gzip on its own and inflates the
  *  answer out of sight of the trace.
@@ -113,7 +113,8 @@ internal class HeaderRules {
  *  compressed blocks, not one event at a time. On Oct 2, 12 to 27 percent of Claude-head turns an hour had
  *  their first delta past 90% of the turn, the whole thinking and tool input landing in its last tens of
  *  milliseconds. A streaming proxy wants each event as it is made; the bytes saved are not worth one held event. */
-private val IDENTITY_RESPONSE = mapOf("Accept-Encoding" to "identity")
+private const val ACCEPT_ENCODING = "Accept-Encoding"
+private const val IDENTITY = "identity"
 
 /** Every header one upstream POST carries: the credential's auth header, then the provider's and the turn's own, merged
  *  case-insensitively, and the identity answer encoding last. One composition for every sender: a turn's attempt and the
@@ -122,7 +123,8 @@ public object UpstreamHeaders {
     private val rules = HeaderRules()
 
     public fun compose(creds: Credentials, extra: Map<String, String>): Map<String, String> =
-        rules.dedupeCaseInsensitive(rules.authHeaders(creds) + extra + IDENTITY_RESPONSE)
+        rules.dedupeCaseInsensitive(rules.authHeaders(creds) + extra)
+            .filterKeys { !it.equals(ACCEPT_ENCODING, ignoreCase = true) } + (ACCEPT_ENCODING to IDENTITY)
 }
 
 /** What one attempt puts on the wire: the credential, the headers it adds, the body bytes, and the recorder that

@@ -7,6 +7,7 @@ package splice.harness.workers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.parse.lenientJson
@@ -49,7 +50,9 @@ internal class GathererRun(private val io: CoroutineDispatcher) {
         return coroutineScope {
             // The read blocks on the process's own pipe, so it is the process ending that ends it: a cancelled call
             // ends the process here, and the read sees its stream close.
-            val reading = async(io) { read(process, command.input, progress) }
+            val reading = async(io) { read(process, progress) }
+            // Beside the read: a gatherer may fill its output before it has taken all of its input.
+            launch(io) { write(process, command.input) }
             try {
                 reading.await()
             } finally {
@@ -58,13 +61,16 @@ internal class GathererRun(private val io: CoroutineDispatcher) {
         }
     }
 
-    private fun read(process: Process, input: String, progress: WorkerProgress): WorkerEnd {
+    private fun write(process: Process, input: String) {
         try {
             process.outputStream.use { it.write(input.toByteArray(StandardCharsets.UTF_8)) }
         } catch (failure: IOException) {
             // it stopped reading its input: what it does next is read from its stream and its exit as any other run
             HandledFailures.record("gatherer_run.write_stdin", failure)
         }
+    }
+
+    private fun read(process: Process, progress: WorkerProgress): WorkerEnd {
         var result: WorkerEnd? = null
         process.inputStream.bufferedReader(StandardCharsets.UTF_8).useLines { stream ->
             stream.forEach { line -> heard(line, progress)?.let { result = result ?: it } }
@@ -100,7 +106,6 @@ internal class GathererRun(private val io: CoroutineDispatcher) {
     }
 }
 
-/** why: the folders a command is found in. */
 private const val PATH = "PATH"
 
 /** why: Claude Code's stream-json event types for a tool-use summary and the run's end (2.1.326). */

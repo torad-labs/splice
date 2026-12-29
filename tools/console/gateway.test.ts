@@ -1,7 +1,7 @@
 // Gateway console page: overview strip, per-subscription model serving modes (All / Latest only / Custom),
 // live model toggles, search/preview, starting models, gateway defaults, and quick deep links.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
-import { expect, type Browser } from "@playwright/test";
+import { expect, type Browser, type Request } from "@playwright/test";
 import { launch, stub, type Stub } from "./deck-stub.ts";
 
 interface ModelRow {
@@ -132,15 +132,16 @@ function makeFixture() {
 let s: Stub;
 let browser: Browser;
 let fixture = makeFixture();
-// how long the stub holds a model save; a read takes the state as it is asked for and answers after two saves would
+// how long the stub holds a model save
 let saveMs = 0;
+// while set, a read takes the state as it is asked for and answers once this does
+let holdReads: Promise<void> | null = null;
 
 beforeAll(async () => {
-  fixture = makeFixture();
   s = stub({
     "GET /api/gateway": async () => {
       const answer = structuredClone(fixture.state);
-      await Bun.sleep(saveMs * 4);
+      await holdReads;
       return answer;
     },
     // slow enough that the filter below is typed in before the answer redraws the page
@@ -267,24 +268,40 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
 test("a second model switch waits for the first save, and an older read never draws over what was saved", async () => {
   fixture = makeFixture();
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const read = Promise.withResolvers<void>();
+  const isRead = (r: Request) => r.method() === "GET" && new URL(r.url()).pathname === "/api/gateway";
   try {
+    // Chromium's cache holds the second of two equal reads back until the first is answered; a routed page has no cache
+    await page.route("**/api/gateway", (route) => route.continue());
     await page.goto(`${s.url}/gateway.html`);
     const claude = page.locator('[data-provider="claude"]');
     const hideOpus = claude.getByRole("switch", { name: "Hide Claude Opus 5.5" });
     await expect(hideOpus).toBeVisible();
     saveMs = 600;
-    // a read that leaves before the first save and answers after it
+    // reads that leave before the first save and answer after both
+    holdReads = read.promise;
+    const out = new Set<Request>();
+    page.on("request", (r) => { if (isRead(r)) out.add(r); });
+    page.on("requestfinished", (r) => out.delete(r));
+    const before = s.calls.filter((c) => c.method === "GET" && c.path === "/api/gateway").length;
     await page.evaluate(() => dispatchEvent(new Event("splice:signed-in")));
+    // the page's own read, and the one its providers are named from (deck-common.js)
+    await expect.poll(() => s.calls.filter((c) => c.method === "GET" && c.path === "/api/gateway").length - before).toBeGreaterThanOrEqual(2);
     await hideOpus.click();
     const hideSonnet = claude.getByRole("switch", { name: "Hide Claude Sonnet 5.5" });
     await expect(hideSonnet).toBeDisabled();
     await hideSonnet.click();
     await expect(claude).toContainText("0 / 3 served");
     await expect(claude.getByRole("switch", { name: "Serve Claude Opus 5.5" })).toBeVisible();
-    await page.waitForTimeout(saveMs * 3);
-    await expect(claude).toContainText("0 / 3 served");
     bunExpect(fixture.state.providers[0]!.models.filter((m) => m.served)).toEqual([]);
+    bunExpect(out.size).toBeGreaterThanOrEqual(2);
+    read.resolve();
+    await expect.poll(() => out.size).toBe(0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    bunExpect(await claude.textContent()).toContain("0 / 3 served");
   } finally {
+    read.resolve();
+    holdReads = null;
     saveMs = 0;
     fixture = makeFixture();
     await page.close();

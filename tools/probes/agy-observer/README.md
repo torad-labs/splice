@@ -1,6 +1,6 @@
 # Local Gemini cache observer
 
-This optional Linux service watches existing agy and Splice records. It sends no prompts, performs no sign-in and leaves running sessions alone. It needs Bun, a local agy installation and a systemd user manager. Run `tools/probes/agy-observer/install-user.sh` from a trusted checkout. Add `--prometheus` for an isolated local Prometheus with 14-day, 256 MB retention and the system `prometheus` and `promtool` binaries.
+This optional Linux service watches existing agy and Splice records. It sends no prompts, performs no sign-in and leaves running sessions alone. It needs Bun, a local agy installation and a systemd user manager. Run `tools/probes/agy-observer/install-user.sh` from a trusted checkout. The service reads Splice's default state root, `~/.splice/state` or an adopted `~/.claude-codex/state`, and the logs folder beside it. If your daemon keeps its state elsewhere, set `SPLICE_STATE_DIR` in the systemd user manager's environment. Add `--prometheus` for an isolated local Prometheus with 14-day, 256 MB retention and the system `prometheus` and `promtool` binaries.
 
 Open [recent activity](http://127.0.0.1:9726/) or [the metrics endpoint](http://127.0.0.1:9726/metrics). The optional [local Prometheus](http://127.0.0.1:19096/) scrapes every 15 seconds. Both endpoints bind to loopback and are visible to other users on this machine. The recent activity page serves counts, timings and coarse classifications. No conversation identifiers or fingerprints are exposed there.
 

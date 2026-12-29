@@ -7,7 +7,7 @@
 # direct flush left every suite green), so the wall makes the revert structurally
 # inexpressible; ClientChannelFlushQuietlyTest pins the quiet-flush behavior itself.
 # The two-part `writer.flush()` inside ClientChannel stays legal — the pattern requires a
-# receiver chain, and ClientChannel.kt lives in wire/, outside this rule's files scope anyway.
+# receiver chain.
 id: kt-turn-finally-flush-quietly
 language: kotlin
 severity: error

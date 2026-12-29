@@ -47,11 +47,12 @@ private const val SPLICE_PLUGIN_MARKER_TEXT = "splice-plugin\n"
 private val SKILL_NAMES = listOf("splice", "splice-peer", "splice-mods", "splice-desktop-policy")
 
 // Previously bundled skill folders renamed or retired across releases; cleaned up on install/upgrade/uninstall
-// ONLY when their SKILL.md carries SPLICE_PLUGIN_SENTINEL so user-authored skills are never touched.
+// ONLY when their SKILL.md carries SPLICE_PLUGIN_SENTINEL so user-authored skills are never touched. Files go in this
+// order, SKILL.md last, so a removal that fails partway still finds the sentinel on its next run.
 private val RETIRED_SKILL_FILES: Map<String, List<String>> = mapOf(
     "splice-usage" to listOf(
-        PLUGIN_SKILL_MD,
         "$PLUGIN_REFERENCES_DIR/cli-and-api.md",
+        PLUGIN_SKILL_MD,
     ),
 )
 

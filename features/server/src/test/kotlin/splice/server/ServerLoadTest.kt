@@ -13,15 +13,11 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.pool.UpstreamPool
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerForwardAuth
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerSignin
-import splice.core.topology.UpstreamConfig
-import splice.core.util.LogSink
 import splice.server.profile.ServerMode
-import splice.server.relay.HeadUpstreams
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -63,27 +59,13 @@ internal class ServerLoadTest {
         start()
     }
 
-    private val pool = UpstreamPool(
-        "box",
-        listOf(
-            UpstreamConfig("gpu-1", "http://10.0.0.21:8080/v1"),
-            UpstreamConfig("gpu-2", "http://10.0.0.22:8080/v1"),
-        ),
-        LogSink { },
-    )
+    private val pool = twoServerPool()
 
     /** The team's door, which keeps what the listener said of each turn it was handed. */
     private val door = DoorStandIn()
 
     /** The head `team` runs on [pool]'s two servers, and the team's door is [door]. */
-    private val rig = ServerRig(
-        upstreams = object : HeadUpstreams {
-            override fun all(): List<UpstreamPool> = listOf(pool)
-
-            override fun of(head: String): UpstreamPool? = pool.takeIf { head == "team" }
-        },
-        gateway = door,
-    )
+    private val rig = ServerRig(upstreams = PoolUpstreams(pool), gateway = door)
 
     private fun serve(server: ServerConfig): ServerMode =
         rig.open(state, listOf(StandInHead(head.address.port)), server)
@@ -135,12 +117,6 @@ internal class ServerLoadTest {
         }
     }
 
-    /** The Anthropic error Claude Code prints: its type and its message. */
-    private fun error(response: HttpResponse<String>): Pair<String, String> {
-        val error = Json.parseToJsonElement(response.body()).jsonObject.getValue("error").jsonObject
-        return error.getValue("type").jsonPrimitive.content to error.getValue("message").jsonPrimitive.content
-    }
-
     @Test
     fun `a turn past the server's in-flight cap is refused for everyone with a 429 and Retry-After, until one ends`() {
         serve(rig.config.copy(limits = ServerLimits(inflightTotal = 2, busyRetryAfter = 7)))
@@ -151,9 +127,9 @@ internal class ServerLoadTest {
 
         val third = turn(rig.keyFor("cy@team.example"))
         assertEquals(429, third.statusCode(), third.body())
-        assertEquals("rate_limit_error", error(third).first)
+        assertEquals("rate_limit_error", anthropicError(third).first)
         assertEquals("7", third.headers().firstValue("retry-after").orElse(""), "Retry-After is not busy_retry_after")
-        assertTrue("inflight_total = 2" in error(third).second, third.body())
+        assertTrue("inflight_total = 2" in anthropicError(third).second, third.body())
 
         release.countDown()
         inFlight.forEach { assertEquals(200, it.get(10, TimeUnit.SECONDS).statusCode()) }
@@ -172,7 +148,7 @@ internal class ServerLoadTest {
         val refused = turn(bo)
         assertEquals(503, refused.statusCode(), refused.body())
         assertEquals("5", refused.headers().firstValue("retry-after").orElse(""), "no default Retry-After")
-        assertTrue(error(refused).second.endsWith("GPUs busy"), refused.body())
+        assertTrue(anthropicError(refused).second.endsWith("GPUs busy"), refused.body())
 
         release.countDown()
         assertEquals(200, inFlight.get(10, TimeUnit.SECONDS).statusCode())
@@ -192,7 +168,7 @@ internal class ServerLoadTest {
 
         val refused = turn(bo)
         assertEquals(429, refused.statusCode(), refused.body())
-        assertTrue("inflight_total = 1" in error(refused).second, refused.body())
+        assertTrue("inflight_total = 1" in anthropicError(refused).second, refused.body())
 
         release.countDown()
         assertEquals(200, inFlight.get(10, TimeUnit.SECONDS).statusCode())
@@ -211,7 +187,7 @@ internal class ServerLoadTest {
         // Ada's turn has not leased its place on gpu-2 (its head holds it first), and the place is hers all the same.
         val refused = turn(rig.keyFor("bo@team.example"))
         assertEquals(429, refused.statusCode(), "a second turn was admitted onto the one place left: ${refused.body()}")
-        assertTrue("inflight_per_upstream = 1" in error(refused).second, refused.body())
+        assertTrue("inflight_per_upstream = 1" in anthropicError(refused).second, refused.body())
 
         release.countDown()
         assertEquals(200, inFlight.get(10, TimeUnit.SECONDS).statusCode())
@@ -252,7 +228,7 @@ internal class ServerLoadTest {
 
         val second = turn(rig.keyFor("bo@team.example"))
         assertEquals(429, second.statusCode(), second.body())
-        val said = error(second).second
+        val said = anthropicError(second).second
         assertTrue(listOf("box", "gpu-1", "inflight_per_upstream = 1").all(said::contains), said)
         assertFalse("gpu-2" in said, "a server that is down was named as full: $said")
 
@@ -286,7 +262,7 @@ internal class ServerLoadTest {
         assertEquals(503, refused.statusCode(), refused.body())
         val wait = refused.headers().firstValue("retry-after")
         assertTrue(wait.isPresent, "a turn refused while draining has no Retry-After")
-        assertTrue("stopping" in error(refused).second, refused.body())
+        assertTrue("stopping" in anthropicError(refused).second, refused.body())
         assertFalse(stopping.isDone, "the stop did not wait for the turn in flight")
 
         release.countDown()
@@ -328,7 +304,7 @@ internal class ServerLoadTest {
         for ((what, refused) in asked) {
             assertEquals(503, refused.statusCode(), "$what: ${refused.body()}")
             assertEquals("5", refused.headers().firstValue("retry-after").orElse(""), "$what has no Retry-After")
-            assertTrue("stopping" in error(refused).second, "$what: ${refused.body()}")
+            assertTrue("stopping" in anthropicError(refused).second, "$what: ${refused.body()}")
         }
         assertTrue(door.said.isEmpty(), "a turn reached the door while the server drained")
 

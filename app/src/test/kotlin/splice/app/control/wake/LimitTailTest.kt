@@ -41,7 +41,7 @@ class LimitTailTest {
             TranscriptMessage(index.toLong(), role, 1_000L * (index + 1), text, source = source)
         }
 
-    private fun end(messages: List<TranscriptMessage>, times: Int = 1): ConversationEnd? {
+    private fun tail(messages: List<TranscriptMessage>): LimitTail {
         val source = object : SessionTranscripts {
             override fun page(sessionId: String, roots: List<Path>, cursor: String?, limit: Int, cwd: String?) =
                 TranscriptLookup.Found(TranscriptPage(sessionId, "test", messages, null, emptyMap())).also { reads++ }
@@ -55,7 +55,11 @@ class LimitTailTest {
                 SentTexts(null, emptyMap(), ids)
         }
         val config = ConfigService(StatePaths(baseOverride = dir), envReader = EnvReader { null }, log = LogSink {})
-        val tail = LimitTail(config, source, TranscriptRoots(vanilla = dir), LogSink { logged += it })
+        return LimitTail(config, source, TranscriptRoots(vanilla = dir), LogSink { logged += it })
+    }
+
+    private fun end(messages: List<TranscriptMessage>, times: Int = 1): ConversationEnd? {
+        val tail = tail(messages)
         repeat(times - 1) { tail.read(WakeRig.session("a")) }
         return tail.read(WakeRig.session("a"))
     }
@@ -159,8 +163,11 @@ class LimitTailTest {
     @Test
     fun `a conversation that cannot be read says nothing, is logged once and is tried again`() {
         fault = AccessDeniedException("made-up")
-        assertNull(end(said(TranscriptRole.SYSTEM to LIMIT), times = 5))
+        val tail = tail(said(TranscriptRole.SYSTEM to LIMIT))
+        repeat(5) { assertNull(tail.read(WakeRig.session("a"))) }
         assertEquals(1, logged.size)
+        fault = null
+        assertNotNull(tail.read(WakeRig.session("a"))?.stop, "readable again and unchanged, its limit shows")
     }
 
     @Test

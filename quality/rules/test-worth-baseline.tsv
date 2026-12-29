@@ -384,7 +384,7 @@ no-entrance	app/src/test/kotlin/splice/app/provider/codex/CodeModeSessionLivenes
 no-entrance	app/src/test/kotlin/splice/app/provider/mcp/CodeModeSharedMcpSearchTest.kt	5
 no-entrance	app/src/test/kotlin/splice/app/quota/CaptureToggleTest.kt	6
 no-entrance	app/src/test/kotlin/splice/app/quota/OutOfQuotaHeadsRouteTest.kt	3
-no-entrance	app/src/test/kotlin/splice/app/retire/HeadBackupTest.kt	2
+no-entrance	app/src/test/kotlin/splice/app/retire/HeadBackupTest.kt	1
 no-entrance	app/src/test/kotlin/splice/app/roster/LiveRosterReadersTest.kt	1
 no-entrance	app/src/test/kotlin/splice/app/roster/RefreshRosterFailureTest.kt	2
 no-entrance	app/src/test/kotlin/splice/app/roster/RosterRefreshTimerTest.kt	1
@@ -681,7 +681,7 @@ no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddRefusalText
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddRequestReaderTest.kt	4
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddSecondProviderTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/AddWriteOwnerOnlyTest.kt	1
-no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/ApiRateCardsTest.kt	4
+no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/ApiRateCardsTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/DeepSeekProfileTest.kt	5
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/OpenRouterProfileTest.kt	3
 no-entrance	features/onboarding/src/test/kotlin/splice/onboarding/SpeedRateCardsTest.kt	5
@@ -1955,4 +1955,4 @@ no-entrance	tools/release/test/website.test.ts	21
 no-entrance	tools/release/test/workflow.test.ts	10
 no-entrance	tools/release/test/zip.test.ts	3
 no-entrance	tools/screen-review/browser.test.ts	7
-no-entrance	tools/screen-review/server.test.ts	6
+no-entrance	tools/screen-review/server.test.ts	5

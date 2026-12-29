@@ -269,7 +269,7 @@ class SetupClaudeLoginTest {
     private fun seedShim(home: Path) {
         val share = home.resolve(".local").resolve("share").resolve("splice")
         Files.createDirectories(share)
-        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n")
+        Files.writeString(share.resolve("splice-launch"), "#!/usr/bin/env bash\n").toFile().setExecutable(true)
     }
 
     private fun <T> withHome(home: Path, block: () -> T): T = UserHome.within(home) { block() }

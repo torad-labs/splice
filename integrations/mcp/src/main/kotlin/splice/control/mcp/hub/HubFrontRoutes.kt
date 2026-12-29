@@ -3,6 +3,7 @@ package splice.control.mcp.hub
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonScalars
 
 /** A route with no holder owns no generation, so it is left out; a malformed one fails the whole read closed. */
@@ -31,7 +32,7 @@ internal class HubFrontRoutes {
                 server,
                 JsonScalars.str(body, HubFields.LAUNCH).orEmpty(),
                 socket,
-                JsonScalars.str(body, HubFields.SHARED) != "false",
+                body[HubFields.SHARED] != JsonPrimitive(false),
                 JsonScalars.str(body, HubFields.GENERATION),
             )
         } else {

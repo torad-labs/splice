@@ -15,7 +15,8 @@ internal class TemplateAppMode : Mode {
     override fun answer(call: ModeCall): ModeAnswer {
         if (call.tool != SHOW_NOTE) return ModeAnswer.Error("there is no tool ${call.tool} in this mode")
         val text = string(call.input, "text") ?: return ModeAnswer.Error("show_note needs a text, as a string")
-        return ModeAnswer.Text(listOfNotNull(string(call.input, "title"), text).joinToString("\n\n"))
+        val title = string(call.input, "title")?.takeIf(String::isNotEmpty)
+        return ModeAnswer.Text(listOfNotNull(title, text).joinToString("\n\n"))
     }
 
     private fun string(input: JsonObject, key: String): String? =

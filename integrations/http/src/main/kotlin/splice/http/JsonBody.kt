@@ -1,7 +1,6 @@
 // PORT-OF: daemon/control/.../api/JsonBody.kt (itself ControlServer.kt @ a77531a) — invariants unchanged: the request-body JSON parse that
-// patchConfig and receiveLaunchRequest each wrote out identically — a cancellation-safe
-// parseToJsonElement().jsonObject read that answers null on any failure (malformed body,
-// non-object body, or a cancelled request) rather than throwing into the route handler.
+// patchConfig and receiveLaunchRequest each wrote out identically — a parseToJsonElement().jsonObject read that answers
+// null for a body that is malformed, is no object or could not be read. A cancelled request stays cancelled.
 package splice.http
 
 import io.ktor.server.application.ApplicationCall

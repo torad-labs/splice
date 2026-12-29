@@ -1,5 +1,7 @@
 package splice.app.desktop
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.header
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -15,14 +17,14 @@ import java.nio.file.Files
  *  file now asks for, and only then: the length it already keeps, sent back, needs none. */
 internal class CaptureRestartTest : GatewayTraceSupport() {
     /** What the running daemon answers to capture left on with [size] written beside it. */
-    private suspend fun restartFor(size: String): String {
-        val response = client.put("$api/box/capture") {
+    private suspend fun restartFor(size: String): String = HttpClient(CIO).use { console ->
+        val response = console.put("$api/box/capture") {
             header("Authorization", "Bearer $management")
             header("Content-Type", "application/json")
             setBody("""{"enabled":true$size}""")
         }
         assertEquals(200, response.status.value, response.bodyAsText())
-        return Json.parseToJsonElement(response.bodyAsText()).jsonObject.text("restart_required")
+        Json.parseToJsonElement(response.bodyAsText()).jsonObject.text("restart_required")
     }
 
     @Test

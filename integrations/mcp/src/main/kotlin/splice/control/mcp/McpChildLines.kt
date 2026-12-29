@@ -14,7 +14,7 @@ private const val CHILD_READ_BYTES = 8192
 // why: a JSON-RPC answer names its id in its first or last member, well inside this many bytes of either end.
 private const val FRAME_EDGE_BYTES = 256
 
-private const val NEWLINE: Byte = 10
+private const val CHILD_LINE_END: Byte = 10
 
 private const val VERSION_MEMBER = """"jsonrpc"\s*:\s*"2\.0""""
 private const val ID_MEMBER = """"id"\s*:\s*(\d+)"""
@@ -80,7 +80,7 @@ internal class McpChildLines(private val input: InputStream, private val limit: 
         bytes.copyOfRange(maxOf(0, bytes.size - FRAME_EDGE_BYTES), bytes.size)
 
     /** Where the line at [position] ends in what was read, or the end of that when the line goes on. */
-    private fun lineEnd(): Int = (position until available).firstOrNull { buffer[it] == NEWLINE } ?: available
+    private fun lineEnd(): Int = (position until available).firstOrNull { buffer[it] == CHILD_LINE_END } ?: available
 
     private fun tookNewline(): Boolean {
         val ended = position < available

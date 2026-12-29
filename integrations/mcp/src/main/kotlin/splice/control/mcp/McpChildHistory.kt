@@ -14,8 +14,6 @@ private const val MCP_BACKOFF_MAX_MS = 60_000L
 // why: 5 s doubled four times is 80 s, past the 60 s cap, so the exponent never needs to go higher.
 private const val BACKOFF_MAX_SHIFT = 4
 
-private const val MILLIS_PER_SECOND = 1_000L
-
 internal class McpChildHistory(private val clock: HostClock, private val name: String) {
     /** Consecutive short-lived children; the second and later wait before respawning. */
     private var crashes = 0
@@ -42,7 +40,7 @@ internal class McpChildHistory(private val clock: HostClock, private val name: S
         val shift = (loop - 2).coerceIn(0, BACKOFF_MAX_SHIFT)
         val wait = if (loop > 1) minOf(MCP_BACKOFF_BASE_MS shl shift, MCP_BACKOFF_MAX_MS) - sinceExit else 0L
         if (wait > 0L) {
-            val seconds = Math.ceilDiv(wait, MILLIS_PER_SECOND)
+            val seconds = Math.ceilDiv(wait, 1_000L)
             val message = "hosted MCP server '$name' keeps crashing ($loop times); next restart in $seconds s"
             return McpResult.Refused(message)
         }

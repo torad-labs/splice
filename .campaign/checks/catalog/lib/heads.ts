@@ -4,13 +4,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Splice } from "../../server/lib/harness.ts";
 
-/** The head keyed `claude` on Anthropic's Messages API, forwarding the caller's own login as the `claude` head does,
- *  with Claude's models declared and its tiers named. */
-export function claudeHeadToml(o: { port: number; url: string }): string {
+/** Anthropic's Messages API as a provider with no head, forwarding the caller's own login, with Claude's models declared
+ *  and its tiers named. */
+export function anthropicToml(url: string): string {
   return `
 [providers.anthropic]
 dialect = "anthropic-passthrough"
-base_url = "${o.url}"
+base_url = "${url}"
 auth = { kind = "client" }
 extra_headers = { anthropic-version = "2023-06-01" }
 model_slots = { opus = "claude-opus-5-5", sonnet = "claude-opus-5-5", haiku = "claude-haiku-5-5" }
@@ -24,7 +24,12 @@ context_window = 200000
 id = "claude-haiku-5-5"
 label = "Claude Haiku 5.5"
 context_window = 200000
+`;
+}
 
+/** The head keyed `claude` on that provider. */
+export function claudeHeadToml(o: { port: number; url: string }): string {
+  return `${anthropicToml(o.url)}
 [heads.claude]
 provider = "anthropic"
 port = ${o.port}

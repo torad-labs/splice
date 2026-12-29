@@ -231,12 +231,11 @@ class ProjectToolCallTest {
         trust(true, worktrees)
         together = CountDownLatch(worktrees.size)
         served { daemon ->
-            worktrees.map { async(Dispatchers.IO) { daemon.offeredIn(it) } }.awaitAll()
+            val first = worktrees.map { async(Dispatchers.IO) { daemon.offeredIn(it) } }.awaitAll()
 
+            assertEquals(listOf(listOf(PING), listOf(PING)), first, log.toString())
             assertEquals(1, log.count { "serving the trusted project" in it }, log.toString())
-            worktrees.forEach { folder ->
-                daemon.rig.eventually { true.takeIf { daemon.offeredIn(folder) == listOf(PING) } }
-            }
+            worktrees.forEach { assertEquals(listOf(PING), daemon.offeredIn(it), "asked again in $it") }
         }
     }
 

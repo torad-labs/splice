@@ -180,24 +180,28 @@ public class ModProjects(
             sessions[session] = it
         }
         val raw = seen.root ?: return null
-        return projectRoot(raw).takeIf { serve(raw) }
+        return admitted(raw)
     }
 
     /** Serve [root], a real path holding `.splice/mods`, while the operator trusts it. A linked worktree is served as
      *  its main checkout, so sessions in every worktree share one project. */
-    public fun serve(root: Path): Boolean {
+    public fun serve(root: Path): Boolean = admitted(root) != null
+
+    /** As [serve]: the project [root] is served as from now on, or null. Until a repository's first worktree is
+     *  served, [projectRoot] can name another folder than this chooses. */
+    public fun admitted(root: Path): Path? {
         val real = PathProbe.real(root)
         // One at a time from finding the project to counting it: of two sibling worktrees first used together, the
         // second then finds the first.
-        val begun = synchronized(this) {
+        val (target, begun) = synchronized(this) {
             val target = projectRoot(real)
-            if (!trusted(real, target)) return false
-            target.takeIf(::begins)
+            if (!trusted(real, target)) return null
+            target to begins(target)
         }
         // Told outside this lock: a listener stops the mods of projects let go, and a mod that is ending holds its own
         // lock as it asks for its name here.
-        if (begun != null) listeners.forEach { it(begun) }
-        return true
+        if (begun) listeners.forEach { it(target) }
+        return target
     }
 
     /** Counts a use of [target]; whether that is what starts serving it. */

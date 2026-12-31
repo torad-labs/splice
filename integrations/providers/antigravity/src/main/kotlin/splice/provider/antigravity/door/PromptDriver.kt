@@ -26,6 +26,19 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
             mailbox.calls.receiveCatching().getOrNull()
         }
 
+    fun unconfirmed(): DoorAgyTurnResult.Failed = DoorAgyTurnResult.Failed(
+        "Gemini did not confirm all input. Delivery is uncertain. Splice kept the request for recovery.",
+        invalidRequest = true,
+    )
+
+    fun usesContext(incoming: AcpIncoming, prompt: Long, acp: AcpDispatch): Boolean = when (incoming) {
+        is AcpIncoming.Answer -> incoming.id == prompt
+        is AcpIncoming.Update ->
+            acp.sessionUpdate(incoming.update) in setOf("agent_message_chunk", "agent_thought_chunk")
+        is AcpIncoming.Permission -> true
+        is AcpIncoming.Refused, AcpIncoming.Ignore -> false
+    }
+
     fun entered(input: DoorInput?) {
         if (!pages.unread()) input?.settle(DoorInputResult.ENTERED)
     }
@@ -98,11 +111,10 @@ internal class PromptDriver(
     private suspend fun stepLoop(): DoorAgyTurnResult {
         var result: DoorAgyTurnResult? = null
         while (result == null) {
-            result = if (state.isClosed()) {
-                DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
-            } else {
-                nextStep()?.let { advanceStep(it) }
-            }
+            if (state.isClosed()) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+            val step = nextStep() ?: continue
+            if (step.requiresContext() && !bridge.contextReady) return tools.unconfirmed()
+            result = advanceStep(step)
         }
         return result
     }
@@ -192,14 +204,15 @@ internal class PromptDriver(
 
     private suspend fun cancelOnDisconnect() {
         withContext(NonCancellable) {
+            val complete = bridge.contextReady
             bridge.endPrompt(mailbox, "request cancelled")
             // During a rate-limit wait the prompt already has its terminal frame.
             if (tools.throttle.waiting) {
-                cancelled = true
+                cancelled = complete
                 return@withContext
             }
             agy.cancel()
-            cancelled = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged() } == true
+            cancelled = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged() } == true && complete
         }
     }
 
@@ -297,6 +310,7 @@ internal class PromptDriver(
 
     private suspend fun handleAcpMessage(msg: JsonObject): DoorAgyTurnResult? {
         val incoming = acp.classify(msg)
+        if (!bridge.contextReady && tools.usesContext(incoming, active.id, acp)) return tools.unconfirmed()
         when (incoming) {
             is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
             is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
@@ -424,6 +438,8 @@ internal class PromptDriver(
     }
 
     private sealed class LoopStep {
+        fun requiresContext(): Boolean = this is ToolCall || this == SendNow
+
         data class Interrupt(val prefix: List<String>) : LoopStep()
         data class ToolCall(val call: BridgedToolCall) : LoopStep()
         data class AcpMessage(val message: JsonObject) : LoopStep()

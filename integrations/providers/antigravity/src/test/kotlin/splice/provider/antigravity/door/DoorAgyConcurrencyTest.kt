@@ -159,6 +159,7 @@ class DoorAgyConcurrencyTest {
                     .getValue("content").jsonArray.map { it.jsonObject }
                 val texts = items.mapNotNull { it["text"]?.jsonPrimitive?.content }
                 assertEquals(listOf("second"), texts)
+                assertTrue("switch currency" in Files.readString(tempDir.resolve("after-tools")))
                 assertEquals("SU1BR0U=", items.last().getValue("data").jsonPrimitive.content)
             }
         }
@@ -395,14 +396,19 @@ class DoorAgyConcurrencyTest {
             val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.blockedToolScript(gate.port, pidFile))
             val engine = AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString()))
             val req = DoorTestFixtures.toolRequest(DoorTestFixtures.lookupPriceTools(), "race-1")
-            val active = async(Dispatchers.IO) { engine.serve(req, "gem-4-neon", RecordingSink()) }
-            withTimeout(WAIT_MS) { gate.reached("entered").await() }
+            // Hold the active result until close has actually won. Scheduling a closer alone
+            // does not stop the tool pause from completing first on a busy worker.
+            val arrived = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val active = async(Dispatchers.IO) { engine.serve(req, "gem-4-neon", PausingSink(arrived, release)) }
+            withTimeout(WAIT_MS) { arrived.await() }
 
             val closer = async(Dispatchers.IO) { engine.close() }
             val racer = async(Dispatchers.IO) {
                 engine.serve(DoorTestFixtures.chatRequest("race-2"), "gem-4-neon", RecordingSink())
             }
             withTimeout(WAIT_MS) { closer.await() }
+            release.complete(Unit)
             assertTrue(withTimeout(WAIT_MS) { active.await() } is DoorAgyTurnResult.Failed)
             assertTrue(withTimeout(WAIT_MS) { racer.await() } is DoorAgyTurnResult.Failed)
             assertProcessExited(pidFile)
@@ -471,12 +477,13 @@ class DoorAgyConcurrencyTest {
             assertTrue(bridge.offerToDesktop(mailbox, asked.id))
             bridge.armOpeningContext("Current workspace")
             repeat(2) { bridge.deliverResults(mailbox, ask.copy(trailingToolResults = answer), restart) }
-            assertEquals(emptyList<String>(), restart.pendingUsers())
+            assertEquals(listOf("and report in euros", "check AMD too"), restart.pendingUsers())
             val said = Json.parseToJsonElement(withTimeout(WAIT_MS) { call.await() }).jsonObject
                 .getValue("result").jsonObject.getValue("content").jsonArray
                 .map { it.jsonObject.getValue("text").jsonPrimitive.content }
             assertEquals(listOf("$142.50"), said)
             val steps = invocation(client, bridge).getValue("injectSteps").jsonArray
+            assertEquals(emptyList<String>(), restart.pendingUsers())
             assertTrue(steps.first().jsonObject.getValue("systemMessage").toString().contains("Current workspace"))
             assertEquals(
                 listOf("and report in euros", "check AMD too"),
@@ -575,6 +582,8 @@ private object GatedAgy {
             p2=${'$'}!
             curl -sS "http://127.0.0.1:$gatePort/signal/call2-sent" > /dev/null
             wait "${'$'}p1" "${'$'}p2"
+            grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
+              while IFS= read -r cmd; do printf '{}' | sh -c "${'$'}cmd"; done > "$dir/after-tools"
             v1=${'$'}(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "${'$'}res1")
             v2=${'$'}(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "${'$'}res2")
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-late\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"NVDA=${'$'}v1 AMD=${'$'}v2\"}}}}"

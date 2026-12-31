@@ -33,7 +33,13 @@ internal class PromptAttempts(private val correction: Boolean = false) {
     private fun combine(a: PromptCounts?, b: PromptCounts?): PromptCounts? {
         if (a == null) return b
         if (b == null) return a
-        return PromptCounts(sum(a.input, b.input), sum(a.output, b.output), sum(a.read, b.read), sum(a.write, b.write), null)
+        return PromptCounts(
+            sum(a.input, b.input),
+            sum(a.output, b.output),
+            sum(a.read, b.read),
+            sum(a.write, b.write),
+            null,
+        )
     }
 
     private fun sum(a: Long?, b: Long?): Long? = when {

@@ -242,108 +242,6 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
             assertEquals(listOf("message_stop"), retry.terminals)
         }
 
-    @Test
-    fun `a rate limit cannot start another retry cycle after three model continuations`() {
-        chat(tempDir, waits = listOf(20.milliseconds)) { desktop, agy ->
-            val reply = desktop.send(listOf("Which build is live?"))
-            agy.says(0, 0, "Checking.")
-            assertEquals("Checking.", reply.until("Checking.".length))
-            agy.givesUp(0, 1, BROKEN)
-            agy.givesUp(1, 0, BROKEN)
-            agy.givesUp(2, 0, BROKEN)
-            agy.givesUp(3, 0, BROKEN, limited = true)
-            assertEquals("", reply.notice(), "All three automatic attempts have already run")
-        }
-    }
-
-    @Test
-    fun `a tool result continues the same retry allowance without repeating the operation`() = chat { desktop, agy ->
-        val tools = buildJsonArray {
-            addJsonObject {
-                put("name", "get_marker")
-                put("description", "Read a marker")
-                putJsonObject("input_schema") { put("type", "object") }
-            }
-        }
-        val first = desktop.send(listOf("Read the marker"), tools = tools)
-        agy.givesUp(0, 0, BROKEN)
-        agy.givesUp(1, 0, BROKEN)
-        agy.givesUp(2, 0, BROKEN)
-        agy.says(3, 0, "Reading.")
-        assertEquals("Reading.", first.until("Reading.".length))
-        runBlocking {
-            val reading = async(Dispatchers.IO) { agy.callTool("get_marker", "{}") }
-            assertEquals("Reading.", first.rest())
-            val next = desktop.sendMessages(callback(first.calls.single()), tools = tools)
-            assertEquals("BIRCH", reading.await())
-            agy.invokeBefore(1)
-            agy.says(4, 0, "Unexpected replay")
-            agy.givesUp(3, 1, BROKEN)
-            assertEquals("", next.until(1))
-            assertTrue(BROKEN in next.failure, next.failure)
-            assertTrue(next.calls.isEmpty())
-        }
-    }
-
-    @Test
-    fun `an interrupted attempt contributes its measured usage once across recovery`() {
-        val events = ConcurrentLinkedQueue<String>()
-        chat(tempDir, log = LogSink { events.add(it) }) { desktop, agy ->
-            val reply = desktop.send(listOf("private test content"))
-            val partial = counts(100, 5, 20, 125)
-            agy.sample(0, 125, partial)
-            agy.sample(1, 125, partial)
-            agy.givesUp(0, 2, BROKEN)
-            agy.says(1, 0, "Complete.")
-            agy.ends(1, 1, counts(30, 4, 90, 124))
-            assertEquals("Complete.", reply.rest())
-            reply.assertUsage(30, 90, 4)
-            val usage = events.single { "door usage " in it }
-            assertTrue("input=240 output=9 read=110" in usage, usage)
-            assertTrue("prompts=2" in usage && "continuations=1" in usage, usage)
-            assertFalse("private test content" in usage)
-        }
-    }
-
-    private fun counts(fresh: Int, output: Int, read: Int, total: Int): JsonObject = buildJsonObject {
-        put("inputTokens", fresh)
-        put("outputTokens", output)
-        put("cachedReadTokens", read)
-        put("cachedWriteTokens", 0)
-        put("totalTokens", total)
-    }
-
-    private fun callback(call: JsonObject): JsonArray = buildJsonArray {
-        addJsonObject {
-            put("role", "user")
-            put("content", "Read the marker")
-        }
-        addJsonObject {
-            put("role", "assistant")
-            putJsonArray("content") {
-                addJsonObject {
-                    put("type", "text")
-                    put("text", "Reading.")
-                }
-                add(call)
-            }
-        }
-        addJsonObject {
-            put("role", "user")
-            putJsonArray("content") {
-                addJsonObject {
-                    put("type", "tool_result")
-                    put("tool_use_id", call.getValue("id"))
-                    put("content", "BIRCH")
-                }
-                addJsonObject {
-                    put("type", "text")
-                    put("text", "Prefix with UPDATED")
-                }
-            }
-        }
-    }
-
     @ParameterizedTest
     @MethodSource("interruptions")
     fun `Send now folded into a single user message keeps the process and sends only the correction`(
@@ -796,7 +694,6 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
 
     private companion object {
         const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
-        const val BROKEN = "A response attempt was discarded due to a generation error"
         const val BLOCKED = "A response attempt was blocked by content safety filters"
 
         @JvmStatic
@@ -1333,6 +1230,45 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     @TempDir
     lateinit var tempDir: Path
 
+    protected fun counts(fresh: Int, output: Int, read: Int, total: Int): JsonObject = buildJsonObject {
+        put("inputTokens", fresh)
+        put("outputTokens", output)
+        put("cachedReadTokens", read)
+        put("cachedWriteTokens", 0)
+        put("totalTokens", total)
+    }
+
+    protected fun callback(call: JsonObject): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "user")
+            put("content", "Read the marker")
+        }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Reading.")
+                }
+                add(call)
+            }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", call.getValue("id"))
+                    put("content", "BIRCH")
+                }
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Prefix with UPDATED")
+                }
+            }
+        }
+    }
+
     protected fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
     protected fun chat(
@@ -1477,7 +1413,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
                 val told = Json.parseToJsonElement(event).jsonObject
                 val type = told["type"]?.jsonPrimitive?.content
-                if (type == "error" || type == "message_stop") terminals.add(type)
+                recordTerminal(type)
                 (told["error"] as? JsonObject)?.let {
                     failure = it.getValue("message").jsonPrimitive.content
                     kind = it.getValue("type").jsonPrimitive.content
@@ -1507,6 +1443,10 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
         }
 
         val terminals = mutableListOf<String>()
+
+        private fun recordTerminal(type: String?) {
+            if (type == "error" || type == "message_stop") terminals.add(type)
+        }
 
         fun rest(): String = until(Int.MAX_VALUE)
     }
@@ -2380,6 +2320,73 @@ internal class DesktopGeminiEffectRecoveryTest : GeminiTransportFixture() {
                 assertTrue("unknown" in shown && "Please check the release log." in shown, shown)
                 assertEquals(listOf("message_stop"), retry.terminals)
             }
+        }
+    }
+}
+
+private const val BROKEN = "A response attempt was discarded due to a generation error"
+
+internal class DesktopGeminiRecoveryBudgetTest : GeminiTransportFixture() {
+    @Test
+    fun `a rate limit cannot start another retry cycle after three model continuations`() {
+        chat(tempDir, waits = listOf(20.milliseconds)) { desktop, agy ->
+            val reply = desktop.send(listOf("Which build is live?"))
+            agy.says(0, 0, "Checking.")
+            assertEquals("Checking.", reply.until("Checking.".length))
+            agy.givesUp(0, 1, BROKEN)
+            agy.givesUp(1, 0, BROKEN)
+            agy.givesUp(2, 0, BROKEN)
+            agy.givesUp(3, 0, BROKEN, limited = true)
+            assertEquals("", reply.notice(), "All three automatic attempts have already run")
+        }
+    }
+
+    @Test
+    fun `a tool result continues the same retry allowance without repeating the operation`() = chat { desktop, agy ->
+        val tools = buildJsonArray {
+            addJsonObject {
+                put("name", "get_marker")
+                put("description", "Read a marker")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+        val first = desktop.send(listOf("Read the marker"), tools = tools)
+        agy.givesUp(0, 0, BROKEN)
+        agy.givesUp(1, 0, BROKEN)
+        agy.givesUp(2, 0, BROKEN)
+        agy.says(3, 0, "Reading.")
+        assertEquals("Reading.", first.until("Reading.".length))
+        runBlocking {
+            val reading = async(Dispatchers.IO) { agy.callTool("get_marker", "{}") }
+            assertEquals("Reading.", first.rest())
+            val next = desktop.sendMessages(callback(first.calls.single()), tools = tools)
+            assertEquals("BIRCH", reading.await())
+            agy.invokeBefore(1)
+            agy.says(4, 0, "Unexpected replay")
+            agy.givesUp(3, 1, BROKEN)
+            assertEquals("", next.until(1))
+            assertTrue(BROKEN in next.failure, next.failure)
+            assertTrue(next.calls.isEmpty())
+        }
+    }
+
+    @Test
+    fun `an interrupted attempt contributes its measured usage once across recovery`() {
+        val events = ConcurrentLinkedQueue<String>()
+        chat(tempDir, log = LogSink { events.add(it) }) { desktop, agy ->
+            val reply = desktop.send(listOf("private test content"))
+            val partial = counts(100, 5, 20, 125)
+            agy.sample(0, 125, partial)
+            agy.sample(1, 125, partial)
+            agy.givesUp(0, 2, BROKEN)
+            agy.says(1, 0, "Complete.")
+            agy.ends(1, 1, counts(30, 4, 90, 124))
+            assertEquals("Complete.", reply.rest())
+            reply.assertUsage(30, 90, 4)
+            val usage = events.single { "door usage " in it }
+            assertTrue("input=240 output=9 read=110" in usage, usage)
+            assertTrue("prompts=2" in usage && "continuations=1" in usage, usage)
+            assertFalse("private test content" in usage)
         }
     }
 }

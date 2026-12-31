@@ -110,7 +110,13 @@ internal class DoorAgySession(
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
         // A callback can answer or miss its mailbox. It cannot replace its owner.
-        val reason = when {
+        val reason = replacementReason(snapshot, ask)
+        reportDecision(reason, snapshot.activePrompt != null)
+        return reason != null
+    }
+
+    private fun replacementReason(snapshot: SessionSnapshot, ask: DoorAgyAsk): String? =
+        when {
             snapshot.closed || snapshot.dead -> "ended"
             snapshot.activePrompt != null ->
                 if (ask.trailingToolResults.isEmpty() && !canQueue(ask)) "pending_tool" else null
@@ -118,13 +124,14 @@ internal class DoorAgySession(
             !sameTools(ask) -> "tool_contract"
             else -> null
         }
+
+    private fun reportDecision(reason: String?, paused: Boolean) {
         val decision = when {
             reason != null -> "replace=$reason"
-            snapshot.activePrompt != null -> "reuse=tool"
+            paused -> "reuse=tool"
             else -> "reuse=warm"
         }
         log("[antigravity] door $decision\n")
-        return reason != null
     }
 
     private fun canQueue(ask: DoorAgyAsk): Boolean = sameRecipient(ask) && awaitingTool && intervening(ask)

@@ -14,7 +14,7 @@ internal class ResendLedger(private val clock: ElapsedClock, private val capacit
     private data class Key(val session: String, val prompt: String)
 
     // Reference identity distinguishes failures even when they share a clock tick.
-    private class Mark(val at: Long)
+    private data class Mark(val at: Long)
 
     private val ended = LinkedHashMap<Key, Mark>()
 
@@ -57,7 +57,7 @@ internal class ResendLedger(private val clock: ElapsedClock, private val capacit
     @Synchronized
     private fun retire(key: Key, previous: Mark) {
         // A late success cannot retire a different failure recorded after admission.
-        ended.remove(key, previous)
+        if (ended[key] === previous) ended.remove(key)
     }
 
     private fun forgetExpired() {

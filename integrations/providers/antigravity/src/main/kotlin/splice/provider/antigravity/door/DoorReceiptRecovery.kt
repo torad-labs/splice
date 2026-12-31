@@ -49,8 +49,7 @@ internal class DoorReceiptRecovery(root: Path? = null) {
         if (key == current) return null
         if (Files.exists(checkNotNull(file(key)))) return key
         val prior = readMarker(key.scope) ?: return null
-        if (key.prefix.take(prior.prefix.size) != prior.prefix) return null
-        return key.copy(id = checkedTurn(key, prior))
+        return key.copy(id = checkedTurn(key, prior)).takeIf { key.prefix.take(prior.prefix.size) == prior.prefix }
     }
 
     private fun checkedTurn(key: ReceiptKey, earlier: Outstanding): String {
@@ -97,5 +96,6 @@ internal class DoorReceiptRecovery(root: Path? = null) {
 
     fun read(file: Path): Map<String, JsonObject> = readObject(file).mapValues { (_, entry) -> entry as JsonObject }
 
-    private fun readObject(file: Path): JsonObject = checkNotNull(JsonScalars.objectOrNull(Json, Files.readString(file)))
+    private fun readObject(file: Path): JsonObject =
+        checkNotNull(JsonScalars.objectOrNull(Json, Files.readString(file)))
 }

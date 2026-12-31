@@ -376,7 +376,11 @@ internal class PromptDriver(
     }
 
     private fun retryPrompt(): DoorAgyTurnResult? =
-        if (submit(JsonPrimitive(GO_ON), PromptReason.RATE_LIMIT)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        if (submit(JsonPrimitive(GO_ON), PromptReason.RATE_LIMIT)) {
+            null
+        } else {
+            DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        }
 
     /** max_tokens on an intermediate acknowledgment still means agy accepted that part. Only the
      * final answer can be truncated to the caller. Send every remaining part, including its images. */

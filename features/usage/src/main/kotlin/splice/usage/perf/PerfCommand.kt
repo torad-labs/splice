@@ -91,7 +91,7 @@ public class PerfCommand(
     private fun readProviders(envReader: EnvReader): Set<String>? {
         val path = TopologyLoader.configPath(envReader)
         return try {
-            BooksKeys(TopologyLoader.read(path)).all()
+            BooksKeys(TopologyLoader.read(path)).read()
         } catch (unreadable: IOException) {
             noTopology("no topology at $path (${SafeFailureText.render(unreadable)}); run splice init or splice add")
         } catch (failure: IllegalArgumentException) {

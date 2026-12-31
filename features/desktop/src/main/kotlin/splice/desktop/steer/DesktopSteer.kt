@@ -56,6 +56,7 @@ public data class DeliveredSteer(
     public val id: String,
     public val text: String,
     public val asUser: Boolean = true,
+    public val confirmation: CardConfirmation? = null,
 )
 
 private data class SteerWaiter(

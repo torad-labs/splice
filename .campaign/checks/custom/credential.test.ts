@@ -1,13 +1,13 @@
 // cp-credential: a provider on `auth = { kind = "command", credential_command = "..." }` gets its key from the
 // team's own command, as Claude Code's apiKeyHelper does: splice runs it when it holds no key, when the key it holds
 // expires within five minutes, and once after the provider answers 401, and then sends the turn again, once. With no
-// credential to be had, the turn is refused in Anthropic's shape, naming the provider and how to sign in, and nothing
-// goes upstream. The key is held in memory alone: it is in no file, no log, and no environment of a process splice
-// starts. Such a provider is in the door and in /model whether or not it holds a key now.
+// credential to be had, the turn is refused, nothing goes upstream, and `splice claude` names the provider it left out,
+// with the command's own words and how to sign in. Signing in brings it back with no restart. The key is held in memory
+// alone: it is in no file, no log, and no environment of a process splice starts.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort } from "../server/lib/harness.ts";
-import { ask, lane, picker, session, toDoor } from "../door/lib/claude.ts";
+import { ask, lane, listedRows, session, toDoor } from "../door/lib/claude.ts";
 import { Gateway, SELECTOR, TeamCli, acme, errorOf, holding, withCli } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
@@ -22,6 +22,14 @@ async function turn(): Promise<{ status: number; reply: string; error: { type: s
   const t = await ask(await session(s), { model: SELECTOR, content: marker });
   return { status: t.status, reply: t.reply, error: errorOf(t), tried: gw.turnsWith(marker).map(Gateway.bearer) };
 }
+
+/** Why `splice claude` says acme is left out, or nothing while it is in the list. */
+const leftOut = () => (lane(s).left_out ?? []).find((h) => h.provider === "acme")?.reason ?? "";
+
+const signIn = () => {
+  const r = s.cli(["login", "acme"]);
+  expect(r.code, `${r.out}\n${r.err}`).toBe(0);
+};
 
 beforeAll(async () => {
   cli = new TeamCli();
@@ -100,22 +108,21 @@ describe("cp-credential", () => {
     const t = await turn();
     expect(t.status).toBeGreaterThanOrEqual(400);
     expect(t.status).toBeLessThan(500);
-    expect(t.error).not.toBeNull();
-    expect(t.error!.message).toContain("acme");
     expect(t.error!.message).toContain("/login");
-    expect(t.error!.message).toContain("splice login acme");
     expect(t.tried).toEqual([]);
+    expect(leftOut()).toContain("not signed in");
+    expect(leftOut()).toContain("splice login acme");
   });
 
-  test("a provider with no key held is in the door and in /model", async () => {
-    expect(cli.signedIn()).toBe(false);
-    expect((picker(await session(s)) ?? []).map((r) => r.model)).toContain(SELECTOR);
-    expect((lane(s).models ?? []).map((m) => m.model)).toContain(SELECTOR);
-    expect((lane(s).left_out ?? []).some((h) => h.provider === "acme")).toBe(false);
+  test("a provider left out for want of a key comes back once signed in, with no restart", async () => {
+    expect((lane(s).models ?? []).map((m) => m.model)).not.toContain(SELECTOR);
+    signIn();
+    expect((await listedRows(await session(s))).map((r) => r.model)).toContain(SELECTOR);
+    expect(leftOut()).toBe("");
+    expect((await turn()).status).toBe(200);
   });
 
   test("a credential command that fails is refused the same way, and nothing goes upstream", async () => {
-    cli.signIn();
     cli.failWith("acme-ai: your Acme SSO session ended");
     try {
       await s.restart();
@@ -123,15 +130,17 @@ describe("cp-credential", () => {
       const t = await turn();
       expect(t.status).toBeGreaterThanOrEqual(400);
       expect(t.status).toBeLessThan(500);
-      expect(t.error!.message).toContain("acme");
-      expect(t.error!.message).toContain("splice login acme");
+      expect(t.error!.message).toContain("/login");
       expect(t.tried).toEqual([]);
+      expect(leftOut()).toContain("your Acme SSO session ended");
+      expect(leftOut()).toContain("splice login acme");
     } finally {
       cli.failWith(null);
     }
   });
 
   test("no key it printed is in a file, a log, a session's environment or the credential command's own", async () => {
+    signIn();
     // one more key, so the command has run again while splice held one
     expect((await turn()).status).toBe(200);
     expect((await turn()).status).toBe(200);

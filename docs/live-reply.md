@@ -43,7 +43,8 @@ The fields:
   matched.
 - `agent`: the request's `x-claude-code-agent-id`, which names the subagent that sent it; `null` on the session's
   main thread. Subagents share their session's id, so one stream shows the main thread and its subagents.
-- `model`: the model Claude Code asked for, as it named it. `head`: the key of the head serving the turn, as
+- `model`: the model Claude Code asked for. A turn through the door is named as the door lists the model and as the
+  reply Claude Code got names it (a Claude model asked for by a provider's selector reads as its own id). `head`: the key of the head serving the turn, as
   `GET /api/sessions` names heads. `compact`: whether the turn is a compaction. `at`: when the head admitted the
   request, in epoch milliseconds.
 - `suggestion`: whether the turn is Claude Code's own request, after a reply, for what the person might say next. Its

@@ -20,7 +20,7 @@ internal object PerfWiring {
                 env,
                 splice.usage.perf.query.HeadPerfQuery { reader ->
                     val topology = TopologyLoader.read(TopologyLoader.configPath(reader))
-                    val keys = BooksKeys(topology).all()
+                    val keys = BooksKeys(topology).read()
                     val offline = splice.usage.observability.PerfOfflineSources(
                         TopologyStatePaths(reader).of(topology),
                         keys,

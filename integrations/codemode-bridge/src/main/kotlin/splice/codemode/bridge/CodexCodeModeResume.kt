@@ -118,7 +118,7 @@ internal class CodexCodeModeResume(
             clearedCallbacks = context.turn.rendering.verifiedCleared.values.flatten().toSet(),
         )
         val hasExtraContent = extra != CodeModeExtra.NONE
-        val mode = if (hasExtraContent) CodeModeResultMode.INTERRUPT else CodeModeResultMode.RESUME
+        val mode = if (extra == CodeModeExtra.INTERRUPT) CodeModeResultMode.INTERRUPT else CodeModeResultMode.RESUME
         val supplied = register(record, context, mode)
         supplied.error?.let { return CodeModeRejection.state(it) }
         record.progress.pending.firstOrNull {
@@ -164,10 +164,14 @@ internal class CodexCodeModeResume(
         context.disableParallel && record.progress.pending.any { !it.exposed } -> {
             exposeNext(record, supplied, context.link.sink)
         }
-        else -> continueRuntime(record, context)
+        else -> continueRuntime(record, context, extra)
     }
 
-    private suspend fun continueRuntime(record: CodeModeRecord, context: CodeModeRunContext): TurnOutcome {
+    private suspend fun continueRuntime(
+        record: CodeModeRecord,
+        context: CodeModeRunContext,
+        extra: CodeModeExtra,
+    ): TurnOutcome {
         val batch = results.runtime(record, context.turn)
         return if (batch.isEmpty() && record.progress.pending.isNotEmpty()) {
             CodexCodeModeIncrementalOutcomes.waitingForResults(
@@ -195,6 +199,7 @@ internal class CodexCodeModeResume(
                         context.link.sink,
                         driver.streams.find(record),
                     ),
+                    extra,
                 )
             }.also { outcome ->
                 CodeModeSourceReset.note(driver.streams.find(record), outcome, context.link.post.perf)
@@ -244,4 +249,4 @@ internal class CodexCodeModeResume(
  * operator's side gave (typed text, an image, a replay item nobody expected, a baseline that no longer
  * matches), which stops the script as it always did.
  */
-internal enum class CodeModeExtra { NONE, SYSTEM, STEERING }
+internal enum class CodeModeExtra { NONE, SYSTEM, STEERING, INTERRUPT }

@@ -8,6 +8,7 @@ import splice.auth.API_KEY
 import splice.auth.claude.AddedClaudeLogins
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
+import splice.core.auth.COMMAND_ERROR_FIELD
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
@@ -46,7 +47,10 @@ internal class ProviderLogins(private val added: HeldLogins = AddedClaudeLogins(
     private fun absence(auth: AuthDescription, signIn: String): String? = when {
         signedIn(auth) -> null
         auth.kind == API_KEY -> keyless(auth)
-        else -> "it is signed out; sign in with `$signIn`"
+        else -> {
+            val said = auth.fields[COMMAND_ERROR_FIELD]?.let { "its credential command failed: $it" }
+            "${said ?: "it is signed out"}; sign in with `$signIn`"
+        }
     }
 
     /** Why a provider on an API key with none has no login, and how to give it one: its key file, or the key store. */

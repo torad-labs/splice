@@ -79,13 +79,25 @@ public data class DesktopLineup(
             val declared = models.filterNot { it.discovered }.mapTo(hashSetOf()) { it.provider }
             val includeDiscovered = providers.associate { provider ->
                 val allow = provider.usesLogin || provider.key !in declared ||
-                    provider.catalog.live().client.publishedOnly
+                    provider.catalog.live().client.publishedOnly || provider.picker == true
                 provider.key to allow
             }
             return models.filter { row ->
                 val include = includeDiscovered[row.provider] ?: return@filter false
                 include || !row.discovered
             }
+        }
+
+    /** The providers `picker = false` keeps out of `/model`, each with why. Their selectors still run when named. */
+    public val hidden: List<LeftOut>
+        get() = providers.filter { it.picker == false }
+            .map { LeftOut(it.key, HIDDEN_BY_PICKER, it.forwardsClientAuth, served = it) }
+
+    /** [picker] as `/model` shows it: without the [hidden] providers' rows, which the door still routes. */
+    public val listed: List<DoorModel>
+        get() {
+            val out = hidden.mapTo(hashSetOf()) { it.provider }
+            return picker.filterNot { it.provider in out }
         }
 
     /** The selector a session on [provider] starts on: its pinned model, or its first model when its pin is not in the
@@ -307,3 +319,5 @@ public class DesktopProviders(
 
 /** Why a provider is left out of one caller's view of the door: it serves, but not to this caller. */
 private const val NOT_OFFERED_HERE = "not offered to this caller"
+
+private const val HIDDEN_BY_PICKER = "picker = false in splice.toml keeps it out of /model; its models run when named"

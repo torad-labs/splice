@@ -1,5 +1,5 @@
 // nd-kit: the Night Deck kit is one source in the console. A page made of nothing but its own field (fixtures/probe.html)
-// and the kit's files gets the room, the six-tab nav, the Night/Day switch saved where the console saves it, the Barlow and
+// and the kit's files gets the room, the tab nav, the Night/Day switch saved where the console saves it, the Barlow and
 // DM Mono faces from the console's own fonts, Splice's providers and models read live, and the 1440-to-3840 scale.
 // The kit's no-raw-values check runs from the repo's tooling and refuses a raw length, colour or radius, or a kit
 // token a page redefines.
@@ -28,7 +28,7 @@ test("the kit's files are in the console, each once", () => {
   }
 });
 
-test("a page of only its own field gets the shell: six tabs, no rails or composer it did not ask for, one size at 1440 and 3840", async () => {
+test("a page of only its own field gets the shell: the tabs, no rails or composer it did not ask for, one size at 1440 and 3840", async () => {
   await expectFrame(b, d, "probe/probe.html", { current: null, railL: false, railR: false, composer: false });
 }, 60_000);
 
@@ -75,11 +75,11 @@ test("Splice's providers and models are read live, never from a snapshot", async
   const o = await open(b, d, "probe/probe.html");
   try {
     const read = await o.page.evaluate(async () => {
-      const S = (window as unknown as { SPLICE: { ready: Promise<unknown>; modelName(id: string): string; providerOf(c: string): unknown } }).SPLICE;
+      const S = (window as unknown as { SPLICE: { ready: Promise<unknown>; modelName(id: string): string; providerOf(c: string): { key: string } | null } }).SPLICE;
       await S.ready;
-      return { name: S.modelName("acme-large-2"), acme: !!S.providerOf("claude-acme") };
+      return { name: S.modelName("acme-large-2"), acme: S.providerOf("acme")?.key, byHead: S.providerOf("claude-splice")?.key };
     });
-    expect(read).toEqual({ name: "Acme Large 2", acme: true });
+    expect(read).toEqual({ name: "Acme Large 2", acme: "acme", byHead: "anthropic" });
   } finally {
     await o.close();
   }

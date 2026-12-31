@@ -11,20 +11,23 @@ import splice.dialect.responses.request.AssistantPhase
 import splice.dialect.responses.request.ResponsesAssistantText
 import splice.dialect.responses.request.ResponsesCodeModeInput
 
-/** A source's post-exec prose can be joined to its preface, but its exact delivered step still owns that echo. */
+/** Post-exec prose and progress may be joined to the preface. Only the exact echo beside its callback is owned. */
 internal class CodeModeDeliveredEchoes(
     private val codec: CodexCodeModeHistoryCodec,
     private val scripts: CodeModeScriptPlacements,
 ) {
+    private fun hasDelivery(record: CodeModeRecord): Boolean =
+        record.deliveredOnly.isNotEmpty() || !record.carry.nativeAfterExec.isNullOrEmpty()
+
     fun indexes(items: List<JsonElement>, record: CodeModeRecord, boundary: Int): Set<Int> =
-        if (record.carry.nativeAfterExec.isNullOrEmpty()) {
+        if (!hasDelivery(record)) {
             emptySet()
         } else {
             record.issued.flatMap { step(items, it, boundary)?.toList().orEmpty() }.toSet()
         }
 
-    fun withoutAfterExec(items: List<JsonElement>, records: Collection<CodeModeRecord>): List<JsonElement> {
-        val sources = records.filter { !it.carry.nativeAfterExec.isNullOrEmpty() }
+    fun withoutDeliveredEchoes(items: List<JsonElement>, records: Collection<CodeModeRecord>): List<JsonElement> {
+        val sources = records.filter(::hasDelivery)
         if (sources.isEmpty()) return items
         val input = codec.projection.project(JsonArray(items))
         val removed = mutableSetOf<Int>()

@@ -24,51 +24,87 @@ public class ProjectInbox internal constructor(
     private val clock: WallClock,
     private val ready: ProjectReady,
 ) {
+    public val coordinator: ProjectCoordinator = ProjectCoordinator(directory, paths, clock, this)
     private val journal = ProjectJournal(directory)
     private val chats = DesktopProjectChatLiveness()
+    private val decisions = ProjectDecisions(paths)
     private val localId = Regex("local_[a-fA-F0-9-]{36}")
 
     /** Commit before signalling the live mod. A duplicate reports the same queue entry or its terminal receipt. */
     public fun submit(message: ProjectMessage): ProjectResult {
         if (!valid(message)) return ProjectResult.Invalid
         if (!verified(message)) return ProjectResult.Unsigned
+        val state = initialState(message)
         val result = journal.edit { rows ->
             val stamp = journal.stamp(message.id)
             val row = rows.firstOrNull { it.message.id == message.id }
             when {
                 stamp != null -> if (stamp.digest == message.digest()) stamp.receipt else ProjectResult.Conflict
                 row != null -> update(message, row, rows)
-                else -> enqueue(message, rows)
+                else -> enqueue(message, rows, state)
             }
         }
-        if (result is ProjectReceipt) ready(message.session)
+        if (result is ProjectReceipt) notifySession(message.session)
         return result
     }
 
-    private fun enqueue(message: ProjectMessage, rows: MutableList<PendingMessage>): ProjectResult = when {
+    private fun initialState(message: ProjectMessage): CardState? {
+        if (message.card == null || message.action != SEND) return null
+        if (journal.stamp(message.id) != null || !matches(message)) return CardState.UNAVAILABLE
+        return decisions.inspect(message)
+    }
+
+    private fun enqueue(
+        message: ProjectMessage,
+        rows: MutableList<PendingMessage>,
+        state: CardState?,
+    ): ProjectResult = when {
         message.action == CANCEL -> journal.finish(PendingMessage(message), "cancelled")
         message.action == HURRY || !matches(message) -> ProjectResult.Absent
-        else -> PendingMessage(message).also(rows::add).receipt(clock())
+        else -> {
+            val pending = PendingMessage(message)
+            blocked(pending, state) ?: pending.also(rows::add).receipt(clock())
+        }
     }
 
     /** Read a receipt even when Desktop has since archived or removed the chat. */
     public fun status(id: String): ProjectResult {
         if (!verifier.isValidId(id)) return ProjectResult.Invalid
+        val pending = journal.edit { rows ->
+            journal.stamp(id)?.receipt?.let { return it }
+            rows.firstOrNull { it.message.id == id } ?: return ProjectResult.Absent
+        }
+        if (pending.ticket != null) return pending.receipt(clock())
+        val state = decisions.inspect(pending.message)
         return journal.edit { rows ->
-            journal.stamp(id)?.receipt ?: rows.firstOrNull { it.message.id == id }?.let(::currentReceipt)
-                ?: ProjectResult.Absent
+            journal.stamp(id)?.receipt?.let { return@edit it }
+            val row = rows.first { it.message.id == id }
+            val current = currentReceipt(row, state)
+            if (current.delivery == "not_sent") rows.remove(row)
+            current
         }
     }
 
-    private fun currentReceipt(row: PendingMessage): ProjectReceipt {
+    private fun currentReceipt(row: PendingMessage, state: CardState?): ProjectReceipt {
         val receipt = row.receipt(clock())
         if (row.ticket != null) return receipt
         val message = row.message
         val file = paths.projectFile(message.target)
         val status = file?.let { chats.projectStatus(it, message.space, message.session) } ?: ProjectChatStatus.GONE
         val reason = status.reason ?: if (verified(message)) null else "signing_key_changed"
-        return receipt.copy(reason = reason)
+        if (reason == null) blocked(row, state)?.let { return it }
+        return coordinator.describe(receipt.copy(reason = reason), message.address())
     }
+
+    private fun blocked(row: PendingMessage, state: CardState?): ProjectReceipt? {
+        if (state == null || allowed(row.message, state)) return null
+        return journal.finish(row, "not_sent", state)
+    }
+
+    private fun allowed(message: ProjectMessage, state: CardState?): Boolean =
+        state == null || state == CardState.OPEN || message.card?.kind == "own"
+
+    private fun available(message: ProjectMessage): Boolean = allowed(message, decisions.latest(message))
 
     // A signed cancellation arriving before the original send also leaves a tombstone. Once claimed, cancellation
     // and Send now answer what actually happened; neither can call an in-flight prompt back or launch a second one.
@@ -101,45 +137,104 @@ public class ProjectInbox internal constructor(
 
     /** Bind the waiter and a fresh receipt capability together, under the same lock as cancellation and restart. */
     internal inline fun take(session: String, poll: ProjectPoll, claim: () -> Boolean): DeliveredSteer? {
-        if (!journal.hasWork()) return null
+        if (!journal.hasWork() || coordinator.needsComputer(session)) return null
+        val row = candidate(session, poll) ?: return null
+        if (row.turn == poll.turn) return null
         return journal.edit { rows ->
             val now = clock()
-            val sessionRows = rows.filter { it.message.session == session }
-            if (sessionRows.any { it.receipt(now).delivery == "taken" }) return@edit null
-            val row = sessionRows.firstOrNull { eligible(it, poll) } ?: return@edit null
-            if (row.turn == poll.turn || !claim()) return@edit null
+            if (row !in rows || coordinator.needsComputer(session)) return@edit null
+            if (taken(rows, session, now)) return@edit null
+            if (!claim()) return@edit null
             val message = row.message
             val ticket = "$PROJECT_TICKET${message.id}:${UUID.randomUUID()}"
             rows[rows.indexOf(row)] = row.copy(ticket = ticket, takenAt = now, turn = poll.turn)
-            DeliveredSteer(ticket, message.text)
+            val confirmation = coordinator.confirmation(message, poll.turn)
+            DeliveredSteer(ticket, message.text, confirmation = confirmation)
         }
     }
 
+    private fun candidate(session: String, poll: ProjectPoll): PendingMessage? {
+        val candidates = journal.edit { rows -> rows.filter { it.message.session == session && it.ticket == null } }
+        return candidates.firstOrNull { eligible(it, poll) }
+    }
+
+    private fun taken(rows: List<PendingMessage>, session: String, now: Long): Boolean =
+        rows.any { it.message.session == session && it.receipt(now).delivery == "taken" }
+
     private fun eligible(row: PendingMessage, poll: ProjectPoll): Boolean {
-        if (row.ticket != null) return false
         val message = row.message
         if (message.action != SEND && message.action != HURRY) return false
-        return verified(message) && matches(message, poll)
+        if (!verified(message) || !matches(message, poll)) return false
+        if (!coordinator.admits(message, poll.turn)) return false
+        // A surviving queue can be the first read after daemon restart. A reserved native step, in
+        // contrast, already went through dispatchable() and may read only the tail inside its deadline.
+        return if (coordinator.confirmation(message, poll.turn)?.step != null) {
+            available(message)
+        } else {
+            allowed(message, decisions.inspect(message))
+        }
     }
 
     /** Only the current attempt can be missed. An old or guessed ticket cannot settle its replacement. */
     internal fun record(ticket: String, delivery: SteerDelivery): Boolean {
         val id = ticket.removePrefix(PROJECT_TICKET).substringBefore(':')
+        val state = if (delivery == SteerDelivery.ENTERED || delivery == SteerDelivery.UNKNOWN) {
+            journal.edit { rows -> rows.firstOrNull { it.ticket == ticket }?.message }?.let(decisions::inspect)
+        } else {
+            null
+        }
         var wake: String? = null
         val found = journal.edit { rows ->
             val index = rows.indexOfFirst { it.ticket == ticket }
             if (index < 0) return@edit journal.settle(ticket, id, delivery)
             val row = rows[index]
             when (delivery) {
-                SteerDelivery.ENTERED, SteerDelivery.UNKNOWN -> journal.finish(rows.removeAt(index), delivery.wire)
+                SteerDelivery.ENTERED, SteerDelivery.UNKNOWN ->
+                    journal.finish(rows.removeAt(index), delivery.wire, state)
                 SteerDelivery.MISSED -> rows[index] = PendingMessage(row.message, turn = row.turn)
                 SteerDelivery.HANDED, SteerDelivery.NOT_ACTIVE -> return@edit false
             }
             wake = row.message.session
             true
         }
-        wake?.let { ready(it) }
+        wake?.let(::notifySession)
         return found
+    }
+
+    internal fun notifySession(session: String) {
+        ready(session)
+        coordinator.changed()
+    }
+
+    internal fun queued(space: String): List<ProjectMessage> {
+        if (!journal.hasWork()) return emptyList()
+        return journal.edit { rows ->
+            rows.filter { it.ticket == null && it.message.space == space }
+                .map { it.message }
+        }.filter(::verified).filter { allowed(it, decisions.inspect(it)) }
+    }
+
+    internal fun confirmedBy(ticket: String, event: ProjectHook, poll: ProjectPoll): Boolean = journal.edit { rows ->
+        val row = rows.singleOrNull { it.ticket == ticket } ?: return@edit false
+        val message = row.message
+        if (row.turn != poll.turn || message.session != event.session) return@edit false
+        val proof = coordinator.confirmation(message, poll.turn)
+        if (event.confirmation != proof || !matches(message, poll)) return@edit false
+        verified(message) && available(message)
+    }
+
+    /** Resolve all tool arguments from the signed, still-pending packet, never the process's echo. */
+    internal fun openChoice(ticket: String, bell: HelperBell): ProjectCard? = journal.edit { rows ->
+        val row = rows.singleOrNull { it.ticket == ticket } ?: return@edit null
+        val message = row.message
+        if (message.id != bell.id || message.address() != bell.destination) return@edit null
+        if (row.turn != bell.recipientTurn || !verified(message)) return@edit null
+        message.card?.takeIf { it.choice != null && available(message) }
+    }
+
+    internal fun ownsTicket(ticket: String, address: ProjectAddress, id: String?): Boolean = journal.edit { rows ->
+        val message = rows.singleOrNull { it.ticket == ticket }?.message
+        message != null && message.id == id && message.address() == address
     }
 
     private fun matches(message: ProjectMessage, poll: ProjectPoll? = null): Boolean {
@@ -149,6 +244,7 @@ public class ProjectInbox internal constructor(
 
     private fun valid(message: ProjectMessage): Boolean {
         if (message.action !in setOf(SEND, HURRY, CANCEL)) return false
+        if (message.card?.valid() == false) return false
         if (!localId.matches(message.target) || message.text.isBlank()) return false
         return listOf(message.id, message.session, message.space).all(verifier::isValidId)
     }

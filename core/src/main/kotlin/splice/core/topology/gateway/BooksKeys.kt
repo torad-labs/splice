@@ -13,6 +13,7 @@ package splice.core.topology.gateway
 
 import splice.core.config.Knob
 import splice.core.config.PROVIDER_LAYER_PREFIX
+import splice.core.topology.AuthKind
 import splice.core.topology.Topology
 
 public class BooksKeys(private val topology: Topology) {
@@ -36,8 +37,12 @@ public class BooksKeys(private val topology: Topology) {
     public fun traceKeys(): Set<String> =
         topology.heads.keys + all() + topology.providers.keys.map { "$PROVIDER_LAYER_PREFIX$it" }
 
-    /** Every key the gateway keeps books under, one per provider: the keys every reader of turns lists, since every turn
-     *  runs through the gateway (usage-gateway-turns). A start that sweeps the kept files of heads no longer
+    /** Every key a reader of turns lists: [all], and each head on the caller's own Claude login. The gateway never
+     *  carries that login, so such a head takes its turns on its own port and they are booked under its own key. */
+    public fun read(): Set<String> =
+        all() + topology.heads.filterValues { topology.providers[it.provider]?.auth?.kind == AuthKind.Client.wire }.keys
+
+    /** Every key the gateway keeps books under, one per provider. A start that sweeps the kept files of heads no longer
      *  in splice.toml (HeadKeptFiles.ofRemovedHeads) must be told these too, or it deletes a headless provider's kept
      *  state as the state of a head that is gone. */
     public fun all(): Set<String> = topology.providers.keys.map(::forProvider).toSet()

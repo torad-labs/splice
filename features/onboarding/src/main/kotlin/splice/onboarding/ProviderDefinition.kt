@@ -1,6 +1,6 @@
 // NEW: custom-provider (issue #680, cp-install). A team's provider definition, as text: a TOML file in splice.toml's
 // own grammar holding one [providers.<key>] table with its [[providers.<key>.models]], the [heads.*] on that provider,
-// and any [door.commands.*] on those heads; nothing else. A head may leave out `port` and `discovery_prefix`: splice
+// and any [door.commands.*] on that provider; nothing else. A head may leave out `port` and `discovery_prefix`: splice
 // fills them in here, before the text is decoded, so the definition decodes as splice.toml does.
 package splice.onboarding
 
@@ -46,16 +46,17 @@ internal class ProviderDefinition(private val text: String) {
         return (loose + unnamed + foreign).distinctBy { it.path }
     }
 
-    /** The definition's own findings once decoded: a head on another provider, a door command on a head it does not
-     *  hold. */
+    /** The definition's own findings once decoded: a head on another provider, a door command that does not run on
+     *  this one. */
     fun decodedFindings(decoded: Topology): List<TopologyFinding> {
         val key = providerKey ?: return emptyList()
         val heads = decoded.heads.filterValues { it.provider != key }.map { (head, _) ->
             TopologyFinding("heads.$head.provider", "a head in this definition must be on its provider, $key")
         }
-        val commands = decoded.door.commands.filterValues { it.head !in decoded.heads }.map { (name, _) ->
-            TopologyFinding("door.commands.$name.head", "names a head this definition does not hold")
-        }
+        val commands = decoded.door.commands.filterValues { it.providerKey(decoded.heads) != key }
+            .map { (name, _) ->
+                TopologyFinding("door.commands.$name", "does not run on $key, this definition's provider")
+            }
         return heads + commands
     }
 
@@ -112,7 +113,7 @@ internal class ProviderDefinition(private val text: String) {
 
     private fun only(key: String): String =
         "a provider definition holds only [providers.$key], its [[providers.$key.models]], the [heads.*] on it and " +
-            "their [door.commands.*]; remove it"
+            "its [door.commands.*]; remove it"
 }
 
 private const val DEFINITION_PROVIDERS = "providers"

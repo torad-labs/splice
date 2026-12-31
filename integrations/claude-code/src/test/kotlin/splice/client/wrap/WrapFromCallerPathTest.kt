@@ -68,32 +68,33 @@ class WrapFromCallerPathTest {
     }
 
     @Test
-    fun `a bin folder PATH reads after another claude is refused with the PATH to change, writing nothing`(
+    fun `a bin folder PATH reads after another claude is still linked, with the line that puts it first`(
         @TempDir temp: Path,
     ) {
         val rig = WrapRig(temp)
         val brew = brewClaude(rig)
         rig.linkCmdToReal()
+        val shell = path(brew.parent, rig.bin)
 
-        val result = rig.head.wrap(path(brew.parent, rig.bin))
+        val result = rig.head.wrap(shell)
 
-        assertTrue(result is WrapResult.Refused, "$result")
-        val reason = (result as WrapResult.Refused).reason
-        assertTrue("your shell runs $brew" in reason && "put ${rig.bin} before ${brew.parent}" in reason, reason)
-        assertEquals(rig.realBinary, rig.cmd.readSymbolicLink(), "the bin folder's claude is as it was")
-        assertTrue(rig.stateStore.read() is StoredWrap.Absent)
+        assertTrue(result is WrapResult.Ok, "$result")
+        assertEquals(rig.share.resolve("splice-launch"), rig.cmd.readSymbolicLink())
+        val said = shell.passesOver(rig.cmd).orEmpty()
+        assertTrue("still $brew" in said && "export PATH=\"${rig.bin}:\$PATH\"" in said, said)
     }
 
     @Test
-    fun `a bin folder not on PATH is refused with the line to add, writing nothing`(@TempDir temp: Path) {
+    fun `a bin folder not on PATH is still linked, with the line that adds it`(@TempDir temp: Path) {
         val rig = WrapRig(temp)
         rig.linkCmdToReal()
+        val shell = path(rig.home.resolve("usr/bin"))
 
-        val result = rig.head.wrap(path(rig.home.resolve("usr/bin")))
+        val result = rig.head.wrap(shell)
 
-        assertTrue(result is WrapResult.Refused, "$result")
-        val reason = (result as WrapResult.Refused).reason
-        assertTrue("${rig.bin} is not on your PATH" in reason && "export PATH=\"${rig.bin}:\$PATH\"" in reason, reason)
-        assertEquals(rig.realBinary, rig.cmd.readSymbolicLink(), "the bin folder's claude is as it was")
+        assertTrue(result is WrapResult.Ok, "$result")
+        val said = shell.passesOver(rig.cmd).orEmpty()
+        assertTrue("${rig.bin} is not on this shell's PATH" in said, said)
+        assertTrue("export PATH=\"${rig.bin}:\$PATH\"" in said, said)
     }
 }

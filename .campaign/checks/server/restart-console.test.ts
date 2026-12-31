@@ -1,48 +1,36 @@
-// restart-at-once, console-restart-press: the console's Restart splice says what a restart does now. On a daemon that
-// hands over (GET /api/daemon/restart's `hands_over`), a session whose answer is arriving on a command that hands over
-// (GET /api/heads' `hands_over`) is not cut, so the press restarts at once, and while it restarts the console says that
-// answers in progress finish. A session on a command that stops whole is still cut, so the press arms with it first.
-// A daemon that does not hand over arms with every session mid-request, as before. Through the real Settings page
-// against a stub daemon.
+// restart-at-once, console-restart-press: the console's Restart now says what a restart does now. On a daemon that
+// hands over (GET /api/daemon/restart's `hands_over`), a request answering on a command that hands over (GET
+// /api/heads' `hands_over`) is not cut, so the press restarts at once and the row says answers in progress finish. A
+// request on a command that stops whole is still cut, so the press asks first, counting that one alone. A daemon that
+// does not hand over asks with every running request. Through the real Settings page against a stub daemon.
 
 import { expect, test } from "bun:test";
-import { type Page, expect as see } from "@playwright/test";
+import { type Locator, type Page, expect as see } from "@playwright/test";
 import { UPGRADE, browserBeside, unscripted } from "./lib/console-stub.ts";
 
-const heads = [
-  { key: "alpha", label: "alpha", hands_over: true },
-  { key: "beta", label: "beta", hands_over: false },
-];
-const sessions = {
-  sessions: [
-    { session_id: "114e6cb0-9c3a-4d26-b259-f2b7f24ab56c", name: "changelog-pass", status: "busy" },
-    { session_id: "80e8a500-0a41-4f21-b707-3d7009e22904", name: "release-notes", status: "busy" },
-  ],
-};
-const turn = (session: string) => ({ id: `t-${session}`, session, model: "claude-opus-5-5", compact: false, age_ms: 42_000, idle_ms: 900,
-  seen_output: true, resumes: 0, retries: 0, will_resume: false, stopped: false });
-let live: Record<string, Record<string, unknown>[]> = {};
+let inflight = { alpha: 0, beta: 0 };
 let handsOver = true;
-let down = false;
+let draining = 0;
 const restarts: string[] = [];
 
 const server = Bun.serve({
   port: 0,
   async fetch(req) {
-    const path = new URL(req.url).pathname;
+    const url = new URL(req.url), path = url.pathname;
     if (path === "/api/daemon/restart") {
       if (req.method === "POST") {
-        restarts.push("POST");
-        down = true;
+        restarts.push(url.search);
+        draining = 1;
         return Response.json({ status: "draining", hands_over: handsOver }, { status: 202 });
       }
-      if (down) return new Response("down", { status: 503 });
-      return Response.json({ status: "idle", drain_ms: 45_000, hands_over: handsOver });
+      return Response.json({ status: draining-- > 0 ? "draining" : "idle", drain_ms: 45_000, hands_over: handsOver });
     }
-    const liveFor = path.match(/^\/api\/heads\/([^/]+)\/turns\/live$/);
-    if (liveFor) return Response.json({ head: liveFor[1], turns: live[liveFor[1] ?? ""] ?? [] });
-    if (path === "/api/heads") return Response.json({ heads });
-    if (path === "/api/sessions") return Response.json(sessions);
+    if (path === "/api/heads") {
+      return Response.json({ heads: [
+        { key: "alpha", label: "alpha", hands_over: true, gate: { inflight: inflight.alpha } },
+        { key: "beta", label: "beta", hands_over: false, gate: { inflight: inflight.beta } },
+      ] });
+    }
     if (path === "/api/upgrade") return Response.json(UPGRADE);
     if (path === "/api/upgrade/run") return Response.json({ run: null });
     return unscripted(path);
@@ -51,58 +39,55 @@ const server = Bun.serve({
 
 const browser = browserBeside(server);
 
-/** Settings' Version pane, open, on a daemon that [hands] over, with [running] answers arriving on each command. */
-async function versionPane(hands: boolean, running: Record<string, Record<string, unknown>[]>): Promise<Page> {
+/** Settings' Splice glass, open, on a daemon that [hands] over, with [running] requests on each command. */
+async function restartRow(hands: boolean, running: typeof inflight): Promise<{ page: Page; row: Locator }> {
   handsOver = hands;
-  live = running;
-  down = false;
+  inflight = running;
+  draining = 0;
   restarts.length = 0;
   const page = await browser().newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.port}/settings.html`);
-  await page.getByText("Version").first().click();
-  await see(page.locator(".vcard").first()).toBeVisible({ timeout: 15_000 });
-  return page;
+  await page.locator('[data-part="splice"]').click();
+  const row = page.locator('.lens:not([hidden]) [data-item="restart"]');
+  await see(row).toContainText(`${running.alpha + running.beta} running`, { timeout: 15_000 });
+  return { page, row };
 }
 
 test("an answer arriving on a command that hands over does not arm the press: it restarts at once and says answers finish", async () => {
-  const page = await versionPane(true, { alpha: [turn("114e6cb0-9c3a-4d26-b259-f2b7f24ab56c")] });
+  const { page, row } = await restartRow(true, { alpha: 1, beta: 0 });
   try {
-    const pane = page.locator(".pane");
-    await pane.getByRole("button", { name: "Restart splice" }).click();
-    await see.poll(() => restarts, { timeout: 10_000 }).toEqual(["POST"]);
-    await see(pane.locator(".armed")).toHaveCount(0);
-    await see(pane).toContainText("Answers in progress finish", { timeout: 10_000 });
+    await see(row).toContainText("Answers in progress finish");
+    await row.getByRole("button", { name: "Restart now" }).click();
+    await see.poll(() => restarts, { timeout: 10_000 }).toEqual([""]);
+    await see(row.locator(".lr-ask")).toHaveCount(0);
+    await see(row.locator(".sv")).toContainText("Back", { timeout: 10_000 });
   } finally {
     await page.close();
   }
 }, 60_000);
 
-test("a session on a command that stops whole still arms the press with that session alone", async () => {
-  const page = await versionPane(true, {
-    alpha: [turn("114e6cb0-9c3a-4d26-b259-f2b7f24ab56c")],
-    beta: [turn("80e8a500-0a41-4f21-b707-3d7009e22904")],
-  });
+test("a request on a command that stops whole still asks first, counting that one alone", async () => {
+  const { page, row } = await restartRow(true, { alpha: 1, beta: 1 });
   try {
-    const pane = page.locator(".pane");
-    await pane.getByRole("button", { name: "Restart splice" }).click();
-    const armed = pane.locator(".vcard .armed");
-    await see(armed.locator(".said").first()).toHaveText("Mid-request", { timeout: 10_000 });
-    await see(armed.locator("a.chip")).toHaveText(["release-notes"]);
+    await see(row).not.toContainText("Answers in progress finish");
+    await row.getByRole("button", { name: "Restart now" }).click();
+    await see(row.locator(".lr-ask")).toContainText("Restarting will interrupt 1 request.");
     expect(restarts).toEqual([]);
+    await row.locator(".lr-ask").getByRole("button", { name: "Restart now" }).click();
+    await see.poll(() => restarts, { timeout: 10_000 }).toEqual([""]);
   } finally {
     await page.close();
   }
 }, 60_000);
 
-test("a daemon that does not hand over arms with every session mid-request, as before", async () => {
-  const page = await versionPane(false, { alpha: [turn("114e6cb0-9c3a-4d26-b259-f2b7f24ab56c")] });
+test("a daemon that does not hand over asks with every running request, and on the yes restarts at once", async () => {
+  const { page, row } = await restartRow(false, { alpha: 1, beta: 1 });
   try {
-    const pane = page.locator(".pane");
-    await pane.getByRole("button", { name: "Restart splice" }).click();
-    const armed = pane.locator(".vcard .armed");
-    await see(armed.locator(".said").first()).toHaveText("Mid-request", { timeout: 10_000 });
-    await see(armed.locator("a.chip")).toHaveText(["changelog-pass"]);
+    await row.getByRole("button", { name: "Restart now" }).click();
+    await see(row.locator(".lr-ask")).toContainText("Restarting will interrupt 2 requests.");
     expect(restarts).toEqual([]);
+    await row.locator(".lr-ask").getByRole("button", { name: "Restart now" }).click();
+    await see.poll(() => restarts, { timeout: 10_000 }).toEqual(["?now=1"]);
   } finally {
     await page.close();
   }

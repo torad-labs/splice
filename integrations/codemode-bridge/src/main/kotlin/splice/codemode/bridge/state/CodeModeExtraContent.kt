@@ -36,12 +36,13 @@ internal class CodeModeExtraContent(
     ): CodeModeExtra {
         val (projected, boundary) = input?.let {
             onBaseline(it, record, digests, clearedCallbacks)
-        } ?: return CodeModeExtra.STEERING
+        } ?: return CodeModeExtra.INTERRUPT
         val owned = (record.results.keys + record.progress.pending.map(CodeModePending::clientId)).toSet()
         val logicalExtra = unownedIndexes(projected.logicalItems, record, owned, candidateMedia, boundary)
             .map(projected.logicalItems::get)
         val replayed = replay.unexpected(projected, record, owned, boundary)
         return when {
+            logicalExtra.any(echoes::isInterruption) -> CodeModeExtra.INTERRUPT
             replayed || logicalExtra.any { !echoes.isSystemMessage(it) } ->
                 CodeModeExtra.STEERING
             logicalExtra.isNotEmpty() -> CodeModeExtra.SYSTEM

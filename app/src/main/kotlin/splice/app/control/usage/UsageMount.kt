@@ -65,7 +65,7 @@ internal class UsageMount(
     private val native = ClaudeLoginPlacesSource { ports.claudeLogins }
     private val usageHeads = UsageHeadAdapter.providers(books, native)
     private val usageLookup =
-        UsageHeadAdapter.lookup(books, RetiredHeads(config.statePaths.stateDir), config.statePaths, native)
+        UsageHeadAdapter.lookup(books, RetiredHeads(config.statePaths.stateDir), config.statePaths, native, heads)
     private val usagePayloads = UsagePayloads(usageHeads)
     private val perfPayloads = PerfPayloads(usageHeads)
     private val performance = splice.app.control.perf.PerfMount(ports, guard)

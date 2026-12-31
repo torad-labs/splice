@@ -81,7 +81,7 @@ public class DesktopService(
             val servers = switch.app.servers(record)
             put("mcp_servers", servers?.names?.let { names -> JsonArray(names.map(::JsonPrimitive)) } ?: JsonNull)
             put("mcp_servers_loaded", servers?.loaded)
-            put("left_out", lineupJson.leftOut(lineup.leftOut))
+            put("left_out", lineupJson.leftOut(lineup.leftOut + lineup.hidden))
             // Each of Desktop's backend-dependent features in each mode, working or why not (df-features).
             put("features", DesktopFeatures(lineup).json())
             val last = record.lastTurn
@@ -118,7 +118,7 @@ public class DesktopService(
                 put("default_from", why)
             }
             put("models", DoorCatalog(lineup).pickerJson())
-            put("left_out", lineupJson.leftOut(leftOut))
+            put("left_out", lineupJson.leftOut(leftOut + lineup.hidden))
             put("providers", lineupJson.providers(lineup))
             if (onDoor) claude.login.theirs()?.let { put("own_login", it.toString()) }
         }

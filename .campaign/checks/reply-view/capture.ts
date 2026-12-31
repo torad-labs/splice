@@ -97,6 +97,7 @@ async function openAll(page: Page) {
   }
   const closed = await folds.evaluateAll((els) => els.filter((d) => !(d as HTMLDetailsElement).open).length);
   if (closed) throw new Error(`${closed} folds stayed closed`);
+  for (const chip of await page.locator(".rv .rv-tool-row > :first-child > button.rv-chip").all()) await chip.click();
 }
 
 async function scene(st: Stub, s: Scene, size: typeof PHONE, theme: Theme): Promise<Opened> {

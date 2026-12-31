@@ -1,11 +1,11 @@
-// modes-console: splice's Settings page, with the parts it has now, has a Modes topic that shows every mode `GET
-// /api/modes` lists: its name, its summary, what kind it is, the tools it adds as the model sees them, the callers it is
-// never offered to, and an On/Off switch per command. A press saves at once through `PUT /api/modes/<name>` and the
-// switch shows what the daemon answered; a press back to the mode's own default clears the command's entry; a command
+// modes-console: splice's Settings page has a Splice Mods tile that opens every mode `GET /api/modes` lists, each on
+// a card: its display name, its summary, what kind it is, the tools it adds as the model sees them, the callers it is
+// never offered to, and an On/Off switch per provider. A press saves at once through `PUT /api/modes/<name>` and the
+// switch shows what the daemon answered; a press back to the mode's own default clears the provider's entry; a provider
 // the mode is never offered on has no switch to press; a refused save says why and leaves the switch where it was.
 
 import { afterAll, beforeAll, describe, expect as bunExpect, test } from "bun:test";
-import { type Browser, expect } from "@playwright/test";
+import { type Browser, type Page, expect } from "@playwright/test";
 import { NARROW, WIDE, browser, daemon, open, world, type Daemon } from "../console-night-deck/lib/deck.ts";
 
 type HeadRow = { on: boolean; from: string };
@@ -13,6 +13,8 @@ type Row = { name: string; on: { value: boolean; from: string }; heads: Record<s
 
 const TEMPLATE: Row = {
   name: "template",
+  display_name: "Door Mod Template",
+  is_template: true,
   summary: "Says back the text it is given: a mode to copy.",
   kind: "door",
   server: "template",
@@ -26,6 +28,8 @@ const TEMPLATE: Row = {
 
 const VISUAL: Row = {
   name: "visual",
+  display_name: "Visual Stage",
+  is_template: false,
   summary: "Draws a picture beside the answer.",
   kind: "mcp",
   server: "visual",
@@ -75,20 +79,22 @@ afterAll(async () => {
   d?.stop();
 });
 
-const card = (o: { page: import("@playwright/test").Page }, name: string) => o.page.locator(`[data-mode="${name}"]`);
-const sw = (o: { page: import("@playwright/test").Page }, name: string, h: string, v: boolean) =>
-  card(o, name).locator(`[data-mode-head="${h}"] button[data-v="${v}"]`);
+const card = (o: { page: Page }, name: string) => o.page.locator(`[data-mod-card="${name}"]`);
+const row = (o: { page: Page }, name: string, provider: string) => card(o, name).locator(`[data-mode="${name}"][data-cmd="${provider}"]`);
+const sw = (o: { page: Page }, name: string, provider: string, v: "On" | "Off") => row(o, name, provider).getByRole("radio", { name: v });
 const puts = () => d.seen.filter((x) => x.method === "PUT" && x.path.startsWith("/api/modes/"));
+/** A card starts collapsed: its tools and switches show once it is opened. */
+const expand = (o: { page: Page }, name: string) => card(o, name).locator(`[data-mod-toggle="${name}"]`).click();
 
 describe("modes-console", () => {
-  test("Settings has a Modes topic, and it opens from the rail", async () => {
+  test("Settings has a Splice Mods tile, and it opens the mods", async () => {
     const o = await open(b, d, "settings.html");
     try {
-      const topic = o.page.locator('[data-open="modes"]');
-      await expect(topic).toHaveCount(1, { timeout: 10_000 });
-      await expect(topic).toContainText("Modes");
-      await topic.click();
+      const tile = o.page.locator('[data-part="modes"]');
+      await expect(tile).toContainText("Splice Mods", { timeout: 10_000 });
+      await tile.click();
       await expect(card(o, "template")).toBeVisible({ timeout: 10_000 });
+      await expect(card(o, "visual")).toBeVisible();
       bunExpect(o.errors).toEqual([]);
     } finally {
       await o.close();
@@ -102,15 +108,17 @@ describe("modes-console", () => {
         try {
           const t = card(o, "template");
           await expect(t).toBeVisible({ timeout: 10_000 });
-          for (const words of ["template", TEMPLATE.summary as string, "mcp__template__say_back", "Answered inside splice", "Not offered to Claude Desktop's own sessions"]) {
+          await expand(o, "template");
+          for (const words of ["Door Mod Template", TEMPLATE.summary as string, "mcp__template__say_back", "Answered inside Splice", "Not offered to Claude Desktop's own sessions"]) {
             await expect(t).toContainText(words);
           }
+          await expect(sw(o, "template", "claude-splice", "On")).toHaveAttribute("aria-checked", "false");
+          await expect(sw(o, "template", "claude-splice", "Off")).toHaveAttribute("aria-checked", "true");
           const v = card(o, "visual");
-          for (const words of ["visual", VISUAL.summary as string, "mcp__visual__show_visual", "MCP server"]) await expect(v).toContainText(words);
+          await expand(o, "visual");
+          for (const words of ["Visual Stage", VISUAL.summary as string, "mcp__visual__show_visual", "MCP server"]) await expect(v).toContainText(words);
           await expect(v).not.toContainText("Not offered to Claude Desktop's own sessions");
-          await expect(sw(o, "template", "claude-splice", true)).toHaveAttribute("aria-pressed", "false");
-          await expect(sw(o, "template", "claude-splice", false)).toHaveAttribute("aria-pressed", "true");
-          await expect(sw(o, "visual", "claude-splice", true)).toHaveAttribute("aria-pressed", "true");
+          await expect(sw(o, "visual", "claude-splice", "On")).toHaveAttribute("aria-checked", "true");
           bunExpect(o.errors).toEqual([]);
         } finally {
           await o.close();
@@ -124,11 +132,12 @@ describe("modes-console", () => {
     const o = await open(b, d, "settings.html#modes");
     try {
       const before = puts().length;
-      await sw(o, "template", "claude-splice", true).click();
-      await expect(sw(o, "template", "claude-splice", true)).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 });
+      await expand(o, "template");
+      await sw(o, "template", "claude-splice", "On").click();
+      await expect(sw(o, "template", "claude-splice", "On")).toHaveAttribute("aria-checked", "true", { timeout: 10_000 });
       bunExpect(puts().slice(before).map((x) => [x.path, x.body])).toEqual([["/api/modes/template", { heads: { "claude-splice": true } }]]);
-      await sw(o, "template", "claude-splice", false).click();
-      await expect(sw(o, "template", "claude-splice", false)).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 });
+      await sw(o, "template", "claude-splice", "Off").click();
+      await expect(sw(o, "template", "claude-splice", "Off")).toHaveAttribute("aria-checked", "true", { timeout: 10_000 });
       bunExpect(puts().slice(before + 1).map((x) => [x.path, x.body])).toEqual([["/api/modes/template", { heads: { "claude-splice": null } }]]);
       bunExpect(o.errors).toEqual([]);
     } finally {
@@ -136,13 +145,14 @@ describe("modes-console", () => {
     }
   }, 90_000);
 
-  test("a command the mode is never offered on has no switch to press, and says why", async () => {
+  test("a provider the mode is never offered on has no switch to press, and says why", async () => {
     rows = fresh();
     const o = await open(b, d, "settings.html#modes");
     try {
       await expect(card(o, "visual")).toBeVisible({ timeout: 10_000 });
-      for (const v of [true, false]) await expect(sw(o, "visual", "acme", v)).toBeDisabled();
-      await expect(card(o, "visual").locator('[data-mode-head="acme"]').locator("..")).toContainText(/never/i);
+      await expand(o, "visual");
+      await expect(row(o, "visual", "acme")).toContainText("Never offered on this provider");
+      await expect(row(o, "visual", "acme").getByRole("radio")).toHaveCount(0);
     } finally {
       await o.close();
     }
@@ -152,10 +162,12 @@ describe("modes-console", () => {
     rows = fresh();
     const o = await open(b, d, "settings.html#modes");
     try {
-      await sw(o, "template", "acme", true).click();
-      await expect(card(o, "template")).toContainText("boom", { timeout: 10_000 });
-      await expect(sw(o, "template", "acme", true)).toHaveAttribute("aria-pressed", "false");
-      await expect(sw(o, "template", "acme", false)).toHaveAttribute("aria-pressed", "true");
+      await expect(card(o, "template")).toBeVisible({ timeout: 10_000 });
+      await expand(o, "template");
+      await sw(o, "template", "acme", "On").click();
+      await expect(row(o, "template", "acme").locator(".lr-why")).toContainText("boom", { timeout: 10_000 });
+      await expect(sw(o, "template", "acme", "On")).toHaveAttribute("aria-checked", "false");
+      await expect(sw(o, "template", "acme", "Off")).toHaveAttribute("aria-checked", "true");
     } finally {
       await o.close();
     }

@@ -620,6 +620,7 @@ internal abstract class DesktopSteerHttpFixture {
             controlPort = controlPort,
             rosters = rosters,
             poolRosters = PoolCatalogRosters(emptyMap()) { null },
+            projectOrigin = projectOrigin,
         )
         val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(mgmtKey, log = {}).guard()

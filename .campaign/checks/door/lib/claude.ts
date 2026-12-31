@@ -3,7 +3,7 @@
 // own for this run, the plugin folders it is handed), the slash commands that launch offers, and a desk whose
 // browser records what it is asked to open.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Recipe, doorTurn, recipe } from "../../desktop/lib/desktop.ts";
 import { type Splice, type Turn, jar, json } from "../../server/lib/harness.ts";
@@ -43,9 +43,24 @@ export function lane(s: Splice): Lane {
   return json<Lane>(r);
 }
 
+/** Claude Code installed in `s`'s home as its native installer leaves it, and that folder first on PATH. What
+ *  `splice claude door` links is then this stand-in, whatever `claude` the machine running the check has or lacks. */
+function ownClaude(s: Splice): Record<string, string> {
+  const bin = join(s.home, ".local", "bin");
+  const real = join(s.home, ".local", "share", "claude", "versions", "stand-in");
+  if (!existsSync(real)) {
+    mkdirSync(join(real, ".."), { recursive: true });
+    writeFileSync(real, "#!/bin/sh\necho '2.1.326 (Claude Code)'\n");
+    chmodSync(real, 0o755);
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(real, join(bin, "claude"));
+  }
+  return { PATH: `${bin}:${process.env.PATH ?? ""}` };
+}
+
 /** `splice claude door`, which must take. */
 export function toDoor(s: Splice, ...args: string[]): string {
-  const r = s.cli(["claude", "door", ...args]);
+  const r = s.cli(["claude", "door", ...args], undefined, ownClaude(s));
   if (r.code !== 0) throw new Error(`splice claude door exited ${r.code}:\n${r.out}\n${r.err}`);
   return `${r.out}\n${r.err}`;
 }

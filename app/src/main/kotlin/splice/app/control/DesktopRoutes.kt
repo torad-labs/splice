@@ -43,10 +43,12 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import splice.app.control.api.ControlBodies
 import splice.app.control.api.desktop.DesktopPolicyRoutes
@@ -117,6 +119,12 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
+        route.post("/api/desktop/project-helper") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
+        }
+        route.post("/hooks/steer/project") {
+            guard.guarded(call, Door.SESSION) { steerOf(call)?.let { projects.hook(call, it.projects, projectOrigin) } }
+        }
         route.post("/api/desktop/project-inbox") {
             guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
         }
@@ -337,6 +345,7 @@ internal class DesktopRoutes(
                 put("id", delivered.id)
                 put("text", delivered.text)
                 put("asUser", delivered.asUser)
+                delivered.confirmation?.let { put("confirmation", Json.encodeToJsonElement(it)) }
             }.toString(),
         ).send(call)
     }

@@ -201,7 +201,8 @@ While they still work, in this release:
   starts: "`<command>` is a custom head, and custom heads are deprecated and will be removed in a coming release: run
   `claude` and type `/model <selector>`", and where `claude` is not on the Splice gateway, "run `splice claude door`,
   then `claude`, and type `/model <selector>`".
-- `splice status` and `splice doctor` say the same, one line per head the install still has, with how to retire it.
+- `splice doctor` says the same, one line per head the install still has, with how to retire it. `splice status` shows
+  what the gateway serves and names no head.
 
 A person retires heads with `splice claude retire <command|key>...` or `splice claude retire --all`. For each head it
 moves into a dated backup under splice's state (`head-backups/<key>/<local time>/`, with a manifest naming each entry's

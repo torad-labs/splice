@@ -1,12 +1,12 @@
-// gnh-status: `splice status` lists each provider that no head names and that the Splice gateway serves, with how many
-// models it serves and the selector of its first; `splice doctor` names a provider the gateway can list no model of,
-// and says how to give it one. A splice.toml whose providers the gateway serves is set up, with no head at all: neither
+// gnh-status: `splice status` lists each provider the Splice gateway serves, one that no head names included, with how
+// many models it serves; `splice doctor` names a provider the gateway can list no model of, and says how to give it
+// one. A splice.toml whose providers the gateway serves is set up, with no head at all: neither
 // command tells its owner to connect a plan.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { PEBBLE, SLATE, provider, selector } from "./lib/providers.ts";
+import { PEBBLE, SLATE, provider } from "./lib/providers.ts";
 
 setDefaultTimeout(120_000);
 
@@ -21,6 +21,11 @@ function lines(text: string): string[] {
     .replace(/\u001b\[[0-9;]*m/g, "")
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim());
+}
+
+/** The rows of `splice status`'s provider table for `key`: a state glyph, then the key. */
+function rowsOf(out: string[], key: string): string[] {
+  return out.filter((l) => new RegExp(`^\\S ${key} `).test(l));
 }
 
 beforeAll(async () => {
@@ -52,29 +57,27 @@ afterAll(async () => {
 });
 
 describe("gnh-status", () => {
-  test("splice status lists the provider with no head the gateway serves, its count and first selector", () => {
+  test("splice status lists the provider with no head the gateway serves, with its model count", () => {
     const r = s.cli(["status"]);
     const out = lines(`${r.out}\n${r.err}`);
-    const row = out.find((l) => l.startsWith("gateway pebble "));
-    expect(row, out.join("\n")).toBeDefined();
-    expect(row).toContain("1 model");
-    expect(row).toContain(selector("pebble", PEBBLE));
-    // a provider a head names is in the head table, not listed again
-    expect(out.some((l) => l.startsWith("gateway slate "))).toBe(false);
+    expect(rowsOf(out, "pebble"), out.join("\n")).toEqual([expect.stringMatching(/^\S pebble 1 /)]);
+    expect(rowsOf(out, "hollow"), out.join("\n")).toEqual([expect.stringMatching(/^! hollow 0 .*no models available/)]);
+    // a provider a head names is one row too, not one for the head and one for the provider
+    expect(rowsOf(out, "slate"), out.join("\n")).toEqual([expect.stringMatching(/^\S slate 1 /)]);
   });
 
   test("splice doctor names the provider the gateway can list no model of, and what to do", () => {
     const r = s.cli(["doctor"]);
     const text = `${r.out}\n${r.err}`;
-    const line = lines(text).find((l) => l.includes("providers.hollow"));
-    expect(line, text).toBeDefined();
-    expect(line).toContain("[[providers.hollow.models]]");
+    const said = lines(text);
+    expect(said.some((l) => l.startsWith("! provider hollow")), text).toBe(true);
+    expect(said.some((l) => l.includes("[[providers.hollow.models]]")), text).toBe(true);
   });
 
   test("with providers and no head, splice is set up: status lists the provider and neither command asks for a plan", () => {
     const status = headless.cli(["status"]);
     const said = lines(`${status.out}\n${status.err}`);
-    expect(said.some((l) => l.startsWith("gateway pebble ")), said.join("\n")).toBe(true);
+    expect(rowsOf(said, "pebble"), said.join("\n")).toEqual([expect.stringMatching(/^\S pebble 1 /)]);
     const doctor = headless.cli(["doctor"]);
     for (const text of [`${status.out}\n${status.err}`, `${doctor.out}\n${doctor.err}`]) {
       expect(text).not.toContain("not set up yet");

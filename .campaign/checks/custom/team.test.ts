@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reported } from "../desktop/lib/desktop.ts";
 import { ROOT, Splice, until } from "../server/lib/harness.ts";
-import { ask, lane, picker, session, slash, toDoor } from "../door/lib/claude.ts";
+import { ask, lane, listedRows, session, slash, toDoor } from "../door/lib/claude.ts";
 import { Site } from "./lib/site.ts";
 import { Gateway, LABEL, MODEL, SELECTOR, TeamCli, errorOf, withCli } from "./lib/team.ts";
 
@@ -80,15 +80,6 @@ afterAll(async () => {
 });
 
 describe("cp-team", () => {
-  test("claude on the door and the team's own command list only the team's model, and start on it", async () => {
-    for (const command of ["claude", "claude-acme"]) {
-      const x = await session(s, command);
-      expect((picker(x) ?? []).map((r) => r.model)).toEqual([SELECTOR]);
-      expect(x.sets.ANTHROPIC_MODEL).toBe(SELECTOR);
-    }
-    expect((lane(s).models ?? []).map((m) => m.label)).toEqual([LABEL]);
-  });
-
   test("signed out, a turn says how to sign in, and /login is splice's", async () => {
     const { t, tried } = await turn();
     expect(errorOf(t)?.message ?? "").toContain("/login");
@@ -104,6 +95,15 @@ describe("cp-team", () => {
     const { t } = await turn("claude-acme");
     expect(t.status).toBe(200);
     expect(t.reply).toBe(gw.model.reply());
+  });
+
+  test("claude on the door and the team's own command list only the team's model, and start on it", async () => {
+    for (const command of ["claude", "claude-acme"]) {
+      const x = await session(s, command);
+      expect((await listedRows(x)).map((r) => r.model)).toEqual([SELECTOR]);
+      expect(x.sets.ANTHROPIC_MODEL).toBe(SELECTOR);
+    }
+    expect((lane(s).models ?? []).map((m) => m.label)).toEqual([LABEL]);
   });
 
   test("the key renews by itself", async () => {
@@ -124,14 +124,16 @@ describe("cp-team", () => {
     expect(reported(t) / Number(x.sets.CLAUDE_CODE_MAX_CONTEXT_TOKENS)).toBeCloseTo(0.5, 1);
   });
 
-  test("a loading model and an outdated client are told in the gateway's own words", async () => {
-    const loading = "GLM-5.3-Flash is loading on the Acme cluster. About 40 seconds are left.";
+  test("a loading model is waited out, and an outdated client is told in the gateway's own words", async () => {
+    const loading = "GLM-5.3-Flash is loading on the Acme cluster. About 10 seconds are left.";
     gw.next.push({ status: 503, message: loading, headers: { "retry-after": "10" } });
-    const a = (await turn()).t;
-    expect(a.headers.get("retry-after")).toBe("10");
-    expect(errorOf(a)?.message ?? "").toContain(loading);
+    const a = await turn();
+    expect(a.t.status).toBe(200);
+    expect(a.t.reply).toBe(gw.model.reply());
+    expect(a.tried.length).toBe(2);
     const outdated = "Your acme-ai CLI 1.2.0 is out of date. Run `acme-ai update`, then start claude again.";
-    gw.next.push({ status: 426, message: outdated });
+    // splice asks a refusal it does not know once more
+    gw.next.push({ status: 426, message: outdated }, { status: 426, message: outdated });
     expect(errorOf((await turn("claude-acme")).t)?.message ?? "").toContain(outdated);
   });
 

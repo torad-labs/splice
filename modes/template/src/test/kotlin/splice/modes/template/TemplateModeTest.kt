@@ -11,16 +11,21 @@ import org.junit.jupiter.api.Test
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeCaller
+import splice.modes.api.ModeCatalogReader
 import splice.modes.api.ModeRequest
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeSession
 import splice.modes.api.ModeStore
 import java.util.concurrent.ConcurrentHashMap
 
-/** The template's handler and its route, through the contract, as splice calls them. */
+/** The template as splice's catalog loads it from this module's own classpath, as at boot, then its handler and its
+ *  route through the contract. A mode that is not whole fails every test here, with each finding. */
 class TemplateModeTest {
     private val store = MemoryStore()
-    private val mode = TemplateMode()
+    private val catalog = ModeCatalogReader(Thread.currentThread().contextClassLoader).read()
+    private val mode = checkNotNull(catalog.mode("template")?.handler.takeIf { catalog.findings.isEmpty() }) {
+        "mode template is not whole:\n" + catalog.findings.joinToString("\n")
+    }
     private val session = ModeSession("s-1", "/work", "astra", "model-1", ModeCaller.DOOR)
 
     private fun call(input: JsonObject): ModeAnswer = mode.answer(ModeCall("say_back", input, session, store))

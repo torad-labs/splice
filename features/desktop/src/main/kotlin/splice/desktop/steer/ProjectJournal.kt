@@ -56,9 +56,9 @@ internal class ProjectJournal(private val directory: Path) {
         }
     }
 
-    fun finish(row: PendingMessage, delivery: String): ProjectReceipt {
+    fun finish(row: PendingMessage, delivery: String, card: CardState? = null): ProjectReceipt {
         val message = row.message
-        val receipt = ProjectReceipt(message.id, message.target, delivery)
+        val receipt = ProjectReceipt(message.id, message.target, delivery, card = card?.wire)
         val stamp = ProjectStamp(receipt, message.digest(), row.ticket)
         saveStamp(stamp)
         return receipt

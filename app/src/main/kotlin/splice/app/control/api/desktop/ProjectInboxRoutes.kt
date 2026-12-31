@@ -7,8 +7,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import splice.app.control.api.ControlBodies
 import splice.core.util.HandledFailures
+import splice.desktop.steer.HelperRequest
+import splice.desktop.steer.ProjectHook
 import splice.desktop.steer.ProjectInbox
 import splice.desktop.steer.ProjectMessage
+import splice.desktop.steer.ProjectOrigin
+import splice.desktop.steer.ProjectPoll
 import splice.desktop.steer.ProjectReceipt
 import splice.desktop.steer.ProjectResult
 import splice.http.JsonReply
@@ -20,12 +24,7 @@ internal class ProjectInboxRoutes {
 
     suspend fun submit(call: ApplicationCall, inbox: ProjectInbox?) {
         if (inbox == null) return unavailable.send(call)
-        val message = try {
-            Json.decodeFromString<ProjectMessage>(call.receiveText())
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.recordTypeOnly("desktop.project.parse", failure)
-            return reply(ProjectResult.Invalid).send(call)
-        }
+        val message = input<ProjectMessage>(call) ?: return
         reply(withContext(io) { inbox.submit(message) }).send(call)
     }
 
@@ -33,6 +32,30 @@ internal class ProjectInboxRoutes {
         if (inbox == null) return unavailable.send(call)
         val id = call.parameters["id"].orEmpty()
         reply(withContext(io) { inbox.status(id) }).send(call)
+    }
+
+    suspend fun helper(call: ApplicationCall, inbox: ProjectInbox?) {
+        if (inbox == null) return unavailable.send(call)
+        val request = input<HelperRequest>(call) ?: return
+        val status = withContext(io) { inbox.coordinator.configure(request) }
+        JsonReply(HttpStatusCode.OK, Json.encodeToString(status)).send(call)
+    }
+
+    suspend fun hook(call: ApplicationCall, inbox: ProjectInbox?, origin: ProjectOrigin) {
+        if (inbox == null) return unavailable.send(call)
+        val event = input<ProjectHook>(call) ?: return
+        val poll = ProjectPoll(event.turn, call, origin)
+        val dispatch = withContext(io) { inbox.coordinator.hook(poll, event) }
+        if (dispatch == null) return JsonReply(HttpStatusCode.NoContent, "").send(call)
+        JsonReply(HttpStatusCode.OK, Json.encodeToString(dispatch)).send(call)
+    }
+
+    private suspend inline fun <reified T> input(call: ApplicationCall): T? = try {
+        Json.decodeFromString<T>(call.receiveText())
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.recordTypeOnly("desktop.project.parse", failure)
+        reply(ProjectResult.Invalid).send(call)
+        null
     }
 
     private val unavailable =

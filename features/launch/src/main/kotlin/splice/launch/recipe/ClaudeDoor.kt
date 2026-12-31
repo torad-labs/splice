@@ -21,6 +21,8 @@ public data class DoorLaunchSpec(
     /** #791: the client timeout the session must outlive, the longest wall of the heads its turns can run on; null
      *  while no head here has one, and then no timer is planted. */
     val wallMs: Long? = null,
+    /** The provider of the command that launched the session (LAUNCH_PROVIDER_HEADER); null for `claude`'s. */
+    val provider: String? = null,
 ) {
     /** This launch outliving [walls] too, the walls of the heads here: a 0.6.4 file's head can hold a longer cap than
      *  its provider's route. */
@@ -69,7 +71,7 @@ public interface ClaudeDoor {
 
 /** Where a session in Claude Code's gateway mode is pointed: the Splice gateway's [base] address, the terminal's
  *  [key], the [window] every count the gateway reports to it is a share of, the id its head's [model] is listed by
- *  (null while the head is not in the gateway), and the canonical gateway ids ([servedModels]) this head's provider
+ *  (null while the head is not in the gateway), the head's [provider] (LAUNCH_PROVIDER_HEADER), and the canonical gateway ids ([servedModels]) this head's provider
  *  serves so resuming its own sessions stays in place instead of copying them. */
 public data class GatewayAt(
     val base: String,
@@ -77,6 +79,7 @@ public data class GatewayAt(
     val window: Long,
     val model: String?,
     val servedModels: List<String> = emptyList(),
+    val provider: String? = null,
 )
 
 /** The door as it is now: the daemon assigns it after the routes that read it are built. */

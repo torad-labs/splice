@@ -52,6 +52,8 @@ internal class ServedProviderRoute(
 
     override val configuredPinnedModel: String? get() = ctx.providerCfg.pinnedModel
 
+    override val picker: Boolean? get() = ctx.providerCfg.picker
+
     override val dialect: String? get() = DialectWires.name(ctx.providerCfg.dialect)
 
     override val effortVocabulary: ChatEffortVocabularyConfig? get() = ctx.providerCfg.quirks.chatEffortVocabulary

@@ -1,6 +1,7 @@
 // heads-deprecated: a head's command keeps working, and whoever starts a session through one is told it is going
-// away and what replaces it: on the launch itself, and in `splice status` and `splice doctor` while `claude` is on its
-// head. A `claude` on the door carries no such notice. (docs/specs/door-default.md, decision 7.)
+// away and what replaces it: on the launch itself, and in `splice doctor`, which says `splice claude door` comes first
+// while `claude` is on its head. `splice status` shows what the gateway serves and names no head. A `claude` on the door
+// carries no such notice. (docs/specs/door-default.md, decision 7.)
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { clientHead, recipe, slottedHead } from "../desktop/lib/desktop.ts";
@@ -46,20 +47,20 @@ describe("heads-deprecated", () => {
     expect(astra.completions().length).toBe(before + 1);
   });
 
-  test("while claude is on its head, splice status and splice doctor say the lane is deprecated and how to move", () => {
+  test("while claude is on its head, splice doctor says a head is deprecated and how to move, and status names no head", () => {
     expect(lane(s).lane).toBe("head");
-    for (const verb of ["status", "doctor"]) {
-      const r = s.cli([verb]);
-      const text = r.out + r.err;
-      expect([verb, /deprecated/i.test(text)]).toEqual([verb, true]);
-      expect([verb, text.includes(MOVE)]).toEqual([verb, true]);
-    }
+    const doctor = s.cli(["doctor"]);
+    const said = (doctor.out + doctor.err).split("\n").filter((l) => l.includes("claude-astra") && /deprecated/i.test(l));
+    expect(said.join("\n")).toContain(MOVE);
+    const status = s.cli(["status"]);
+    expect(status.code).toBe(0);
+    expect(status.out + status.err).not.toContain("claude-astra");
   }, 240_000);
 
-  test("on the door, splice status says claude is on the door, and its launch carries no such notice", async () => {
+  test("on the door, splice status says to start claude, and its launch carries no such notice", async () => {
     toDoor(s);
     const r = s.cli(["status"]);
-    expect(r.out + r.err).toMatch(/claude\b.*\bdoor/i);
+    expect((r.out + r.err).replace(/\x1b\[[0-9;]*m/g, "")).toMatch(/start\s+`claude`, then \/model/);
     expect(r.out + r.err).not.toContain(MOVE);
     expect(await notice("claude")).not.toMatch(/deprecated/i);
     // a head's own command still says it

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **The console no longer calls a session on the gateway "Direct" or "Not through Splice"** when it has no provider
+  named for it yet.
+- **`splice claude door` no longer refuses because your shell reads another `claude` first**, or has Splice's folder
+  off its PATH. It makes the move and gives you the one `export PATH=…` line that points that shell at it.
+- **A `claude-<name>` session no longer sends its subagents to another provider.** A subagent that asked for haiku, such
+  as in a `claudex` session, ran on Claude whenever a Claude account served that model. It now runs on the session's
+  provider, on the model that provider names for the tier.
+
 ## splice v0.9.0: Gemini continuity and Desktop switching - 2026-12-27
 
 ### Changed
@@ -12,6 +23,14 @@
   Claude Desktop chats. One file installs and updates both. Splice doesn't run it and gives chats no way to reach it.
 
 ### Fixed
+- **`splice add provider` accepts a definition whose door command names its provider**, as the guide writes it.
+- **`splice check-config` reports a tier or row that names a model a fixed list doesn't have**, instead of passing and
+  skipping the route at start, and `splice doctor` names a provider the gateway serves no model of.
+- **A provider whose credential command fails says what the command said**, not only "signed out".
+- **`error_messages = "whole"` keeps the addresses in a provider's message.**
+- **`splice perf` lists turns made with your own Claude login.**
+- **`picker` in `splice.toml` works on the gateway.** `picker = false` keeps a provider out of `/model` (its models still
+  run when named, and `splice claude` says why), and `picker = true` lists every model its endpoint lists.
 - **What a person sends to a Cowork chat from Torad Code no longer waits for an idle computer.** It goes in while they
   use it, in a pause between two keys, and keeps a draft of theirs. On GNOME Wayland the new Keyboard lender extension
   lets it go in while another window is in use. `--now` works for answers and Stop too, and an answer pressed while

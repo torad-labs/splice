@@ -23,7 +23,7 @@ function checkout(): string {
     cpSync(join(ROOT, CHECKS, path), join(root, CHECKS, path), { recursive: true });
   };
   for (const path of ["reply-view/capture.ts", "reply-view/lib", "reply-view/fixtures", "console-night-deck/lib"]) copy(path);
-  for (const dir of ["app", "node_modules"]) symlinkSync(join(ROOT, dir), join(root, dir));
+  for (const dir of ["app", "node_modules", "tools"]) symlinkSync(join(ROOT, dir), join(root, dir));
   return root;
 }
 
@@ -49,7 +49,7 @@ test("--out . leaves the checkout as it was, without an earlier run's pictures a
   // a browser that does not exist: the run stops once its folder is ready
   const r = capture(root, ["history", "--out", "."], { SCREEN_REVIEW_BROWSER: join(root, "no-browser") });
   expect(r.stderr).toContain("no-browser");
-  expect(readdirSync(root).sort()).toEqual([".campaign", ".git", "app", "node_modules", "not-a-capture.png"]);
+  expect(readdirSync(root).sort()).toEqual([".campaign", ".git", "app", "node_modules", "not-a-capture.png", "tools"]);
 }, 60_000);
 
 test("the open scene fails when a fold does not open", () => {

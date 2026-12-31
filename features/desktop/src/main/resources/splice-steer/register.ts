@@ -22,7 +22,13 @@ type FetchFn = (
 type ReadAuthFn = () => Promise<string>
 type SleepFn = (ms: number) => Promise<unknown>
 type SubmitFn = (opts: { text: string; asUser?: true; wait: false }) => Promise<unknown>
-type HeldItem = { id: string; text: string; asUser: boolean; turnId: string }
+type CardConfirmation = {
+  target: string
+  card: { id: string; revision: string; kind: string; choice?: number }
+  step?: string
+}
+type HeldItem = { id: string; text: string; asUser: boolean; turnId: string; confirmation?: CardConfirmation }
+type ProjectAction = { token: string; thread?: string }
 
 export const register: Register = on => {
   let activeTurnId: string | null = null
@@ -56,6 +62,25 @@ export const register: Register = on => {
   const authHeader = async (readAuth: ReadAuthFn): Promise<string> => {
     const header = await readAuth()
     return header.slice(header.indexOf(':') + 1).trim()
+  }
+
+  // Splice alone chooses a registered thread. This path never carries signed words to the coordinator.
+  const project = async (
+    fetchFn: FetchFn,
+    readAuth: ReadAuthFn,
+    session: string,
+    turn: string,
+    fields: Record<string, unknown>,
+  ): Promise<ProjectAction | null> => {
+    const auth = await authHeader(readAuth)
+    const response = await fetchFn(`${MAILBOX}/project`, {
+      method: 'POST',
+      headers: { authorization: auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...fields, session, turn }),
+      timeoutMs: 5_000,
+    })
+    if (!response.ok) throw new Error(`Project inbox HTTP ${response.status}`)
+    return response.status === 200 ? JSON.parse(response.text) : null
   }
 
   // Only a Project coordinator has this host tool. Its CLI can stay connected between turns.
@@ -168,6 +193,7 @@ export const register: Register = on => {
   ) => {
     while (activeTurnId !== null && generation === myGen) {
       while (mainToolDepth > 0 && activeTurnId !== null && generation === myGen && heldQueue.length > 0) {
+        if (heldQueue[0]?.confirmation) break
         await submitNow(fetchFn, readAuth, submitFn, heldQueue.shift()!)
       }
       notifyDrainIdle()
@@ -198,15 +224,22 @@ export const register: Register = on => {
         })
         if (resp.status === 200) {
           backoffMs = 250
-          const payload = JSON.parse(resp.text) as { id?: string; text?: string; asUser?: boolean }
+          const payload = JSON.parse(resp.text) as Partial<HeldItem>
           if (typeof payload.id === 'string' && typeof payload.text === 'string' && payload.text.length > 0) {
             const turnId = activeTurnId
             if (turnId === null || generation !== myGen) {
               await sendReceipt(fetchFn, readAuth, payload.id, 'missed')
               return
             }
-            heldQueue.push({ id: payload.id, text: payload.text, asUser: payload.asUser === true, turnId })
-            if (mainToolDepth > 0) notifyDrain()
+            const confirmation = payload.confirmation
+            heldQueue.push({
+              id: payload.id, text: payload.text, asUser: payload.asUser === true, turnId, confirmation,
+            })
+            // A decision also needs the fresh open-card check in tool.call before draining.
+            if (mainToolDepth > 0 && !confirmation) notifyDrain()
+            if (payload.id.startsWith('project:')) {
+              await project(fetchFn, readAuth, sessionId, turnId, { event: 'ready', token: payload.id, confirmation })
+            }
           }
           continue
         }
@@ -274,11 +307,70 @@ export const register: Register = on => {
         (ms, fn) => $.clock.after(ms, fn),
       )
     }
+    if (sessionId) {
+      const turn = activeTurnId
+      const session = sessionId
+      const send = (fields: Record<string, unknown>) =>
+        project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), session, turn, fields)
+      const notice = e.text.match(/These threads have ended their turns, were stopped, or wait for the user: (local_[0-9a-f-]{36})/)?.[1]
+      const restarted = e.text.includes('The app was quit while you were working. Please continue from where you left off.')
+      const token = e.text.match(/Phone inbox: ([0-9a-f-]{36})/)?.[1]
+      const action = await send({ event: 'start', notice, restarted, token })
+      if (action && activeTurnId === turn) {
+        const { thread, token } = action
+        const message = 'Phone inbox: ' + token
+        const brief = 'Keeps this project reachable from your phone.\n' + message
+        const response = thread
+          ? await $.mcp.call('session_info', 'send_message', { session_id: thread, message })
+          : await $.mcp.call('session_info', 'start_thread', { title: 'Phone messages (automatic)', brief })
+        const block = response.content[0]
+        const started = block?.type === 'text' ? block.text?.match(/^Started (local_[0-9a-f-]{36})$/)?.[1] : undefined
+        await send({ event: 'result', token, thread: thread ?? started, failed: response.isError })
+      }
+    }
     return next(e)
+  })
+
+  on('session.state', async ($, e, next) => {
+    const result = await next(e)
+    if (sessionId && activeTurnId) {
+      const event = e.waitingFor === 'permission prompt' ? 'permission' : 'clear'
+      await project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), sessionId, activeTurnId, { event })
+    }
+    return result
   })
 
   on('tool.call', async ($, e, next) => {
     if (e?.agentId) return next(e)
+    const localClose = e.tool === 'mcp__session_info__close_decision' && e.tool_use_id.startsWith('toolu_splice_card_')
+    // Native coordination calls (including rearming the helper) can precede the model's tool.
+    // Only the reserved close or its text-only replacement may release this choice.
+    const item = heldQueue.find(row => row.confirmation && row.turnId === activeTurnId &&
+      (!row.confirmation.step || row.confirmation.step === e.tool_use_id))
+    if (item && sessionId) {
+      const confirmation = item.confirmation!
+      const card = confirmation.card
+      if (localClose && (card.id !== e.message_id || card.choice === undefined || card.choice !== e.chose)) {
+        return { deny: 'The close does not match the signed choice.' }
+      }
+      const check = await project(
+        (url, init) => $.http.fetch(url, init),
+        () => $.fs.read(AUTH_FILE),
+        sessionId, item.turnId, { event: 'confirm', token: item.id, confirmation },
+      )
+      if (check?.token !== item.id || activeTurnId !== item.turnId) {
+        const at = heldQueue.indexOf(item)
+        if (at !== -1) {
+          heldQueue.splice(at, 1)
+          await sendReceipt((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), item.id, 'missed')
+        }
+        if (localClose) return { deny: 'This choice is no longer for an open decision.' }
+      } else {
+        item.confirmation = undefined
+      }
+    } else if (localClose) {
+      return { deny: 'There is no signed choice for this turn.' }
+    }
     // A subsequent main-chat tool call proves earlier resolved submits entered the running turn.
     if (awaitingConfirm.size > 0) {
       const confirmed = [...awaitingConfirm.keys()]
@@ -355,6 +447,19 @@ export const register: Register = on => {
         ended,
       )
     }
-    return next(e)
+    const result = await next(e)
+    if (sessionId && ended) {
+      const send = (fields: Record<string, unknown>) =>
+        project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), sessionId!, ended, fields)
+      const action = await send({ event: aborted ? 'abort' : 'finish' })
+      if (action?.thread && !aborted) {
+        const response = await $.mcp.call('session_info', 'send_message', {
+          session_id: action.thread,
+          message: 'Phone inbox: ' + action.token,
+        })
+        await send({ event: 'result', token: action.token, failed: response.isError })
+      }
+    }
+    return result
   })
 }

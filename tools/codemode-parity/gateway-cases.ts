@@ -180,8 +180,14 @@ const drivers: Array<{ id: CaseId; phases: string[]; fullFamily: boolean; valida
   { id: "history.real-steering", phases: ["single"], fullFamily: true, validate(values, nonce) {
     const observed = values[0]!.observed;
     assertReplayOwnership(observed.replayOwnership, nonce);
-    assert.ok(observed.newUser.postedInput.some((item: any) => item.role === "user" && item.content === `steer-${nonce}`));
-    assert.ok(JSON.stringify(observed.newUser.records).includes("Script terminated"), "real new user steering must interrupt the pending source");
+    // A steer is not an interrupt. This fixture completes as soon as its last callback is accepted.
+    validateAccepted(observed.newUser, nonce);
+    const posted = observed.newUser.postedInput;
+    const result = posted.findIndex((item: any) => item.type === "custom_tool_call_output" && item.call_id === `outer-${nonce}` &&
+      item.output?.[0]?.text?.startsWith("Script completed\n") && item.output.some((part: any) => part.text === `accepted-native-output-${nonce}`));
+    assert.ok(result >= 0, "steering discarded the completed script's typed output");
+    assert.deepEqual(posted.slice(result + 1).filter((item: any) => item.role === "user"), [user(`steer-${nonce}`)]);
+    assert.equal(JSON.stringify(observed.newUser.records).includes("Script terminated"), false);
     const edited = observed.editedOldResult;
     assert.ok(edited.postedInput.some((item: any) => item.type === "function_call_output" && item.call_id === edited.callbackId && item.output === `edited-client-result-${nonce}`));
     assert.equal(edited.postedInput.some((item: any) => item.call_id === `outer-${nonce}` || item.id === `rs-${nonce}`), false,

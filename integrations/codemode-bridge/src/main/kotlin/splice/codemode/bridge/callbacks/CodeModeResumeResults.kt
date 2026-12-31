@@ -36,18 +36,13 @@ internal class CodeModeResumeResults(private val validation: CodexCodeModeValida
         turn: CodexCodeModeBridge.Turn,
     ): Map<String, List<JsonElement>> = turn.rendering.media.filterKeys { it !in record.results }
 
-    /**
-     * V4-336: whether what the client added stops the script. SYSTEM content (a peer's message,
-     * a task notification, a hook's output) waits for the script's output once every call the script
-     * issued has its result, and the rewrite keeps it after the record's canonical output: live, 85 of
-     * the 86 records cut by "additional client content arrived" had every result back, and the model
-     * re-issued the batch. It still stops a script with a call unanswered, or one a sequential batch has
-     * not exposed yet. Steering (anything the operator's side gave) stops the script as it always did.
-     */
+    /** A native cell can yield to a new prompt without losing its results. An abandoned client
+     *  callback cannot be fulfilled on a later native wait; preserve its interruption evidence. */
     fun interrupts(extra: CodeModeExtra, record: CodeModeRecord): Boolean = when (extra) {
         CodeModeExtra.NONE -> false
         CodeModeExtra.SYSTEM -> !answered(record)
-        CodeModeExtra.STEERING -> true
+        CodeModeExtra.STEERING -> !record.live.nativeRuntime || !answered(record)
+        CodeModeExtra.INTERRUPT -> true
     }
 
     private fun answered(record: CodeModeRecord): Boolean =

@@ -1,14 +1,14 @@
 // signin-e2e breaks: the sign-in check fails, naming the provider and the step, on a tree broken on purpose in each of
 // the three ways the feature names. Each break is a patch kept beside the check's tests
 // (tools/e2e/test/signin-breaks/<name>.patch), never in the product: it is applied to a throwaway copy of this tree
-// (its commits and its uncommitted edits alike), that copy builds the jar, and this tree's own sign-in check runs on
+// (every file git tracks or does not ignore, as it is on disk), that copy builds the jar, and this tree's own sign-in check runs on
 // that jar for the provider the break is aimed at. A patch touches product code only, never the check, its stand-ins
 // or any test, so the check cannot be made to fail by breaking the check. It needs Java, Bun and Playwright's
 // Chromium: it runs on an Apple silicon Mac with Java (`bun test <this file>`).
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ROOT, runCheck } from "./lib/report.ts";
@@ -29,13 +29,11 @@ const BREAKS: { name: string; what: string; kind: string; step: RegExp }[] = [
 
 const trees: string[] = [];
 afterAll(() => {
-  for (const t of trees) spawnSync("git", ["worktree", "remove", "--force", t], { cwd: ROOT });
-  spawnSync("git", ["worktree", "prune"], { cwd: ROOT });
   for (const t of trees) rmSync(dirname(t), { recursive: true, force: true });
 });
 
-function git(args: string[], cwd: string, input?: string | Buffer): string {
-  const r = spawnSync("git", args, { cwd, input, encoding: "utf8", maxBuffer: 1 << 30 });
+function git(args: string[], cwd: string): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed in ${cwd}:\n${r.stdout}${r.stderr}`);
   return r.stdout;
 }
@@ -49,19 +47,18 @@ function touched(patch: string): string[] {
     .map((p) => (p.includes(" => ") ? p.replace(/\{?([^{}]*) => ([^{}]*)\}?/, "$2") : p));
 }
 
-/** A copy of this tree as it is on disk (HEAD, then its uncommitted edits and the files git does not ignore). */
+/** A copy of this tree as it is on disk: the files git tracks or does not ignore, so it needs no commit (a test
+ *  machine's copy of the source has none). The copy is its own repository, which the build's git reads ask. */
 function copyOfTree(): string {
   const tree = join(mkdtempSync(join(tmpdir(), "signin-e2e-break-")), "tree");
   trees.push(tree);
-  git(["worktree", "add", "--detach", tree, "HEAD"], ROOT);
-  // read as bytes, so a file that is not UTF-8 arrives whole
-  const diff = spawnSync("git", ["diff", "HEAD", "--binary"], { cwd: ROOT, maxBuffer: 1 << 30 });
-  if (diff.status !== 0) throw new Error(`git diff HEAD --binary failed in ${ROOT}:\n${diff.stderr}`);
-  if (diff.stdout.length > 0) git(["apply", "--binary", "--whitespace=nowarn"], tree, diff.stdout);
-  for (const f of git(["ls-files", "-o", "--exclude-standard", "-z"], ROOT).split("\0").filter(Boolean)) {
+  for (const f of git(["ls-files", "-co", "--exclude-standard", "-z"], ROOT).split("\0").filter(Boolean)) {
+    // a tracked file deleted here is still listed
+    if (!lstatSync(join(ROOT, f), { throwIfNoEntry: false })) continue;
     mkdirSync(dirname(join(tree, f)), { recursive: true });
-    copyFileSync(join(ROOT, f), join(tree, f));
+    cpSync(join(ROOT, f), join(tree, f), { verbatimSymlinks: true });
   }
+  git(["init", "-q"], tree);
   return tree;
 }
 

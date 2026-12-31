@@ -43,6 +43,8 @@ public class HeadFallbacks(private val topology: Topology) {
             systemPrompt = prompt.text,
             systemPromptFile = prompt.file,
             systemPromptMode = prompt.mode,
+            // A head's own `picker` wins over its provider's.
+            picker = agreed(heads.mapNotNull { it.picker }) ?: provider.picker,
             overrides = overrides(heads) + sharedTrace + provider.overrides,
         )
     }

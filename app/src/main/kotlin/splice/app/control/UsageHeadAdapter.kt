@@ -41,17 +41,23 @@ internal object UsageHeadAdapter {
     fun consoleBooks(ports: ObservationPorts): GatewayBooksSource =
         GatewayBooksSource { ports.gatewayBooks?.invoke().orEmpty() }
 
-    /** The by-name lookup the usage readers share: a provider by the key its books are kept under, and the commands a
-     *  person removed, whose rows stay under [paths]. */
+    /** The by-name lookup the usage readers share: a provider by the key its books are kept under; and, for the turns
+     *  read, a head of [heads] on the caller's own Claude login and the commands a person removed, whose rows stay under
+     *  [paths]. */
     fun lookup(
         books: GatewayBooksSource,
         retired: RetiredHeads,
         paths: StatePaths,
         native: ClaudeLoginPlacesSource = ClaudeLoginPlacesSource { null },
+        heads: Map<String, ManagedHead> = emptyMap(),
     ): UsageHeadLookup = object : UsageHeadLookup {
         override fun byName(name: String): List<UsageHead> = books().filter { it.key == name }.map { adapt(it, native) }
 
-        override fun retired(name: String): List<UsageHead> = retired.all()
+        override fun unlisted(name: String): List<UsageHead> =
+            listOfNotNull(heads[name]?.takeIf { it.authSurface.authKind == CLIENT_AUTH_KIND }?.let(::onOwnPort))
+                .ifEmpty { removed(name) }
+
+        private fun removed(name: String): List<UsageHead> = retired.all()
             .filter { it.key == name || it.command == name }
             .map { removed ->
                 UsageHead(
@@ -75,6 +81,15 @@ internal object UsageHeadAdapter {
             }
         }
     }
+
+    /** The turns [head] took on its own port, which only its own books hold. */
+    private fun onOwnPort(head: ManagedHead): UsageHead = UsageHead(
+        key = head.head.key,
+        label = head.head.label,
+        usage = head.sources.usage,
+        warn = head.usageWarning.read().let { UsageHeadWarn(it.warnPct, it.warnTokens5h) },
+        sinks = UsageHeadSinks(perfRows = head.sources.perfRows),
+    )
 
     /** One provider's books as a usage row: keyed by the key they are kept under, labelled and marked with the provider.
      *  A provider that forwards its callers' Claude logins reads its windows from Accounts' native places, as a head on

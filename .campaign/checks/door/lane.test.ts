@@ -91,14 +91,18 @@ describe("door-claude-lane", () => {
     expect(b.reply).toBe(borealis.reply());
   });
 
-  test("an Anthropic model no head serves is refused by name, never run as the lane's default", async () => {
+  test("a Claude model no head serves or maps is refused by name, never run as the lane's default; a mapped tier runs as the head maps it", async () => {
     const x = await session(s);
     const before = astra.completions().length + borealis.completions().length;
-    // Anthropic's own Opus, which no head in this door serves (Nov 17, 2026: the default never stands in for it)
-    const t = await ask(x);
+    // No head here serves a Claude model, and their model_slots map opus, sonnet and haiku, not fable (Nov 17, 2026:
+    // the default never stands in for a model a person named)
+    const t = await ask(x, { model: "claude-fable-5" });
     expect(t.status).toBe(400);
-    expect(t.error?.message).toContain("claude-opus-5-5");
+    expect(t.error?.message).toContain("claude-fable-5");
     expect(astra.completions().length + borealis.completions().length).toBe(before);
+    const mapped = await ask(x, { model: "claude-opus-5-5" });
+    expect(mapped.status).toBe(200);
+    expect(mapped.reply).toBe(astra.reply());
   });
 
   test("a model that is no selector and none of Anthropic's is refused by name, with nothing sent on", async () => {
@@ -116,8 +120,9 @@ describe("door-claude-lane", () => {
     const before = astra.completions().length;
     for (const key of [undefined, "splice-desktop-0123456789abcdef0123456789abcdef"]) {
       const t = await doorTurn(x.url, { key, model: ASTRA_BIG, session: crypto.randomUUID() });
-      expect([401, 403]).toContain(t.status);
-      expect(t.error).not.toBeNull();
+      // 400, not 401 or 403: Claude Code puts its own AWS words before those two
+      expect(t.status).toBe(400);
+      expect(t.error?.message).toContain("not one the door holds");
     }
     expect(astra.completions().length).toBe(before);
   });
@@ -160,7 +165,9 @@ describe("door-claude-lane", () => {
     expect((await ask(x, { model: ASTRA_BIG })).status).toBe(200);
 
     expect(s.cli(["desktop", "off"]).code).toBe(0);
-    expect((await doorTurn(rotated.url, { key: rotated.key, model: ASTRA_BIG, session: crypto.randomUUID() })).status).toBe(403);
+    const shut = await doorTurn(rotated.url, { key: rotated.key, model: ASTRA_BIG, session: crypto.randomUUID() });
+    expect(shut.status).toBe(400);
+    expect(shut.error?.message).toContain("the door is off");
     const t = await ask(x, { model: ASTRA_BIG });
     expect(t.status).toBe(200);
     expect(t.reply).toBe(astra.reply());

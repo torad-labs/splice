@@ -180,6 +180,42 @@ routes the old aggregate served; the full set is whatever the mounts under
   or `signing_key_changed`. The original binding never changes silently. Only after confirmed cancellation
   can the bridge sign a fresh ID for a different CLI. This is separate from active-only
   `/api/desktop/steer` and from peer messages.
+- **Native Project helper.** `POST /api/desktop/project-helper` requires the management key. Send
+  `{"action":"status","main":{"space":"…","target":"local_…","session":"…"}}` with `status`, `enable` or
+  `disable`. No helper starts on install, discovery, status or signed send. Enabling a current main reserves
+  its next native turn to start **Phone messages (automatic)**. Disabling forgets the binding, never archives
+  Desktop history. Hide registered `threads` IDs, not titles, from the phone's work and conversation lists.
+  At most two helper IDs alternate after Desktop automatically continues an interrupted turn; only one waits.
+  A working helper consumes a native slot. A deliberate Stop leaves it stopped.
+  Desktop owns the turn and sends its own end notice. The registered main can rearm only its own helper and
+  relay an opaque wake to a thread of this same Project and account. Only the target CLI can take signed text.
+  The gateway answers coordination steps locally with an offered tool lookup or an empty session listing;
+  ordinary model requests retain their own history and tools. A pending permission question requires the
+  computer, never a phone approval. That wait ends when its CLI exits or a new authenticated turn starts.
+  On a crash the receipt keeps the words queued and tells the person how
+  to open the helper once. No window automation runs. A `limited` helper reports `retryAt` (Unix milliseconds)
+  for the next allowed wake. Only `entered` confirms delivery.
+- **Signed Project decisions.** On the inbox endpoint, add `card: {id, revision, kind, choice?}`. The full
+  Desktop `cmsg_` ID belongs to one Project, local chat and successful decision tool call. For this payload
+  sign UTF-8 JSON of the following string array instead of the plain-message array:
+  `["splice-project-card/v1",action,space,target,session,id,text,card.id,card.revision,card.kind,index]`.
+  `index` is the zero-based choice as a decimal string or the empty string when omitted. Revision is the
+  lowercase SHA-256 of UTF-8 JSON of `[question,context,...labelConsequencePairs,recommended,reason]`.
+  Use the displayed strings with whitespace collapsed, empty strings for absent context and reason, each
+  option's label then consequence in display order and the recommended index as a decimal string.
+  For `choice` sign the exact user message and the chosen index. For `own` or `skip`, omit the index and
+  sign the question as a Markdown block quote, a blank line and the exact reply or `Skip this question`.
+  These replies never withdraw a card. Signed `own` text enters even if the question changed, disappeared,
+  was withdrawn or was answered. The receipt reports the observed card state separately. A rejected
+  choice on a withdrawn, changed or unavailable card can be sent as ordinary text under a fresh ID
+  only if the person selects “Send as message”. No permission answers are accepted.
+  The first read indexes native decision pairs outside the queue lock. Later checks follow appended
+  transcript and audit rows. A replaced or truncated log cannot authorize a close from the old index.
+  A native choice needs the destination's authenticated ready confirmation within three seconds, its own
+  wake turn, and the same open decision at dispatch. A tardy confirmation can never authorize a close
+  on a retry. Otherwise only the verified words can enter. `not_sent` leaves a desk answer untouched.
+  A receipt's `card` is `open`, `answered_at_desk`, `answered`, `withdrawn`, `card_changed` or
+  `card_unavailable`. For `entered` and `open`, show “Sent. The card in Claude Desktop is still open.”
 - **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/lifecycle/`):
   every head runs inside the daemon's one JVM, so start, drain, stop and restart exist once per head,
   serialized under one mutex, behind the `Head` contract in `core/.../head/Head.kt`. The console's

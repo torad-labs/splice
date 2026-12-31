@@ -1,16 +1,15 @@
-// cp-command: a team's wrapper starts Claude Code on the door through a command of its own, declared in splice.toml as
-// `[door.commands.<name>]` and linked like every command splice launches. A session of it starts on its head's pinned
-// model and its /model lists that head's models (`models = "head"`, the default) or the door's whole picker
-// (`models = "door"`). It carries a door key of its own. The person's plain `claude` lane, its starting model and its
-// picker, do not move. Claude Code's side calls in such a session (titles, a subagent naming a tier) run on the
-// command's head, as its model_slots say, even before the session names a model. A `--settings` the wrapper passes is
-// merged into the one overlay splice hands Claude Code, beside splice's picker and /login hook, instead of replacing it.
+// cp-command: a team's wrapper starts Claude Code on the gateway through a command of its own, declared in splice.toml
+// as `[door.commands.<name>]` and linked like every command splice launches. A session of it starts on its head's pinned
+// model, and its /model lists the gateway's one list, as every session's does (`models` from an older file changes
+// nothing). The person's plain `claude` lane and its starting model do not move. Claude Code's side calls in such a
+// session (titles, a subagent naming a tier) run on the command's head, as its model_slots say, even before the session
+// names a model.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { slottedHead } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { ask, lane, listedRows, picker, session, toDoor } from "../door/lib/claude.ts";
+import { ask, lane, listedRows, onDoor, session, toDoor } from "../door/lib/claude.ts";
 import { MODEL, SELECTOR, ranAs } from "./lib/team.ts";
 
 setDefaultTimeout(120_000);
@@ -51,18 +50,17 @@ afterAll(async () => {
 });
 
 describe("cp-command", () => {
-  test("a session of the command is on the door, starts on its head's model, and lists that head's models alone", async () => {
+  test("a session of the command is on the gateway, starts on its head's model, and lists the gateway's models", async () => {
     const x = await session(s, "claude-acme");
-    expect(x.url).toBe((await session(s)).url);
-    expect(x.sets.CLAUDE_CODE_USE_MANTLE).toBe("1");
+    expect(onDoor(x, lane(s).door!)).toBe(true);
     expect(x.sets.ANTHROPIC_MODEL).toBe(BIG);
-    expect((picker(x) ?? []).map((r) => r.model)).toEqual([BIG, SMALL]);
+    expect((await listedRows(x)).map((r) => r.model)).toEqual([OTHER, BIG, SMALL]);
     const t = await ask(x, { model: BIG });
     expect(t.status).toBe(200);
     expect(t.reply).toBe(team.reply());
   });
 
-  test("models = door lists the door's whole picker", async () => {
+  test("models = door, from an older file, lists the same rows", async () => {
     const x = await session(s, "claude-acme-all");
     expect(x.sets.ANTHROPIC_MODEL).toBe(BIG);
     const rows = (await listedRows(x)).map((r) => r.model);
@@ -75,16 +73,7 @@ describe("cp-command", () => {
     expect(lane(s).default_model).toBe(OTHER);
     const plain = await session(s);
     expect(plain.sets.ANTHROPIC_MODEL).toBe(OTHER);
-    expect((picker(plain) ?? []).map((r) => r.model)).toContain(OTHER);
-  });
-
-  test("the command carries a door key of its own, and both keys open the door", async () => {
-    const x = await session(s, "claude-acme");
-    const plain = await session(s);
-    expect(x.key).not.toBe("");
-    expect(x.key).not.toBe(plain.key);
-    expect((await ask(x, { model: BIG })).status).toBe(200);
-    expect((await ask(plain, { model: OTHER })).status).toBe(200);
+    expect((await listedRows(plain)).map((r) => r.model)).toContain(OTHER);
   });
 
   test("a side call before the session names a model runs on the command's head, as its haiku slot", async () => {

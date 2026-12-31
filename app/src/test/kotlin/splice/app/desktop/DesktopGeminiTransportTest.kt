@@ -720,6 +720,26 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
         }
 
     @Test
+    fun `Send now before the final hook receipt interrupts once after confirmation without model output`() =
+        chat { desktop, agy ->
+            agy.holdConfirmation()
+            val reply = desktop.send(listOf("Remember ALDER", "Recorded", "Which tree?"))
+            assertEquals(listOf("Which tree?"), agy.given(0))
+            assertTrue("ALDER" in agy.hook(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            phone.cannotBeSettledByMod()
+            assertEquals(0, agy.cancellations())
+            agy.confirm()
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Updated")
+            agy.ends(1, 1)
+            assertEquals("Updated", reply.rest())
+            assertEquals(1, agy.cancellations())
+            phone.entered()
+        }
+
+    @Test
     fun `one phone message and repeated Send now interrupt the running Project without another owner`() =
         chat { desktop, agy ->
             val reply = desktop.send(listOf("Wait for both reviews"))
@@ -1086,6 +1106,15 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             assertTrue(program.toFile().setExecutable(true))
         }
 
+        fun holdConfirmation() {
+            Files.createFile(dir.resolve("hold-ack"))
+        }
+
+        fun confirm() {
+            Files.delete(dir.resolve("hold-ack"))
+            assertEquals(0, ProcessBuilder("sh", dir.resolve("ack").toString()).start().waitFor())
+        }
+
         fun skipHook() {
             Files.createFile(dir.resolve("skip-hook"))
         }
@@ -1266,6 +1295,10 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                   if [[ -f ".agents/hooks.json" && ! -f "@DIR@/skip-hook" ]]; then
                     grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
                       while IFS= read -r cmd; do
+                        if [[ -f "@DIR@/hold-ack" ]]; then
+                          printf '%s\n' "${'$'}{cmd#* && }" > "@DIR@/ack"
+                          cmd="${'$'}{cmd%% && *}"
+                        fi
                         (cd / && printf '{}' | sh -c "${'$'}cmd")
                         printf '\n'
                       done > "@DIR@/hook.${'$'}turn"

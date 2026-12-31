@@ -283,7 +283,13 @@ internal class PromptDriver(
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun nextStep(): LoopStep? = select {
         steer.onAwait { LoopStep.Interrupt(it) }
-        input?.interrupt()?.onAwait { LoopStep.SendNow }
+        // Keep reading ACP while hooks run. A force stays latched on the port until the final ACK.
+        val pending = bridge.pendingContext
+        if (pending == null) {
+            input?.interrupt()?.onAwait { LoopStep.SendNow }
+        } else {
+            pending.onAwait { null }
+        }
         tools.throttle.remaining?.let { onTimeout(it) { LoopStep.Retry } }
         mailbox.calls.onReceiveCatching { res ->
             val call = res.getOrNull()

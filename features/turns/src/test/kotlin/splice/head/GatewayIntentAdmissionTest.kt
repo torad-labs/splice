@@ -83,7 +83,7 @@ internal class GatewayIntentAdmissionTest {
         }
     }
 
-    private class Admission(val ready: Preparation.Ready, val perf: TurnPerf)
+    private data class Admission(val ready: Preparation.Ready, val perf: TurnPerf)
 
     private fun admission(inspect: suspend (Admission, Admission, Admission) -> Unit) = testApplication {
         val preparation = turnPreparation(tmp, ClientVersionTracker(testedVersion = "2.1.257"))

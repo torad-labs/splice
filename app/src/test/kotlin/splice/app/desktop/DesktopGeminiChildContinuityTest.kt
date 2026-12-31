@@ -57,7 +57,8 @@ internal class DesktopGeminiChildContinuityTest : GeminiTransportFixture() {
                 routing {
                     post("/messages") {
                         val body = Json.parseToJsonElement(call.receiveText()).jsonObject
-                        val turn = GatewayTurn(JsonWire.bytes(body), "desktop", null, read = GatewayRead(request = body))
+                        val turn =
+                            GatewayTurn(JsonWire.bytes(body), "desktop", null, read = GatewayRead(request = body))
                         provider.serve(call, turn)
                     }
                 }

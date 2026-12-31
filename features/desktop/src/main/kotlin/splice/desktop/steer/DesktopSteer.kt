@@ -235,7 +235,7 @@ public class DesktopSteer(
         var handed: DeliveredSteer? = null
         try {
             if (intent != null) submitActive(target, id, text, intent)?.let { return it }
-            legacyConflict(key, aliases)?.let { return checkExisting(key) ?: it }
+            legacyConflict(key, aliases)?.let { return it }
             if (waiter == null) return SteerSubmission.NotActive(id, target)
             val ticket = recipient?.ticket
             val recorded = recordHanded(key, aliases, ticket = ticket)
@@ -255,7 +255,8 @@ public class DesktopSteer(
     // a waiter and again after waiting, outside both the mailbox and journal locks.
     private fun legacyConflict(key: SteerKey, aliases: Set<String>): SteerSubmission? {
         if (key.peer || key.session != null) return null
-        return if (aliases.any { gatewayOwner(it) }) SteerSubmission.Ambiguous(key.id, key.target) else null
+        if (aliases.none { gatewayOwner(it) }) return null
+        return checkExisting(key) ?: SteerSubmission.Ambiguous(key.id, key.target)
     }
 
     private fun priorClaim(key: SteerKey, aliases: Set<String>, recipient: NativeRecipient?): SteerSubmission? =

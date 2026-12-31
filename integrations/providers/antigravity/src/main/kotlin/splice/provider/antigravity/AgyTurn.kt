@@ -126,7 +126,9 @@ internal class AgyTurn(
     private fun tool(call: JsonObject) {
         val id = JsonScalars.str(call, "toolCallId") ?: return
         if (id !in tools) {
-            if (id in previousCalls && JsonScalars.str(call, "sessionUpdate") == "tool_call_update") return afterTurn(call)
+            if (id in previousCalls && JsonScalars.str(call, "sessionUpdate") == "tool_call_update") {
+                return afterTurn(call)
+            }
             started(id, call)
         }
         val status = ending(call) ?: return

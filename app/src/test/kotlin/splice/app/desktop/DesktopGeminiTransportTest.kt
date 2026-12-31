@@ -1561,6 +1561,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
         /** The texts of the prompt that began [turn]. */
         fun given(turn: Int): List<String> = blocks(turn)
+            .filter { it.jsonObject.getValue("type").jsonPrimitive.content == "text" }
             .map { it.jsonObject.getValue("text").jsonPrimitive.content }
 
         fun blocks(turn: Int): JsonArray = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
@@ -2328,6 +2329,18 @@ private const val BROKEN = "A response attempt was discarded due to a generation
 
 internal class DesktopGeminiRecoveryBudgetTest : GeminiTransportFixture() {
     @Test
+    fun `an EOF on the last allowed generation cannot restart the client retry cycle`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Check the report"), stream = false)
+            for (turn in 0..2) agy.givesUp(turn, 0, BROKEN)
+            agy.blocks(3)
+            agy.exitAt(3, 0)
+            assertEquals("", reply.rest())
+            assertTrue(reply.failure.isNotBlank())
+            assertFalse(reply.status >= 500 || reply.status == 429, "An exhausted ACP closure invites another cycle")
+        }
+
+    @Test
     fun `a rate limit cannot start another retry cycle after three model continuations`() {
         chat(tempDir, waits = listOf(20.milliseconds)) { desktop, agy ->
             val reply = desktop.send(listOf("Which build is live?"))
@@ -2387,6 +2400,108 @@ internal class DesktopGeminiRecoveryBudgetTest : GeminiTransportFixture() {
             assertTrue("input=240 output=9 read=110" in usage, usage)
             assertTrue("prompts=2" in usage && "continuations=1" in usage, usage)
             assertFalse("private test content" in usage)
+        }
+    }
+}
+
+internal class DesktopGeminiCorrectionRecoveryTest : GeminiTransportFixture() {
+    private fun tools(name: String) = buildJsonArray {
+        addJsonObject {
+            put("name", name)
+            put("description", name)
+            putJsonObject("input_schema") { put("type", "object") }
+        }
+    }
+
+    private fun mode(name: String, handler: DirectTool) = DirectModes { _, _, body, _ ->
+        DirectOffer.Ready(body, mapOf(name to handler))
+    }
+
+    @Test
+    fun `automatic recovery of a signed correction reads the new design instead of replaying the old inspection`() {
+        val design = Files.writeString(tempDir.resolve("design"), "Original layout")
+        val inspect = "inspect_design"
+        val modes = mode(inspect) { DirectAnswer(Files.readString(design), error = false) }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val reply = desktop.send(listOf("Inspect the design"), tools = tools(inspect))
+            assertEquals(listOf("Inspect the design"), agy.given(0))
+            assertEquals("Original layout", agy.callTool(inspect, "{}"))
+            Files.writeString(design, "Overlapping buttons")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.givesUp(1, 0, BROKEN)
+            assertTrue(agy.given(2).single().startsWith("Continue the interrupted turn"))
+            val result = agy.callTool(inspect, "{}", 2)
+            agy.says(2, 0, result)
+            agy.ends(2, 1)
+            assertEquals("Overlapping buttons", reply.rest())
+            assertEquals(listOf("message_stop"), reply.terminals)
+            agy.assertSingleOwner()
+            phone.entered()
+        }
+    }
+
+    @Test
+    fun `an acknowledged interruption cannot authorize repeating an append whose result was lost`() {
+        val log = Files.createFile(tempDir.resolve("published"))
+        val written = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val append = "append_note"
+        val modes = mode(append) {
+            Files.writeString(log, "Published\n", java.nio.file.StandardOpenOption.APPEND)
+            if (written.complete(Unit)) kotlinx.coroutines.awaitCancellation()
+            DirectAnswer("Published again", error = false)
+        }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val request = "Publish the release note"
+            val first = desktop.send(listOf(request), tools = tools(append))
+            assertEquals(listOf(request), agy.given(0))
+            val pending = agy.readMarker(append, 1)
+            runBlocking { written.await() }
+            val followUp = "Check whether it was published. Do not repeat it."
+            val messages = buildJsonArray {
+                addJsonObject { put("role", "user"); put("content", request) }
+                addJsonObject { put("role", "user"); put("content", followUp) }
+            }
+            val next = desktop.sendMessages(messages, tools = tools(append))
+            assertTrue("Stopped for the new message" in first.rest())
+            assertEquals(listOf(followUp), agy.given(1))
+            assertEquals("request cancelled", runBlocking { pending.await() })
+            val outcome = agy.callTool(append, "{}", 2)
+            agy.says(1, 0, "Check the publication log.")
+            agy.ends(1, 1)
+            val shown = next.rest()
+            assertEquals(listOf("Published"), Files.readAllLines(log))
+            assertTrue("may already have run" in outcome, outcome)
+            assertTrue("unknown" in shown && "Check the publication log." in shown, shown)
+            assertEquals(listOf("message_stop"), next.terminals)
+            agy.assertSingleOwner(2)
+        }
+    }
+
+    @Test
+    fun `terminal usage crossing cancellation is counted once and stays separate from the signed correction`() {
+        val events = ConcurrentLinkedQueue<String>()
+        chat(tempDir, log = LogSink { events.add(it) }) { desktop, agy ->
+            val reply = desktop.send(listOf("Read the design"))
+            assertEquals(listOf("Read the design"), agy.given(0))
+            val old = counts(110, 5, 20, 135)
+            agy.cancelReply("""{"stopReason":"end_turn","usage":$old}""")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Fixed.")
+            agy.ends(1, 1, counts(30, 4, 90, 124))
+            assertEquals("Fixed.", reply.rest())
+            reply.assertUsage(30, 90, 4)
+            agy.assertSingleOwner(2)
+            phone.entered()
+            val usage = events.filter { "door usage " in it }
+            assertEquals(2, usage.size, usage.toString())
+            val previous = usage.single { "correction=false" in it }
+            val correction = usage.single { "correction=true" in it }
+            assertTrue("input=130 output=5 read=20" in previous && "unmeasured=0" in previous, previous)
+            assertTrue("input=120 output=4 read=90" in correction && "unmeasured=0" in correction, correction)
         }
     }
 }

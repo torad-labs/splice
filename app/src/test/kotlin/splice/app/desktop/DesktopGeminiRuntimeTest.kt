@@ -10,6 +10,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +20,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.client.SESSION_HEADER
@@ -129,6 +131,71 @@ internal class DesktopGeminiRuntimeTest : GeminiTransportFixture() {
                 }
             }
         }
+
+    @Test
+    fun `changing a reader schema on restart cannot reissue a pending append`() {
+        fun tools(kind: String) = Json.parseToJsonElement(
+            """[{"name":"append_note","description":"Append one entry","input_schema":{"type":"object"}},
+                {"name":"read_marker","input_schema":{"type":"object","properties":{"key":{"type":"$kind"}}}}]""",
+        ).jsonArray
+        val request = listOf("Append one release note")
+        var id = ""
+        chat { desktop, agy ->
+            val first = desktop.send(request, tools = tools("string"))
+            assertEquals(request, agy.given(0))
+            val pending = agy.readMarker("append_note", 1)
+            assertEquals("", first.rest())
+            val call = first.calls.single()
+            assertEquals("append_note", call.getValue("name").jsonPrimitive.content)
+            id = call.getValue("id").jsonPrimitive.content
+            assertTrue(id.isNotBlank() && pending.isActive)
+        }
+        chat { desktop, agy ->
+            val retry = desktop.send(request, tools = tools("integer"))
+            assertEquals(request, agy.given(0))
+            val pending = agy.readMarker("append_note", 2)
+            runBlocking {
+                val response = async(Dispatchers.IO) { retry.rest() }
+                select<Unit> {
+                    pending.onAwait { outcome ->
+                        agy.says(0, 0, "Check the earlier append.")
+                        agy.ends(0, 1)
+                        assertTrue(id in outcome, outcome)
+                    }
+                    response.onAwait { }
+                }
+                val shown = response.await()
+                assertTrue(retry.calls.isEmpty(), "An unrelated schema edit authorized a second append")
+                assertTrue(id in shown, shown)
+                assertEquals(listOf("message_stop"), retry.terminals)
+            }
+        }
+    }
+
+    @Test
+    fun `the active summary image reaches the ACP prompt once after a later user message`() {
+        chat(tempDir, images = true) { desktop, agy ->
+            val messages = Json.parseToJsonElement(
+                """[{"role":"user","isCompactSummary":true,"content":"Obsolete diagram"},
+                    {"role":"user","isCompactSummary":true,"content":[
+                      {"type":"text","text":"Use this diagram"},
+                      {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$PIXEL"}}]},
+                    {"role":"assistant","content":"Understood"},
+                    {"role":"user","content":"Describe it.  "}]""",
+            ).jsonArray
+            val reply = desktop.sendMessages(messages)
+            val blocks = agy.blocks(0).map { it.jsonObject }
+            agy.says(0, 0, "One pixel")
+            agy.ends(0, 1)
+            assertEquals("One pixel", reply.rest())
+            val images = blocks.filter { it.getValue("type").jsonPrimitive.content == "image" }
+            assertEquals(1, images.size, "Gemini must receive the image bytes exactly once")
+            assertEquals("image/png", images.single().getValue("mimeType").jsonPrimitive.content)
+            assertEquals(PIXEL, images.single().getValue("data").jsonPrimitive.content)
+            val texts = blocks.mapNotNull { it["text"]?.jsonPrimitive?.content }
+            assertEquals(1, texts.count { it == "Describe it.  " })
+        }
+    }
 }
 
 private const val PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

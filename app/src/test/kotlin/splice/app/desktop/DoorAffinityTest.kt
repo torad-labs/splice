@@ -77,17 +77,23 @@ internal class DoorAffinityTest {
             max: Int = 64,
             agent: String? = null,
             system: String? = null,
+            session: String? = "shared-session",
+            metadata: String? = null,
             words: String = "Write a short reply",
             expected: HttpStatusCode = HttpStatusCode.OK,
         ) {
             val response = http.post(if (count) "$MESSAGES/count_tokens" else MESSAGES) {
                 header(HttpHeaders.Authorization, "Bearer $token")
-                header(SESSION_HEADER, "shared-session")
+                if (session != null) header(SESSION_HEADER, session)
                 if (agent != null) header(agent, "worker-9")
                 contentType(ContentType.Application.Json)
                 setBody(
                     buildJsonObject {
                         put("model", model)
+                        if (metadata != null) {
+                            val ids = buildJsonObject { put("session_id", metadata) }
+                            put("metadata", buildJsonObject { put("user_id", ids.toString()) })
+                        }
                         if (!count) put("max_tokens", max)
                         if (system != null) put("system", system)
                         putJsonArray("messages") {
@@ -121,6 +127,25 @@ internal class DoorAffinityTest {
             send("haiku")
             assertEquals(listOf(parent, side, parent), served)
         }
+    }
+
+    @Test
+    fun `conflicting session claims cannot change either conversation`() = exercise {
+        send(GPT)
+        send(SONNET, session = "sibling")
+        send(GROK, metadata = "sibling")
+        send("haiku")
+        send("haiku", session = "sibling")
+        val sibling = "claude" to SONNET
+        assertEquals(listOf(parent, sibling, other, parent, sibling), served)
+    }
+
+    @Test
+    fun `a metadata only switch is remembered for the same session`() = exercise {
+        send(GROK)
+        send(GPT, session = null, metadata = "shared-session")
+        send("haiku")
+        assertEquals(listOf(other, parent, parent), served)
     }
 
     @Test

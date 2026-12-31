@@ -1,14 +1,26 @@
 package splice.app.desktop
 
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,6 +55,7 @@ import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.steer.ProjectOrigin
 import splice.head.wire.direct.DirectAnswer
 import splice.head.wire.direct.DirectModes
 import splice.head.wire.direct.DirectOffer
@@ -57,6 +70,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -816,7 +833,8 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             agy.cancelReply("{}")
             val phone = SignedPhone(tempDir, desktop.gemini)
             phone.hand("now")
-            reply.rest()
+            assertEquals("", reply.rest())
+            assertEquals(1, agy.cancellations())
             assertTrue("did not confirm" in reply.failure, reply.failure)
             phone.missed()
         }
@@ -951,6 +969,170 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
     }
 }
 
+internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
+    private val names = listOf("read_elm", "read_ash")
+    private val tools = buildJsonArray {
+        names.forEach { name ->
+            addJsonObject {
+                put("name", name)
+                put("description", "Read one marker")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+    }
+
+    @Test
+    fun `a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val first = desktop.send(listOf("Read both markers"), tools = tools)
+                assertEquals(listOf("Read both markers"), agy.given(0))
+                send("next")
+                receipt("handed")
+                val reads = names.mapIndexed { index, name -> name to agy.readMarker(name, index + 1) }.toMap()
+                assertEquals("", first.rest())
+                assertTrue(first.calls.isNotEmpty())
+                receipt("handed")
+                val one = first.calls.first()
+                val partial = desktop.sendMessages(results(first.calls, one), tools = tools)
+                val notice = partial.rest()
+                val calls = first.calls + partial.calls
+                // The same two requests can straddle the provider's 40 ms batching window.
+                assertEquals(names.sorted(), calls.map { it.getValue("name").jsonPrimitive.content }.sorted())
+                assertEquals(names.size, calls.map { it.getValue("id") }.distinct().size)
+                if (partial.calls.isEmpty()) assertTrue("Still waiting" in notice, notice)
+                assertEquals("done", reads.getValue(one.getValue("name").jsonPrimitive.content).await())
+                receipt("handed")
+                promoteDuringPoll()
+                val resumed = results(calls, calls.last())
+                val last = desktop.sendMessages(resumed, tools = tools)
+                assertEquals(listOf(text), agy.given(1))
+                reads.values.forEach { assertEquals("done", it.await()) }
+                agy.says(1, 0, "Corrected")
+                agy.ends(1, 1)
+                assertEquals("Corrected", last.rest())
+                assertTrue(last.calls.isEmpty())
+                receipt("entered")
+                val transcript = buildJsonArray {
+                    resumed.forEach { add(it) }
+                    addJsonObject { put("role", "assistant"); put("content", "Corrected") }
+                    addJsonObject { put("role", "user"); put("content", "Continue") }
+                }
+                val successor = desktop.sendMessages(transcript, tools = tools)
+                assertEquals(listOf("Continue"), agy.given(2))
+                val replay = send("now")
+                assertEquals("entered", replay.getValue("delivery").jsonPrimitive.content)
+                agy.says(2, 0, "Done")
+                agy.ends(2, 1)
+                assertEquals("Done", successor.rest())
+                receipt("entered")
+                agy.assertSingleOwner()
+            }
+        }
+
+    private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
+        addJsonObject { put("role", "user"); put("content", "Read both markers") }
+        addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", answered.getValue("id"))
+                    put("content", "done")
+                }
+            }
+        }
+    }
+}
+
+/** The control plane shares the serving provider with the real Messages socket. */
+private class PausePhone(private val root: Path, private val providers: ServingProviders) : DesktopSteerHttpFixture() {
+    private val session = "desktop-chat"
+    private val target = "local_${UUID.randomUUID()}"
+    private val id = "pause-correction"
+    private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    val text = "  Send the corrected version  "
+    private lateinit var http: HttpClient
+    private lateinit var rig: SteerRig
+
+    fun exercise(scenario: suspend PausePhone.() -> Unit) = testApplication {
+        val xdg = root.resolve("xdg")
+        val folder = Files.createDirectories(xdg.resolve("Claude-3p/local-agent-mode-sessions/test/account"))
+        val file = folder.resolve("$target.json")
+        Files.writeString(file, """{"sessionId":"$target","cliSessionId":"$session","hostLoopMode":true}""")
+        rig = steerRig(
+            root.resolve("control"),
+            keys,
+            xdg,
+            projectOrigin = ProjectOrigin { _, chat, cli ->
+                ProcessHandle.current().takeIf { chat == file && cli == session }
+            },
+            desktopOnly = providers,
+        )
+        routing { rig.routes.register(this) }
+        http = client
+        scenario(this@PausePhone)
+    }
+
+    private fun sign(vararg fields: String): String {
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(keys.private)
+        signer.update(Json.encodeToString(fields.toList()).encodeToByteArray())
+        return Base64.getEncoder().encodeToString(signer.sign())
+    }
+
+    suspend fun send(priority: String): JsonObject {
+        val payload = buildJsonObject {
+            put("id", id)
+            put("target", target)
+            put("session", session)
+            put("text", text)
+            put("priority", priority)
+            put("signature", sign("splice-cowork/v1", target, id, text))
+            put("gatewaySignature", sign("splice-cowork/v2", target, session, id, text, priority))
+        }
+        val response = http.post("/api/desktop/steer") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody(payload.toString())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        return Json.parseToJsonElement(response.bodyAsText()).jsonObject
+    }
+
+    suspend fun receipt(expected: String) {
+        val result = http.get("/api/desktop/steer/$id") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        }
+        assertEquals(HttpStatusCode.OK, result.status)
+        val body = Json.parseToJsonElement(result.bodyAsText()).jsonObject
+        assertEquals(id, body.getValue("id").jsonPrimitive.content)
+        assertEquals(target, body.getValue("target").jsonPrimitive.content)
+        assertEquals("true", body["gateway"].toString())
+        assertEquals(expected, body.getValue("delivery").jsonPrimitive.content)
+    }
+
+    suspend fun promoteDuringPoll() = coroutineScope {
+        val native = async {
+            http.get("/hooks/steer/next?controls=1&session=$session&turn=busy&timeout_ms=5000") {
+                header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+            }
+        }
+        rig.steer.awaitWaiting(session, native)
+        try {
+            send("now") // Drop the first response at the caller and reconnect by ID.
+            val retry = send("now")
+            assertEquals("true", retry["gateway"].toString())
+            assertEquals("handed", retry.getValue("delivery").jsonPrimitive.content)
+            receipt("handed")
+        } finally {
+            rig.steer.markIdle(session, "busy")
+        }
+        assertEquals(HttpStatusCode.NoContent, native.await().status)
+    }
+}
+
 internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     @TempDir
     lateinit var tempDir: Path
@@ -969,7 +1151,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
+            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")), scope)
             val command = listOf(agy.program.toString(), "acp")
             val gemini = AntigravityJoin(
                 ConfigService(state),
@@ -1064,8 +1246,8 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     protected class Reply(private val http: HttpURLConnection) {
         private val shown = StringBuilder()
         private var usage: JsonObject? = null
-        var call: JsonObject? = null
-            private set
+        val calls = mutableListOf<JsonObject>()
+        val call: JsonObject? get() = calls.lastOrNull()
 
         fun assertUsage(fresh: Int, read: Int, output: Int) {
             val counts = requireNotNull(usage)
@@ -1100,7 +1282,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                     kind = it.getValue("type").jsonPrimitive.content
                 }
                 val block = told["content_block"] as? JsonObject
-                if (block?.get("type")?.jsonPrimitive?.content == "tool_use") call = block
+                if (block?.get("type")?.jsonPrimitive?.content == "tool_use") calls.add(block)
                 if (told["type"]?.jsonPrimitive?.content == "message_delta") usage = told["usage"] as? JsonObject
                 val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
@@ -1127,7 +1309,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     }
 
     /** `agy`'s end: a process that keeps each prompt as it read it, and writes what the test tells it to, when it does. */
-    protected class Agy(private val dir: Path) {
+    protected class Agy(private val dir: Path, private val scope: CoroutineScope) {
         val program: Path = dir.resolve("agy")
 
         init {
@@ -1162,6 +1344,18 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
         }
 
         fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
+
+        fun readMarker(name: String, id: Int) = scope.async { callTool(name, "{}", id) }
+
+        fun assertSingleOwner() {
+            val owners = Files.readAllLines(dir.resolve("owners"))
+            assertEquals(3, owners.size)
+            assertEquals(1, owners.distinct().size)
+            val prompts = (0..2).map { prompt(it) }
+            assertEquals(3, prompts.map { it.getValue("id") }.distinct().size)
+            assertEquals(1, prompts.map { it.getValue("params").jsonObject.getValue("sessionId") }.distinct().size)
+            assertEquals(1, cancellations())
+        }
 
         fun readPage(page: Int): String = callTool("splice_read_message", """{"page":$page}""", page)
 
@@ -1341,6 +1535,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
+                  echo "${'$'}${'$'}" >> "@DIR@/owners"
                   invoke_hook
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
@@ -1354,6 +1549,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                       if [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
                         printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
                         if [[ -f "@DIR@/cancel-reply" ]]; then
+                          echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stale"}}}}'
                           answer "${'$'}(cat "@DIR@/cancel-reply")"
                         else
                           answer '{"stopReason":"cancelled"}'

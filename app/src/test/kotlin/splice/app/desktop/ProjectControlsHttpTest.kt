@@ -30,6 +30,7 @@ import splice.core.util.WallClock
 import splice.desktop.steer.ProjectAddress
 import splice.desktop.steer.ProjectControl
 import splice.desktop.steer.ProjectHook
+import splice.desktop.steer.ProjectMessage
 import splice.desktop.steer.ProjectOrigin
 import java.nio.file.Files
 import java.security.KeyPairGenerator
@@ -135,29 +136,45 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
                 setBody(Json.encodeToString(ProjectHook(chat.session, turn, event)))
             }
 
-        suspend fun send(id: String): HttpResponse = http.post("/api/desktop/steer") {
+        suspend fun send(
+            id: String,
+            chat: ProjectAddress = child,
+            priority: String = "now",
+        ): HttpResponse = http.post("/api/desktop/steer") {
             val words = "  signed input  "
-            val key = listOf(child.target, id, words)
-            val fields = listOf("splice-cowork/v2", child.target, child.session, id, words, "now")
+            val key = listOf(chat.target, id, words)
+            val fields = listOf("splice-cowork/v2", chat.target, chat.session, id, words, priority)
             header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
             contentType(ContentType.Application.Json)
             setBody(
                 buildJsonObject {
                     put("id", id)
                     put("text", words)
-                    put("target", child.target)
-                    put("session", child.session)
-                    put("priority", "now")
+                    put("target", chat.target)
+                    put("session", chat.session)
+                    put("priority", priority)
                     put("signature", signature(listOf("splice-cowork/v1") + key))
                     put("gatewaySignature", signature(fields))
                 }.toString(),
             )
         }
 
-        suspend fun receipt(ticket: String) = http.post("/hooks/steer/receipt") {
+        suspend fun delivery(id: String) = http.get("/api/desktop/steer/$id") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        }.json().str("delivery")
+
+        suspend fun inbox(id: String, words: String = "  signed input  ") = http.post("/api/desktop/project-inbox") {
+            val fields = listOf("splice-project/v1", "send", child.space, child.target, child.session, id, words)
+            val item = ProjectMessage("send", child.space, child.target, child.session, id, words, signature(fields))
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(item))
+        }
+
+        suspend fun receipt(ticket: String, result: String = "entered") = http.post("/hooks/steer/receipt") {
             header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
             contentType(ContentType.Application.Json)
-            setBody("""{"id":"$ticket","status":"entered"}""")
+            setBody("""{"id":"$ticket","status":"$result"}""")
         }
 
         suspend fun poll(turn: String, chat: ProjectAddress = child, sibling: Boolean = false) =
@@ -292,6 +309,107 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
         withDesktop {
             assertEquals(HttpStatusCode.OK, receipt(ticket).status)
             assertEquals("entered", send("phone").json().str("delivery"))
+        }
+    }
+
+    @Test
+    fun `a rebound chat cannot inherit entry for the old CLI but can receive the same words under a new ID`() {
+        withDesktop {
+            coroutineScope {
+                val first = async { poll("original") }
+                rig.steer.awaitWaiting(child.session, first)
+                assertEquals("handed", send("original-id", priority = "next").json().str("delivery"))
+                assertEquals(HttpStatusCode.OK, receipt(first.await().json().str("id")).status)
+                assertEquals("entered", delivery("original-id"))
+            }
+        }
+        withDesktop {
+            val rebound = child.copy(session = UUID.randomUUID().toString())
+            record(rebound)
+            coroutineScope {
+                val next = async { poll("successor", rebound) }
+                rig.steer.awaitWaiting(rebound.session, next)
+                assertEquals(HttpStatusCode.Conflict, send("original-id", rebound).status)
+                assertEquals("entered", delivery("original-id"))
+                assertEquals("successor", status(rebound).str("turn"))
+                assertEquals("handed", send("new-id", rebound, "next").json().str("delivery"))
+                val accepted = next.await().json()
+                assertEquals("  signed input  ", accepted.str("text"))
+                assertEquals(HttpStatusCode.OK, receipt(accepted.str("id")).status)
+                assertEquals("entered", delivery("new-id"))
+            }
+        }
+    }
+
+    @Test
+    fun `a taken Project message cannot also take a signed steering poll after restart`() {
+        withDesktop {
+            assertEquals("queued", inbox("project-first").json().str("delivery"))
+            val ticket = poll("original").json().str("id")
+            assertEquals(HttpStatusCode.OK, receipt(ticket, "unknown").status)
+        }
+        withDesktop {
+            coroutineScope {
+                val next = async { poll("successor") }
+                rig.steer.awaitWaiting(child.session, next)
+                val replay = send("project-first")
+                if (replay.status != HttpStatusCode.Conflict) assertEquals("unknown", replay.json().str("delivery"))
+                assertEquals("successor", status(child).str("turn"))
+                assertEquals("handed", send("independent", priority = "next").json().str("delivery"))
+                assertEquals(HttpStatusCode.OK, receipt(next.await().json().str("id")).status)
+                assertEquals("entered", delivery("independent"))
+                assertEquals("unknown", inbox("project-first").json().str("delivery"))
+            }
+        }
+    }
+
+    @Test
+    fun `a signed native handoff excludes a competing Project claim even before receipt`() = withDesktop {
+        coroutineScope {
+            val first = async { poll("original") }
+            rig.steer.awaitWaiting(child.session, first)
+            assertEquals("handed", send("steer-first", priority = "next").json().str("delivery"))
+            val ticket = first.await().json().str("id")
+            assertEquals(HttpStatusCode.Conflict, inbox("steer-first", "changed words").status)
+            val replay = inbox("steer-first")
+            if (replay.status != HttpStatusCode.Conflict) assertEquals("handed", replay.json().str("delivery"))
+            assertEquals(HttpStatusCode.OK, receipt(ticket).status)
+            assertEquals("entered", delivery("steer-first"))
+            assertEquals("queued", inbox("new-project-id").json().str("delivery"))
+            val other = poll("successor").json().str("id")
+            assertEquals(HttpStatusCode.OK, receipt(other).status)
+            assertEquals("entered", inbox("new-project-id").json().str("delivery"))
+        }
+    }
+
+    @Test
+    fun `a lost Cowork Stop reply and late receipt cannot abort or settle the next turn`() = withDesktop {
+        coroutineScope {
+            val old = async { poll("old", cowork) }
+            rig.steer.awaitWaiting(cowork.session, old)
+            assertEquals("handed", send("old-id", cowork, "next").json().str("delivery"))
+            val ticket = old.await().json().str("id")
+            val busy = async { poll("old", cowork) }
+            rig.steer.awaitWaiting(cowork.session, busy)
+            val stop = signed(ProjectControl("stop", cowork, id = "cut-old", turn = "old"))
+            control(stop)
+            assertEquals("old", busy.await().json().str("stopTurn"))
+            assertEquals("stopping", control(stop).json().str("status"))
+            hook(cowork, "old", "abort")
+            assertEquals(HttpStatusCode.OK, receipt(ticket, "unknown").status)
+            val next = async { poll("new", cowork) }
+            rig.steer.awaitWaiting(cowork.session, next)
+            assertEquals("stopped", control(stop).json().str("status"))
+            assertEquals("unknown", send("old-id", cowork).json().str("delivery"))
+            assertEquals("new", status(cowork).str("turn"))
+            assertEquals("handed", send("new-id", cowork, "next").json().str("delivery"))
+            val current = next.await().json()
+            assertFalse("stopTurn" in current)
+            assertEquals(HttpStatusCode.OK, receipt(ticket).status)
+            assertEquals("entered", delivery("old-id"))
+            assertEquals("handed", delivery("new-id"))
+            assertEquals(HttpStatusCode.OK, receipt(current.str("id")).status)
+            assertEquals("entered", delivery("new-id"))
         }
     }
 

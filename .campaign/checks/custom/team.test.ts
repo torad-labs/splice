@@ -68,6 +68,14 @@ beforeAll(async () => {
   s = await Splice.boot("", withCli(cli));
   const r = s.cli(["add", "provider", url]);
   if (r.code !== 0) throw new Error(`splice add provider exited ${r.code}:\n${r.out}\n${r.err}`);
+  // add provider replaces the daemon. A successful launch alone doesn't establish
+  // that the new control plane can resolve the team's login yet.
+  await until("the new daemon lists acme for sign-in", async () => {
+    const response = await s.api("/api/auth", { keepalive: false });
+    if (!response.ok) throw new Error(`auth inventory returned ${response.status}`);
+    const auth = (await response.json()) as Record<string, unknown>;
+    return Object.hasOwn(auth, "acme");
+  });
   toDoor(s);
 }, 300_000);
 

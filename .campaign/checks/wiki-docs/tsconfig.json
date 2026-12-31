@@ -1,5 +1,0 @@
-{
-  "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "../../cases/tsconfig.json",
-  "include": ["**/*.ts", "../../splice-v070-wiki-docs/scratchpad/doccheck.ts"]
-}

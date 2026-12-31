@@ -119,6 +119,48 @@
       "command": ["bun", "test", "--parallel=4", "--timeout=30000", "tools/console"]
     },
     {
+      "task": "pagesServer",
+      "inputs": [".campaign/checks/server/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "The page checks of a splice server others connect to: access keys, pools, telemetry, restarts and container workers (.campaign/checks/{server}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/server"]
+    },
+    {
+      "task": "pagesHarness",
+      "inputs": [".campaign/checks/harness/**",".campaign/checks/muse/**",".campaign/checks/speed/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/console-own/**","tools/gate/src/lib/repo.ts"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "The page checks of what a session on a provider can do: its tools, Muse tool changes and speed commands (.campaign/checks/{harness,muse,speed}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/harness", "./.campaign/checks/muse", "./.campaign/checks/speed"]
+    },
+    {
+      "task": "pagesModes",
+      "inputs": [".campaign/checks/modes/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/console-own/**","tools/gate/src/lib/repo.ts"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "Mode checks build scratch copies with their own Gradle processes. Run the files serially so several builds cannot exhaust the shared Kotlin compiler heap.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--timeout=60000", "./.campaign/checks/modes"]
+    },
+    {
+      "task": "pagesGateway",
+      "inputs": [".campaign/checks/catalog/**",".campaign/checks/custom/**",".campaign/checks/door/**",".campaign/checks/gateway-no-heads/**",".campaign/checks/desktop-full/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "The page checks of one `claude` on many providers: the model list, a team's own provider, moving `claude` onto the gateway and Claude Desktop on it (.campaign/checks/{catalog,custom,door,gateway-no-heads,desktop-full}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/catalog", "./.campaign/checks/custom", "./.campaign/checks/door", "./.campaign/checks/gateway-no-heads", "./.campaign/checks/desktop-full"]
+    },
+    {
+      "task": "pagesConsole",
+      "inputs": [".campaign/checks/console-night-deck/**",".campaign/checks/reply-view/**",".campaign/checks/reply-stream/**",".campaign/checks/door-sessions/**",".campaign/checks/desktop/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","app/src/main/resources/console/**","tools/console/deck-stub.ts"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "The page checks of the console's pages as a person uses them, live replies and Desktop setup (.campaign/checks/{console-night-deck,reply-view,reply-stream,door-sessions,desktop}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/console-night-deck", "./.campaign/checks/reply-view", "./.campaign/checks/reply-stream", "./.campaign/checks/door-sessions", "./.campaign/checks/desktop"]
+    },
+    {
+      "task": "pagesSignin",
+      "inputs": [".campaign/checks/signin-e2e/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/release/test/seatd-fixture.ts"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "The page checks of every sign-in, end to end (.campaign/checks/signin-e2e): the press, the provider's page, the credential and a turn on it. One file at a time: the sign-ins answer on fixed loopback ports.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--timeout=60000", "./.campaign/checks/signin-e2e"]
+    },
+    {
       "task": "toolsLibTests",
       "inputs": ["tools/lib/**","tools/gate/src/lib/handled-error.ts","package.json","bun.lock"],
       "why": "Unit tests for the shared TypeScript harness library under tools/lib/ (daemon startup/health polling, live state-root and management-key resolution, and Playwright Chromium launch options).",

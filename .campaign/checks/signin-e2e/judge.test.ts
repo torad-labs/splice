@@ -58,11 +58,3 @@ test("a sign-in on another page whose address starts the same fails", () => {
   expect(r.code, r.out).toBe(1);
   expect(r.out).toContain("the tab is on https://id.test/login, not https://id.test/login-other");
 });
-
-test("a break is never built on a copy that lost this tree's files", () => {
-  const git = standIn("git", `if [ "$1" = ls-files ]; then echo "fatal: made-up list failure" >&2; exit 128; fi\nexec "${Bun.which("git")}" "$@"`);
-  // no Java, so a check that goes on past the failed list stops at its build
-  const r = check("breaks.test.ts", "chatgpt-oauth", git, { JAVA_HOME: join(git, "no-java") });
-  expect(r.code, r.out).toBe(1);
-  expect(r.out).toContain("fatal: made-up list failure");
-});

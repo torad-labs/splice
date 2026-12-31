@@ -84,6 +84,16 @@ describe("desktop-terminal", () => {
     expect((await doorTurn(d.url, { key: d.key, model: d.model, session: crypto.randomUUID() })).status).toBe(200);
     await launch(s, "claude-astra");
     rotateKey(s);
+    // The launch fixture uses this still-running Bun PID as its Claude owner.
+    // End that registration before checking for leftovers. Its live return
+    // socket can have a key even though it has no public registry record.
+    const name = `cc-${process.pid}`;
+    const revoked = await s.api(`/api/peers/${name}`, { method: "DELETE" });
+    expect(revoked.status).toBe(200);
+    expect(((await revoked.json()) as { revoked: string }).revoked).toBe(name);
+    await until("the retiring peer releases its registry key", () =>
+      !under(join(s.home, ".claude")).some((path) => /^sessions\/\d+\.[a-f0-9]{64}\.key$/.test(path)),
+    );
     expect(under(join(s.home, ".claude"))).toEqual([]);
     expect(s.cli(["desktop", "off"]).code).toBe(0);
     expect(under(join(s.home, ".claude"))).toEqual([]);

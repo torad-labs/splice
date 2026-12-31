@@ -1246,6 +1246,8 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
         dir: Path,
         waits: List<Duration> = doorLimitWaits,
         modes: DirectModes? = null,
+        serving: ServingProviders = ServingProviders { emptyList() },
+        images: Boolean = false,
         talk: (Desktop, Agy) -> Unit,
     ) = UserHome.within(dir.resolve("home")) {
         runBlocking {
@@ -1254,7 +1256,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")), scope)
+            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")), scope, images)
             val command = listOf(agy.program.toString(), "acp")
             val gemini = AntigravityJoin(
                 ConfigService(state),
@@ -1264,8 +1266,8 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 limitWaits = waits,
             )
             val published = PublishedCatalog(CatalogFile(state.modelCatalogFile, log), Dispatchers.IO)
-            val none = ServingProviders { emptyList() }
-            val providers = DesktopProviders(none, gemini, SelectorAliases(emptyList()), published)
+            val aliases = SelectorAliases(serving().map { it.key })
+            val providers = DesktopProviders(serving, gemini, aliases, published)
             val door = DesktopDoor(listOf(DesktopCaller(key, records, log)), providers, sessionSpeeds = SessionSpeeds())
             val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
                 routing { post("/door/v1/messages") { door.messages(call) } }
@@ -1310,6 +1312,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             blocks: List<String>? = null,
             stream: Boolean = true,
             tools: JsonArray? = null,
+            model: String = MODEL,
         ): Reply {
             val body = buildJsonObject {
                 if (system != null) put("system", system)
@@ -1324,7 +1327,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                     }
                 }
                 if (tools != null) put("tools", tools)
-                put("model", MODEL)
+                put("model", model)
                 put("max_tokens", 1024)
                 put("stream", stream)
                 put("messages", messages)
@@ -1412,11 +1415,12 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     }
 
     /** `agy`'s end: a process that keeps each prompt as it read it, and writes what the test tells it to, when it does. */
-    protected class Agy(private val dir: Path, private val scope: CoroutineScope) {
+    protected class Agy(private val dir: Path, private val scope: CoroutineScope, images: Boolean) {
         val program: Path = dir.resolve("agy")
 
         init {
-            Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()))
+            val capability = if (images) """"promptCapabilities":{"image":true},""" else ""
+            Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()).replace("@IMAGE@", capability))
             assertTrue(program.toFile().setExecutable(true))
         }
 
@@ -1519,8 +1523,10 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
         }
 
         /** The texts of the prompt that began [turn]. */
-        fun given(turn: Int): List<String> = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
+        fun given(turn: Int): List<String> = blocks(turn)
             .map { it.jsonObject.getValue("text").jsonPrimitive.content }
+
+        fun blocks(turn: Int): JsonArray = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
 
         /** The JSON payload returned by the session's PreInvocation hook on [turn]. */
         fun hook(turn: Int): String {
@@ -1663,7 +1669,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             while IFS= read -r line; do
               observe "${'$'}line" idle
               case "${'$'}line" in
-                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
+                *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{@IMAGE@"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
                 *'"method":"session/new"'*|*'"method":"session/resume"'*)
                   printf '%s\n' "${'$'}line" > "@DIR@/opening"
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'

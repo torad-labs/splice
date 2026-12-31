@@ -567,6 +567,7 @@ internal abstract class DesktopSteerHttpFixture {
         projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
         gatewayOwns: GatewayTurnOwner = GatewayTurnOwner { false },
         desktopOnly: ServingProviders = ServingProviders { emptyList() },
+        additional: List<ServedProvider> = emptyList(),
     ): SteerRig {
         Files.createDirectories(stateDir)
         if (keys != null) {
@@ -618,7 +619,7 @@ internal abstract class DesktopSteerHttpFixture {
         )
         val rosters = ModelRosters(statePaths, log, EndpointModels(statePaths.envReader))
         daemon.open(
-            providers = ServingProviders { listOf(provider) },
+            providers = ServingProviders { listOf(provider) + additional },
             desktopOnly = desktopOnly,
             controlPort = controlPort,
             rosters = rosters,

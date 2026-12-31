@@ -129,10 +129,11 @@ public class DesktopSteer(
     private val gateway: ActiveDesktopInput? = null,
 ) {
     private val claims = SteerJournal(stateFile, projectDirectory)
+    private val gatewayOwner = GatewayTurnOwner { session ->
+        gatewayOwns(session) || !gateway?.matches(session).isNullOrEmpty()
+    }
     public val projects: ProjectInbox? = projectDirectory?.let {
-        ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject, claims) { session ->
-            gatewayOwns(session) || !gateway?.matches(session).isNullOrEmpty()
-        }
+        ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject, claims, gatewayOwner)
     }
     private val input = SteerInput(verifier)
     private val routing = GatewaySteer(paths, gateway)
@@ -212,7 +213,7 @@ public class DesktopSteer(
     ): SteerSubmission {
         val rejected = input.refused(target, id, text)
         if (rejected != null) return rejected
-        return handToWaiter(target, id, text, asUser = false, onReceipt = onReceipt)
+        return handToWaiter(target, id, text.trim(), asUser = false, onReceipt = onReceipt)
     }
 
     private suspend fun handToWaiter(
@@ -223,8 +224,9 @@ public class DesktopSteer(
         onReceipt: SteerReceiptListener?,
         intent: SteerIntent? = null,
     ): SteerSubmission {
-        val normalizedText = if (intent == null) text.trim() else text
-        val digest = input.digest(target, normalizedText)
+        // A legacy digest may cover trimmed words. A mismatch stays a conflict: the original
+        // whitespace cannot be recovered, and the existing ID must never be handed out again.
+        val digest = input.digest(target, text)
         val aliases = routing.deliveryAliases(target, intent)
         val key = SteerKey(id, target, digest, intent?.session, peer = !asUser)
         val recipient = intent?.recipient(paths, target)
@@ -233,6 +235,7 @@ public class DesktopSteer(
         var handed: DeliveredSteer? = null
         try {
             if (intent != null) submitActive(target, id, text, intent)?.let { return it }
+            legacyConflict(key, aliases)?.let { return checkExisting(key) ?: it }
             if (waiter == null) return SteerSubmission.NotActive(id, target)
             val ticket = recipient?.ticket
             val recorded = recordHanded(key, aliases, ticket = ticket)
@@ -240,7 +243,7 @@ public class DesktopSteer(
                 if (onReceipt != null) {
                     synchronized(lock) { receiptCallbacks[id] = onReceipt }
                 }
-                handed = DeliveredSteer(ticket ?: id, normalizedText, asUser = asUser)
+                handed = DeliveredSteer(ticket ?: id, text, asUser = asUser)
             }
             return recorded
         } finally {
@@ -248,9 +251,16 @@ public class DesktopSteer(
         }
     }
 
+    // A v1 signature cannot choose between a gateway and a native poll. Check before taking
+    // a waiter and again after waiting, outside both the mailbox and journal locks.
+    private fun legacyConflict(key: SteerKey, aliases: Set<String>): SteerSubmission? {
+        if (key.peer || key.session != null) return null
+        return if (aliases.any { gatewayOwner(it) }) SteerSubmission.Ambiguous(key.id, key.target) else null
+    }
+
     private fun priorClaim(key: SteerKey, aliases: Set<String>, recipient: NativeRecipient?): SteerSubmission? =
         try {
-            checkExisting(key)
+            checkExisting(key) ?: legacyConflict(key, aliases)
         } catch (failure: IOException) {
             synchronized(lock) { removeMatchingWaiterLocked(aliases, recipient) }?.complete(null)
             throw failure

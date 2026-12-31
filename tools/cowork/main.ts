@@ -291,7 +291,15 @@ async function steer(message: Bridge, statusOnly: boolean): Promise<Delivery> {
     redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
-  if (response.status === 409) throw new SteerConflict("This ID already names another message. Use a new ID.");
+  if (!statusOnly && response.status === 409) {
+    const reply = await response.json() as { status?: string; id?: string; target?: string; gateway?: boolean; error?: string };
+    if (reply.status === "ambiguous" && reply.id === message.id && reply.target === message.target && reply.gateway === true) {
+      throw new SteerUnavailable("More than one turn is active. Checking the same signed reply again");
+    }
+    if (!reply.status && typeof reply.error === "string") {
+      throw new SteerConflict("This ID already names another message. Check its receipt before starting a separate send.");
+    }
+  }
   if (!statusOnly && [401, 403, 404, 503].includes(response.status)) {
     throw new SteerUnavailable("Waiting for the signed reply service (HTTP " + response.status + ")");
   }
@@ -738,7 +746,7 @@ async function main() {
         return "waits";
       }
       if (blockedTurn()) return "busy";
-      if (!windowOnly && !missed && Date.now() >= nextSteer && running && bridge.text.trim() === text &&
+      if (!windowOnly && !missed && Date.now() >= nextSteer && running &&
           existsSync(join(spliceStateDir(), "mgmt-key"))) return "steer";
     }
     pid = desktopPid();
@@ -773,8 +781,10 @@ async function main() {
           }
           if (error instanceof SteerUnavailable || (!delivery && (error as NodeJS.ErrnoException).code === "ECONNREFUSED")) {
             says(error instanceof SteerUnavailable ? error.message : "Waiting for Splice to accept the signed reply");
-            nextSteer = Date.now() + 5000;
-            return false;
+            // No negative receipt. Keep this request on its signed route, even across a restart.
+            if (found()) return true;
+            await Bun.sleep(1000);
+            continue;
           }
           says("Signed reply unconfirmed: " + (error as Error).message + " Waiting for Desktop's log; not sending it again.");
           delivery = "unknown";

@@ -36,7 +36,11 @@ open decision card even after its turn has ended.
   (`SPLICE_CONTROL_PORT`, default 3096). A prompt awaiting an answer holds
   ordinary words. Neither a handoff nor the service's `entered` state is a
   Desktop delivery receipt. An uncertain handoff waits for the original chat
-  audit instead of trying a second route.
+  audit instead of trying a second route. The gateway receives the exact
+  signed text, including whitespace and line endings. Competing owners or
+  a service still starting keep the same ID on the signed route. Only a
+  matching `missed` or `not_active` receipt allows a window attempt.
+  A conflicting payload requires checking the original receipt.
 * During a running turn, a signed action can use an already visible matching
   control or an empty, unfocused AT-SPI EditableText box without taking the
   keyboard. It can also wait for the turn to end. An answer tied to a card or

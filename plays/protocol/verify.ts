@@ -228,6 +228,34 @@ const recorded = Bun.file("fixtures/desktop-cli-protocol/desktop-requests.json")
 if (await harness.exists()) {
   const steer = map.gatewaySteer;
   const routesFile = await Bun.file("app/src/main/kotlin/splice/app/control/DesktopRoutes.kt").text();
+  // The independent suite pins request and response fields, signature order, conflict
+  // envelopes, journey coverage and actual test declarations. Never run a catalog test ID.
+  const contract = Bun.spawnSync([process.execPath, "test", "plays/protocol/delivery.test.ts"], {
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  requireThat(contract.success, "Splice delivery contract failed");
+  const delivery = map.splice;
+  const evidence = new Set(names(delivery.tests));
+  for (const [route, row] of Object.entries(delivery.routes)) {
+    const [verb, path] = route.split(" ");
+    const binding = "route." + verb?.toLowerCase() + '("' + path + '")';
+    const guard = routesFile.split(binding)[1]?.match(/^\s*\{\s*guard\.guarded\(call(?:, Door\.([A-Z_]+))?\)/u);
+    requireThat(Boolean(guard) && (guard?.[1] ?? "MANAGEMENT") === row.auth, "Wrong guard for " + route);
+    requireThat(row.recovery.trim().length > 0, "Missing recovery for " + route);
+  }
+  type Coverage = { status: string; tests?: string[] };
+  const journeys: Record<string, Record<string, Coverage>> = delivery.journeys;
+  for (const [phase, cases] of Object.entries(journeys)) {
+    for (const [name, row] of Object.entries(cases)) {
+      if (row.tests) requireSubset(phase + "." + name, row.tests, evidence);
+      if (phase === "P16") requireThat(row.status !== "regression", "A regression cannot qualify " + name);
+    }
+  }
+  const submit = delivery.routes["POST /api/desktop/steer"];
+  requireThat(/same ID/u.test(submit.recovery) && /unknown/u.test(submit.recovery), "Lost uncertain ID recovery");
+  requireThat(/same ID/u.test(submit.conflicts.ambiguous.action), "Ambiguity cannot authorize a new ID");
+  requireThat(/separate send/u.test(submit.conflicts.idConflict.action), "Conflict must preserve the original receipt");
   const native = map.nativeProject;
   requireThat(
     JSON.stringify(native.stopSignature) === '["splice-project-control/v1","stop","space","target","session","id","turn","0","",""]',

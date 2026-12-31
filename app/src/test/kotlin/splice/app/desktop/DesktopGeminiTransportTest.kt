@@ -1110,6 +1110,35 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
     }
 
     @Test
+    fun `replaying a second legacy force after a tool pause cannot interrupt the first correction`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                assertEquals(listOf("Read both markers"), agy.given(0))
+                val read = agy.readMarker(names.first(), 1)
+                assertEquals("", original.rest())
+                val call = original.calls.single()
+                send("now")
+                val second = payload("now", id = "later", text = "After that")
+                assertEquals("next", post(second)["effect"]?.jsonPrimitive?.content)
+                val reply = desktop.sendMessages(results(original.calls, call), tools = tools)
+                assertEquals(listOf(text), agy.given(1))
+                assertEquals("done", read.await())
+                assertEquals("next", post(second)["effect"]?.jsonPrimitive?.content)
+                agy.says(1, 0, "First")
+                agy.ends(1, 1)
+                assertEquals(listOf("After that"), agy.given(2))
+                agy.says(2, 0, "Second")
+                agy.ends(2, 1)
+                val answer = reply.rest()
+                assertTrue("First" in answer && "Second" in answer, answer)
+                receipt("entered")
+                receipt("entered", "later")
+                agy.assertSingleOwner()
+            }
+        }
+
+    @Test
     fun `a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn`() =
         chat { desktop, agy ->
             PausePhone(tempDir, desktop.gemini).exercise {

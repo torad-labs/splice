@@ -381,6 +381,30 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
     }
 
     @Test
+    fun `removing just output_config keeps the same failure and a later successful retry gets through`() {
+        for ((index, note) in listOf("", "Inspect the staging build").withIndex()) {
+            chat(Files.createDirectories(tempDir.resolve("fallback-$index"))) { desktop, agy ->
+                fun messages(config: Boolean) = buildJsonArray {
+                    addJsonObject { put("role", "user"); put("content", "Check the build.") }
+                    addJsonObject {
+                        put("role", "system")
+                        put("content", note)
+                        if (config) putJsonObject("output_config") { put("effort", "high") }
+                    }
+                }
+                val first = desktop.sendMessages(messages(true), stream = false)
+                agy.givesUp(0, 0, "Internal error")
+                assertEquals(529, first.status)
+                assertEquals(400, desktop.sendMessages(messages(true), stream = false).status)
+                assertEquals(400, desktop.sendMessages(messages(false), stream = false).status)
+                agy.says(0, 0, "Recovered")
+                agy.ends(0, 1)
+                assertEquals("Recovered", desktop.sendMessages(messages(false)).rest())
+            }
+        }
+    }
+
+    @Test
     fun `a retry without its trailing environment note belongs to the same failure but a new request does not`() =
         chat { desktop, agy ->
             val messages = buildJsonArray {

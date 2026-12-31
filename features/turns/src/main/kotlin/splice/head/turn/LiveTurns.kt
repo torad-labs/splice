@@ -284,8 +284,8 @@ public class LiveTurns(
     }
 }
 
-/** Preserve instructions in the replay identity. Only the trailing Desktop environment marker
- *  seen on Gemini retries can change or disappear without changing the requested turn. */
+/** Desktop retries may omit a trailing environment marker or just the final system item's
+ *  per-turn output_config. Keep instructions and all other fields in the replay identity. */
 internal object MessagesHash {
     fun of(request: JsonObject): String? {
         val messages = request["messages"] ?: return null
@@ -300,9 +300,12 @@ internal object MessagesHash {
 
     private fun stableMessages(messages: JsonArray): JsonArray {
         val tail = messages.lastOrNull() as? JsonObject ?: return messages
-        if (messages.size < 2 || JsonScalars.str(tail, "role") !in setOf("system", "developer")) return messages
-        if (tail.keys.any { it !in setOf("role", "content", "output_config") }) return messages
-        if (JsonScalars.str(tail, "content") !in environmentMarkers) return messages
-        return JsonArray(messages.dropLast(1))
+        val role = JsonScalars.str(tail, "role")
+        if (messages.size < 2 || role !in setOf("system", "developer")) return messages
+        val marker = JsonScalars.str(tail, "content") in environmentMarkers &&
+            tail.keys.all { it in setOf("role", "content", "output_config") }
+        if (marker) return JsonArray(messages.dropLast(1))
+        if (role != "system" || "output_config" !in tail) return messages
+        return JsonArray(messages.dropLast(1) + JsonObject(tail - "output_config"))
     }
 }

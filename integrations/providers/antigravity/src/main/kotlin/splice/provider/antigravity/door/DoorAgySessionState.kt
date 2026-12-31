@@ -11,6 +11,8 @@ import splice.provider.antigravity.AgySession
 internal data class ActivePrompt(
     val id: Long,
     val mailbox: PromptMailbox,
+    val attempts: PromptAttempts = PromptAttempts(),
+    val effectStart: Map<String, Int> = emptyMap(),
 ) {
     val usage = PromptUsage()
 }
@@ -22,7 +24,9 @@ internal data class SessionSnapshot(
     val mcpApplied: Boolean,
     val activePrompt: ActivePrompt?,
     val heard: List<String>,
-)
+) {
+    val ended: Boolean get() = closed || dead
+}
 
 private class PendingTeardown(
     private val connection: AcpConnection?,
@@ -231,6 +235,7 @@ internal class DoorAgySessionState(
     ): DoorAgyTurnResult = when (outcome) {
         is DoorAgyTurnResult.Completed -> settleCompleted(outcome, ask, prompt, answer)
         is DoorAgyTurnResult.Failed -> {
+            report(prompt)
             endPrompt(prompt.mailbox, outcome.message, markDead = true)
             outcome
         }
@@ -251,15 +256,13 @@ internal class DoorAgySessionState(
             if (activePrompt?.mailbox === prompt.mailbox) activePrompt = null
             if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
-        // The direct Desktop response bypasses normal provider perf rows. Log only observed counts.
-        val input = outcome.inputTokens.takeIf { outcome.measuredInput }
-        val output = outcome.outputTokens.takeIf { outcome.measuredOutput }
-        log(
-            "[antigravity] door usage input=$input output=$output " +
-                "read=${outcome.cachedReadTokens} write=${outcome.cachedWriteTokens}\n",
-        )
+        report(prompt)
         bridge.endPrompt(prompt.mailbox, "prompt completed")
         return prompt.usage.forClient(outcome)
+    }
+
+    fun report(prompt: ActivePrompt) {
+        log(prompt.attempts.summary(prompt.usage.observed))
     }
 
     private fun takeTeardownLocked(removeScratch: Boolean): PendingTeardown {

@@ -33,7 +33,7 @@ internal class DoorAgySession(
     agyCommand: List<String>,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
-    log: LogSink,
+    private val log: LogSink,
     initialTools: List<AnthropicToolDef>,
     private val clock: WallClock,
     resumeDir: Path? = null,
@@ -87,8 +87,8 @@ internal class DoorAgySession(
         keyring,
     )
     private val pages = opener.pages
-    private val toolsAtStart = initialTools.map(AnthropicToolDef::contract)
-    private fun sameTools(ask: DoorAgyAsk): Boolean = ask.tools.map(AnthropicToolDef::contract) == toolsAtStart
+    private val toolsAtStart = DoorToolSurface(initialTools).contracts()
+    private fun sameTools(ask: DoorAgyAsk): Boolean = DoorToolSurface(ask.tools).contracts() == toolsAtStart
     private val localAtStart = initialTools.filter { it.local }.associateBy { it.name }
 
     @Volatile
@@ -109,15 +109,26 @@ internal class DoorAgySession(
     /** True when this session cannot cleanly continue [ask] and should be replaced by a fresh one. */
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
-        val currentPrompt = snapshot.activePrompt
-        return when {
-            snapshot.closed || snapshot.dead -> true
-            // A callback can answer or miss the paused mailbox. It cannot replace its owner.
-            currentPrompt != null -> ask.trailingToolResults.isEmpty() && !canQueue(ask)
-            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> true
-            else -> !sameTools(ask)
+        // A callback can answer or miss its mailbox. It cannot replace its owner.
+        val reason = replacementReason(snapshot, ask)
+        val decision = when {
+            reason != null -> "replace=$reason"
+            snapshot.activePrompt != null -> "reuse=tool"
+            else -> "reuse=warm"
         }
+        log("[antigravity] door $decision\n")
+        return reason != null
     }
+
+    private fun replacementReason(snapshot: SessionSnapshot, ask: DoorAgyAsk): String? =
+        when {
+            snapshot.ended -> "ended"
+            snapshot.activePrompt != null ->
+                if (ask.trailingToolResults.isEmpty() && !canQueue(ask)) "pending_tool" else null
+            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> "transcript"
+            !sameTools(ask) -> "tool_contract"
+            else -> null
+        }
 
     private fun canQueue(ask: DoorAgyAsk): Boolean = sameRecipient(ask) && awaitingTool && intervening(ask)
 
@@ -144,7 +155,7 @@ internal class DoorAgySession(
         journal.finish(ask.trailingToolResults)
         val replayed = journal.replay(ask)
         pages.bind(replayed.transcript)
-        val wire = opener.prepareWire(replayed, fresh)
+        val wire = opener.prepareWire(if (fresh) replayed.withHistoryImages() else replayed, fresh)
         if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire)
         val prepared = pages.prepare(wire, fresh, opener.canPage())
         if (pages.indexed) resume.usedRecords()
@@ -259,7 +270,7 @@ internal class DoorAgySession(
         }
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
-        if (reusable(settled)) {
+        if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
             val documented = ask.tools.takeIf { sameTools(ask) }
@@ -268,12 +279,8 @@ internal class DoorAgySession(
         return settled
     }
 
-    private fun reusable(outcome: DoorAgyTurnResult): Boolean {
-        if (outcome !is DoorAgyTurnResult.Completed) return false
-        return !outcome.hasToolUse && !outcome.incomplete
-    }
-
     private fun finishCancelled(ask: DoorAgyAsk, driver: PromptDriver?, mailbox: PromptMailbox?) {
+        if (driver != null) state.report(driver.active)
         if (driver?.cancelled == true && !pages.unread()) {
             state.cancelled(ask, driver.answer, driver.interruptedAt)
         } else {
@@ -309,6 +316,7 @@ internal class DoorAgySession(
         }
         // Expiry may win after dispatch. Never turn a missed callback into another prompt.
         val delivered = bridge.deliverResults(paused.mailbox, ask, journal) {
+            journal.offered(ask.tools)
             opener.offer(ask.tools)
             opener.updateContext(ask)
         }

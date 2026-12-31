@@ -14,6 +14,7 @@ import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.TurnLifecycleDecision
 import splice.core.util.Cancellables
+import splice.head.ConversationOwner
 import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.hold.ClientWallHeader
@@ -261,6 +262,11 @@ internal class HeadAdmission(
         keyNaming = keyAccount,
     )
 
+    private fun resendSession(call: ApplicationCall, session: String?): String? {
+        val intent = GatewayTurns.of(call)?.read?.intent
+        return if (intent == null) ConversationOwner(call.request.headers).key(session) else intent.conversationId
+    }
+
     private suspend fun driveReady(
         call: ApplicationCall,
         prepared: Preparation.Ready,
@@ -278,7 +284,8 @@ internal class HeadAdmission(
         val meta = prepared.built.meta
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
-        val voice = resends.voiceOf(driver.voice, meta.scope, request)
+        val session = resendSession(call, meta.scope.sessionId)
+        val voice = resends.voiceOf(driver.voice, session, prepared.resendHash, request)
         val leftOut = deps.seams.reports.leftOut
         leftOut.sent(preparation.provider.key, prepared.leftOut, deps.log)
         val surface = prepared.reply.surface?.observedBy(admitted.perf.lifecycle)

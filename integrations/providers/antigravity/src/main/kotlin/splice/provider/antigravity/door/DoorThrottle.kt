@@ -35,7 +35,6 @@ internal class DoorThrottle(
     private var notified = false
     private var file: Path? = null
     private var offset = 0L
-    private var paused = 0
     private var retryAt: TimeMark? = null
 
     val waiting: Boolean get() = retryAt != null
@@ -98,13 +97,12 @@ internal class DoorThrottle(
     }
 
     /** The wait before agy is asked to go on; null once the turn has used every wait it gets. */
-    fun pause(): Duration? {
+    fun pause(paused: Int): Duration? {
         val wait = waits.getOrNull(paused)
         if (wait == null) {
             log("[antigravity] door still rate limited after ${waits.size} waits, ending the turn\n")
             return null
         }
-        paused += 1
         retryAt = TimeSource.Monotonic.markNow() + wait
         log("[antigravity] door rate limited, continuing in the same session in $wait\n")
         return wait
@@ -112,7 +110,6 @@ internal class DoorThrottle(
 
     fun recovered() {
         notified = false
-        paused = 0
     }
 }
 

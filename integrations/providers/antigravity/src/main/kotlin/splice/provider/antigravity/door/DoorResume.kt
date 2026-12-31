@@ -32,7 +32,7 @@ internal class DoorResume(
     }
 
     private fun digest(tools: List<AnthropicToolDef>): String =
-        digests.of(tools.sortedBy { it.name }.map { it.toString() })
+        digests.of(DoorToolSurface(tools).documented.map { it.toString() })
 
     private fun file(key: String, heard: List<String>, needsReader: Boolean): Path? {
         val suffix = if (needsReader) ".indexed.session" else ".session"

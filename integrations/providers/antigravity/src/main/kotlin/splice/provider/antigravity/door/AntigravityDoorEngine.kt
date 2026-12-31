@@ -60,7 +60,9 @@ public sealed class DoorAgyTurnResult {
         val measuredInput: Boolean = !hasToolUse && inputTokens > 0,
         val measuredOutput: Boolean = !hasToolUse && outputTokens > 0,
         val interrupted: Boolean = false,
-    ) : DoorAgyTurnResult()
+    ) : DoorAgyTurnResult() {
+        internal val finalAnswer: Boolean get() = !hasToolUse && !incomplete
+    }
 
     /** [signedOut]: the turn failed because agy is signed in to no Google account, which the person fixes with
      *  `agy acp --login`. [limited]: Google was still limiting requests after every wait the turn gets, or at
@@ -70,6 +72,7 @@ public sealed class DoorAgyTurnResult {
         val signedOut: Boolean = false,
         val limited: Boolean = false,
         val invalidRequest: Boolean = false,
+        val recoverySpent: Boolean = false,
     ) : DoorAgyTurnResult()
 }
 
@@ -285,7 +288,6 @@ public class AntigravityDoorEngine(
                 AcquireStep.Acquired(existing)
             }
             else -> {
-                log("[antigravity] door replaced after transcript or tool surface changed\n")
                 retireLocked(ask.conversationKey, existing, toClose)
                 allocateSlotLocked(ask.conversationKey, candidate, toClose)
             }

@@ -15,6 +15,18 @@ import splice.core.util.JsonScalars
 import splice.core.wire.AutoModeReviewMarker
 import splice.head.round.AskedSilence
 
+/** A shared provider session can carry several independent conversations. */
+internal class ConversationOwner(headers: Headers) {
+    val child = headers.contains(AGENT_HEADER) || headers.contains(PARENT_AGENT_HEADER)
+    private val agent = headers[AGENT_HEADER]?.takeIf(String::isNotBlank)
+    private val parent = headers[PARENT_AGENT_HEADER]
+
+    fun key(session: String?): String? {
+        if (!child) return session
+        return AgentConversationKey.of(session.orEmpty(), agent ?: "parent:" + parent.orEmpty())
+    }
+}
+
 /** Claims identify a conversation within an authenticated caller. Neither claim wins a disagreement.
  * A side request may need the current route, but it cannot change it or accept input for the parent. */
 public class GatewayIntent(headers: Headers, body: JsonObject, public val counting: Boolean = false) {
@@ -23,22 +35,15 @@ public class GatewayIntent(headers: Headers, body: JsonObject, public val counti
         .filter(String::isNotBlank).distinct()
     internal val ambiguous: Boolean = supplied.size > 1 || supplied.any(String::isBlank) || claims.size > 1
     public val session: String? = claims.singleOrNull()?.takeUnless { ambiguous }
-    public val child: Boolean = headers.contains(AGENT_HEADER) || headers.contains(PARENT_AGENT_HEADER)
+    private val owner = ConversationOwner(headers)
+    public val child: Boolean = owner.child
     public val review: Boolean = AutoModeReviewMarker.matchesRequest(body)
     internal val conversation: Boolean = !counting && !ambiguous && !review && !ModelProbe().matches(body) &&
         headers[GATHERS_FOR_HEADER].isNullOrBlank() && !AskedSilence().suggestion(body) && !sideQuestion(headers, body)
     public val main: Boolean = conversation && !child
 
     // A child can pause for tools, but may never join the parent's mailbox or resend ledger.
-    internal val conversationId: String? = when {
-        !conversation -> null
-        !child -> session
-        else -> {
-            val agent = headers[AGENT_HEADER]?.takeIf(String::isNotBlank)
-            val owner = agent ?: "parent:" + headers[PARENT_AGENT_HEADER].orEmpty()
-            AgentConversationKey.of(session.orEmpty(), owner)
-        }
-    }
+    internal val conversationId: String? = if (conversation) owner.key(session) else null
 
     // A normal Claude Code conversation can also have every tool disabled.
     private fun sideQuestion(headers: Headers, body: JsonObject): Boolean {

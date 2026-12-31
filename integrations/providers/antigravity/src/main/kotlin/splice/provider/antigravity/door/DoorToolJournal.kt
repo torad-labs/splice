@@ -11,7 +11,7 @@ import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Private write-ahead receipts scoped to a single user request, tool surface and transcript.
+/** Private write-ahead receipts scoped to a single user request and transcript.
  * A retry may have new tool ids, so match the nth call with these arguments, never a name alone. */
 internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRecovery = DoorReceiptRecovery(root)) {
     private val digests = DoorDigests()
@@ -22,8 +22,14 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     private val records = linkedMapOf<String, JsonObject>()
     private var current: ReceiptKey? = null
     private var published = false
+    private var contracts = emptyMap<String, String>()
+
+    fun offered(tools: List<AnthropicToolDef>) {
+        contracts = tools.associate { it.name to digests.of(listOf(it.contract().toString())) }
+    }
 
     fun open(ask: DoorAgyAsk) {
+        offered(ask.tools)
         val key = recovery.key(ask)
         current = key
         published = false
@@ -35,16 +41,27 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         val file = path
         if (file != null && Files.exists(file)) {
             published = true
-            for ((id, entry) in recovery.read(file)) records[id] = entry as JsonObject
+            records.putAll(recovery.read(file))
         } else {
             records.putAll(recovery.restore(key))
-            if (records.isNotEmpty()) save()
+            if (records.isNotEmpty()) save() else migrate(ask)
         }
         // Cold replay already includes earlier user text present in the supplied transcript.
         for ((id, record) in records) {
             val size = JsonScalars.int(record, "length") ?: continue
             if (id == "steer-" + digests.of(key.prefix.take(size))) supplied += id
         }
+    }
+
+    private fun migrate(ask: DoorAgyAsk) {
+        val prior = recovery.legacy(ask) ?: return
+        for ((id, entry) in recovery.read(checkNotNull(recovery.file(prior)))) {
+            val contract = JsonScalars.str(entry, "name")?.let(contracts::get)
+            records[id] = if (contract == null) entry else JsonObject(entry + (CONTRACT to JsonPrimitive(contract)))
+        }
+        save()
+        // Publish the stable receipt and marker before retiring the old pending pointer.
+        recovery.settled(prior)
     }
 
     private fun save() {
@@ -63,11 +80,27 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         published = false
     }
 
+    private fun pending(entry: JsonObject): Boolean = "name" in entry && RESULT_KEY !in entry
+
     fun uncertainty(): String? {
-        val calls = records.values.filter { "name" in it && RESULT_KEY !in it }
+        val calls = records.values.filter(::pending)
         if (calls.isEmpty()) return null
         val names = calls.joinToString { "${JsonScalars.str(it, "name")} (${JsonScalars.str(it, "id")})" }
         return "[Splice] The outcome of $names is unknown. I’m keeping the request and guarding against a repeat.\n"
+    }
+
+    /** A correction starts after completed actions, even if an earlier retry rewound the cursor.
+     * Each action has consecutive slots because an unresolved slot blocks the next occurrence. */
+    fun checkpoint(): Map<String, Int> {
+        val start = records.asSequence().filter { RESULT_KEY in it.value }
+            .groupingBy { it.key.substringBeforeLast('-') }.eachCount()
+        rewindForRecovery(start)
+        return start
+    }
+
+    fun rewindForRecovery(start: Map<String, Int>) {
+        positions.clear()
+        positions.putAll(start)
     }
 
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
@@ -76,8 +109,15 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         val action = digests.of(listOf(call.name, JsonWire.string(args)))
         val ordinal = positions.getOrDefault(action, 0)
         val slot = "$action-$ordinal"
+        val contract = contracts[call.name] ?: "undeclared"
         val saved = records[slot]
         if (saved != null) {
+            if (JsonScalars.str(saved, CONTRACT) != contract) {
+                val previous = JsonScalars.str(saved, "id")
+                val message = "Earlier call $previous used a different tool contract. " +
+                    "Check its outcome with the user before repeating it."
+                return BridgedToolResult(call.id, listOf(DoorToolRpc.text(message)), true)
+            }
             val items = (saved[RESULT_KEY] as? JsonArray)?.map { it as JsonObject }
             // An unresolved intent pins this occurrence through every retry, even with a new id.
             if (items != null) positions[action] = ordinal + 1
@@ -94,6 +134,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
             put("id", call.id)
             put("name", call.name)
             put("args", args)
+            put(CONTRACT, contract)
         }
         save()
         return null
@@ -168,8 +209,10 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 
     private fun messages() = records.filterKeys { it !in supplied }.values.mapNotNull { it["message"] }
 
-    /** The client has continued from the preceding answer, so no retry of that answer is outstanding. */
+    /** A cancelled prompt can leave a local effect outstanding. Keep its receipt and marker
+     * for the next matching transcript, just as on a cold restart. */
     fun acknowledged() {
+        if (published && records.values.any(::pending)) return
         settled()
         path?.let { Files.deleteIfExists(it) }
         path = null
@@ -179,4 +222,5 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 
 private const val STEER = "Additional user messages received while the tool was running:"
 
+private const val CONTRACT = "contract"
 private const val RESULT_KEY = "result"

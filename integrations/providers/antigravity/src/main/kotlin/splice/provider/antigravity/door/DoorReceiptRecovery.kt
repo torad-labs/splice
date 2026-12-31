@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal data class ReceiptKey(val scope: String, val id: String, val prefix: List<String>)
 
 /** A steer after a lost callback starts a different turn. Locate the unacknowledged receipts by
- * conversation and tool surface, but only inherit them on the same branch of the same transcript.
+ * conversation, but only inherit them on the same branch of the same transcript.
  * Persistent owners publish just the original turn digest and prefix, never a caller-provided path.
  * Engines without persistent storage keep the outstanding entries for the life of the engine. */
 internal class DoorReceiptRecovery(root: Path? = null) {
@@ -30,8 +30,16 @@ internal class DoorReceiptRecovery(root: Path? = null) {
         val records: Map<String, JsonObject>,
     )
 
-    fun key(ask: DoorAgyAsk): ReceiptKey {
-        val tools = ask.tools.map { it.toString() }
+    // Tool declarations can change between dispatch and callback. The individual receipt
+    // determines whether its output is compatible, never whether its intent is visible.
+    fun key(ask: DoorAgyAsk): ReceiptKey = ReceiptKey(
+        digests.of(listOf("effects-v2", ask.conversationKey)),
+        digests.of(listOf("effects-v2", ask.conversationKey, ask.turnRoot)),
+        ask.transcript.said,
+    )
+
+    private fun forTools(ask: DoorAgyAsk, definitions: List<AnthropicToolDef>): ReceiptKey {
+        val tools = definitions.map { it.toString() }
         val scope = digests.of(listOf(ask.conversationKey) + tools)
         val id = digests.of(listOf(ask.conversationKey, ask.turnRoot) + tools)
         return ReceiptKey(scope, id, ask.transcript.said)
@@ -39,12 +47,31 @@ internal class DoorReceiptRecovery(root: Path? = null) {
 
     fun file(key: ReceiptKey): Path? = directory?.resolve("${key.id}.json")
 
+    /** Older journals keyed the whole declared surface, with or without documentation.
+     * Only accept a matching digest. A prefix alone cannot prove conversation ownership. */
+    fun legacy(ask: DoorAgyAsk): ReceiptKey? {
+        if (directory == null) return null
+        val keys = listOf(forTools(ask, DoorToolSurface(ask.tools).contracts()), forTools(ask, ask.tools)).distinct()
+        keys.firstOrNull { Files.exists(checkNotNull(file(it))) }?.let { return it }
+        for (key in keys) {
+            val prior = readMarker(key.scope) ?: continue
+            if (key.prefix.take(prior.prefix.size) == prior.prefix) {
+                return key.copy(id = checkedTurn(key, prior))
+            }
+        }
+        return null
+    }
+
+    private fun checkedTurn(key: ReceiptKey, earlier: Outstanding): String {
+        check(earlier.turn.length == key.id.length && earlier.turn.all { it in "0123456789abcdef" })
+        return earlier.turn
+    }
+
     fun restore(key: ReceiptKey): Map<String, JsonObject> {
         val earlier = temporary[key.scope] ?: readMarker(key.scope) ?: return emptyMap()
         if (key.prefix.take(earlier.prefix.size) != earlier.prefix) return emptyMap()
         val folder = directory ?: return earlier.records
-        check(earlier.turn.length == key.id.length && earlier.turn.all { it in "0123456789abcdef" })
-        return read(folder.resolve("${earlier.turn}.json")).mapValues { (_, entry) -> entry as JsonObject }
+        return read(folder.resolve("${checkedTurn(key, earlier)}.json"))
     }
 
     fun remember(key: ReceiptKey, records: Map<String, JsonObject>, published: Boolean) {
@@ -71,11 +98,14 @@ internal class DoorReceiptRecovery(root: Path? = null) {
     private fun readMarker(scope: String): Outstanding? {
         val marker = directory?.resolve("$scope.pending") ?: return null
         if (!Files.exists(marker)) return null
-        val data = read(marker)
+        val data = readObject(marker)
         val turn = checkNotNull(JsonScalars.str(data, "turn"))
         val prefix = (data["prefix"] as JsonArray).map { checkNotNull(JsonScalars.str(it)) }
         return Outstanding(turn, prefix, emptyMap())
     }
 
-    fun read(file: Path): JsonObject = checkNotNull(JsonScalars.objectOrNull(Json, Files.readString(file)))
+    fun read(file: Path): Map<String, JsonObject> = readObject(file).mapValues { (_, entry) -> entry as JsonObject }
+
+    private fun readObject(file: Path): JsonObject =
+        checkNotNull(JsonScalars.objectOrNull(Json, Files.readString(file)))
 }

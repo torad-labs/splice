@@ -68,7 +68,8 @@ public class DirectAnthropicTurn(
         val call = surface.call
         val usagePayload = wiring.usagePayloadBuilder(model, sizing(call, model, surface.turn))
         val replyModel = surface.turn.read.asked?.let(ModelTierSuffix::strip) ?: model
-        val told = resends.voiceOf(voice, surface.scope, RequestFacts(compaction = false, firstExchange = false))
+        val request = RequestFacts(compaction = false, firstExchange = false)
+        val told = resends.voiceOf(voice, surface.sessionHint, surface.resendHash, request)
         if (stream) {
             serveStream(call, replyModel, usagePayload, told, drive)
         } else {

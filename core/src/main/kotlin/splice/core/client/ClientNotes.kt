@@ -18,6 +18,9 @@ public val desktopAppTools: Set<String> = setOf(
 )
 
 public class ClientNotes {
+    /** Only a complete Claude Code billing line is metadata. Keep any instructions after it. */
+    public fun withoutAttribution(text: String): String = text.replaceFirst(ATTRIBUTION, "")
+
     /** [text] without the notes Claude Code marks with its own tags: what the person typed, or nothing. */
     public fun without(text: String): String = TAGGED.replace(text, "").trim()
 
@@ -54,3 +57,8 @@ private const val TYPED_MEANWHILE = "The user sent a new message while you were 
 /** System reminders, a background task's notification, and the caveat before a command. */
 private val TAGGED =
     Regex("<(system-reminder|task-notification|local-command-caveat)>.*?</\\1>", RegexOption.DOT_MATCHES_ALL)
+
+private val ATTRIBUTION = Regex(
+    """^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;""" +
+        """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
+)

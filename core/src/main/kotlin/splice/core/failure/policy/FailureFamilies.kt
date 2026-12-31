@@ -24,8 +24,10 @@ internal object FailureFamilies {
         is FailureCause.Provider.Refused, is FailureCause.Provider.NeedsPayment,
         -> ClientWire.Family.P
         is FailureCause.Provider.Unrecognized -> if (cause.clientError) ClientWire.Family.P else ClientWire.Family.R
-        is FailureCause.Provider.Limited, is FailureCause.Provider.Empty -> again(heals(cause))
-        is FailureCause.Provider.Overloaded, is FailureCause.Provider.ServerError,
+        is FailureCause.Provider.Limited, is FailureCause.Provider.Empty,
+        is FailureCause.Provider.ServerError,
+        -> again(heals(cause))
+        is FailureCause.Provider.Overloaded,
         is FailureCause.Provider.ToolTear, is FailureCause.Provider.ReasoningCut,
         -> ClientWire.Family.R
     }
@@ -34,7 +36,8 @@ internal object FailureFamilies {
      *  cannot, since the same request met the same loop and the person's next message is what changes it. */
     private fun heals(cause: FailureCause.Provider): Boolean =
         (cause as? FailureCause.Provider.Limited)?.isExhausted != true &&
-            (cause as? FailureCause.Provider.Empty)?.loop == null
+            (cause as? FailureCause.Provider.Empty)?.loop == null &&
+            (cause as? FailureCause.Provider.ServerError)?.recoverySpent != true
 
     private fun splice(cause: FailureCause.Splice): ClientWire.Family = when (cause) {
         is FailureCause.Splice.NoLogin -> ClientWire.Family.HELD_LOGIN

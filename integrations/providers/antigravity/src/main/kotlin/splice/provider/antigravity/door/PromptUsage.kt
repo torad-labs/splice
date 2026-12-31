@@ -71,6 +71,34 @@ internal class PromptUsage {
         private set
     private var counters = PromptCounts(0, 0, 0, 0, 0)
     private var latest: PromptCounts? = null
+    var observed: PromptCounts? = null
+        private set
+
+    fun finish(result: DoorAgyTurnResult.Completed) {
+        finish(
+            result.inputTokens.takeIf { result.measuredInput },
+            result.outputTokens.takeIf { result.measuredOutput },
+            result.cachedReadTokens,
+            result.cachedWriteTokens,
+        )
+    }
+
+    /** Cancellation can have terminal counters even when it does not yield a completed answer. */
+    fun finishDrain(usage: JsonObject?) {
+        val end = decoder.read(usage ?: return)
+        finish(end.input, end.output, end.read, end.write)
+    }
+
+    private fun finish(input: Long?, output: Long?, read: Long?, write: Long?) {
+        val before = observed
+        observed = PromptCounts(
+            input ?: before?.input,
+            output ?: before?.output,
+            read ?: before?.read,
+            write ?: before?.write,
+            null,
+        )
+    }
 
     fun observe(update: JsonObject, used: Long?) {
         if (used == null || used <= 0) return
@@ -78,6 +106,7 @@ internal class PromptUsage {
         val agy = meta?.get("antigravity") as? JsonObject
         val next = decoder.read(agy?.get("turnUsage") as? JsonObject)
         if (next.total != null && next.total <= (counters.total ?: 0)) return
+        if (next.input != null) observed = next
         context = used
         latest = next.generationSince(counters, used)
         if (next.total != null) counters = next

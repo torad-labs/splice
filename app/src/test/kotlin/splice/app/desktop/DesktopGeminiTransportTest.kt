@@ -25,6 +25,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -89,6 +90,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -223,44 +225,22 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
             }
         }
 
-    private fun counts(fresh: Int, output: Int, read: Int, total: Int): JsonObject = buildJsonObject {
-        put("inputTokens", fresh)
-        put("outputTokens", output)
-        put("cachedReadTokens", read)
-        put("cachedWriteTokens", 0)
-        put("totalTokens", total)
-    }
-
-    private fun callback(call: JsonObject): JsonArray = buildJsonArray {
-        addJsonObject {
-            put("role", "user")
-            put("content", "Read the marker")
+    @Test
+    fun `four failed generations never ask the client for another automatic cycle and a deliberate retry works`() =
+        chat { desktop, agy ->
+            val request = listOf("Send the report")
+            val first = desktop.send(request, stream = false)
+            for (turn in 0..3) agy.givesUp(turn, 0, BROKEN)
+            assertEquals("", first.rest())
+            assertTrue(BROKEN in first.failure, first.failure)
+            assertFalse(first.status >= 500 || first.status == 429, "Claude Code will submit the whole turn again")
+            agy.archiveFirstPrompt()
+            agy.says(0, 0, "Recovered")
+            val retry = desktop.send(request)
+            agy.ends(0, 1)
+            assertEquals("Recovered", retry.rest())
+            assertEquals(listOf("message_stop"), retry.terminals)
         }
-        addJsonObject {
-            put("role", "assistant")
-            putJsonArray("content") {
-                addJsonObject {
-                    put("type", "text")
-                    put("text", "Reading.")
-                }
-                add(call)
-            }
-        }
-        addJsonObject {
-            put("role", "user")
-            putJsonArray("content") {
-                addJsonObject {
-                    put("type", "tool_result")
-                    put("tool_use_id", call.getValue("id"))
-                    put("content", "BIRCH")
-                }
-                addJsonObject {
-                    put("type", "text")
-                    put("text", "Prefix with UPDATED")
-                }
-            }
-        }
-    }
 
     @ParameterizedTest
     @MethodSource("interruptions")
@@ -714,7 +694,6 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
 
     private companion object {
         const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
-        const val BROKEN = "A response attempt was discarded due to a generation error"
         const val BLOCKED = "A response attempt was blocked by content safety filters"
 
         @JvmStatic
@@ -1251,6 +1230,45 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     @TempDir
     lateinit var tempDir: Path
 
+    protected fun counts(fresh: Int, output: Int, read: Int, total: Int): JsonObject = buildJsonObject {
+        put("inputTokens", fresh)
+        put("outputTokens", output)
+        put("cachedReadTokens", read)
+        put("cachedWriteTokens", 0)
+        put("totalTokens", total)
+    }
+
+    protected fun callback(call: JsonObject): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "user")
+            put("content", "Read the marker")
+        }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Reading.")
+                }
+                add(call)
+            }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", call.getValue("id"))
+                    put("content", "BIRCH")
+                }
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Prefix with UPDATED")
+                }
+            }
+        }
+    }
+
     protected fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
     protected fun chat(
@@ -1259,10 +1277,10 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
         modes: DirectModes? = null,
         serving: ServingProviders = ServingProviders { emptyList() },
         images: Boolean = false,
+        log: LogSink = LogSink {},
         talk: (Desktop, Agy) -> Unit,
     ) = UserHome.within(dir.resolve("home")) {
         runBlocking {
-            val log = LogSink {}
             val state = StatePaths(baseOverride = dir.resolve("state"))
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
@@ -1394,6 +1412,8 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             while (shown.length < length && lines.hasNext()) {
                 val event = lines.next().removePrefix("data: ").takeIf { it.startsWith("{") } ?: continue
                 val told = Json.parseToJsonElement(event).jsonObject
+                val type = told["type"]?.jsonPrimitive?.content
+                recordTerminal(type)
                 (told["error"] as? JsonObject)?.let {
                     failure = it.getValue("message").jsonPrimitive.content
                     kind = it.getValue("type").jsonPrimitive.content
@@ -1420,6 +1440,12 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 if (signed && frame["type"]?.jsonPrimitive?.content == "content_block_stop") return notice
             }
             return ""
+        }
+
+        val terminals = mutableListOf<String>()
+
+        private fun recordTerminal(type: String?) {
+            if (type == "error" || type == "message_stop") terminals.add(type)
         }
 
         fun rest(): String = until(Int.MAX_VALUE)
@@ -1535,6 +1561,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
         /** The texts of the prompt that began [turn]. */
         fun given(turn: Int): List<String> = blocks(turn)
+            .filter { it.jsonObject.getValue("type").jsonPrimitive.content == "text" }
             .map { it.jsonObject.getValue("text").jsonPrimitive.content }
 
         fun blocks(turn: Int): JsonArray = prompt(turn).getValue("params").jsonObject.getValue("prompt").jsonArray
@@ -1590,6 +1617,11 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             val asked = prompt(turn).getValue("id")
             val frame = """{"jsonrpc":"2.0","id":$asked,"result":{"stopReason":"end_turn"}}"""
             Files.writeString(dir.resolve("late.$turn"), "$frame\n")
+        }
+
+        /** The child exits at this point without an ACP terminal response. */
+        fun exitAt(turn: Int, line: Int) {
+            Files.createFile(dir.resolve("line.$turn.$line"))
         }
 
         fun ends(turn: Int, line: Int, counts: JsonObject? = null) {
@@ -1719,6 +1751,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                     done
                     if [[ ${'$'}turn == 1 && ${'$'}at == 0 && -f "@DIR@/late.0" ]]; then cat "@DIR@/late.0"; fi
                     if [[ -f "@DIR@/invoke.${'$'}at" ]]; then invoke_hook; fi
+                    [[ -s "@DIR@/line.${'$'}turn.${'$'}at" ]] || exit 0
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done
@@ -2179,4 +2212,491 @@ internal class DesktopGeminiToolAdmissionTest : GeminiTransportFixture() {
             agy.answer(reply, 0, "Checked")
         }
     }
+}
+
+internal class DesktopGeminiEffectRecoveryTest : GeminiTransportFixture() {
+    private val request = listOf("Append the release note once")
+    private val original = tools("Append a release note")
+    private val refreshed = tools("Append a release note to the project log")
+
+    private fun tools(description: String) = buildJsonArray {
+        addJsonObject {
+            put("name", "append_note")
+            put("description", description)
+            putJsonObject("input_schema") { put("type", "object") }
+        }
+    }
+
+    @Test
+    fun `an automatic continuation reuses the saved append without swallowing an intentional repeat`() {
+        val log = Files.createFile(tempDir.resolve("append-log"))
+        val append = DirectTool {
+            Files.writeString(log, "entry\n", java.nio.file.StandardOpenOption.APPEND)
+            DirectAnswer("Saved", error = false)
+        }
+        val modes = DirectModes { _, _, body, _ -> DirectOffer.Ready(body, mapOf("append_note" to append)) }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val first = desktop.send(request, tools = original)
+            assertEquals(request, agy.given(0))
+            assertEquals("Saved", agy.callTool("append_note", "{}"))
+            agy.says(0, 0, "Saved. ")
+            agy.givesUp(0, 1, "A response attempt was discarded due to a generation error")
+            assertTrue(agy.given(1).single().startsWith("Continue the interrupted turn"))
+            assertEquals("Saved", agy.callTool("append_note", "{}", 2))
+            agy.says(1, 0, "Checked.")
+            agy.ends(1, 1)
+            assertEquals("Saved. Checked.", first.rest())
+            assertEquals(listOf("entry"), Files.readAllLines(log))
+            val again = desktop.send(request + first.rest() + "Append it again", tools = original)
+            assertEquals(listOf("Append it again"), agy.given(2))
+            assertEquals("Saved", agy.callTool("append_note", "{}", 3))
+            agy.says(2, 0, "Done.")
+            agy.ends(2, 1)
+            assertEquals("Done.", again.rest())
+            assertEquals(listOf("entry", "entry"), Files.readAllLines(log))
+        }
+    }
+
+    @Test
+    fun `after visible text and ACP EOF a restarted retry with refreshed tool docs reuses the completed effect`() {
+        val log = Files.createFile(tempDir.resolve("release-notes"))
+        val append = DirectTool {
+            Files.writeString(log, "Published\n", java.nio.file.StandardOpenOption.APPEND)
+            DirectAnswer("Recorded", error = false)
+        }
+        val modes = DirectModes { _, _, body, _ -> DirectOffer.Ready(body, mapOf("append_note" to append)) }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val reply = desktop.send(request, tools = original)
+            assertEquals(request, agy.given(0))
+            assertEquals("Recorded", agy.callTool("append_note", "{}"))
+            val partial = "The note is saved. Checking the release."
+            agy.says(0, 0, partial)
+            assertEquals(partial, reply.until(partial.length))
+            agy.exitAt(0, 1)
+            assertEquals(partial, reply.rest())
+            assertEquals(listOf("error"), reply.terminals)
+            assertTrue(reply.failure.isNotBlank())
+            assertEquals(listOf("Published"), Files.readAllLines(log))
+        }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val retry = desktop.send(request, tools = refreshed)
+            assertEquals(request, agy.given(0))
+            assertEquals("Recorded", agy.callTool("append_note", "{}", 2))
+            agy.says(0, 0, "Release checked.")
+            agy.ends(0, 1)
+            assertEquals("Release checked.", retry.rest())
+            assertEquals(listOf("message_stop"), retry.terminals)
+            assertEquals(listOf("Published"), Files.readAllLines(log), "The release note was appended twice")
+        }
+    }
+
+    @Test
+    fun `a restarted retry with refreshed tool docs never reissues an unconfirmed Desktop effect`() {
+        chat { desktop, agy ->
+            val first = desktop.send(request, tools = original)
+            assertEquals(request, agy.given(0))
+            val pending = agy.readMarker("append_note", 1)
+            assertEquals("", first.rest())
+            assertEquals("append_note", first.calls.single().getValue("name").jsonPrimitive.content)
+            assertTrue(pending.isActive)
+            // Desktop received permission to perform the append. Restart before its result reaches Splice.
+        }
+        chat { desktop, agy ->
+            val retry = desktop.send(request, tools = refreshed)
+            assertEquals(request, agy.given(0))
+            val pending = agy.readMarker("append_note", 2)
+            runBlocking {
+                val response = async(Dispatchers.IO) { retry.rest() }
+                // Either MCP receives the uncertainty or Desktop receives another tool request.
+                select<Unit> {
+                    pending.onAwait { outcome ->
+                        agy.says(0, 0, "Please check the release log.")
+                        agy.ends(0, 1)
+                        assertTrue("may already have run" in outcome, outcome)
+                    }
+                    response.onAwait { }
+                }
+                val shown = response.await()
+                assertTrue(retry.calls.isEmpty(), "Desktop was asked to append again without an outcome")
+                assertTrue("unknown" in shown && "Please check the release log." in shown, shown)
+                assertEquals(listOf("message_stop"), retry.terminals)
+            }
+        }
+    }
+}
+
+private const val BROKEN = "A response attempt was discarded due to a generation error"
+
+internal class DesktopGeminiRecoveryBudgetTest : GeminiTransportFixture() {
+    @Test
+    fun `an EOF on the last allowed generation cannot restart the client retry cycle`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Check the report"), stream = false)
+            for (turn in 0..2) agy.givesUp(turn, 0, BROKEN)
+            agy.blocks(3)
+            agy.exitAt(3, 0)
+            assertEquals("", reply.rest())
+            assertTrue(reply.failure.isNotBlank())
+            assertFalse(reply.status >= 500 || reply.status == 429, "An exhausted ACP closure invites another cycle")
+        }
+
+    @Test
+    fun `a rate limit cannot start another retry cycle after three model continuations`() {
+        chat(tempDir, waits = listOf(20.milliseconds)) { desktop, agy ->
+            val reply = desktop.send(listOf("Which build is live?"))
+            agy.says(0, 0, "Checking.")
+            assertEquals("Checking.", reply.until("Checking.".length))
+            agy.givesUp(0, 1, BROKEN)
+            agy.givesUp(1, 0, BROKEN)
+            agy.givesUp(2, 0, BROKEN)
+            agy.givesUp(3, 0, BROKEN, limited = true)
+            assertEquals("", reply.notice(), "All three automatic attempts have already run")
+        }
+    }
+
+    @Test
+    fun `a tool result continues the same retry allowance without repeating the operation`() = chat { desktop, agy ->
+        val tools = buildJsonArray {
+            addJsonObject {
+                put("name", "get_marker")
+                put("description", "Read a marker")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+        val first = desktop.send(listOf("Read the marker"), tools = tools)
+        agy.givesUp(0, 0, BROKEN)
+        agy.givesUp(1, 0, BROKEN)
+        agy.givesUp(2, 0, BROKEN)
+        agy.says(3, 0, "Reading.")
+        assertEquals("Reading.", first.until("Reading.".length))
+        runBlocking {
+            val reading = async(Dispatchers.IO) { agy.callTool("get_marker", "{}") }
+            assertEquals("Reading.", first.rest())
+            val next = desktop.sendMessages(callback(first.calls.single()), tools = tools)
+            assertEquals("BIRCH", reading.await())
+            agy.invokeBefore(1)
+            agy.says(4, 0, "Unexpected replay")
+            agy.givesUp(3, 1, BROKEN)
+            assertEquals("", next.until(1))
+            assertTrue(BROKEN in next.failure, next.failure)
+            assertTrue(next.calls.isEmpty())
+        }
+    }
+
+    @Test
+    fun `an interrupted attempt contributes its measured usage once across recovery`() {
+        val events = ConcurrentLinkedQueue<String>()
+        chat(tempDir, log = LogSink { events.add(it) }) { desktop, agy ->
+            val reply = desktop.send(listOf("private test content"))
+            val partial = counts(100, 5, 20, 125)
+            agy.sample(0, 125, partial)
+            agy.sample(1, 125, partial)
+            agy.givesUp(0, 2, BROKEN)
+            agy.says(1, 0, "Complete.")
+            agy.ends(1, 1, counts(30, 4, 90, 124))
+            assertEquals("Complete.", reply.rest())
+            reply.assertUsage(30, 90, 4)
+            val usage = events.single { "door usage " in it }
+            assertTrue("input=240 output=9 read=110" in usage, usage)
+            assertTrue("prompts=2" in usage && "continuations=1" in usage, usage)
+            assertFalse("private test content" in usage)
+        }
+    }
+}
+
+internal class DesktopGeminiCorrectionRecoveryTest : GeminiTransportFixture() {
+    private fun tools(name: String) = buildJsonArray {
+        addJsonObject {
+            put("name", name)
+            put("description", name)
+            putJsonObject("input_schema") { put("type", "object") }
+        }
+    }
+
+    private fun mode(name: String, handler: DirectTool) = DirectModes { _, _, body, _ ->
+        DirectOffer.Ready(body, mapOf(name to handler))
+    }
+
+    @Test
+    fun `automatic recovery of a signed correction reads the new design instead of replaying the old inspection`() {
+        val design = Files.writeString(tempDir.resolve("design"), "Original layout")
+        val inspect = "inspect_design"
+        val modes = mode(inspect) { DirectAnswer(Files.readString(design), error = false) }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val reply = desktop.send(listOf("Inspect the design"), tools = tools(inspect))
+            assertEquals(listOf("Inspect the design"), agy.given(0))
+            assertEquals("Original layout", agy.callTool(inspect, "{}"))
+            Files.writeString(design, "Overlapping buttons")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.givesUp(1, 0, BROKEN)
+            assertTrue(agy.given(2).single().startsWith("Continue the interrupted turn"))
+            val result = agy.callTool(inspect, "{}", 2)
+            agy.says(2, 0, result)
+            agy.ends(2, 1)
+            assertEquals("Overlapping buttons", reply.rest())
+            assertEquals(listOf("message_stop"), reply.terminals)
+            agy.assertSingleOwner()
+            phone.entered()
+        }
+    }
+
+    @Test
+    fun `an acknowledged interruption cannot authorize repeating an append whose result was lost`() {
+        val log = Files.createFile(tempDir.resolve("published"))
+        val written = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val append = "append_note"
+        val modes = mode(append) {
+            Files.writeString(log, "Published\n", java.nio.file.StandardOpenOption.APPEND)
+            if (written.complete(Unit)) kotlinx.coroutines.awaitCancellation()
+            DirectAnswer("Published again", error = false)
+        }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val request = "Publish the release note"
+            val first = desktop.send(listOf(request), tools = tools(append))
+            assertEquals(listOf(request), agy.given(0))
+            val pending = agy.readMarker(append, 1)
+            runBlocking { written.await() }
+            val followUp = "Check whether it was published. Do not repeat it."
+            val messages = buildJsonArray {
+                addJsonObject { put("role", "user"); put("content", request) }
+                addJsonObject { put("role", "user"); put("content", followUp) }
+            }
+            val next = desktop.sendMessages(messages, tools = tools(append))
+            assertTrue("Stopped for the new message" in first.rest())
+            assertEquals(listOf(followUp), agy.given(1))
+            assertEquals("request cancelled", runBlocking { pending.await() })
+            val outcome = agy.callTool(append, "{}", 2)
+            agy.says(1, 0, "Check the publication log.")
+            agy.ends(1, 1)
+            val shown = next.rest()
+            assertEquals(listOf("Published"), Files.readAllLines(log))
+            assertTrue("may already have run" in outcome, outcome)
+            assertTrue("unknown" in shown && "Check the publication log." in shown, shown)
+            assertEquals(listOf("message_stop"), next.terminals)
+            agy.assertSingleOwner(2)
+        }
+    }
+
+    @Test
+    fun `terminal usage crossing cancellation is counted once and stays separate from the signed correction`() {
+        val events = ConcurrentLinkedQueue<String>()
+        chat(tempDir, log = LogSink { events.add(it) }) { desktop, agy ->
+            val reply = desktop.send(listOf("Read the design"))
+            assertEquals(listOf("Read the design"), agy.given(0))
+            val old = counts(110, 5, 20, 135)
+            agy.cancelReply("""{"stopReason":"end_turn","usage":$old}""")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Fixed.")
+            agy.ends(1, 1, counts(30, 4, 90, 124))
+            assertEquals("Fixed.", reply.rest())
+            reply.assertUsage(30, 90, 4)
+            agy.assertSingleOwner(2)
+            phone.entered()
+            val usage = events.filter { "door usage " in it }
+            assertEquals(2, usage.size, usage.toString())
+            val previous = usage.single { "correction=false" in it }
+            val correction = usage.single { "correction=true" in it }
+            assertTrue("input=130 output=5 read=20" in previous && "unmeasured=0" in previous, previous)
+            assertTrue("input=120 output=4 read=90" in correction && "unmeasured=0" in correction, correction)
+        }
+    }
+}
+
+internal class DesktopGeminiRuntimeTest : GeminiTransportFixture() {
+    private fun turn(body: JsonObject, parsed: Boolean) = GatewayTurn(
+        JsonWire.bytes(body),
+        "desktop",
+        null,
+        read = GatewayRead(request = body.takeIf { parsed }),
+    )
+
+    private fun edit(description: String) = Json.parseToJsonElement(
+        """{"model":"gemini-4-neon","max_tokens":256,
+        "tools":[{"name":"edit_draft","description":"$description","input_schema":{"type":"object"}}],
+        "messages":[{"role":"user","content":"Apply the edit"}]}""",
+    ).jsonObject
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `an edit whose callback was lost stays guarded when its description changes`(refresh: Boolean) {
+        val original = "Edit the draft"
+        val id = attempt(edit(original), previous = null)
+        attempt(edit(if (refresh) "Edit the current draft" else original), id)
+    }
+
+    // Each attempt opens a fresh gateway over the same state. The first process exits after
+    // Desktop received the tool call, before the client can tell Splice whether the edit ran.
+    private fun attempt(body: JsonObject, previous: String?): String {
+        var id = ""
+        chat { desktop, agy ->
+            val provider = desktop.gemini().single()
+            testApplication {
+                application {
+                    routing { post("/messages") { provider.serve(call, turn(body, parsed = previous == null)) } }
+                }
+                coroutineScope {
+                    val answer = async(Dispatchers.IO) {
+                        val response = client.post("/messages") { header(SESSION_HEADER, "draft-session") }
+                        assertEquals(HttpStatusCode.OK, response.status)
+                        Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("content").jsonArray
+                    }
+                    assertEquals(listOf("Apply the edit"), agy.given(0))
+                    val edit = agy.readMarker("edit_draft", 1)
+                    // Either Desktop receives another tool_use, or the bridge answers the MCP caller itself.
+                    val recovered = select<String?> {
+                        answer.onAwait { null }
+                        edit.onAwait { it }
+                    }
+                    if (recovered != null) {
+                        agy.says(0, 0, "Checking the earlier edit")
+                        agy.ends(0, 1)
+                    }
+                    val blocks = answer.await().map { it.jsonObject }
+                    val calls = blocks.filter { it["type"]?.jsonPrimitive?.content == "tool_use" }
+                    if (previous == null) {
+                        val call = calls.single()
+                        assertEquals("edit_draft", call.getValue("name").jsonPrimitive.content)
+                        id = call.getValue("id").jsonPrimitive.content
+                    } else {
+                        assertTrue(calls.isEmpty(), "Desktop received the same unresolved edit twice")
+                        assertTrue(previous in recovered.orEmpty(), "MCP did not identify the outstanding edit")
+                        assertTrue(blocks.any { previous in it["text"]?.jsonPrimitive?.content.orEmpty() })
+                    }
+                }
+            }
+        }
+        return id
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `count and send keep an explicit mixed summary and discard its archive`(parsed: Boolean) =
+        chat(tempDir, images = true) { desktop, agy ->
+            val provider = desktop.gemini().single()
+            val active = """{"role":"user","isCompactSummary":true,"content":[
+                {"type":"text","text":"Current revision is amber"},
+                {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$PIXEL"}}]},
+                {"role":"assistant","content":"Understood"},
+                {"role":"user","content":"Continue  "}"""
+            val archive = """{"role":"user","isCompactSummary":true,"content":"Obsolete revision is pink"},"""
+            fun request(messages: String) = Json.parseToJsonElement(
+                """{"model":"gemini-4-neon","max_tokens":256,"messages":[$messages]}""",
+            ).jsonObject
+            val incoming = turn(request(archive + active), parsed)
+            testApplication {
+                application {
+                    routing {
+                        post("/count") { provider.countTokens(call, incoming) }
+                        post("/messages") { provider.serve(call, incoming) }
+                    }
+                }
+                val count = Json.parseToJsonElement(client.post("/count").bodyAsText()).jsonObject
+                coroutineScope {
+                    val reply = async(Dispatchers.IO) { client.post("/messages") }
+                    val prompt = agy.given(0)
+                    val history = agy.hook(0)
+                    agy.says(0, 0, "Amber")
+                    agy.ends(0, 1)
+                    assertEquals(HttpStatusCode.OK, reply.await().status)
+                    assertEquals(listOf("Continue  "), prompt)
+                    assertTrue("Current revision is amber" in history)
+                    assertFalse("Obsolete revision is pink" in history, "Old summary reached Gemini")
+                    assertEquals((JsonWire.byteSize(request(active)) / 4).toString(), count["input_tokens"].toString())
+                }
+            }
+        }
+
+    @Test
+    fun `changing a reader schema on restart cannot reissue a pending append`() {
+        fun tools(kind: String) = Json.parseToJsonElement(
+            """[{"name":"append_note","description":"Append one entry","input_schema":{"type":"object"}},
+                {"name":"read_marker","input_schema":{"type":"object","properties":{"key":{"type":"$kind"}}}}]""",
+        ).jsonArray
+        val request = listOf("Append one release note")
+        var id = ""
+        chat { desktop, agy ->
+            val first = desktop.send(request, tools = tools("string"))
+            assertEquals(request, agy.given(0))
+            val pending = agy.readMarker("append_note", 1)
+            assertEquals("", first.rest())
+            val call = first.calls.single()
+            assertEquals("append_note", call.getValue("name").jsonPrimitive.content)
+            id = call.getValue("id").jsonPrimitive.content
+            assertTrue(id.isNotBlank() && pending.isActive)
+        }
+        chat { desktop, agy ->
+            val retry = desktop.send(request, tools = tools("integer"))
+            assertEquals(request, agy.given(0))
+            val pending = agy.readMarker("append_note", 2)
+            runBlocking {
+                val response = async(Dispatchers.IO) { retry.rest() }
+                select<Unit> {
+                    pending.onAwait { outcome ->
+                        agy.says(0, 0, "Check the earlier append.")
+                        agy.ends(0, 1)
+                        assertTrue(id in outcome, outcome)
+                    }
+                    response.onAwait { }
+                }
+                val shown = response.await()
+                assertTrue(retry.calls.isEmpty(), "An unrelated schema edit authorized a second append")
+                assertTrue(id in shown, shown)
+                assertEquals(listOf("message_stop"), retry.terminals)
+            }
+        }
+    }
+
+    @Test
+    fun `the active summary image reaches the ACP prompt once after a later user message`() {
+        chat(tempDir, images = true) { desktop, agy ->
+            val messages = Json.parseToJsonElement(
+                """[{"role":"user","isCompactSummary":true,"content":"Obsolete diagram"},
+                    {"role":"user","isCompactSummary":true,"content":[
+                      {"type":"text","text":"Use this diagram"},
+                      {"type":"image","source":{"type":"base64","media_type":"image/png","data":"$PIXEL"}}]},
+                    {"role":"assistant","content":"Understood"},
+                    {"role":"user","content":"Describe it.  "}]""",
+            ).jsonArray
+            val reply = desktop.sendMessages(messages)
+            val blocks = agy.blocks(0).map { it.jsonObject }
+            agy.says(0, 0, "One pixel")
+            agy.ends(0, 1)
+            assertEquals("One pixel", reply.rest())
+            val images = blocks.filter { it.getValue("type").jsonPrimitive.content == "image" }
+            assertEquals(1, images.size, "Gemini must receive the image bytes exactly once")
+            assertEquals("image/png", images.single().getValue("mimeType").jsonPrimitive.content)
+            assertEquals(PIXEL, images.single().getValue("data").jsonPrimitive.content)
+            val texts = blocks.mapNotNull { it["text"]?.jsonPrimitive?.content }
+            assertEquals(1, texts.count { it == "Describe it.  " })
+        }
+    }
+}
+
+private const val PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+internal class DesktopGeminiResendIdentityTest : GeminiTransportFixture() {
+    @Test
+    fun `changing only billing attribution does not start another automatic retry cycle`() =
+        chat { desktop, agy ->
+            val request = listOf("Which build is live?")
+            fun send(checksum: String, rule: String): Reply {
+                val billing = "x-anthropic-billing-header: cc_version=2.1.358; cc_entrypoint=sdk-cli; cch=$checksum;"
+                return desktop.send(request, blocks = listOf(billing, rule), stream = false)
+            }
+
+            fun status(reply: Reply): Int {
+                assertEquals("", reply.rest())
+                return reply.status
+            }
+
+            val first = send("ab123", "Use staging")
+            agy.givesUp(0, 0, "Internal error")
+            assertEquals(529, status(first))
+            assertEquals(400, status(send("cd456", "Use staging")))
+            assertEquals(529, status(send("cd456", "Use production")))
+        }
 }

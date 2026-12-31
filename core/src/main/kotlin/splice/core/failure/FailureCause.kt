@@ -82,7 +82,11 @@ public sealed class FailureCause {
 
         /** A 5xx that is no overload, or [ServerFault.FOREIGN_KEY]: a 401 naming a masked key the login never sent,
          *  the provider failing its own check (V4-242). */
-        public data class ServerError(val fault: ServerFault, override val said: ProviderWords? = null) : Provider() {
+        public data class ServerError(
+            val fault: ServerFault,
+            override val said: ProviderWords? = null,
+            val recoverySpent: Boolean = false,
+        ) : Provider() {
             override fun saying(words: ProviderWords?): Provider = copy(said = words)
 
             override val persisted: PersistedCause

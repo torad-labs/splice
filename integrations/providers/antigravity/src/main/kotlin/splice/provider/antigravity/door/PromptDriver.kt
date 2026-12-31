@@ -43,9 +43,10 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
         if (!pages.unread()) input?.settle(DoorInputResult.ENTERED)
     }
 
-    fun drained(reply: JsonObject, crossing: Boolean, input: DoorInput?): Boolean {
+    fun drained(reply: JsonObject, crossing: Boolean, input: DoorInput?, usage: PromptUsage): Boolean {
         val result = AcpDispatch().result(reply)
         if (result.failure != null) return false
+        usage.finishDrain(result.usage)
         if (result.stopReason == "cancelled") return true
         if (!crossing) return false
         val terminal = DoorPromptReply.read(reply, 0, OUTPUT_UNREPORTED)
@@ -54,8 +55,8 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
         return true
     }
 
-    suspend fun pause(sink: DoorAgySink): DoorAgyTurnResult? {
-        val wait = if (sink.live) throttle.pause() else null
+    suspend fun pause(sink: DoorAgySink, attempts: PromptAttempts): DoorAgyTurnResult? {
+        val wait = if (sink.live && attempts.canRecover) throttle.pause(attempts.retries) else null
         if (wait == null) return DoorAgyTurnResult.Failed(STILL_LIMITED_MSG, limited = true)
         sink.onNotice("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
         return null
@@ -81,7 +82,6 @@ internal class PromptDriver(
     private val mailbox: PromptMailbox get() = active.mailbox
     var active = prompt
         private set
-    private var continuations = 0
     private val inputTokens: Long get() = active.usage.context
     private val said = StringBuilder()
     private var pendingBanner = false
@@ -101,7 +101,12 @@ internal class PromptDriver(
                 said.append(notice)
                 sink.onText(notice)
             }
-            return stepLoop()
+            val result = stepLoop()
+            // EOF and a closed bridge can end the last attempt without an ACP reply.
+            if (result is DoorAgyTurnResult.Failed && !active.attempts.canRecover) {
+                return result.copy(recoverySpent = true)
+            }
+            return result
         } catch (cancelled: CancellationException) {
             cancelOnDisconnect()
             throw cancelled
@@ -251,13 +256,13 @@ internal class PromptDriver(
             state.endPrompt(fresh, PROMPT_REJECTED_MSG, markDead = true)
             return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         }
-        active = ActivePrompt(id, fresh)
+        state.report(active)
+        active = ActivePrompt(id, fresh, PromptAttempts(correction = true), tools.journal.checkpoint())
         if (!state.publishPrompt(active)) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
         internalWork = false
         pendingBanner = false
         requestedAnswer = false
-        continuations = 0
         if (said.isNotEmpty()) {
             said.append("\n\n")
             sink.onText("\n\n")
@@ -271,11 +276,14 @@ internal class PromptDriver(
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message, agy.id)) {
                 is AcpIncoming.Answer -> if (incoming.id == active.id) {
-                    return tools.drained(incoming.message, crossing, input)
+                    return tools.drained(incoming.message, crossing, input, active.usage)
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
-                is AcpIncoming.Update, AcpIncoming.Ignore -> Unit
+                is AcpIncoming.Update -> if (acp.sessionUpdate(incoming.update) == "usage_update") {
+                    active.usage.observe(incoming.update, acp.usageUsed(incoming.update))
+                }
+                AcpIncoming.Ignore -> Unit
             }
         }
         return false
@@ -332,7 +340,10 @@ internal class PromptDriver(
     private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
         if (incoming.id != active.id || tools.throttle.waiting) return null
         val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
-        if (result is DoorAgyTurnResult.Completed) tools.entered(input)
+        if (result is DoorAgyTurnResult.Completed) {
+            active.usage.finish(result)
+            tools.entered(input)
+        }
         if (result is DoorAgyTurnResult.Failed && result.signedOut) {
             flushBanner()
             return result
@@ -342,7 +353,7 @@ internal class PromptDriver(
         if (failed && tools.throttle.limited(incoming.message)) {
             firstOutputDue = null
             pendingBanner = false
-            return tools.pause(sink)
+            return tools.pause(sink, active.attempts)
         }
         flushBanner()
         tools.throttle.recovered()
@@ -371,7 +382,11 @@ internal class PromptDriver(
     }
 
     private fun retryPrompt(): DoorAgyTurnResult? =
-        if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        if (submit(JsonPrimitive(GO_ON), PromptReason.RATE_LIMIT)) {
+            null
+        } else {
+            DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        }
 
     /** max_tokens on an intermediate acknowledgment still means agy accepted that part. Only the
      * final answer can be truncated to the caller. Send every remaining part, including its images. */
@@ -380,24 +395,21 @@ internal class PromptDriver(
             if (goOn("Read the remaining message pages before answering.")) return null
             return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
         }
-        tools.throttle.begin()
-        val next = agy.prompt(tools.pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
-        active = ActivePrompt(next, mailbox)
-        if (state.publishPrompt(active)) return null
-        return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+        if (submit(tools.pages.nextPart(), PromptReason.PAGE)) return null
+        return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
     }
 
-    /** Asks agy to go on with the turn it gave up, in the session that holds the question and every tool result. */
-    private fun goOn(instruction: String = GO_ON): Boolean {
-        if (continuations == MAX_CONTINUATIONS) return false
-        continuations += 1
-        return continueTurn(instruction)
-    }
+    private fun goOn(instruction: String = GO_ON): Boolean =
+        submit(JsonPrimitive(instruction), PromptReason.CONTINUATION)
 
-    private fun continueTurn(instruction: String): Boolean {
+    private fun submit(content: JsonElement, reason: PromptReason): Boolean {
+        val recovery = reason != PromptReason.PAGE
+        if (recovery && !active.attempts.canRecover) return false
         tools.throttle.begin()
-        val next = agy.prompt(JsonPrimitive(instruction)) ?: return false
-        active = ActivePrompt(next, mailbox)
+        val next = agy.prompt(content) ?: return false
+        if (recovery) tools.journal.rewindForRecovery(active.effectStart)
+        active.attempts.advance(active.usage.observed, reason)
+        active = active.copy(id = next)
         return state.publishPrompt(active)
     }
 
@@ -465,9 +477,6 @@ private const val OUTPUT_UNREPORTED = 0L
 // why: short coalescing window to collect parallel MCP tool calls emitted together by agy into one tool_use turn.
 private const val PARALLEL_TOOL_BATCH_MS = 40L
 
-// why: bound generation repair separately from rate limits, which DoorThrottle bounds. agy already retries each
-// prompt internally.
-private const val MAX_CONTINUATIONS = 3
 private const val ANSWER_ONLY = "The last step ended without a visible answer. Reply in text now using only what " +
     "you already have. Do not run tools or repeat actions. Explain any unfinished work."
 private const val GO_ON = "Continue the interrupted turn from the last completed step. Use the existing conversation " +

@@ -304,6 +304,12 @@ class LiveTurnsTest {
                 "messages":[{"role":"user","content":"go"},{"role":"developer","content":"Do not edit"}]}""",
         ).jsonObject
         assertFalse(turns.refusesResend("sess-retry", stableTail))
+        val revised = Json.parseToJsonElement(
+            """{"model":"claude-antigravity--gem-4-neon","stream":false,
+                "messages":[{"role":"user","content":"go"},
+                  {"role":"system","content":"Current environment\nDo not edit"}]}""",
+        ).jsonObject
+        assertFalse(turns.refusesResend("sess-retry", revised))
         assertTrue(turns.refusesResend("sess-retry", withoutPerTurnControl))
     }
 

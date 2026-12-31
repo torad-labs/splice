@@ -296,11 +296,13 @@ internal object MessagesHash {
         return HexFormat.of().formatHex(digest.digest())
     }
 
+    private val environmentMarkers = setOf("# Environment", "# Environment updated", "Current environment")
+
     private fun stableMessages(messages: JsonArray): JsonArray {
         val tail = messages.lastOrNull() as? JsonObject ?: return messages
         if (messages.size < 2 || JsonScalars.str(tail, "role") !in setOf("system", "developer")) return messages
         if (tail.keys.any { it !in setOf("role", "content", "output_config") }) return messages
-        if (JsonScalars.str(tail, "content") !in setOf("# Environment", "# Environment updated")) return messages
+        if (JsonScalars.str(tail, "content") !in environmentMarkers) return messages
         return JsonArray(messages.dropLast(1))
     }
 }

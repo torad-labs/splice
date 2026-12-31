@@ -11,7 +11,7 @@ internal data class DoorNote(val anchor: String, val original: String, val text:
 
 /** Keep annotations separate only for comparing an already delivered prefix of a named chat. Never strip text.
  * A standalone report, pasted markup, tool result or interruption is a message in its own right. */
-internal object DoorNotes {
+internal class DoorNotes {
     private val digests = DoorDigests()
 
     fun of(messages: List<JsonObject>): Map<Int, DoorNote> = buildMap {
@@ -46,6 +46,6 @@ internal object DoorNotes {
                 "Updated background on earlier user message $at:\n${note.text}"
             }
         }.joinToString("\n\n").ifEmpty { null }
-
-    private const val CLOSE = "</system-reminder>"
 }
+
+private const val CLOSE = "</system-reminder>"

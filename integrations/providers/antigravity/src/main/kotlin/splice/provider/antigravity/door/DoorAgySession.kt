@@ -341,6 +341,7 @@ private class DoorSessionOpener(
     private val keyring: AgyKeyring?,
 ) {
     val throttle = child.throttle
+    private val annotations = DoorNotes()
     val pages = DoorLongMessage(initialTools.mapTo(HashSet()) { it.name })
     private var append = false
     private var resumed = false
@@ -385,7 +386,7 @@ private class DoorSessionOpener(
         val docs = changes.takeIf { it.isNotEmpty() }?.joinToString("\n", "Updated tool descriptions:\n") {
             "${it.name}: ${it.description}"
         }
-        val revised = DoorNotes.revisions(transcript, notes)
+        val revised = annotations.revisions(transcript, notes)
         notes = transcript.notes
         val instructions = combined(context, docs)
         if (instructions != null || revised != null) bridge.armOpeningContext(instructions, revised)

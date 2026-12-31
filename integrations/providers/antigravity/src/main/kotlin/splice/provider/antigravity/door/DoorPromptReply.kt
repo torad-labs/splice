@@ -8,6 +8,8 @@ import splice.provider.antigravity.AUTH_REQUIRED
 
 /** Decodes the terminal JSON-RPC reply to an ACP prompt, including its final usage when available. */
 internal object DoorPromptReply {
+    private val counters = PromptCounterDecoder()
+
     /** Whether agy gave the prompt up because each reply it wrote came out broken, which another try can mend. A reply
      *  its safety filters blocked is worded otherwise, and stands. */
     fun isBroken(result: DoorAgyTurnResult): Boolean =
@@ -27,7 +29,7 @@ internal object DoorPromptReply {
         val usage = result?.get("usage") as? JsonObject
         val terminal = classifyStopReason(stop, previousInput, previousOutput)
         if (terminal !is DoorAgyTurnResult.Completed) return terminal
-        return PromptCounterDecoder.read(usage).applyTo(terminal)
+        return counters.read(usage).applyTo(terminal)
     }
 
     /** L3 honest failure classification of ACP `stopReason`: only `end_turn` ends clean and only `max_tokens` ends

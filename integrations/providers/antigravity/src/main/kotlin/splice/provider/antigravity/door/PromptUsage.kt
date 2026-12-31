@@ -40,7 +40,7 @@ internal data class PromptCounts(
         if (now == null || then == null) null else (now - then).takeIf { it >= 0 }
 }
 
-internal object PromptCounterDecoder {
+internal class PromptCounterDecoder {
     fun read(usage: JsonObject?): PromptCounts {
         fun count(vararg keys: String): Long? = JsonScalars.firstLong(usage, *keys)?.takeIf { it >= 0 }
         val input = count("inputTokens", "input_tokens")
@@ -66,6 +66,7 @@ internal object PromptCounterDecoder {
 
 /** Lives only on the active prompt. A tool result resumes its counters. A new prompt starts at zero. */
 internal class PromptUsage {
+    private val decoder = PromptCounterDecoder()
     var context = 0L
         private set
     private var counters = PromptCounts(0, 0, 0, 0, 0)
@@ -75,7 +76,7 @@ internal class PromptUsage {
         if (used == null || used <= 0) return
         val meta = update["_meta"] as? JsonObject
         val agy = meta?.get("antigravity") as? JsonObject
-        val next = PromptCounterDecoder.read(agy?.get("turnUsage") as? JsonObject)
+        val next = decoder.read(agy?.get("turnUsage") as? JsonObject)
         if (next.total != null && next.total <= (counters.total ?: 0)) return
         context = used
         latest = next.generationSince(counters, used)

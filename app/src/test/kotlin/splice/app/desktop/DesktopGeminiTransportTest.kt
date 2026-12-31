@@ -1118,7 +1118,7 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
                 assertEquals(listOf("Original"), agy.given(0))
                 val owner = desktop.gemini().filterIsInstance<ActiveDesktopInput>().single()
                     .matches("desktop-chat").single()
-                val failed = tempDir.resolve("first-receipt")
+                val failed = this@DesktopGeminiPauseTest.tempDir.resolve("first-receipt")
                 owner.offer("write-failure", "First", false, turn()) { result ->
                     Files.writeString(failed, result.name)
                     throw IOException("First receipt write failed")

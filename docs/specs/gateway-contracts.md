@@ -190,6 +190,11 @@ routes the old aggregate served; the full set is whatever the mounts under
   or uncertain writes by ID without submitting to another route. Multiple active owners return HTTP 409
   with `status: "ambiguous"` and `gateway: true`. No message is claimed. Keep the signed input pending
   until ownership resolves. No native poll may receive that input or a Stop during ambiguity.
+  A v1 signature alone covers the native route. If even one gateway owns
+  that session, v1 cannot select it. Retry the same ID when native delivery
+  is available or supply the correctly bound gateway signature. An ID
+  conflict is a separate 409 error. Consult the original receipt before a
+  separate send. A restart never converts a conflict into a window paste.
   While Gemini waits for a Desktop tool, its gateway turn still owns input. The reader picks up the
   correction on the matching callback. A partial callback does not release the turn or replay the tool.
   A steering POST can return an `effect` separately from the receipt. `now` means the interrupt was

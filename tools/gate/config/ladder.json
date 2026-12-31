@@ -173,6 +173,12 @@
       "command": ["bun", "test", "--timeout=60000", "tools/e2e/test/harness", "tools/e2e/test/client-reactions.test.ts", "tools/e2e/test/code-mode-guidance-fixtures.test.ts", "tools/e2e/test/code-mode-guidance.test.ts", "tools/e2e/test/code-mode-receipt.test.ts", "tools/e2e/test/conformance-reasoning.test.ts", "tools/e2e/test/e2e-standins.test.ts", "tools/e2e/test/live-probes.test.ts", "tools/e2e/test/local-models.test.ts", "tools/e2e/test/mcp-host-bench.test.ts", "tools/e2e/test/mock-ports.test.ts", "tools/e2e/test/oracle-standing-prompt.test.ts", "tools/e2e/test/python-compat-http.test.ts", "tools/e2e/test/python-compat-json.test.ts", "tools/e2e/test/python-compat-values.test.ts", "tools/e2e/test/python-http-connections.test.ts"]
     },
     {
+      "task": "coworkDeliveryTests",
+      "inputs": ["tools/cowork/**","features/desktop/src/main/kotlin/splice/desktop/steer/**","app/src/main/kotlin/splice/app/control/DesktopRoutes.kt","plays/protocol/**","package.json","bun.lock"],
+      "why": "The signed Cowork bridge must preserve a single delivery across restarts, drafts and uncertain replies. Run the Linux bridge process with disposable keys, a local HTTP server and an isolated composer fixture.",
+      "command": ["bun", "test", "tools/cowork/phone.test.ts"]
+    },
+    {
       "task": "scriptModTests",
       "inputs": ["features/desktop/src/main/resources/splice-scripts/**","features/desktop/src/main/resources/splice-steer/**","features/desktop/test/**","features/desktop/types/**","features/desktop/tsconfig.json","package.json","bun.lock"],
       "why": "The Claude Code mod that runs GPT's scripts in a session, against a stand-in for Claude Code. Claude Code skips a hook for every call made inside it, so on Dec 22, 2026 a /code-review that GPT started from a script had each of its own scripts go unanswered, and it reported an empty list of findings.",

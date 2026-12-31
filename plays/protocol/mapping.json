@@ -52,8 +52,8 @@
       "POST /api/desktop/steer": {
         "auth": "MANAGEMENT",
         "owner": "DesktopSteer",
-        "effect": "Claim before publication. A single live gateway port owns the signed turn. Only unpinned v2 next or now can fall through to a registered native poll when no port or prior claim exists. Legacy v1 uses a native poll.",
-        "recovery": "Reconcile the same ID before any fallback. A lost response, handed or unknown leaves the original outstanding. Promote pending input with now under the same ID. A deliberate separate send gets a new ID.",
+        "effect": "Claim before publication. Legacy v1 targets a native poll and cannot select a gateway owner. Bound v2 captures the unique gateway turn. Signed v3 pins that turn explicitly. Only unpinned v2 next or now may fall through to a registered native poll when no gateway port or prior claim exists.",
+        "recovery": "Reconcile the same ID after a lost response, handed or unknown. After an ambiguous 409 or startup 503, retain the same signed request for retry across restart. Independently entered matching words cannot acknowledge a rejected attempt. Promote pending gateway input with now under the same ID. A separate send gets a new ID.",
         "request": {
           "target": "Original Desktop destination",
           "id": "Public message ID",
@@ -76,6 +76,9 @@
         },
         "tests": [
           "exact",
+          "phoneMultiline",
+          "phoneConflict",
+          "phoneAmbiguous",
           "conflict",
           "mixed",
           "ticket",
@@ -91,13 +94,13 @@
               "status": "ambiguous",
               "gateway": true
             },
-            "action": "HTTP 409 with competing owners. Keep the same ID and wait for one proven owner. No native fallback."
+            "action": "HTTP 409. Keep the same ID and signed bytes. For v1, even one gateway owner blocks native delivery. Wait until none owns the destination. For v2 or v3, wait for a unique eligible gateway owner and honor any signed turn pin. Never bypass ambiguity through the window."
           },
           "idConflict": {
             "match": {
               "error": "string"
             },
-            "action": "HTTP 409 for a conflicting claim. Inspect the original receipt. Use a new ID only for a separate send."
+            "action": "HTTP 409 for a conflicting claim. Inspect the original receipt. Keep this ID blocked across restart and idle transitions. Use a new ID only for a separate send."
           }
         }
       },
@@ -351,11 +354,11 @@
         "notification": {"status":"unverified","scope":"A task_notification frame does not establish a visible system notification.","tests":["completion"]}
       },
       "P15": {
-        "v1": {"status":"regression","scope":"Exact indentation and line endings survive legacy handoff.","tests":["exact"]},
+        "v1": {"status":"regression","scope":"Linux bridge and native HTTP fixtures preserve signed indentation and line endings.","tests":["exact","phoneMultiline"]},
         "v2": {"status":"regression","scope":"Registered CLI and attempt ticket gate entry.","tests":["ticket"]},
         "unknown": {"status":"regression","scope":"Uncertain v2 intent blocks a second v1 poll until late proof.","tests":["mixed"]},
-        "competingOwners": {"status":"regression","scope":"Multiple gateway owners block Stop and fallback. A native claim excludes another writer.","tests":["ambiguous","exclusive"]},
-        "idConflict": {"status":"regression","scope":"Changed signed bytes under an existing ID produce conflict after restart.","tests":["conflict"]},
+        "competingOwners": {"status":"regression","scope":"Multiple gateway owners block Stop and fallback. A native claim excludes another writer. Matching audit text cannot confirm a rejected phone attempt.","tests":["ambiguous","exclusive","phoneAmbiguous"]},
+        "idConflict": {"status":"regression","scope":"Changed signed bytes conflict after restart. The phone fixture retries the conflicting ID after the chat becomes idle without a window copy.","tests":["conflict","phoneConflict"]},
         "legacyTicket": {"status":"regression","scope":"Old dual claim and mixed-version ticket recovery.","tests":["upgrade","mixed"]},
         "changedCard": {"status":"regression","scope":"Revision change or withdrawal before dispatch cannot authorize a press.","tests":["card","withdrawn"]},
         "rollback": {"status":"unverified","scope":"An older binary reading upgraded state has no end-to-end rollback proof.","tests":["upgrade","off"]}
@@ -392,6 +395,9 @@
       "paused": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn"},
       "completion": {"file":"integrations/providers/antigravity/src/test/kotlin/splice/provider/antigravity/DesktopCompletionDeliveryTest.kt","name":"replayed idle child receipt cannot reopen the pane or repeat its result during the next prompt"},
       "siblings": {"file":"integrations/providers/antigravity/src/test/kotlin/splice/provider/antigravity/DesktopCompletionDeliveryTest.kt","name":"idle progress and foreign terminal stay quiet while siblings finish and an explicit new call reuses an id"},
+      "phoneMultiline": {"file":"tools/cowork/phone.test.ts","name":"the gateway receives signed multiline input before any composer normalization"},
+      "phoneConflict": {"file":"tools/cowork/phone.test.ts","name":"a conflicting steering ID stays blocked when the same bridge retries in an idle chat"},
+      "phoneAmbiguous": {"file":"tools/cowork/phone.test.ts","name":"matching words during an ambiguous POST cannot acknowledge an unaccepted phone message"},
       "draft": {"file":"tools/cowork/phone.test.ts","name":"Enter followed by a new draft as the loan expires never sends or clears the new draft"},
       "resting": {"file":"tools/cowork/phone.test.ts","name":"a resting phone reply preserves a draft and reconciles Enter during the paste"}
     }

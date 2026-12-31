@@ -89,7 +89,10 @@ internal class HelperHooks(
             if (chats.retired(current)) return binding.copy(worker = null)
             if (!chats.reusable(binding.main, current)) return null
         }
-        if (!current.rotate) return binding
+        return if (current.rotate) rotate(binding, current) else binding
+    }
+
+    private fun rotate(binding: ProjectBinding, current: HelperThread): ProjectBinding? {
         val next = binding.parked?.takeUnless(chats::retired)
         if (next != null && !chats.reusable(binding.main, next)) return null
         return binding.copy(worker = next, parked = current.copy(rotate = false))

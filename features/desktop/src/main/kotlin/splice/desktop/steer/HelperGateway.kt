@@ -73,8 +73,7 @@ public class HelperGateway(
 
     private fun select(binding: ProjectBinding, cli: String, last: String): Match? {
         if (!binding.enabled) return closing(binding, cli, last)
-        val worker = binding.worker ?: return null
-        if (worker.phase == HelperPhase.PARKED) return null
+        val worker = binding.worker?.takeUnless { it.phase == HelperPhase.PARKED } ?: return null
         if (worker.session == cli || starting(worker, last)) return Match(binding, true)
         val bell = binding.bell ?: return null
         return if (cli == binding.main.session) mainStep(binding, bell, last) else forwarded(binding, bell, cli, last)

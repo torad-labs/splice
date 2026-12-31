@@ -772,3 +772,38 @@ linux("a conflicting gateway attempt cannot inherit the other payload's receipt"
   expect(rig.shown().inserted).toBeUndefined();
   rig.untouched();
 });
+
+linux("a late miss cannot erase a newer composer claim at the same audit position", async () => {
+  const rig = phone();
+  rig.log(start("first"));
+  rig.view({ page: "target", editable: true, interrupt: "enter" });
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const reading = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<void>();
+  let reads = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      if (req.method === "POST") return Response.json({ target, id, delivery: "handed" });
+      if (++reads === 1) {
+        reading.resolve();
+        await stale.promise;
+      }
+      return Response.json({ target, id, delivery: "missed" });
+    },
+  });
+  clean.push(() => { stale.resolve(); server.stop(true); });
+  const first = rig.run(undefined, server.port);
+  expect(await first()).toMatchObject({ status: "waiting", reason: expect.stringContaining("Splice has") });
+  await reading.promise;
+  const second = rig.run(undefined, server.port);
+  expect(await second()).toMatchObject({ status: "waiting", reason: expect.stringContaining("log") });
+  expect(rig.shown().inserted).toBe(words);
+  // Desktop took Enter, but its log hasn't advanced. The first receipt reader is now obsolete.
+  stale.resolve();
+  expect(await first()).toMatchObject({ status: "waiting", reason: expect.stringContaining("log") });
+  rig.log(message, start("reply"));
+  expect(await second()).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(await first()).toMatchObject({ status: "delivered", uuid: "reply" });
+  rig.untouched();
+});

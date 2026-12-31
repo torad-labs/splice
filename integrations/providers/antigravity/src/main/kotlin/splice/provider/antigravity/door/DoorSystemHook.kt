@@ -41,9 +41,9 @@ internal class DoorSystemHook {
         configure()
     }
 
-    // agy reloads hooks before each invocation. Publish all commands atomically before releasing an
-    // MCP result or sending session/prompt. Only the path to the auth file goes into the commands.
-    private fun configure() {
+    // agy can cache these commands for all MCP continuations of a prompt. Rebind them
+    // when opening a mailbox, even if the first invocation has no context.
+    fun configure() {
         val path = location ?: return
         val count = pending.size.coerceAtLeast(1)
         val hooks = buildJsonObject {
@@ -69,8 +69,6 @@ internal class DoorSystemHook {
     fun stage(system: String? = null, history: String? = null, users: List<String> = emptyList()) {
         val hasContext = !system.isNullOrBlank() || !history.isNullOrBlank()
         if (!hasContext && users.isEmpty()) return
-        // A former command must never acquire a later batch, even when its part number matches.
-        generation = UUID.randomUUID()
         section(DOOR_HOOK_BRIEF_TITLE, system)
         section(DOOR_HOOK_HISTORY_TITLE, history)
         for (message in users) {
@@ -135,12 +133,16 @@ internal class DoorSystemHook {
         val batch = pending.getOrNull(part) ?: return "{}"
         if (!batch.issued) return null
         pending[part] = null
-        if (pending.all { it == null }) clear()
+        if (pending.all { it == null }) pending.clear()
         return "{}"
     }
 
-    fun clear() {
-        pending.clear()
+    // A null slot is an acknowledged part. Neither it nor a fetched part may be replayed.
+    val untouched: Boolean get() = pending.all { it != null && !it.issued }
+
+    fun retire(carry: Boolean = false) {
+        generation = UUID.randomUUID()
+        if (!carry) pending.clear()
     }
 
     private class HookPart {

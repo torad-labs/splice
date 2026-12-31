@@ -220,10 +220,9 @@ internal class PromptDriver(
     /** Only this coroutine reads ACP. Drain the old prompt before starting another one on its
      * session. A natural end crossing the cancel is already drained. No turn or process restart. */
     private suspend fun interruptPrompt(): DoorAgyTurnResult? {
-        if (!bridge.contextReady) return null
         val port = input ?: return null
         if (!tools.throttle.waiting) {
-            bridge.endPrompt(mailbox, "superseded by the user")
+            if (!bridge.interrupt(mailbox)) return null
             agy.cancel()
             val ended = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged(crossing = true) }
             if (ended != true) {

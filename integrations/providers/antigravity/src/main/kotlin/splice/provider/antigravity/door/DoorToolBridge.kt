@@ -142,6 +142,8 @@ internal class DoorToolBridge(
     /** Opens a new prompt-owned mailbox atomically, closing any previous prompt and cancelling its pending calls. */
     fun openPrompt(): PromptMailbox? = registry.openPrompt()
 
+    fun interrupt(mailbox: PromptMailbox): Boolean = registry.interrupt(mailbox)
+
     /** Ends [mailbox] atomically, closing its channel and failing any pending calls owned by it. */
     fun endPrompt(mailbox: PromptMailbox, reason: String) = registry.endPrompt(mailbox, reason)
 
@@ -287,7 +289,8 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     // Subscribe under the same lock as the last ACK so it cannot race past the reader.
     val pendingContext: Deferred<Unit>?
         get() = synchronized(stateLock) {
-            if (hook.complete) null else confirmation ?: CompletableDeferred<Unit>().also { confirmation = it }
+            if (hook.complete || canCarry()) return@synchronized null
+            confirmation ?: CompletableDeferred<Unit>().also { confirmation = it }
         }
 
     fun invocation(query: String?): String? = synchronized(stateLock) {
@@ -309,6 +312,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             } else {
                 val previous = activePrompt
                 val oldEntries = if (previous != null) drainPromptLocked(previous) else emptyList()
+                hook.configure()
                 PromptMailbox().also { activePrompt = it } to oldEntries
             }
         }
@@ -319,6 +323,22 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     fun endPrompt(mailbox: PromptMailbox, reason: String) {
         val drained = synchronized(stateLock) { drainPromptLocked(mailbox) }
         failFutures(drained, reason)
+    }
+
+    // Only unissued context from a completed Desktop tool batch can travel to
+    // a replacement prompt. Opening context and partially read batches need their ACKs.
+    private fun canCarry(): Boolean {
+        val mailbox = activePrompt ?: return false
+        return mailbox.callbacks.isNotEmpty() && mailbox.desktop.isEmpty() && hook.untouched
+    }
+
+    fun interrupt(mailbox: PromptMailbox): Boolean {
+        val drained = synchronized(stateLock) {
+            if (activePrompt !== mailbox || (!hook.complete && !canCarry())) return false
+            drainPromptLocked(mailbox, carry = !hook.complete)
+        }
+        failFutures(drained, "superseded by the user")
+        return true
     }
 
     fun registerCall(
@@ -429,7 +449,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             activePrompt?.closeChannel()
             waitingForHook = null
             confirmation = null
-            hook.clear()
+            hook.retire()
             activePrompt = null
             val entries = pending.entries.map { it.key to it.value.future }
             pending.clear()
@@ -439,12 +459,15 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         return true
     }
 
-    private fun drainPromptLocked(mailbox: PromptMailbox): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
+    private fun drainPromptLocked(
+        mailbox: PromptMailbox,
+        carry: Boolean = false,
+    ): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
         if (activePrompt === mailbox) {
             activePrompt = null
-            waitingForHook = null
+            if (!carry) waitingForHook = null
             confirmation = null
-            hook.clear()
+            hook.retire(carry)
         }
         mailbox.closeChannel()
         val drained = mutableListOf<Pair<String, CompletableFuture<BridgedToolResult>>>()

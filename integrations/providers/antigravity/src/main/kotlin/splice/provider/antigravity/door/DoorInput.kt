@@ -1,6 +1,8 @@
 package splice.provider.antigravity.door
 
 import kotlinx.coroutines.CompletableDeferred
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.util.UUID
 
 /** A signed message travels through the gateway's existing response. The caller retains the outbox.
@@ -30,14 +32,14 @@ public class DoorInput internal constructor(internal val session: String) {
     ): DoorInputEffect? = synchronized(lock) {
         if (!open) return null
         if (id in pending || submitted?.id == id) return null
-        pending[id] = Delivery(id, text, receipt)
+        pending[id] = Delivery(id, text, receipt, turn.takeIf { now })
         priority(id, now, turn)
     }
 
     /** A repeated press can upgrade only a pending message. It cannot interrupt its own answer. */
-    public fun hurry(id: String, turn: String): DoorInputEffect? = synchronized(lock) {
+    public fun hurry(id: String, turn: String, pinned: Boolean): DoorInputEffect? = synchronized(lock) {
         when (id) {
-            in pending -> priority(id, true, turn)
+            in pending -> priority(id, true, pending.getValue(id).forceTarget(turn, pinned))
             submitted?.id -> DoorInputEffect.CLAIMED
             else -> null
         }
@@ -93,11 +95,27 @@ public class DoorInput internal constructor(internal val session: String) {
         try {
             settle(DoorInputResult.UNKNOWN)
         } finally {
-            unread.forEach { it.receipt(DoorInputResult.MISSED) }
+            unread.forEach { message ->
+                HandledFailures.recordResult(
+                    Cancellables.runCatchingBestEffort { message.receipt(DoorInputResult.MISSED) },
+                    "antigravity.door_session.close_input",
+                )
+            }
         }
     }
 
-    private data class Delivery(val id: String, val text: String, val receipt: DoorInputReceipt)
+    private class Delivery(
+        val id: String,
+        val text: String,
+        val receipt: DoorInputReceipt,
+        private var firstForce: String?,
+    ) {
+        // A session-only retry has no new turn authority. Only a turn-specific signature can retarget it.
+        fun forceTarget(turn: String, pinned: Boolean): String {
+            val original = firstForce ?: turn.also { firstForce = it }
+            return if (pinned) turn else original
+        }
+    }
 }
 
 /** Scheduling outcome only. Provider delivery still requires its receipt. */

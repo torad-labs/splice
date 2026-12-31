@@ -208,6 +208,8 @@ routes the old aggregate served; the full set is whatever the mounts under
   without interrupting the new reply. A fresh press can target the current turn with the same pending
   ID and a new signature. Without a gateway owner this version never hands the message to a native poll.
   Older v2 presses name the current session only and cannot identify a turn that ended before arrival.
+  While that ID is pending, retries of a v2 force keep the target of the first force. They cannot
+  interrupt a later correction that won the first interruption.
 
   With no gateway owner, the signed v2 fallback requires the exact CLI session and a poll from the registered
   process in the target chat. Its opaque `native:` receipt ID is specific to this handoff. Echo it unchanged

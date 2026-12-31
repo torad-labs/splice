@@ -1014,6 +1014,36 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
 
 internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
     @Test
+    fun `a second signed correction can retry the same id after the first leaves the pending slot`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val reply = desktop.send(listOf("Original"))
+                assertEquals(listOf("Original"), agy.given(0))
+                val originalTurn = turn()
+                send("next")
+                receipt("handed")
+                val secondId = "second-correction"
+                val secondText = "  Follow up on the correction  "
+                val second = payload("next", originalTurn, secondId, secondText)
+                // Backpressure can leave this request with the sender. Retry the exact signed bytes.
+                submit(second).bodyAsText()
+                post(payload("now", originalTurn))
+                assertEquals(listOf(text), agy.given(1))
+                assertEquals("handed", post(second).getValue("delivery").jsonPrimitive.content)
+                agy.says(1, 0, "First received")
+                agy.ends(1, 1)
+                assertEquals(listOf(secondText), agy.given(2))
+                receipt("entered")
+                agy.says(2, 0, "Second received")
+                agy.ends(2, 1)
+                val answer = reply.rest()
+                assertTrue("First received" in answer && "Second received" in answer, answer)
+                receipt("entered", secondId)
+                agy.assertSingleOwner()
+            }
+        }
+
+    @Test
     fun `a delayed first force keeps its words but cannot cancel a later prompt`() = chat { desktop, agy ->
         PausePhone(tempDir, desktop.gemini).exercise {
             val first = desktop.send(listOf("First"))
@@ -1166,7 +1196,12 @@ private class PausePhone(private val root: Path, private val providers: ServingP
         return status.getValue("gatewayTurn").jsonPrimitive.content
     }
 
-    fun payload(priority: String, turn: String? = null) = buildJsonObject {
+    fun payload(
+        priority: String,
+        turn: String? = null,
+        id: String = this.id,
+        text: String = this.text,
+    ) = buildJsonObject {
         put("id", id)
         put("target", target)
         put("session", session)
@@ -1183,17 +1218,19 @@ private class PausePhone(private val root: Path, private val providers: ServingP
 
     suspend fun send(priority: String): JsonObject = post(payload(priority))
 
+    suspend fun submit(payload: JsonObject) = http.post("/api/desktop/steer") {
+        header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        contentType(ContentType.Application.Json)
+        setBody(payload.toString())
+    }
+
     suspend fun post(payload: JsonObject): JsonObject {
-        val response = http.post("/api/desktop/steer") {
-            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
-            contentType(ContentType.Application.Json)
-            setBody(payload.toString())
-        }
+        val response = submit(payload)
         assertEquals(HttpStatusCode.OK, response.status)
         return Json.parseToJsonElement(response.bodyAsText()).jsonObject
     }
 
-    suspend fun receipt(expected: String) {
+    suspend fun receipt(expected: String, id: String = this.id) {
         val result = http.get("/api/desktop/steer/$id") {
             header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
         }

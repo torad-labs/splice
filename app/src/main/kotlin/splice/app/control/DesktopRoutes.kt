@@ -292,6 +292,7 @@ internal class DesktopRoutes(
                 put("id", found.id)
                 put(STEER_KEY_TARGET, found.target)
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
+                if (found.gateway) put("gateway", true)
             }.toString(),
         ).send(call)
     }

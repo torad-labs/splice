@@ -69,6 +69,7 @@ public data class SteerStatus(
     public val id: String,
     public val target: String,
     public val delivery: SteerDelivery,
+    public val gateway: Boolean = false,
 )
 
 /** Result of submitting a Torad Code signed steering message via `/api/desktop/steer`. */
@@ -255,7 +256,7 @@ public class DesktopSteer(
         synchronized(lock) {
             val existing = state.accepted[id] ?: return null
             val effective = resolveDeliveryLocked(existing, now)
-            return SteerStatus(existing.id, existing.target, effective)
+            return SteerStatus(existing.id, existing.target, effective, gateway = existing.owner != null)
         }
     }
 

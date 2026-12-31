@@ -226,6 +226,17 @@ const provider = "integrations/providers/antigravity/src/main/kotlin/splice/prov
 const harness = Bun.file(provider + "/DesktopControl.kt");
 const recorded = Bun.file("fixtures/desktop-cli-protocol/desktop-requests.json");
 if (await harness.exists()) {
+  const steer = map.gatewaySteer;
+  const routesFile = await Bun.file("app/src/main/kotlin/splice/app/control/DesktopRoutes.kt").text();
+  for (const route of [steer.submit, steer.receipt]) {
+    const [verb, path] = route.split(" ");
+    requireThat(routesFile.includes('route.' + verb?.toLowerCase() + '("' + path + '")'), "Lost " + route);
+  }
+  same("signed priorities", ["next", "now", "withdraw"], names(steer.priority));
+  requireThat(
+    steer.gatewaySignature.join(",") === "splice-cowork/v2,target,session,id,text,priority",
+    "Changed signed field order",
+  );
   const code = await harness.text();
   const routes = [...code.matchAll(/^\s*((?:"[a-z_]+"(?:, )?)+) ->/gmu)].flatMap(
     (m) => m[1]?.match(/[a-z_]+/gu) ?? [],
@@ -248,6 +259,7 @@ if (await harness.exists()) {
     .filter(([, entry]) => entry.gateway)
     .map(([key]) => key);
   same("Splice agy ACP wire", clients, [...used]);
+  requireSubset("signed steering", steer.acp, used);
 } else if (await recorded.exists()) {
   const { requests, named_by_variable_requests: forwarded } = await recorded.json();
   same("installed control census", [...requests, ...forwarded], [...controls.keys()]);

@@ -59,7 +59,9 @@ internal class SignedPhone(dir: Path, gemini: AntigravityJoin) {
     }
 
     fun entered() {
-        assertEquals(SteerDelivery.ENTERED, steer.status("photo")?.delivery)
+        val receipt = requireNotNull(steer.status("photo"))
+        assertTrue(receipt.gateway)
+        assertEquals(SteerDelivery.ENTERED, receipt.delivery)
         assertTrue("design" !in Files.readString(state))
     }
 

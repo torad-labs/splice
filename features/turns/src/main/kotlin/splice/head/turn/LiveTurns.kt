@@ -23,12 +23,15 @@
 package splice.head.turn
 
 import kotlinx.coroutines.Job
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.head.HeldSaying
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.turn.TurnMeta
 import splice.core.util.ElapsedClock
+import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
 import splice.head.hold.HoldRegistry
@@ -283,13 +286,23 @@ public class LiveTurns(
 }
 
 /** The client's messages as the stop's mark and the re-send's check both read them: SHA-256 of the
- *  request's `messages` exactly as it arrived. The re-send is the same request with stream=false, so
- *  its messages serialize the same; everything else in the body is left out of the comparison. */
+ *  request's speaker `messages`, excluding ephemeral `system` / `developer` per-turn control entries
+ *  that Claude Code mutates or drops across automatic retries (`per-turn-control`). */
 internal object MessagesHash {
     fun of(request: JsonObject): String? {
         val messages = request["messages"] ?: return null
+        val hashed = if (messages is JsonArray) {
+            JsonArray(messages.filterNot(::isControlEntry))
+        } else {
+            messages
+        }
         val digest = MessageDigest.getInstance("SHA-256")
-        DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(messages, it) }
+        DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(hashed, it) }
         return HexFormat.of().formatHex(digest.digest())
+    }
+
+    private fun isControlEntry(entry: JsonElement): Boolean {
+        val role = JsonScalars.str(entry as? JsonObject, "role")
+        return role == "system" || role == "developer"
     }
 }

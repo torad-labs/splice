@@ -755,9 +755,40 @@ class DesktopGeminiTransportTest {
             val next = desktop.sendMessages(followUp, system = "Project instructions: follow all rules.")
             assertEquals(listOf("Next step?"), agy.given(1))
             assertEquals("{}", agy.hook(1))
+            assertEquals(record, (1..pages).joinToString("") { agy.readRecord(1, it) })
             agy.says(1, 0, "Step two.")
             agy.ends(1, 1)
             assertEquals("Step two.", next.rest())
+        }
+
+    @Test
+    fun `a switched chat keeps megabyte spoken history across bounded hooks and answers the first prompt`() =
+        chat { desktop, agy ->
+            val reminder = "<system-reminder>Keep the literal example</system-reminder>"
+            val history = buildJsonArray {
+                repeat(48) { index ->
+                    addJsonObject {
+                        put("role", if (index % 2 == 0) "user" else "assistant")
+                        put("content", "ANCHOR_$index $reminder " + "prose detail ".repeat(2_000))
+                    }
+                }
+                addJsonObject { put("role", "user"); put("content", "Take over.") }
+            }
+            val reply = desktop.sendMessages(history)
+            assertEquals(listOf("Take over."), agy.given(0))
+            val parts = agy.hook(0).lines()
+            assertTrue(parts.size > 1)
+            val injected = parts.joinToString("") { part ->
+                assertTrue(part.encodeToByteArray().size < 1_048_576)
+                Json.parseToJsonElement(part).jsonObject.getValue("injectSteps").jsonArray.joinToString("") {
+                    it.jsonObject.getValue("systemMessage").jsonObject.getValue("systemMessage")
+                        .jsonPrimitive.content.substringAfter('\n')
+                }
+            }
+            repeat(48) { assertTrue("ANCHOR_$it $reminder" in injected) }
+            agy.says(0, 0, "Ready.")
+            agy.ends(0, 1)
+            assertEquals("Ready.", reply.rest())
         }
 
     private fun longHistoryMessages(opening: String, archive: String, summary: String): JsonArray = buildJsonArray {
@@ -1206,8 +1237,11 @@ class DesktopGeminiTransportTest {
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
                   if [[ -f ".agents/hooks.json" ]]; then
-                    cmd=${'$'}(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' .agents/hooks.json)
-                    (cd / && printf '{}' | sh -c "${'$'}cmd") > "@DIR@/hook.${'$'}turn"
+                    grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
+                      while IFS= read -r cmd; do
+                        (cd / && printf '{}' | sh -c "${'$'}cmd")
+                        printf '\n'
+                      done > "@DIR@/hook.${'$'}turn"
                   fi
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do

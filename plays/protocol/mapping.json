@@ -12,6 +12,18 @@
     "counterparts": "ACP references and agy tags identify related operations, not instructions to emit every one. Match direction and capability. A host-required row cannot be sent to agy as a raw Claude control.",
     "unknown": "Never guess another session, treat unknown input as a user prompt, or acknowledge an unperformed action. Preserve unknown data at the boundary with the originating id."
   },
+  "gatewaySteer": {
+    "submit": "POST /api/desktop/steer",
+    "receipt": "GET /api/desktop/steer/{id}",
+    "gatewaySignature": ["splice-cowork/v2", "target", "session", "id", "text", "priority"],
+    "priority": {
+      "next": "Claim at the prompt boundary on the authenticated session.",
+      "now": "Promote the same ID. Drain the matching terminal reply after cancellation before the next prompt.",
+      "withdraw": "Withdraw the unclaimed delivery. This never stops a native turn."
+    },
+    "acp": ["session/cancel", "session/prompt"],
+    "delivery": ["handed", "entered", "missed", "not_active", "unknown"]
+  },
   "messages": {
     "user": {
       "owner": "session",

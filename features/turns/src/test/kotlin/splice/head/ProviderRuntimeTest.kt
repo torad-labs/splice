@@ -111,6 +111,13 @@ class ProviderRuntimeTest {
         var read = false
             private set
 
+        // The tree decoder iterates entries. Direct adapters use indexed reads.
+        override val entries: Set<Map.Entry<String, JsonElement>>
+            get() {
+                read = true
+                return source.entries
+            }
+
         override fun get(key: String): JsonElement? {
             if (key == "messages") read = true
             return source[key]

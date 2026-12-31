@@ -232,6 +232,49 @@ class DesktopGeminiTransportTest {
         }
     }
 
+    @Test
+    fun `one phone message and repeated Send now interrupt the running Project without another owner`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Wait for both reviews"))
+            assertEquals(listOf("Wait for both reviews"), agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.rejectTampering()
+            phone.hand("next")
+            phone.cannotBeSettledByMod()
+            repeat(9) { phone.hand("now") }
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "I see the screenshot")
+            agy.ends(1, 1)
+            assertEquals("I see the screenshot", reply.rest())
+            phone.entered()
+            phone.hand("now")
+            val next = desktop.send(listOf("Wait for both reviews", "I see the screenshot", "Continue"))
+            assertEquals(listOf("Continue"), agy.given(2))
+            agy.says(2, 0, "Continuing")
+            agy.ends(2, 1)
+            assertEquals("Continuing", next.rest())
+            assertEquals(1, agy.cancellations())
+        }
+
+    @Test
+    fun `a normal follow-up waits for the prompt boundary and a withdrawn one never goes in`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the report"))
+            assertEquals(listOf("Read the report"), agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next", "first")
+            phone.withdraw("first")
+            phone.hand("next")
+            agy.says(0, 0, "Read")
+            agy.ends(0, 1)
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Corrected")
+            agy.ends(1, 1)
+            assertEquals("Read\n\nCorrected", reply.rest())
+            phone.entered()
+            assertEquals(0, agy.cancellations())
+        }
+
     @ParameterizedTest
     @MethodSource("interruptions")
     fun `Send now folded into a single user message keeps the process and sends only the correction`(
@@ -795,7 +838,7 @@ class DesktopGeminiTransportTest {
                 assertTrue(gemini.join(scope), "Gemini did not join")
                 providers.publish()
                 server.start(wait = false)
-                talk(Desktop(server.engine.resolvedConnectors().single().port, key.get()), agy)
+                talk(Desktop(server.engine.resolvedConnectors().single().port, key.get(), gemini), agy)
             } finally {
                 server.stop(0, 0)
                 gemini.close()
@@ -805,7 +848,7 @@ class DesktopGeminiTransportTest {
     }
 
     /** Desktop's end of the wire. */
-    private class Desktop(private val port: Int, private val key: String) {
+    private class Desktop(private val port: Int, private val key: String, val gemini: AntigravityJoin) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
         fun send(
             said: List<String>,
@@ -939,6 +982,11 @@ class DesktopGeminiTransportTest {
         init {
             Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()))
             assertTrue(program.toFile().setExecutable(true))
+        }
+
+        fun cancellations(): Int {
+            val file = dir.resolve("cancelled")
+            return if (Files.exists(file)) Files.readAllLines(file).size else 0
         }
 
         fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
@@ -1130,7 +1178,13 @@ class DesktopGeminiTransportTest {
                   fi
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
-                    until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done
+                    until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do
+                      if IFS= read -r -t 0.01 control && [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
+                        printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
+                        answer '{"stopReason":"cancelled"}'
+                        break 2
+                      fi
+                    done
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done

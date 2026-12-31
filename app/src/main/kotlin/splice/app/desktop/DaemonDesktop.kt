@@ -9,6 +9,7 @@
 // (TerminalDoor). Decision 9: `claude` on its head hands the door's models to the door (ClaudeHeadLane).
 package splice.app.desktop
 
+import splice.desktop.steer.ActiveDesktopInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -244,6 +245,9 @@ internal class DaemonDesktop(
             steerPaths,
             steerClock,
             projectDirectory = statePaths.projectInbox,
+            gateway = ActiveDesktopInput { session ->
+                desktopOnly().filterIsInstance<ActiveDesktopInput>().singleOrNull()?.forSession(session)
+            },
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

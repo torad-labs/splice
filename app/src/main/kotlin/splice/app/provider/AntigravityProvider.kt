@@ -6,6 +6,8 @@
 // and a virtual loopback MCP bridge, even when the host loop itself runs Claude Code.
 package splice.app.provider
 
+import splice.provider.antigravity.door.DoorInput
+import splice.desktop.steer.ActiveDesktopInput
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -218,7 +220,9 @@ internal class AntigravityProvider(
     private val doorEngine: AntigravityDoorEngine? = null,
     policies: ToolSurfacePolicyResolver? = null,
     modes: DirectModes? = null,
-) : ServedProvider {
+) : ServedProvider, ActiveDesktopInput {
+    override fun forSession(session: String): DoorInput? = doorEngine?.inputFor(session)
+
     override val key: String = ANTIGRAVITY_KEY
     override val tiers: Map<String, String> = emptyMap()
     override val pinnedModel: String? = catalog.pinnedModel.ifEmpty { null }

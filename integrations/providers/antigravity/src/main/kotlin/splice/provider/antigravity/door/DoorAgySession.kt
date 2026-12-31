@@ -47,9 +47,12 @@ internal class DoorAgySession(
     private var steer = CompletableDeferred<List<String>>()
     private var running = emptyList<String>()
     private var pausedAt = emptyList<String>()
+    var input: DoorInput? = null
+        private set
 
     /** Both reservation methods are serialized by the engine pool lock. */
     fun reserved(ask: DoorAgyAsk) {
+        input = ask.clientSession?.let(::DoorInput)
         running = ask.transcript.said
         steer = CompletableDeferred()
     }
@@ -192,6 +195,7 @@ internal class DoorAgySession(
                 sink = sink,
                 tools = PromptTools(pages, journal, opener.throttle),
                 steer = steer,
+                input = input,
                 state = state,
             )
             driving = driver

@@ -31,13 +31,14 @@ internal class PromptDriver(
     private val tools: PromptTools,
     private val steer: CompletableDeferred<List<String>>,
     private val state: DoorAgySessionState,
+    private val input: DoorInput? = null,
 ) {
     var interruptedAt: List<String>? = null
         private set
     var cancelled = false
         private set
 
-    private val mailbox = prompt.mailbox
+    private val mailbox: PromptMailbox get() = active.mailbox
     var active = prompt
         private set
     private var continuations = 0
@@ -46,6 +47,7 @@ internal class PromptDriver(
     private var pendingBanner = false
     private var internalWork = false
     private var requestedAnswer = false
+    private var responseStart = 0
     private var firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
 
     /** What agy has said to the person in this HTTP turn. */
@@ -85,6 +87,7 @@ internal class PromptDriver(
             sink.onText("\n[Splice] Stopped for the new message.\n")
             DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
         }
+        LoopStep.SendNow -> replacePrompt(interrupt = true)
         LoopStep.Retry -> if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
         is LoopStep.AcpMessage -> handleAcpMessage(step.message)
@@ -96,6 +99,7 @@ internal class PromptDriver(
     private suspend fun forward(call: BridgedToolCall): Boolean {
         if (!bridge.isCallPending(mailbox, call.id)) return false
         flushBanner()
+        if (!tools.pages.unread()) input?.settle(DoorInputResult.ENTERED)
         val page = tools.pages.answer(call)
         if (page != null || tools.pages.unread()) {
             val reply = page ?: DoorToolAnswer("Read the remaining message pages first.", true)
@@ -130,6 +134,10 @@ internal class PromptDriver(
             val work = async { handler.answer(call.input) }
             select {
                 work.onAwait { it }
+                input?.interrupt()?.onAwait {
+                    work.cancel()
+                    null
+                }
                 steer.onAwait {
                     work.cancel()
                     null
@@ -173,12 +181,55 @@ internal class PromptDriver(
         }
     }
 
+    /** Only this coroutine reads ACP. Drain the old prompt before starting another one on its
+     * session. A natural end crossing the cancel is already drained. No turn or process restart. */
+    private suspend fun replacePrompt(interrupt: Boolean): DoorAgyTurnResult? {
+        val port = input ?: return null
+        if (interrupt && !tools.throttle.waiting) {
+            bridge.endPrompt(mailbox, "superseded by the user")
+            agy.cancel()
+            val ended = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged(crossing = true) }
+            if (ended != true) {
+                state.markDead()
+                return DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
+            }
+        }
+        port.settle(DoorInputResult.UNKNOWN)
+        val text = port.next() ?: return null
+        val fresh = bridge.openPrompt()
+        if (fresh == null) {
+            port.settle(DoorInputResult.MISSED)
+            return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+        }
+        tools.throttle.recovered()
+        tools.throttle.begin()
+        val id = agy.prompt(tools.pages.followUp(text))
+        if (id == null) {
+            port.settle(DoorInputResult.MISSED)
+            state.endPrompt(fresh, PROMPT_REJECTED_MSG, markDead = true)
+            return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        }
+        active = ActivePrompt(id, fresh)
+        if (!state.publishPrompt(active)) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+        firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
+        internalWork = false
+        pendingBanner = false
+        requestedAnswer = false
+        continuations = 0
+        if (said.isNotEmpty()) {
+            said.append("\n\n")
+            sink.onText("\n\n")
+        }
+        responseStart = said.length
+        return null
+    }
+
     /** Consume the old prompt's terminal record before the next prompt can see any of its output. */
-    private suspend fun cancellationAcknowledged(): Boolean {
+    private suspend fun cancellationAcknowledged(crossing: Boolean = false): Boolean {
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message)) {
                 is AcpIncoming.Answer -> if (incoming.id == active.id) {
-                    return acp.result(incoming.message).stopReason == "cancelled"
+                    return crossing || acp.result(incoming.message).stopReason == "cancelled"
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
@@ -191,6 +242,7 @@ internal class PromptDriver(
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun nextStep(): LoopStep? = select {
         steer.onAwait { LoopStep.Interrupt(it) }
+        input?.interrupt()?.onAwait { LoopStep.SendNow }
         tools.throttle.remaining?.let { onTimeout(it) { LoopStep.Retry } }
         mailbox.calls.onReceiveCatching { res ->
             val call = res.getOrNull()
@@ -226,6 +278,9 @@ internal class PromptDriver(
     private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
         if (incoming.id != active.id || tools.throttle.waiting) return null
         val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
+        if (result is DoorAgyTurnResult.Completed && !tools.pages.unread()) {
+            input?.settle(DoorInputResult.ENTERED)
+        }
         val signedOut = result is DoorAgyTurnResult.Failed && result.signedOut
         // MCP work and previous attempts can leave a 429 in the same log. Only a failed reply
         // or agy's exact terminal banner can corroborate it. Never resend a successful generation.
@@ -242,6 +297,7 @@ internal class PromptDriver(
         flushBanner()
         if (signedOut) return result
         tools.throttle.recovered()
+        if (input?.waiting() == true && !tools.pages.unread()) return replacePrompt(interrupt = false)
         return resumeOrFinish(result)
     }
 
@@ -251,7 +307,9 @@ internal class PromptDriver(
             if (goOn("Read the remaining message pages before answering.")) return null
             return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
         }
-        if (result is DoorAgyTurnResult.Completed && !result.incomplete && internalWork && said.isBlank()) {
+        if (result is DoorAgyTurnResult.Completed && !result.incomplete && internalWork &&
+            said.substring(responseStart).isBlank()
+        ) {
             // agy can send end_turn after a native tool or a thought, without sending an answer.
             // Ask for text once, on this very session. Never issue the command again.
             if (!requestedAnswer && goOn(ANSWER_ONLY)) {
@@ -312,6 +370,7 @@ internal class PromptDriver(
             pendingBanner = true
         } else {
             firstOutputDue = null
+            input?.settle(DoorInputResult.ENTERED)
             said.append(text)
             sink.onText(text)
         }
@@ -324,6 +383,7 @@ internal class PromptDriver(
             "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
                 firstOutputDue = null
                 internalWork = true
+                if (!tools.pages.unread()) input?.settle(DoorInputResult.ENTERED)
                 sink.onThinking(it)
             }
             "agent_message_chunk" -> acceptText(acp.contentText(update))
@@ -341,6 +401,7 @@ internal class PromptDriver(
         data class Interrupt(val prefix: List<String>) : LoopStep()
         data class ToolCall(val call: BridgedToolCall) : LoopStep()
         data class AcpMessage(val message: JsonObject) : LoopStep()
+        data object SendNow : LoopStep()
         data object BridgeClosed : LoopStep()
         data object Retry : LoopStep()
         data object AcpClosed : LoopStep()

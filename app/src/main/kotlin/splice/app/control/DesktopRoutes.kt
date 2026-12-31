@@ -35,6 +35,7 @@
 // them.
 package splice.app.control
 
+import splice.desktop.steer.SteerIntent
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
@@ -213,7 +214,16 @@ internal class DesktopRoutes(
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
-        when (val result = steer.submit(target, id, text, signature)) {
+        val intent = if (body != null && ("gatewaySignature" in body || "session" in body || "priority" in body)) {
+            SteerIntent(
+                JsonScalars.str(body, "session").orEmpty(),
+                JsonScalars.str(body, "priority").orEmpty(),
+                JsonScalars.str(body, "gatewaySignature").orEmpty(),
+            )
+        } else {
+            null
+        }
+        when (val result = steer.submit(target, id, text, signature, intent)) {
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
@@ -222,6 +232,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
+                    if (result.gateway) put("gateway", true)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -238,6 +249,7 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
+                    if (result.gateway) put("gateway", true)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),

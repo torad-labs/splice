@@ -82,6 +82,7 @@ public class AntigravityDoorAdapter(
                     surface.sessionHint,
                     compact,
                     surface.auxiliary,
+                    surface.desktopInput,
                 )
                 result(outcome)
             }

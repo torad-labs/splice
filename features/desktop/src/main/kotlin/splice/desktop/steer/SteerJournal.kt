@@ -78,7 +78,7 @@ internal class SteerJournal(private val file: Path, projectDirectory: Path?) {
         owner: String?,
         input: SteerInput,
         now: Long,
-        changed: (String) -> Unit,
+        changed: (String) -> Unit = {},
     ): Boolean {
         var updated: String? = null
         val found = locked {
@@ -100,16 +100,18 @@ internal class SteerJournal(private val file: Path, projectDirectory: Path?) {
     private fun read(): Map<String, AcceptedSteer> {
         if (Files.notExists(file, NOFOLLOW_LINKS)) return emptyMap()
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) throw IOException("Invalid Desktop steering record")
-        val state = try {
-            SpliceJson.ignoreUnknown.decodeFromString(SteerStateFile.serializer(), Files.readString(file))
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.recordTypeOnly("desktop.steer.load_parse", failure)
-            throw IOException("Unreadable Desktop steering record", failure)
-        }
+        val state = decode()
         if (state.version !in 1..STEER_STATE_VERSION || state.accepted.any { (id, row) -> id != row.id }) {
             throw IOException("Inconsistent Desktop steering record")
         }
         return state.accepted
+    }
+
+    private fun decode(): SteerStateFile = try {
+        SpliceJson.ignoreUnknown.decodeFromString(SteerStateFile.serializer(), Files.readString(file))
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.recordTypeOnly("desktop.steer.load_parse", failure)
+        throw IOException("Unreadable Desktop steering record", failure)
     }
 
     private fun save(rows: Map<String, AcceptedSteer>) {

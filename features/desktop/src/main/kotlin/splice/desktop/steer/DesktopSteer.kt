@@ -5,6 +5,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
+import splice.provider.antigravity.door.DoorInput
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Path
@@ -175,15 +176,26 @@ public class DesktopSteer(
         val port = ports.singleOrNull() ?: return message.withoutPort(checkExisting(key), ports.isNotEmpty())
         // Capture the legacy v2 recipient before waiting for disk. A signed v3 turn always wins.
         val turn = intent.gatewayTurn ?: port.turn ?: return checkExisting(key) ?: message.inactive
+        return publish(message, key, port, turn, intent.withdraw)
+    }
+
+    private fun publish(
+        message: GatewayMessage,
+        key: SteerKey,
+        port: DoorInput,
+        turn: String,
+        withdraw: Boolean,
+    ): SteerSubmission {
+        val session = requireNotNull(key.session)
         return synchronized(promotionLock) {
             // One cross-process read/claim. Publish locally before a concurrent promotion can return.
-            val result = if (intent.withdraw) {
+            val result = if (withdraw) {
                 checkExisting(key) ?: return@synchronized message.inactive
             } else {
-                recordHanded(key, message.aliases, intent.session)
+                recordHanded(key, message.aliases, session)
             }
             if (result is SteerSubmission.Handed) {
-                message.offer(port, turn, result) { complete(id, it, intent.session) }
+                message.offer(port, turn, result) { complete(key.id, it, session) }
             } else {
                 message.update(port, turn, result)
             }
@@ -216,12 +228,7 @@ public class DesktopSteer(
         val aliases = routing.deliveryAliases(target, intent)
         val key = SteerKey(id, target, digest, intent?.session, peer = !asUser)
         val recipient = intent?.recipient(paths, target)
-        try {
-            checkExisting(key)?.let { return it }
-        } catch (failure: IOException) {
-            synchronized(lock) { removeMatchingWaiterLocked(aliases, recipient) }?.complete(null)
-            throw failure
-        }
+        priorClaim(key, aliases, recipient)?.let { return it }
         val waiter = takeWaiterOrWait(aliases, recipient)
         var handed: DeliveredSteer? = null
         try {
@@ -240,6 +247,14 @@ public class DesktopSteer(
             waiter?.complete(handed)
         }
     }
+
+    private fun priorClaim(key: SteerKey, aliases: Set<String>, recipient: NativeRecipient?): SteerSubmission? =
+        try {
+            checkExisting(key)
+        } catch (failure: IOException) {
+            synchronized(lock) { removeMatchingWaiterLocked(aliases, recipient) }?.complete(null)
+            throw failure
+        }
 
     /** Looks up the current delivery state of [id]; `handed` stays `handed` while polls continue, else `unknown`. */
     public fun status(id: String): SteerStatus? {

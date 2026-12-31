@@ -360,8 +360,10 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     private fun accepts(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean {
-        if (activePrompt !== mailbox || !mailbox.open || mailbox.desktop.isEmpty()) return false
-        return results.isNotEmpty() && results.all { it.toolUseId in mailbox.desktop || it.toolUseId in mailbox.answered }
+        if (activePrompt !== mailbox || !mailbox.open) return false
+        if (mailbox.desktop.isEmpty()) return false
+        return results.isNotEmpty() &&
+            results.all { it.toolUseId in mailbox.desktop || it.toolUseId in mailbox.answered }
     }
 
     /** Timeout must not remove an ID between choosing the correction's recipient, making the

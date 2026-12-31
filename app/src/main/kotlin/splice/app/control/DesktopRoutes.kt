@@ -242,8 +242,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
-                    wire.owner(this, result.gateway)
-                    result.effect?.let { put("effect", it) }
+                    wire.owner(this, result.gateway, result.effect)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -260,8 +259,7 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
-                    wire.owner(this, result.gateway)
-                    result.effect?.let { put("effect", it) }
+                    wire.owner(this, result.gateway, result.effect)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
@@ -269,7 +267,7 @@ internal class DesktopRoutes(
             is SteerSubmission.Ambiguous -> wire.ambiguous(result).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
                 HttpStatusCode.Conflict,
-                ControlBodies.errorJson("Check the original receipt for this ID. Use a new ID only for a separate message."),
+                ControlBodies.errorJson("Check this ID’s receipt. Use a new ID only for a separate send."),
             ).send(call)
             is SteerSubmission.InvalidInput -> JsonReply(
                 HttpStatusCode.BadRequest,
@@ -474,7 +472,8 @@ private class SteerWire {
 
     fun intent(body: JsonObject?): SteerIntent? {
         if (body == null) return null
-        if (body.keys.none { it in setOf("gatewaySignature", STEER_KEY_SESSION, "priority", "gatewayTurn") }) return null
+        val fields = setOf("gatewaySignature", STEER_KEY_SESSION, "priority", "gatewayTurn")
+        if (body.keys.none { it in fields }) return null
         return SteerIntent(
             JsonScalars.str(body, STEER_KEY_SESSION).orEmpty(),
             JsonScalars.str(body, "priority").orEmpty(),
@@ -483,7 +482,8 @@ private class SteerWire {
         )
     }
 
-    fun owner(body: JsonObjectBuilder, gateway: Boolean) {
+    fun owner(body: JsonObjectBuilder, gateway: Boolean, effect: String? = null) {
+        if (effect != null) body.put("effect", effect)
         if (gateway) body.put("gateway", true)
     }
 }

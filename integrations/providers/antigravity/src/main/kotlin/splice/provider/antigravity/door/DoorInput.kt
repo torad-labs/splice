@@ -24,7 +24,8 @@ public class DoorInput internal constructor(internal val session: String) {
         turn: String,
         receipt: DoorInputReceipt,
     ): DoorInputEffect? = synchronized(lock) {
-        if (!open || pending != null || submitted?.id == id) return null
+        if (!open || pending != null) return null
+        if (submitted?.id == id) return null
         pending = Delivery(id, text, receipt)
         priority(now, turn)
     }

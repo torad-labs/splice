@@ -123,7 +123,8 @@ internal class DoorAgySession(
 
     /** Never transfer a pending call between Desktop and a mode or another input owner. */
     private fun sameRecipient(ask: DoorAgyAsk): Boolean =
-        input?.session == ask.clientSession && localAtStart.keys == ask.tools.filter { it.local }.map { it.name }.toSet()
+        input?.session == ask.clientSession &&
+            localAtStart.keys == ask.tools.filter { it.local }.map { it.name }.toSet()
 
     /** A pending tool result resumes the MCP mailbox; it is not another session/prompt. */
     suspend fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {

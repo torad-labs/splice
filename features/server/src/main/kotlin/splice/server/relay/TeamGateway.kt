@@ -10,20 +10,25 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.http.RefusalVoice
 
+/** Supplied by the authenticated team listener. A session ID alone cannot identify a member. */
+public data class TeamAccess(
+    val person: String,
+    val serves: ProviderFilter,
+    val mayInspectPending: ProviderFilter,
+)
+
 /** The gateway the team listener serves a team's turns on. */
 public interface TeamGateway {
     /** [call]'s turn (or, with [counting], its token count) read and routed to the provider its model names, among the
-     *  providers [serves] says this server serves; null once [call] has been answered: a body past what a provider
+     *  providers [TeamAccess.serves] says this server serves; null once [call] has been answered: a body past what a provider
      *  takes, one that is no JSON, or a model no served provider runs. Before checking pending model evidence,
-     *  [mayInspectPending] must allow this caller to see that provider. Nothing is served until
+     *  [TeamAccess.mayInspectPending] must allow this caller to see that provider. Nothing is served until
      *  [RoutedTeamTurn.serve]. */
     public suspend fun routed(
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        serves: ProviderFilter,
-        mayInspectPending: ProviderFilter,
-        person: String,
+        access: TeamAccess,
     ): RoutedTeamTurn?
 
     /** The models a person may pick, as a gateway client's `GET /v1/models` reads them: those of the providers

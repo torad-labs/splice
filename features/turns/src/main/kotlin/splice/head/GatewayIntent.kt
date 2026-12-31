@@ -16,7 +16,7 @@ import splice.head.round.AskedSilence
 
 /** Claims identify a conversation within an authenticated caller. Neither claim wins a disagreement.
  * A side request may need the current route, but it cannot change it or accept input for the parent. */
-public class GatewayIntent(headers: Headers, body: JsonObject, counting: Boolean = false) {
+public class GatewayIntent(headers: Headers, body: JsonObject, public val counting: Boolean = false) {
     private val supplied = headers.getAll(SESSION_HEADER).orEmpty()
     internal val claims: List<String> = (supplied + listOfNotNull(AnthropicParse.sessionId(body)))
         .filter(String::isNotBlank).distinct()

@@ -88,7 +88,11 @@ internal class DesktopGeminiHandoverTest : GeminiTransportFixture() {
 }
 
 private class HandoverGpt : ServedProvider by StubServedProvider(
-    "codex", "chatgpt-oauth", true, false, listOf(ModelEntry("gpt-6.2", contextWindow = 400_000)),
+    "codex",
+    "chatgpt-oauth",
+    true,
+    false,
+    listOf(ModelEntry("gpt-6.2", contextWindow = 400_000)),
 ) {
     @Volatile
     lateinit var received: JsonObject

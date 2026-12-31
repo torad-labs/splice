@@ -175,7 +175,6 @@ internal class DesktopDoorTest {
 
     private fun msgBody(model: String): String =
         """{"model":"$model","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}"""
-
 }
 
 internal object DoorHttpFixture {

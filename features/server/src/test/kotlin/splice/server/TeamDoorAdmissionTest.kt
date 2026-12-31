@@ -29,6 +29,7 @@ import splice.server.caller.ON_BEHALF_OF_HEADER
 import splice.server.ledger.LedgerRow
 import splice.server.profile.ServerMode
 import splice.server.relay.ProviderFilter
+import splice.server.relay.TeamAccess
 import splice.server.relay.RoutedTeamTurn
 import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
@@ -194,9 +195,7 @@ private class ParsingDoorStandIn(
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        serves: ProviderFilter,
-        mayInspectPending: ProviderFilter,
-        person: String,
+        access: TeamAccess,
     ): RoutedTeamTurn? {
         val raw = call.receiveText()
         val parsed = JsonScalars.objectOrNull(Json, raw)

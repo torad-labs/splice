@@ -24,6 +24,7 @@ import splice.head.ListenerSays
 import splice.http.JsonReply
 import splice.http.RefusalVoice
 import splice.server.relay.ProviderFilter
+import splice.server.relay.TeamAccess
 import splice.server.relay.RoutedTeamTurn
 import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
@@ -46,13 +47,10 @@ public class TeamDoor : TeamGateway {
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        serves: ProviderFilter,
-        mayInspectPending: ProviderFilter,
-        person: String,
+        access: TeamAccess,
     ): RoutedTeamTurn? {
         val open = opened ?: return refused(call, voice, HttpStatus.SERVICE_UNAVAILABLE, STARTING)
-        val scope = TurnProviders(serves, mayInspectPending, RouteOwner.Member(person))
-        return routedOn(open, call, voice, counting, scope)
+        return routedOn(open, call, voice, counting, access)
     }
 
     private suspend fun routedOn(
@@ -60,7 +58,7 @@ public class TeamDoor : TeamGateway {
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        scope: TurnProviders,
+        scope: TeamAccess,
     ): RoutedTeamTurn? {
         val lineup = open.providers.lineup().serving { open.allows(it, scope.serves) }
         val request = body.read(call, voice, lineup.providers, NO_PROVIDER) ?: return null
@@ -73,12 +71,13 @@ public class TeamDoor : TeamGateway {
             autoModeReview = intent.review,
             subagent = intent.child,
         )
-        val served = routing.of(lineup, ask, default = null, named = true, caller = scope.owner)
+        val owner = RouteOwner.Member(scope.person)
+        val served = routing.of(lineup, ask, default = null, named = true, caller = owner)
         val route = served ?: open.providers.waiting(lineup, model) { open.allows(it, scope.mayInspectPending) }
             ?.let { (provider, id) -> DoorRoute(provider, id) }
             ?: return refused(call, voice, HttpStatus.BAD_REQUEST, "model \"$model\" is not served here")
         val unavailable = DOOR_MODEL_WAITING.takeIf { served == null }
-        return Routed(call, route, ask, intent, scope.owner, counting, open.namesOf(route.provider.key), unavailable)
+        return Routed(call, route, ask, intent, owner, open.namesOf(route.provider.key), unavailable)
     }
 
     override suspend fun models(call: ApplicationCall, voice: RefusalVoice, serves: ProviderFilter) {
@@ -99,12 +98,6 @@ public class TeamDoor : TeamGateway {
         return null
     }
 
-    private data class TurnProviders(
-        val serves: ProviderFilter,
-        val mayInspectPending: ProviderFilter,
-        val owner: RouteOwner.Member,
-    )
-
     private class Opened(val providers: DesktopProviders, private val names: Map<String, Set<String>>) {
         fun namesOf(provider: String): Set<String> = names[provider].orEmpty()
 
@@ -119,7 +112,6 @@ public class TeamDoor : TeamGateway {
         private val ask: DoorAsk,
         private val intent: GatewayIntent,
         private val owner: RouteOwner.Member,
-        private val counting: Boolean,
         override val names: Set<String>,
         override val modelUnavailable: String?,
     ) : RoutedTeamTurn {
@@ -141,7 +133,7 @@ public class TeamDoor : TeamGateway {
                 withheldHeaders = meta.withheldHeaders,
                 read = GatewayRead(route.askedModel(ask), request = request, intent = intent),
             )
-            if (counting) return route.provider.countTokens(call, turn)
+            if (intent.counting) return route.provider.countTokens(call, turn)
             if (intent.main && meta.notice == null) routing.remember(owner, ask, route)
             route.provider.serve(call, turn)
         }

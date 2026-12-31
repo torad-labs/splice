@@ -50,7 +50,10 @@ internal class DoorAffinityTest {
     private val other = "grok" to "grok-4.7"
 
     private fun provider(key: String, id: String) = DoorHttpFixture.recordingProvider(
-        key, id, listOf(ModelEntry(id, id, contextWindow = 200_000)), recorded = served,
+        key,
+        id,
+        listOf(ModelEntry(id, id, contextWindow = 200_000)),
+        recorded = served,
     )
 
     private fun exercise(test: suspend Requests.() -> Unit) = UserHome.within(folder.resolve("home")) {

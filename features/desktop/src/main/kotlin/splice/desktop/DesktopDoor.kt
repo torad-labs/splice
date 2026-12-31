@@ -134,12 +134,17 @@ public class DesktopDoor(
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
         val cli = if (local && intent.main) projects.session(headers, ask) else null
-        if (cli != null && caller is DesktopCaller && helpers?.answer(call, ask, cli) == true) return
+        if (cli != null && helperStep(call, caller, ask, cli)) return
         val project = cli?.let { projects.witness(call, caller, it) }
         val admission = DoorAdmission(caller.window(lineup), project)
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         if (intent.main) routing.remember(caller.owner, ask, route)
         toProvider.send(call, caller, route, resolved, counting, intent)
+    }
+
+    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String): Boolean {
+        if (caller !is DesktopCaller) return false
+        return helpers?.answer(call, ask, cli) == true
     }
 
     /** Desktop project Chat also uses Claude Code headers and tools. The Desktop key identifies the caller. */

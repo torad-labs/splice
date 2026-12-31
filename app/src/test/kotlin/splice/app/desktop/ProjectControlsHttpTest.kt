@@ -159,6 +159,19 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             )
         }
 
+        suspend fun legacy(id: String, chat: ProjectAddress, words: String) = http.post("/api/desktop/steer") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody(
+                buildJsonObject {
+                    put("target", chat.target)
+                    put("id", id)
+                    put("text", words)
+                    put("signature", signature(listOf("splice-cowork/v1", chat.target, id, words)))
+                }.toString(),
+            )
+        }
+
         suspend fun delivery(id: String) = http.get("/api/desktop/steer/$id") {
             header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
         }.json().str("delivery")
@@ -285,6 +298,63 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             assertFalse("turn" in status(child))
             rig.steer.markIdle(child.session, "busy")
             assertEquals(HttpStatusCode.NoContent, retry.await().status)
+        }
+    }
+
+    @Test
+    fun `a legacy Cowork handoff retains the exact signed indentation and line endings`() = withDesktop {
+        coroutineScope {
+            val poll = async { poll("working", cowork) }
+            rig.steer.awaitWaiting(cowork.session, poll)
+            val words = "  first line\r\n\tsecond line\n"
+            assertEquals("handed", legacy("exact", cowork, words).json().str("delivery"))
+            val received = poll.await().json()
+            assertEquals(words, received.str("text"))
+            assertEquals(HttpStatusCode.OK, receipt(received.str("id")).status)
+        }
+    }
+
+    @Test
+    fun `a changed signed v1 payload cannot inherit a prior entry after restart`() {
+        withDesktop {
+            coroutineScope {
+                val first = async { poll("working", cowork) }
+                rig.steer.awaitWaiting(cowork.session, first)
+                assertEquals("handed", legacy("format", cowork, "run").json().str("delivery"))
+                assertEquals(HttpStatusCode.OK, receipt(first.await().json().str("id")).status)
+            }
+        }
+        withDesktop {
+            assertEquals("entered", legacy("format", cowork, "run").json().str("delivery"))
+            assertEquals(HttpStatusCode.Conflict, legacy("format", cowork, "  run\n").status)
+        }
+    }
+
+    @Test
+    fun `a v1 retry cannot take a second poll while a prior v2 ticket remains unknown`() {
+        var ticket = ""
+        withDesktop {
+            coroutineScope {
+                val first = async { poll("working", cowork) }
+                rig.steer.awaitWaiting(cowork.session, first)
+                assertEquals("handed", send("mixed", cowork, "next").json().str("delivery"))
+                ticket = first.await().json().str("id")
+                assertEquals(HttpStatusCode.OK, receipt(ticket, "unknown").status)
+            }
+        }
+        withDesktop {
+            coroutineScope {
+                val next = async { poll("next", cowork) }
+                rig.steer.awaitWaiting(cowork.session, next)
+                val retry = legacy("mixed", cowork, "  signed input  ")
+                if (retry.status != HttpStatusCode.Conflict) assertEquals("unknown", retry.json().str("delivery"))
+                assertEquals("unknown", delivery("mixed"))
+                assertEquals(HttpStatusCode.OK, receipt(ticket).status)
+                assertEquals("entered", delivery("mixed"))
+                assertEquals("handed", send("fresh", cowork, "next").json().str("delivery"))
+                assertEquals(HttpStatusCode.OK, receipt(next.await().json().str("id")).status)
+                assertEquals("entered", delivery("fresh"))
+            }
         }
     }
 
@@ -464,6 +534,10 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             val result = send("new")
             assertEquals(HttpStatusCode.Conflict, result.status)
             assertEquals("ambiguous", Json.parseToJsonElement(result.bodyAsText()).jsonObject.str("status"))
+            // A bridge rolling back to its v1 envelope must not bypass the competing owners.
+            val fallback = legacy("new", child, "  signed input  ")
+            assertEquals(HttpStatusCode.Conflict, fallback.status)
+            assertEquals("ambiguous", Json.parseToJsonElement(fallback.bodyAsText()).jsonObject.str("status"))
             rig.steer.markIdle(child.session, "busy")
             assertEquals(HttpStatusCode.NoContent, poll.await().status)
         }

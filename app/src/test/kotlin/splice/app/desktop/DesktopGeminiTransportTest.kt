@@ -1345,7 +1345,13 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do
-                      if IFS= read -r -t 0.01 control && [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
+                      # A timed read may consume part of a cancel frame. Finish that line before matching it.
+                      if ! IFS= read -r -t 0.01 control; then
+                        [[ -n "${'$'}control" ]] || continue
+                        IFS= read -r rest
+                        control+="${'$'}rest"
+                      fi
+                      if [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
                         printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
                         if [[ -f "@DIR@/cancel-reply" ]]; then
                           answer "${'$'}(cat "@DIR@/cancel-reply")"

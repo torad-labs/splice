@@ -334,7 +334,8 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
 
     fun interrupt(mailbox: PromptMailbox): Boolean {
         val drained = synchronized(stateLock) {
-            if (activePrompt !== mailbox || (!hook.complete && !canCarry())) return false
+            if (activePrompt !== mailbox) return false
+            if (!hook.complete && !canCarry()) return false
             drainPromptLocked(mailbox, carry = !hook.complete)
         }
         failFutures(drained, "superseded by the user")

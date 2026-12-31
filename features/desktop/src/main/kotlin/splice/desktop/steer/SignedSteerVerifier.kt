@@ -71,12 +71,27 @@ public class SignedSteerPaths(
     }.singleOrNull()
 
     /** Re-read the unique record. A stale alias or a second profile never authorizes an interrupt. */
-    internal fun boundSession(target: String): String? {
+    internal fun boundFile(target: String, session: String): Path? {
         if (!target.startsWith("local_")) return null
         val file = projectFile(target) ?: return null
         val obj = JsonScalars.strictObjectOrNull(Json, Files.readString(file)) ?: return null
         if (JsonScalars.str(obj, "sessionId") != target) return null
-        return JsonScalars.str(obj, "cliSessionId")?.takeIf(String::isNotBlank)
+        return file.takeIf { JsonScalars.str(obj, "cliSessionId") == session }
+    }
+
+    /** Only overlapping polls pay for a reverse lookup. A sibling cannot evict a live registered owner. */
+    internal fun canReplace(session: String, previous: ProjectPoll?, incoming: ProjectPoll?): Boolean {
+        if (previous == null) return true
+        return desktopProfiles().none { profile ->
+            val root = profile.resolve("local-agent-mode-sessions")
+            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return@none false
+            Files.walk(root, SESSION_WALK_DEPTH).use { files ->
+                files.filter { it.fileName.toString().startsWith("local_") && it.fileName.toString().endsWith(".json") }
+                    .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                    .filter { readCliSessionId(it) == session }
+                    .anyMatch { previous.owns(it, session) && incoming?.owns(it, session) != true }
+            }
+        }
     }
 
     private fun addLocalAliases(target: String, out: MutableSet<String>) {

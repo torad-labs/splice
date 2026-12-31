@@ -84,6 +84,7 @@ import splice.http.RefusalVoice
 import splice.http.relay.RelaySpeaker
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.provider.antigravity.door.DoorInput
 import splice.share.relay.AuthenticatedRelay
 import splice.share.server.ShareMachine
 import splice.storage.config.MgmtKey
@@ -252,8 +253,11 @@ internal class DaemonDesktop(
             steerClock,
             projectDirectory = statePaths.projectInbox,
             gatewayOwns = gatewayOwns,
-            gateway = ActiveDesktopInput { session ->
-                desktopOnly().filterIsInstance<ActiveDesktopInput>().singleOrNull()?.forSession(session)
+            gateway = object : ActiveDesktopInput {
+                override fun forSession(session: String): DoorInput? = matches(session).singleOrNull()
+
+                override fun matches(session: String): List<DoorInput> =
+                    desktopOnly().filterIsInstance<ActiveDesktopInput>().flatMap { it.matches(session) }
             },
         )
         if (controlPort > 0) {

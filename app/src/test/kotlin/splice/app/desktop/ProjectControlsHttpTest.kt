@@ -17,11 +17,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import splice.app.provider.ServingProviders
 import splice.core.config.UserHome
 import splice.core.util.WallClock
 import splice.desktop.steer.ProjectAddress
@@ -44,7 +47,7 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
     private val xdg get() = tempDir.resolve("xdg")
     private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
     private val main = address()
-    private val child = address()
+    private val child = address().copy(session = "desktop-chat")
     private val cowork = address().copy(space = "")
 
     private fun address() = ProjectAddress("project", "local_${UUID.randomUUID()}", UUID.randomUUID().toString())
@@ -72,19 +75,28 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
                 turn.orEmpty(), version.toString(), "", "",
             )
         }
+        return request.copy(signature = signature(fields))
+    }
+
+    private fun signature(fields: List<String>): String {
         val signer = Signature.getInstance("Ed25519")
         signer.initSign(keys.private)
         signer.update(Json.encodeToString(fields).encodeToByteArray())
-        return request.copy(signature = Base64.getEncoder().encodeToString(signer.sign()))
+        return Base64.getEncoder().encodeToString(signer.sign())
     }
 
-    private fun withDesktop(owned: Boolean = true, run: suspend Calls.() -> Unit) = UserHome.within(tempDir) {
+    private fun withDesktop(
+        owned: Boolean = true,
+        desktopOnly: ServingProviders = ServingProviders { emptyList() },
+        run: suspend Calls.() -> Unit,
+    ) = UserHome.within(tempDir) {
         testApplication {
             record(main)
             record(child)
             record(cowork)
-            val origin = ProjectOrigin { _, file, id ->
-                ProcessHandle.current().takeIf { owned && Files.readString(file).contains(id) }
+            val origin = ProjectOrigin { call, file, id ->
+                val sibling = call.request.headers["X-Test-Sibling"] != null
+                ProcessHandle.current().takeIf { owned && !sibling && Files.readString(file).contains(id) }
             }
             val daemon = steerRig(
                 state,
@@ -93,6 +105,7 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
                 clock = WallClock { now },
                 projectOrigin = origin,
                 gatewayOwns = { it == gatewaySession },
+                desktopOnly = desktopOnly,
             )
             routing { daemon.routes.register(this) }
             Calls(client, daemon).run()
@@ -122,8 +135,34 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
                 setBody(Json.encodeToString(ProjectHook(chat.session, turn, event)))
             }
 
-        suspend fun poll(turn: String, chat: ProjectAddress = child) =
+        suspend fun send(id: String): HttpResponse = http.post("/api/desktop/steer") {
+            val words = "  signed input  "
+            val key = listOf(child.target, id, words)
+            val fields = listOf("splice-cowork/v2", child.target, child.session, id, words, "now")
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody(
+                buildJsonObject {
+                    put("id", id)
+                    put("text", words)
+                    put("target", child.target)
+                    put("session", child.session)
+                    put("priority", "now")
+                    put("signature", signature(listOf("splice-cowork/v1") + key))
+                    put("gatewaySignature", signature(fields))
+                }.toString(),
+            )
+        }
+
+        suspend fun receipt(ticket: String) = http.post("/hooks/steer/receipt") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+            contentType(ContentType.Application.Json)
+            setBody("""{"id":"$ticket","status":"entered"}""")
+        }
+
+        suspend fun poll(turn: String, chat: ProjectAddress = child, sibling: Boolean = false) =
             http.get("/hooks/steer/next?controls=1&session=${chat.session}&turn=$turn&timeout_ms=5000") {
+                if (sibling) header("X-Test-Sibling", "yes")
                 header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
             }
     }
@@ -229,6 +268,86 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             assertFalse("turn" in status(child))
             rig.steer.markIdle(child.session, "busy")
             assertEquals(HttpStatusCode.NoContent, retry.await().status)
+        }
+    }
+
+    @Test
+    fun `only a registered CLI gets v2 text and only its attempt can settle the public ID`() {
+        var ticket = ""
+        withDesktop {
+            coroutineScope {
+                val genuine = async { poll("genuine") }
+                rig.steer.awaitWaiting(child.session, genuine)
+                assertEquals(HttpStatusCode.NoContent, poll("sibling", sibling = true).status)
+                assertEquals("genuine", status(child).str("turn"))
+                assertEquals("handed", send("phone").json().str("delivery"))
+                val envelope = genuine.await().json()
+                assertEquals("  signed input  ", envelope.str("text"))
+                ticket = envelope.str("id")
+                assertEquals(HttpStatusCode.NotFound, receipt("phone").status)
+                assertEquals(HttpStatusCode.NotFound, receipt(ticket + "wrong").status)
+                assertEquals("handed", send("phone").json().str("delivery"))
+            }
+        }
+        withDesktop {
+            assertEquals(HttpStatusCode.OK, receipt(ticket).status)
+            assertEquals("entered", send("phone").json().str("delivery"))
+        }
+    }
+
+    @Test
+    fun `a sibling alone cannot claim a signed v2 delivery`() = withDesktop {
+        coroutineScope {
+            val sibling = async { poll("other", sibling = true) }
+            rig.steer.awaitWaiting(child.session, sibling)
+            assertEquals("not_active", send("pending").json().str("delivery"))
+            val genuine = async { poll("ours") }
+            assertEquals(HttpStatusCode.NoContent, sibling.await().status)
+            assertEquals("handed", send("pending").json().str("delivery"))
+            assertEquals("  signed input  ", genuine.await().json().str("text"))
+        }
+    }
+
+    @Test
+    fun `competing Gemini prompts block native Stop and signed fallback including after restart`() {
+        val stop = signed(ProjectControl("stop", child, id = "pending", turn = "busy"))
+        withDesktop {
+            coroutineScope {
+                val native = async { poll("busy") }
+                rig.steer.awaitWaiting(child.session, native)
+                assertEquals("stopping", control(stop).json().str("status"))
+                assertEquals("""{"stopTurn":"busy"}""", native.await().bodyAsText())
+            }
+        }
+        val exercise = object : GeminiTransportFixture() {
+            fun compete() = chat { desktop, agy ->
+                val first = desktop.send(listOf("first seed"))
+                assertEquals(listOf("first seed"), agy.given(0))
+                val folder = tempDir.resolve("agent-0")
+                Files.move(folder.resolve("prompt.0"), folder.resolve("first-prompt"))
+                val second = desktop.send(listOf("second seed"))
+                assertEquals(listOf("second seed"), agy.given(0))
+                verifyAmbiguity(desktop.gemini)
+                agy.says(0, 0, "Done")
+                agy.ends(0, 1)
+                assertEquals("Done", first.rest())
+                assertEquals("Done", second.rest())
+            }
+        }
+        exercise.tempDir = Files.createDirectories(tempDir.resolve("competition"))
+        exercise.compete()
+    }
+
+    private fun verifyAmbiguity(providers: ServingProviders) = withDesktop(desktopOnly = providers) {
+        coroutineScope {
+            val poll = async { poll("busy") }
+            rig.steer.awaitWaiting(child.session, poll)
+            assertFalse("turn" in status(child))
+            val result = send("new")
+            assertEquals(HttpStatusCode.Conflict, result.status)
+            assertEquals("ambiguous", Json.parseToJsonElement(result.bodyAsText()).jsonObject.str("status"))
+            rig.steer.markIdle(child.session, "busy")
+            assertEquals(HttpStatusCode.NoContent, poll.await().status)
         }
     }
 

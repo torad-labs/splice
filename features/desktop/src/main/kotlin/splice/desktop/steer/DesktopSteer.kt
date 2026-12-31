@@ -39,6 +39,7 @@ internal data class AcceptedSteer(
     val updatedAtMs: Long,
     val aliases: List<String> = emptyList(),
     val owner: String? = null,
+    val ticket: String? = null,
 )
 
 @Serializable
@@ -95,6 +96,8 @@ public sealed class SteerSubmission {
         public val gateway: Boolean = false,
     ) : SteerSubmission()
 
+    public data class Ambiguous(public val id: String, public val target: String) : SteerSubmission()
+
     public data class IdConflict(public val id: String) : SteerSubmission()
 
     public data class InvalidInput(public val reason: String) : SteerSubmission()
@@ -125,7 +128,7 @@ public class DesktopSteer(
 ) {
     public val projects: ProjectInbox? = projectDirectory?.let {
         ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject) { session ->
-            gatewayOwns(session) || gateway?.forSession(session) != null
+            gatewayOwns(session) || !gateway?.matches(session).isNullOrEmpty()
         }
     }
     private val input = SteerInput(verifier)
@@ -169,8 +172,9 @@ public class DesktopSteer(
         val known = checkExisting(id, target, digest)
         if (known != null && !GatewaySteer.pendingGateway(known)) return known
         val message = GatewayMessage(target, id, text, intent)
-        if (paths?.boundSession(target) != intent.session) return known ?: message.inactive
-        val port = gateway?.forSession(intent.session) ?: return message.withoutPort(known)
+        if (paths?.boundFile(target, intent.session) == null) return known ?: message.inactive
+        val ports = gateway?.matches(intent.session).orEmpty()
+        val port = ports.singleOrNull() ?: return message.withoutPort(known, ports.isNotEmpty())
         return synchronized(lock) {
             // Publish the claim before a concurrent promotion can return.
             val previous = knownLocked(id, target, digest, clock())
@@ -208,17 +212,19 @@ public class DesktopSteer(
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 
-        val waiter = takeWaiterOrWait(aliases)
+        val recipient = intent?.let { NativeRecipient(paths, target, it.session) }
+        val waiter = takeWaiterOrWait(aliases, recipient)
         var handed: DeliveredSteer? = null
         try {
             if (intent != null) submitActive(target, id, text, intent)?.let { return it }
             if (waiter == null) return SteerSubmission.NotActive(id, target)
-            val recorded = recordHanded(id, target, digest, aliases)
+            val ticket = recipient?.let { NativeReceipt.issue() }
+            val recorded = recordHanded(id, target, digest, aliases, ticket = ticket)
             if (recorded is SteerSubmission.Handed) {
                 if (onReceipt != null) {
                     synchronized(lock) { receiptCallbacks[id] = onReceipt }
                 }
-                handed = DeliveredSteer(id, normalizedText, asUser = asUser)
+                handed = DeliveredSteer(ticket ?: id, normalizedText, asUser = asUser)
             }
             return recorded
         } finally {
@@ -272,15 +278,16 @@ public class DesktopSteer(
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
         if (id.isBlank() || !delivery.terminal()) return false
         if (id.startsWith(PROJECT_TICKET)) return projects?.record(id, delivery) == true
-        return complete(id, delivery, null)
+        val original = synchronized(lock) { NativeReceipt.resolve(id, state.accepted) } ?: return false
+        return complete(original, delivery, null, id.takeUnless { it == original })
     }
 
-    private fun complete(id: String, delivery: SteerDelivery, owner: String?): Boolean {
+    private fun complete(id: String, delivery: SteerDelivery, owner: String?, ticket: String? = null): Boolean {
         val now = clock()
         var callback: SteerReceiptListener? = null
         val ok = synchronized(lock) {
             val existing = state.accepted[id] ?: return false
-            if (existing.owner != owner) return false
+            if (existing.owner != owner || existing.ticket != ticket) return false
             val lateEntry = delivery == SteerDelivery.ENTERED && existing.delivery == SteerDelivery.UNKNOWN.wire
             if (existing.delivery != SteerDelivery.HANDED.wire && !lateEntry) return true
             val updated = existing.copy(delivery = delivery.wire, updatedAtMs = now)
@@ -333,6 +340,7 @@ public class DesktopSteer(
         val toNotify: List<CompletableDeferred<Unit>>
         val startedAt = clock()
         synchronized(lock) {
+            if (paths?.canReplace(sessionId, waiters[sessionId]?.project, project) == false) return null
             lastPollSeenMs[sessionId] = startedAt
             superseded = waiters.put(sessionId, waiter)
             toNotify = arrivalSignals.filter { (aliases, _) -> sessionId in aliases }.map { it.second }
@@ -380,29 +388,32 @@ public class DesktopSteer(
         }
     }
 
-    private suspend fun takeWaiterOrWait(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
-        val immediate = removeMatchingWaiter(aliases)
-        if (immediate != null || waitForModMs <= 0L) return immediate
+    private suspend fun takeWaiterOrWait(
+        aliases: Set<String>,
+        recipient: NativeRecipient?,
+    ): CompletableDeferred<DeliveredSteer?>? {
         val signal = CompletableDeferred<Unit>()
-        val entry = aliases to signal
+        val entry = (recipient?.let { setOf(it.session) } ?: aliases) to signal
         synchronized(lock) {
-            val found = removeMatchingWaiterLocked(aliases)
-            if (found != null) return found
+            val found = removeMatchingWaiterLocked(aliases, recipient)
+            if (found != null || waitForModMs <= 0L) return found
             arrivalSignals += entry
         }
         return try {
             withTimeoutOrNull(waitForModMs) { signal.await() }
-            removeMatchingWaiter(aliases)
+            synchronized(lock) { removeMatchingWaiterLocked(aliases, recipient) }
         } finally {
             synchronized(lock) { arrivalSignals.remove(entry) }
         }
     }
 
-    private fun removeMatchingWaiter(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? =
-        synchronized(lock) { removeMatchingWaiterLocked(aliases) }
-
-    private fun removeMatchingWaiterLocked(aliases: Set<String>): CompletableDeferred<DeliveredSteer?>? {
-        val key = aliases.firstOrNull { it in waiters } ?: return null
+    private fun removeMatchingWaiterLocked(
+        aliases: Set<String>,
+        recipient: NativeRecipient?,
+    ): CompletableDeferred<DeliveredSteer?>? {
+        val key = recipient?.session ?: aliases.firstOrNull { it in waiters } ?: return null
+        val waiter = waiters[key] ?: return null
+        if (recipient != null && !recipient.owns(waiter.project)) return null
         lastPollSeenMs[key] = clock()
         return waiters.remove(key)?.delivery
     }
@@ -425,12 +436,22 @@ public class DesktopSteer(
         digest: String,
         aliases: Set<String>,
         owner: String? = null,
+        ticket: String? = null,
     ): SteerSubmission {
         val now = clock()
         synchronized(lock) {
             // Another submission of this ID may have been recorded while this one waited for a poll.
             knownLocked(id, target, digest, now)?.let { return it }
-            val accepted = AcceptedSteer(id, target, digest, SteerDelivery.HANDED.wire, now, aliases.toList(), owner)
+            val accepted = AcceptedSteer(
+                id,
+                target,
+                digest,
+                SteerDelivery.HANDED.wire,
+                now,
+                aliases.toList(),
+                owner,
+                ticket,
+            )
             state = pruneAndSaveLocked(state.accepted + (id to accepted), now)
             return SteerSubmission.Handed(id, target, aliases, owner != null)
         }

@@ -262,6 +262,7 @@ internal class DesktopRoutes(
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
+            is SteerSubmission.Ambiguous -> SteerWire.ambiguous(result).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
                 HttpStatusCode.Conflict,
                 ControlBodies.errorJson("This ID already names another message. Use a new ID."),
@@ -457,6 +458,16 @@ private const val STEER_KEY_DELIVERY = "delivery"
 private const val SESSION_FIELD = "session"
 
 private object SteerWire {
+    fun ambiguous(result: SteerSubmission.Ambiguous) = JsonReply(
+        HttpStatusCode.Conflict,
+        buildJsonObject {
+            put(STEER_KEY_STATUS, "ambiguous")
+            put("id", result.id)
+            put(STEER_KEY_TARGET, result.target)
+            put("gateway", true)
+        }.toString(),
+    )
+
     fun intent(body: JsonObject?): SteerIntent? {
         if (body == null) return null
         if (body.keys.none { it in setOf("gatewaySignature", SESSION_FIELD, "priority") }) return null

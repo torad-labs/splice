@@ -27,7 +27,7 @@ internal object GatewaySteer {
 
     fun delivery(gateway: ActiveDesktopInput?, entry: AcceptedSteer, recent: Boolean): SteerDelivery {
         if (recent) return SteerDelivery.HANDED
-        val alive = gateway?.forSession(requireNotNull(entry.owner))?.owns(entry.id) == true
+        val alive = gateway?.matches(requireNotNull(entry.owner)).orEmpty().any { it.owns(entry.id) }
         return if (alive) SteerDelivery.HANDED else SteerDelivery.UNKNOWN
     }
 
@@ -46,7 +46,12 @@ internal class GatewayMessage(
     val aliases = setOf(target, intent.session)
     val inactive = SteerSubmission.NotActive(id, target)
 
-    fun withoutPort(known: SteerSubmission?): SteerSubmission? = if (intent.withdraw) known ?: inactive else known
+    fun withoutPort(known: SteerSubmission?, ambiguous: Boolean): SteerSubmission? = when {
+        known != null -> known
+        ambiguous -> SteerSubmission.Ambiguous(id, target)
+        intent.withdraw -> inactive
+        else -> null
+    }
 
     fun update(port: DoorInput, previous: SteerSubmission): SteerSubmission {
         if (!GatewaySteer.pendingGateway(previous)) return previous

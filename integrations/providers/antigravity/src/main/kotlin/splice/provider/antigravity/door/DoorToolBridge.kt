@@ -293,16 +293,20 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             confirmation ?: CompletableDeferred<Unit>().also { confirmation = it }
         }
 
-    fun invocation(query: String?): String? = synchronized(stateLock) {
-        val body = hook.handle(query)
-        if (hook.complete) {
+    fun invocation(query: String?): String? {
+        val (body, ready) = synchronized(stateLock) {
+            // Desktop may return parallel results separately. A hook cannot read half a batch.
+            if (activePrompt?.desktop?.isNotEmpty() == true && !hook.complete) return null
+            val response = hook.handle(query)
+            if (!hook.complete) return response
             waitingForHook?.markMessagesSupplied()
             waitingForHook = null
-            val ready = confirmation
+            val signal = confirmation
             confirmation = null
-            ready?.complete(Unit)
+            response to signal
         }
-        body
+        ready?.complete(Unit)
+        return body
     }
 
     fun openPrompt(): PromptMailbox? {

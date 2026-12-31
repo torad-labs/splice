@@ -11,7 +11,7 @@ declare module 'claude-code' {
   }
   type SessionInfo = { transcriptPath?: string; state?: { status?: string } }
   type AgentEvent = { agentId?: string }
-  type ToolCall = AgentEvent & { tool: string; tool_use_id: string; message_id?: unknown; chose?: unknown }
+  type ToolCall = AgentEvent & { turnId?: string; tool: string; tool_use_id: string; message_id?: unknown; chose?: unknown }
   type Engine = {
     session: { info(): Promise<SessionInfo> }
     turn: { abort(input: { turnId: string }): Promise<void> }

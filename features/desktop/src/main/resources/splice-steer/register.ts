@@ -42,6 +42,7 @@ export const register: Register = on => {
   const heldQueue: HeldItem[] = []
   const submittedInTurn = new Map<string, string>()
   const awaitingConfirm = new Map<string, string>()
+  const displaced = new Set<string>()
 
   const notifyDrain = () => {
     const fn = wakeDrain
@@ -141,6 +142,26 @@ export const register: Register = on => {
       })
     } catch {
       // Splice transitions unconfirmed `handed` entries to `unknown` once polls stop.
+    }
+  }
+
+  // Retire only this turn. A successor's first tool cannot prove delivery to its predecessor.
+  const retire = (turn: string, clean: boolean, fetchFn: FetchFn, readAuth: ReadAuthFn) => {
+    for (let index = heldQueue.length - 1; index >= 0; index--) {
+      const item = heldQueue[index]!
+      if (item.turnId !== turn) continue
+      heldQueue.splice(index, 1)
+      void sendReceipt(fetchFn, readAuth, item.id, 'missed')
+    }
+    for (const [id, owner] of submittedInTurn) {
+      if (owner !== turn) continue
+      submittedInTurn.delete(id)
+      void sendReceipt(fetchFn, readAuth, id, 'unknown')
+    }
+    for (const [id, owner] of awaitingConfirm) {
+      if (owner !== turn) continue
+      awaitingConfirm.delete(id)
+      void sendReceipt(fetchFn, readAuth, id, clean ? 'entered' : 'unknown')
     }
   }
 
@@ -306,6 +327,12 @@ export const register: Register = on => {
       const info = await $.session.info()
       sessionId = sessionIdFromPath(info?.transcriptPath)
     }
+    if (activeTurnId && activeTurnId !== e.turnId) {
+      displaced.add(activeTurnId)
+      retire(activeTurnId, false, (u, init) => $.http.fetch(u, init), () => $.fs.read(AUTH_FILE))
+      notifyDrain()
+      notifyDrainIdle()
+    }
     activeTurnId = e.turnId
     mainToolDepth = 0
     if (sessionId) {
@@ -357,6 +384,8 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     if (e?.agentId) return next(e)
+    const toolTurn = activeTurnId
+    if (e.turnId && e.turnId !== toolTurn && !toolTurn?.startsWith('busy-')) return next(e)
     const localClose = e.tool === 'mcp__session_info__close_decision' && e.tool_use_id.startsWith('toolu_splice_card_')
     // Native coordination calls (including rearming the helper) can precede the model's tool.
     // Only the reserved close or its text-only replacement may release this choice.
@@ -386,11 +415,12 @@ export const register: Register = on => {
     } else if (localClose) {
       return { deny: 'There is no signed choice for this turn.' }
     }
+    if (activeTurnId !== toolTurn) return next(e)
     // A subsequent main-chat tool call proves earlier resolved submits entered the running turn.
     if (awaitingConfirm.size > 0) {
-      const confirmed = [...awaitingConfirm.keys()]
-      awaitingConfirm.clear()
-      for (const id of confirmed) {
+      for (const [id, owner] of awaitingConfirm) {
+        if (owner !== toolTurn) continue
+        awaitingConfirm.delete(id)
         void sendReceipt(
           (u, init) => $.http.fetch(u, init),
           () => $.fs.read(AUTH_FILE),
@@ -409,51 +439,23 @@ export const register: Register = on => {
       }
       return await running
     } finally {
-      mainToolDepth = Math.max(0, mainToolDepth - 1)
+      if (activeTurnId === toolTurn) mainToolDepth = Math.max(0, mainToolDepth - 1)
     }
   })
 
   on('turn.complete', async ($, e, next) => {
     if (e?.agentId) return next(e)
     const aborted = e?.isAborted === true
-    const ended = activeTurnId
-    if (e.turnId && ended !== e.turnId && !ended?.startsWith('busy-')) return next(e)
-    activeTurnId = null
-    mainToolDepth = 0
-    generation++
-    notifyDrain()
-    notifyDrainIdle()
-    // Messages still in heldQueue were NEVER submitted to Claude Code -> guaranteed `missed`.
-    const neverSubmitted = heldQueue.splice(0, heldQueue.length)
-    for (const item of neverSubmitted) {
-      void sendReceipt(
-        (u, init) => $.http.fetch(u, init),
-        () => $.fs.read(AUTH_FILE),
-        item.id,
-        'missed',
-      )
-    }
-    // Messages resolved before turn.complete: `entered` on clean completion, `unknown` if aborted (Stop).
-    const resolvedIds = [...awaitingConfirm.keys()]
-    awaitingConfirm.clear()
-    for (const id of resolvedIds) {
-      void sendReceipt(
-        (u, init) => $.http.fetch(u, init),
-        () => $.fs.read(AUTH_FILE),
-        id,
-        aborted ? 'unknown' : 'entered',
-      )
-    }
-    // Messages still awaiting submit resolution when turn ended -> `unknown`.
-    const uncertainIds = [...submittedInTurn.keys()]
-    submittedInTurn.clear()
-    for (const id of uncertainIds) {
-      void sendReceipt(
-        (u, init) => $.http.fetch(u, init),
-        () => $.fs.read(AUTH_FILE),
-        id,
-        'unknown',
-      )
+    const late = e.turnId && displaced.delete(e.turnId)
+    const ended = late ? e.turnId : activeTurnId
+    if (!late) {
+      if (e.turnId && ended !== e.turnId && !ended?.startsWith('busy-')) return next(e)
+      activeTurnId = null
+      mainToolDepth = 0
+      generation++
+      notifyDrain()
+      notifyDrainIdle()
+      if (ended) retire(ended, !aborted, (u, init) => $.http.fetch(u, init), () => $.fs.read(AUTH_FILE))
     }
     if (sessionId && ended) {
       void notifyIdle(
@@ -467,7 +469,7 @@ export const register: Register = on => {
     if (sessionId && ended) {
       const send = (fields: Record<string, unknown>) =>
         project((url, init) => $.http.fetch(url, init), () => $.fs.read(AUTH_FILE), sessionId!, ended, fields)
-      const action = await send({ event: aborted ? 'abort' : 'finish' })
+      const action = await send({ event: aborted ? 'abort' : 'finish', ...(late ? { displaced: true } : {}) })
       if (action?.thread && !aborted) {
         const response = await $.mcp.call('session_info', 'send_message', {
           session_id: action.thread,

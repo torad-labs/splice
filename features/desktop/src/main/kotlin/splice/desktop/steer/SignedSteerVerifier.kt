@@ -88,7 +88,10 @@ public class SignedSteerPaths(
             val root = profile.resolve(SESSION_DIRECTORY)
             if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return@none false
             Files.walk(root, SESSION_WALK_DEPTH).use { files ->
-                files.filter { it.fileName.toString().startsWith(LOCAL_PREFIX) && it.fileName.toString().endsWith(".json") }
+                files.filter {
+                    val name = it.fileName.toString()
+                    name.startsWith(LOCAL_PREFIX) && name.endsWith(".json")
+                }
                     .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
                     .filter { readCliSessionId(it) == session }
                     .anyMatch { previous.owns(it, session) && incoming?.owns(it, session) != true }

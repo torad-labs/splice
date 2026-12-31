@@ -327,3 +327,84 @@ test.each(["session.start", "turn.start"])("%s keeps signed prompts and idle thr
     server.stop(true);
   }
 });
+
+test("a displaced submit and held card cannot be confirmed or block the successor's tool", async () => {
+  const hooks = new Map<string, Hook>();
+  register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);
+  const firstReady = Promise.withResolvers<void>();
+  const nextReady = Promise.withResolvers<void>();
+  const idle = Promise.withResolvers<Response>();
+  const receipts = new Map<string, string[]>();
+  const settled = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const submitted: string[] = [];
+  const pending = [
+    { id: "native:first", text: "one" },
+    { id: "project:card", text: "held", confirmation: { step: "reserved", card: { id: "choice" } } },
+  ];
+  let second = true;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === "/next") {
+        if (searchParams.get("turn") === "A") {
+          const item = pending.shift();
+          if (item) return Response.json(item);
+          firstReady.resolve();
+        } else if (second) {
+          second = false;
+          return Response.json({ id: "native:second", text: "two" });
+        } else nextReady.resolve();
+        return idle.promise;
+      }
+      if (pathname === "/project") {
+        const report = await request.json() as { event: string; turn: string };
+        events.push(report.turn + ":" + report.event);
+      }
+      if (pathname === "/receipt") {
+        const { id, status } = await request.json() as { id: string; status: string };
+        receipts.set(id, [...(receipts.get(id) ?? []), status]);
+        if (receipts.size === 3) settled.resolve();
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  const engine = {
+    session: { info: async () => ({ transcriptPath: "/chats/main.jsonl" }) },
+    fs: { read: async () => "authorization: Bearer test" },
+    clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, run: () => void) => queueMicrotask(run) },
+    tool: { list: async () => [] },
+    prompt: { submit: async ({ text }: { text: string }) => { submitted.push(text); } },
+    http: {
+      fetch: async (url: string, init: RequestInit) => {
+        const res = await fetch(url.replace("@mailbox@", server.url.origin), init);
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      },
+    },
+  };
+  const run = (event: string, turnId: string, isAborted = false) =>
+    hooks.get(event)!(engine, { turnId, text: "", tool: "Read", tool_use_id: "ordinary", isAborted }, async e => e);
+  try {
+    await run("turn.start", "A");
+    await firstReady.promise;
+    await run("tool.call", "A");
+    expect(submitted).toEqual(["one"]);
+    await run("turn.start", "B");
+    await nextReady.promise;
+    await run("turn.complete", "A", true);
+    await run("tool.call", "B");
+    await run("turn.complete", "B");
+    await settled.promise;
+    expect(submitted).toEqual(["one", "two"]);
+    expect(receipts.get("native:first")).toEqual(["unknown"]);
+    expect(receipts.get("project:card")).toEqual(["missed"]);
+    expect(receipts.get("native:second")).toEqual(["entered"]);
+    expect(events).toContain("A:abort");
+    expect(events).toContain("B:finish");
+  } finally {
+    idle.resolve(new Response(null, { status: 204 }));
+    server.stop(true);
+  }
+});

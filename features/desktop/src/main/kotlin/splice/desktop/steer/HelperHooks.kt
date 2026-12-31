@@ -16,6 +16,7 @@ public data class ProjectHook(
     val restarted: Boolean = false,
     val failed: Boolean = false,
     val confirmation: CardConfirmation? = null,
+    val displaced: Boolean = false,
 )
 
 /** An opaque coordination message only. Human input goes exclusively to its destination's own waiter. */

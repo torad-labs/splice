@@ -38,7 +38,9 @@ public class ProjectCoordinator internal constructor(
     private data class Observed(val binding: ProjectBinding, val owner: ProcessHandle)
 
     private val permission = ConcurrentHashMap<String, Permission>()
-    private val ready = ConcurrentHashMap<String, String>()
+    private data class Ready(val turn: String, val ticket: String)
+
+    private val ready = ConcurrentHashMap<String, Ready>()
 
     internal fun changed() {
         changes.update { it + 1 }
@@ -72,6 +74,7 @@ public class ProjectCoordinator internal constructor(
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
         inbox.controls.finish(poll, event)
+        if (event.displaced) return null
         if (event.event in setOf("start", "clear", ABORT_EVENT, "finish")) clearPermission(poll, event)
         return when (event.event) {
             "confirm" -> confirm(poll, event)
@@ -134,7 +137,7 @@ public class ProjectCoordinator internal constructor(
 
     internal fun accepted(bell: HelperBell): Boolean {
         val target = bell.destination ?: return false
-        val ticket = ready[target.session] ?: return false
+        val ticket = ready[target.session]?.ticket ?: return false
         return inbox.ownsTicket(ticket, target, bell.id)
     }
 
@@ -150,7 +153,7 @@ public class ProjectCoordinator internal constructor(
         } ?: return null
         if (!confirmed) return null
         val session = claimed.destination?.session ?: return null
-        val ticket = ready[session] ?: return null
+        val ticket = ready[session]?.ticket ?: return null
         return inbox.openChoice(ticket, claimed)
     }
 
@@ -210,7 +213,9 @@ public class ProjectCoordinator internal constructor(
 
     private fun clearPermission(poll: ProjectPoll, event: ProjectHook) {
         val session = event.session
-        if (event.event == ABORT_EVENT || event.event == "finish") ready.remove(session)
+        if (event.event == ABORT_EVENT || event.event == "finish") {
+            ready.computeIfPresent(session) { _, item -> item.takeUnless { it.turn == event.turn } }
+        }
         val waiting = permission[session] ?: return
         // A new authenticated turn supersedes a lost finish. A late clear cannot release its successor.
         val clears = if (event.event == "start") waiting.turn != event.turn else waiting.turn == event.turn
@@ -226,7 +231,7 @@ public class ProjectCoordinator internal constructor(
         if (event.event == "ready") {
             val ticket = event.token ?: return
             if (inbox.confirmedBy(ticket, event, poll)) {
-                ready[cli] = ticket
+                ready[cli] = Ready(event.turn, ticket)
                 changed()
             }
             return

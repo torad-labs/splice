@@ -24,7 +24,6 @@ package splice.head.turn
 
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.head.HeldSaying
 import splice.core.perf.PerfKeys
@@ -285,24 +284,23 @@ public class LiveTurns(
     }
 }
 
-/** The client's messages as the stop's mark and the re-send's check both read them: SHA-256 of the
- *  request's speaker `messages`, excluding ephemeral `system` / `developer` per-turn control entries
- *  that Claude Code mutates or drops across automatic retries (`per-turn-control`). */
+/** Preserve instructions in the replay identity. Only the trailing Desktop environment marker
+ *  seen on Gemini retries can change or disappear without changing the requested turn. */
 internal object MessagesHash {
     fun of(request: JsonObject): String? {
         val messages = request["messages"] ?: return null
-        val hashed = if (messages is JsonArray) {
-            JsonArray(messages.filterNot(::isControlEntry))
-        } else {
-            messages
-        }
+        val desktop = JsonScalars.str(request, "model")?.startsWith("claude-antigravity--") == true
+        val hashed = if (desktop && messages is JsonArray) stableMessages(messages) else messages
         val digest = MessageDigest.getInstance("SHA-256")
         DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(hashed, it) }
         return HexFormat.of().formatHex(digest.digest())
     }
 
-    private fun isControlEntry(entry: JsonElement): Boolean {
-        val role = JsonScalars.str(entry as? JsonObject, "role")
-        return role == "system" || role == "developer"
+    private fun stableMessages(messages: JsonArray): JsonArray {
+        val tail = messages.lastOrNull() as? JsonObject ?: return messages
+        if (messages.size < 2 || JsonScalars.str(tail, "role") !in setOf("system", "developer")) return messages
+        if (tail.keys.any { it !in setOf("role", "content", "output_config") }) return messages
+        if (JsonScalars.str(tail, "content") !in setOf("# Environment", "# Environment updated")) return messages
+        return JsonArray(messages.dropLast(1))
     }
 }

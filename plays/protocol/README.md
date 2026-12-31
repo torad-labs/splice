@@ -6,9 +6,19 @@ Start with [mapping.json](mapping.json). Each incoming Desktop control has a nam
 | --- | --- |
 | [claude-desktop.json](claude-desktop.json) | Desktop launch switches, stdin messages, controls and their parameters, stdout events, reverse requests, response envelopes, SDK types, local notices and runtime probes |
 | [acp.json](acp.json) | Per-version JSON-RPC method, receiver, request and result types, updates and referenced definitions from the ACP schema |
-| [agy.json](agy.json) | Installed binary revision, subcommands, options, slash commands, stream events, status, hooks, tool arguments and negotiated ACP capabilities |
+| [agy.json](agy.json) | Historical agy 1.6.5 snapshot of binary revision, subcommands, options, slash commands, stream events, status, hooks, tool arguments and negotiated ACP capabilities |
 | [mapping.json](mapping.json) | Per-direction routes for the three catalogs, including the gateway's ACP methods and the standalone adapter's dispatch and capabilities |
 | [expectations.json](expectations.json) | Independently pinned minima, response shapes and behavior the implementation must preserve |
+
+## agy 1.6.7 initialization
+
+A separate isolated `agy acp --disable-telemetry` run on 1.6.7 returned protocol version 1.
+Its `initialize` response advertised the same complete capability object and authentication method IDs
+as the 1.6.5 snapshot in `agy.json`, including session resume, close, load, list, additional directories
+and fork, HTTP MCP and multimodal prompts. The binary SHA-256 was
+`aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6`.
+The probe sent no authentication, session or prompt requests. Session options, method execution and
+model behavior on 1.6.7 remain unverified.
 
 ## Read a route
 

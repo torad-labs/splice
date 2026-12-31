@@ -25,7 +25,9 @@ internal object FailureFamilies {
         -> ClientWire.Family.P
         is FailureCause.Provider.Unrecognized -> if (cause.clientError) ClientWire.Family.P else ClientWire.Family.R
         is FailureCause.Provider.Limited, is FailureCause.Provider.Empty -> again(heals(cause))
-        is FailureCause.Provider.Overloaded, is FailureCause.Provider.ServerError,
+        // A provider that already completed recovery must not ask Claude Code to replay the full turn.
+        is FailureCause.Provider.ServerError -> again(!cause.recoverySpent)
+        is FailureCause.Provider.Overloaded,
         is FailureCause.Provider.ToolTear, is FailureCause.Provider.ReasoningCut,
         -> ClientWire.Family.R
     }

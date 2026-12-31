@@ -22,7 +22,7 @@ public class ActiveHistory {
         val marked = message["isCompactSummary"] == JsonPrimitive(true)
         val texts = when (content) {
             is JsonPrimitive -> listOfNotNull(JsonScalars.str(content))
-            is JsonArray -> textBlocks(content)
+            is JsonArray -> textBlocks(content, marked)
             is JsonObject -> emptyList()
         }
         if (marked) return texts.any { it.isNotBlank() }
@@ -31,10 +31,15 @@ public class ActiveHistory {
             ?.startsWith(COMPACT_SUMMARY_OPENING) == true
     }
 
-    private fun textBlocks(content: JsonArray): List<String> = content.map { element ->
+    // Only an explicitly marked summary can carry an image. Ignore it for detection only.
+    // A tool callback or any other block disqualifies the entire message as a boundary.
+    private fun textBlocks(content: JsonArray, marked: Boolean): List<String> = content.mapNotNull { element ->
         val block = element as? JsonObject ?: return emptyList()
-        if (JsonScalars.str(block, "type") != "text") return emptyList()
-        JsonScalars.str(block, "text").orEmpty()
+        when (JsonScalars.str(block, "type")) {
+            "text" -> JsonScalars.strIfString(block["text"])
+            "image" -> if (marked) null else return emptyList()
+            else -> return emptyList()
+        }
     }
 
     private fun withoutReminders(text: String): String {

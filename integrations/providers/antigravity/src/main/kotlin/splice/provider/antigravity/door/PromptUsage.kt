@@ -71,6 +71,19 @@ internal class PromptUsage {
         private set
     private var counters = PromptCounts(0, 0, 0, 0, 0)
     private var latest: PromptCounts? = null
+    var observed: PromptCounts? = null
+        private set
+
+    fun finish(result: DoorAgyTurnResult.Completed) {
+        val before = observed
+        observed = PromptCounts(
+            result.inputTokens.takeIf { result.measuredInput } ?: before?.input,
+            result.outputTokens.takeIf { result.measuredOutput } ?: before?.output,
+            result.cachedReadTokens ?: before?.read,
+            result.cachedWriteTokens ?: before?.write,
+            null,
+        )
+    }
 
     fun observe(update: JsonObject, used: Long?) {
         if (used == null || used <= 0) return
@@ -78,6 +91,7 @@ internal class PromptUsage {
         val agy = meta?.get("antigravity") as? JsonObject
         val next = decoder.read(agy?.get("turnUsage") as? JsonObject)
         if (next.total != null && next.total <= (counters.total ?: 0)) return
+        if (next.input != null) observed = next
         context = used
         latest = next.generationSince(counters, used)
         if (next.total != null) counters = next

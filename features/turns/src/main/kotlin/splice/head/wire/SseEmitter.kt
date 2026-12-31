@@ -232,6 +232,7 @@ internal class SseEmitter(
             )
             frames.frame(MESSAGE_STOP, envelope.stopFrame())
             cleanEnd.set(true)
+            voice.completed()
         } catch (e: CancellationException) {
             // Cancelled mid-frame — release so the cancellation seal's emitError
             // (TurnDriver.driveSealingCancellation) can still seal honestly; a stranded ENDING

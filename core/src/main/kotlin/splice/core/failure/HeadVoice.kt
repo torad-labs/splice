@@ -66,6 +66,9 @@ public class HeadVoice(
  *  turn ended with one Claude Code sends again (its ResendLedger), so the identical request after it is told as one. */
 public fun interface EndingHeard {
     public fun heard(answer: WireAnswer)
+
+    /** The terminal produced a clean answer, including a successful client resend. */
+    public fun completed() {}
 }
 
 /** The voice of one turn: every line about it, composed by [SpliceLines] from the turn's own facts. */
@@ -75,6 +78,9 @@ public class TurnVoice internal constructor(
     private val request: RequestFacts,
     private val heard: EndingHeard,
 ) {
+    /** Report only the terminal's clean ending, never an error or an abandoned turn. */
+    public fun completed(): Unit = heard.completed()
+
     /** The line this turn ends with, told as the client is told it ([answer]). */
     public fun ending(cause: FailureCause, at: Position, answer: WireAnswer): SpliceLine {
         heard.heard(answer)

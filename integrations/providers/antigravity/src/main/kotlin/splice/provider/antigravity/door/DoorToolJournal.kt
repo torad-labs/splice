@@ -35,16 +35,24 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         val file = path
         if (file != null && Files.exists(file)) {
             published = true
-            for ((id, entry) in recovery.read(file)) records[id] = entry as JsonObject
+            records.putAll(recovery.read(file))
         } else {
             records.putAll(recovery.restore(key))
-            if (records.isNotEmpty()) save()
+            if (records.isNotEmpty()) save() else migrate(ask, key)
         }
         // Cold replay already includes earlier user text present in the supplied transcript.
         for ((id, record) in records) {
             val size = JsonScalars.int(record, "length") ?: continue
             if (id == "steer-" + digests.of(key.prefix.take(size))) supplied += id
         }
+    }
+
+    private fun migrate(ask: DoorAgyAsk, key: ReceiptKey) {
+        val prior = recovery.legacy(ask, key) ?: return
+        records.putAll(recovery.read(checkNotNull(recovery.file(prior))))
+        save()
+        // Publish the stable receipt and marker before retiring the old pending pointer.
+        recovery.settled(prior)
     }
 
     private fun save() {
@@ -68,6 +76,12 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         if (calls.isEmpty()) return null
         val names = calls.joinToString { "${JsonScalars.str(it, "name")} (${JsonScalars.str(it, "id")})" }
         return "[Splice] The outcome of $names is unknown. I’m keeping the request and guarding against a repeat.\n"
+    }
+
+    /** A verified automatic retry starts at the first occurrence of each action. Preserve pending
+     * calls, known outcomes, and which user messages have already been supplied to this owner. */
+    fun rewindForRecovery() {
+        positions.clear()
     }
 
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */

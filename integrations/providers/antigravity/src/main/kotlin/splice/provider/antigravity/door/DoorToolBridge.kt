@@ -49,6 +49,14 @@ internal data class AnthropicToolDef(
     fun contract(): AnthropicToolDef = copy(description = "")
 }
 
+/** Schema keys are ordered by the request parser. Native resume needs the documentation too,
+ * while warm reuse and effect receipts compare only names, schemas and executors. */
+internal class DoorToolSurface(tools: List<AnthropicToolDef>) {
+    val documented = tools.sortedBy { it.name }
+
+    fun contracts(): List<AnthropicToolDef> = documented.map(AnthropicToolDef::contract)
+}
+
 /** One tool call agy invoked on our loopback MCP server, paused waiting for Desktop Chat's result. */
 internal data class BridgedToolCall(
     val id: String,

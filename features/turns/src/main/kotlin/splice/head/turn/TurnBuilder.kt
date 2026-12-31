@@ -173,6 +173,7 @@ internal class TurnBuilder(
                 ownsThread = thread.ownsThread,
             ),
             leftOut = arrival.leftOut,
+            resendHash = MessagesHash.forResend(parsed.raw, messagesHash),
         )
     }
 

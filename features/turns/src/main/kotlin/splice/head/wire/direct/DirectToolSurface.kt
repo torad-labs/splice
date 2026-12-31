@@ -7,7 +7,6 @@ import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DESKTOP_DOOR
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfacePolicyResolver
-import splice.core.turn.TurnScope
 import splice.head.GatewayIntent
 import splice.head.GatewayTurn
 import splice.head.surface.SurfaceBody
@@ -32,14 +31,9 @@ public class DirectToolSurface(
     public val desktopInput: Boolean
         get() = turn.door == DESKTOP_DOOR && intent.main && asked != null
 
-    /** The request as a re-send of it is recognised: its session and its messages. One with no session is never
-     *  taken for a re-send. */
-    internal val scope: TurnScope
-        get() = TurnScope(
-            sessionId = sessionHint,
-            // DoorRelay already replaced the selector in body with the upstream model.
-            messagesHash = sessionHint?.let { MessagesHash.of(body, turn.read.asked) },
-        )
+    // DoorRelay already replaced the selector in body with the upstream model.
+    internal val resendHash: String?
+        get() = sessionHint?.let { MessagesHash.forResend(body, MessagesHash.of(body, turn.read.asked)) }
 
     public val auxiliary: Boolean get() = !intent.conversation
 

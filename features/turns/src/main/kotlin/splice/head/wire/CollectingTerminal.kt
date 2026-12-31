@@ -139,6 +139,7 @@ internal class CollectingTerminal(
         )
         status = OK_STATUS
         cleanEnding.set(true)
+        voice.completed()
     }
 
     /** True once [emitTerminal] delivered the clean ending — the first detached collect consumer is

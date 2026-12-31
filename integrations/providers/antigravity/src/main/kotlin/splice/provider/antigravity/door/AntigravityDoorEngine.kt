@@ -70,6 +70,7 @@ public sealed class DoorAgyTurnResult {
         val signedOut: Boolean = false,
         val limited: Boolean = false,
         val invalidRequest: Boolean = false,
+        val recoverySpent: Boolean = false,
     ) : DoorAgyTurnResult()
 }
 
@@ -285,7 +286,6 @@ public class AntigravityDoorEngine(
                 AcquireStep.Acquired(existing)
             }
             else -> {
-                log("[antigravity] door replaced after transcript or tool surface changed\n")
                 retireLocked(ask.conversationKey, existing, toClose)
                 allocateSlotLocked(ask.conversationKey, candidate, toClose)
             }

@@ -278,7 +278,7 @@ internal class HeadAdmission(
         val meta = prepared.built.meta
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
-        val voice = resends.voiceOf(driver.voice, meta.scope, request)
+        val voice = resends.voiceOf(driver.voice, meta.scope.sessionId, prepared.resendHash, request)
         val leftOut = deps.seams.reports.leftOut
         leftOut.sent(preparation.provider.key, prepared.leftOut, deps.log)
         val surface = prepared.reply.surface?.observedBy(admitted.perf.lifecycle)

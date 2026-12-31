@@ -135,7 +135,11 @@ public class AntigravityDoorAdapter(
             FailureCause.Provider.Refused(RefusedBy.MODEL, ProviderWordsFilter.of(res.message))
         res.message.startsWith(AGY_PROMPT_TOO_LONG_PREFIX) ->
             FailureCause.Provider.TooLong(limitTokens = null, whileAnswering = false)
-        else -> FailureCause.Provider.ServerError(ServerFault.BAD_GATEWAY, ProviderWordsFilter.of(res.message))
+        else -> FailureCause.Provider.ServerError(
+            ServerFault.BAD_GATEWAY,
+            ProviderWordsFilter.of(res.message),
+            recoverySpent = res.recoverySpent,
+        )
     }
 
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {

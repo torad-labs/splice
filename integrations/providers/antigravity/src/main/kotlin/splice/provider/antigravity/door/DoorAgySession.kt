@@ -33,7 +33,7 @@ internal class DoorAgySession(
     agyCommand: List<String>,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
-    log: LogSink,
+    private val log: LogSink,
     initialTools: List<AnthropicToolDef>,
     private val clock: WallClock,
     resumeDir: Path? = null,
@@ -87,8 +87,8 @@ internal class DoorAgySession(
         keyring,
     )
     private val pages = opener.pages
-    private val toolsAtStart = initialTools.map(AnthropicToolDef::contract)
-    private fun sameTools(ask: DoorAgyAsk): Boolean = ask.tools.map(AnthropicToolDef::contract) == toolsAtStart
+    private val toolsAtStart = DoorToolSurface(initialTools).contracts()
+    private fun sameTools(ask: DoorAgyAsk): Boolean = DoorToolSurface(ask.tools).contracts() == toolsAtStart
     private val localAtStart = initialTools.filter { it.local }.associateBy { it.name }
 
     @Volatile
@@ -109,14 +109,22 @@ internal class DoorAgySession(
     /** True when this session cannot cleanly continue [ask] and should be replaced by a fresh one. */
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
-        val currentPrompt = snapshot.activePrompt
-        return when {
-            snapshot.closed || snapshot.dead -> true
-            // A callback can answer or miss the paused mailbox. It cannot replace its owner.
-            currentPrompt != null -> ask.trailingToolResults.isEmpty() && !canQueue(ask)
-            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> true
-            else -> !sameTools(ask)
+        // A callback can answer or miss its mailbox. It cannot replace its owner.
+        val reason = when {
+            snapshot.closed || snapshot.dead -> "ended"
+            snapshot.activePrompt != null ->
+                if (ask.trailingToolResults.isEmpty() && !canQueue(ask)) "pending_tool" else null
+            snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> "transcript"
+            !sameTools(ask) -> "tool_contract"
+            else -> null
         }
+        val decision = when {
+            reason != null -> "replace=$reason"
+            snapshot.activePrompt != null -> "reuse=tool"
+            else -> "reuse=warm"
+        }
+        log("[antigravity] door $decision\n")
+        return reason != null
     }
 
     private fun canQueue(ask: DoorAgyAsk): Boolean = sameRecipient(ask) && awaitingTool && intervening(ask)

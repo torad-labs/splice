@@ -24,7 +24,9 @@ package splice.head.turn
 
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.head.HeldSaying
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -291,6 +293,18 @@ internal object MessagesHash {
         val messages = request["messages"] ?: return null
         val desktop = (requestedModel ?: JsonScalars.str(request, "model"))?.startsWith("claude-antigravity--") == true
         val hashed = if (desktop && messages is JsonArray) stableMessages(messages) else messages
+        return digest(hashed)
+    }
+
+    /** A retry also depends on the client's instructions. Keep stop marks and telemetry messages-only.
+     *  Neither transport nor top-level output_config changes the prompt. Reuse the large transcript digest. */
+    fun forResend(request: JsonObject, messagesHash: String?): String? {
+        if (messagesHash == null) return null
+        val system = request["system"] ?: return messagesHash
+        return digest(JsonArray(listOf(JsonPrimitive(messagesHash), system)))
+    }
+
+    private fun digest(hashed: JsonElement): String {
         val digest = MessageDigest.getInstance("SHA-256")
         DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(hashed, it) }
         return HexFormat.of().formatHex(digest.digest())

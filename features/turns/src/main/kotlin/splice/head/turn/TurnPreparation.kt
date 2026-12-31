@@ -77,6 +77,8 @@ internal sealed class Preparation {
         val harness: HarnessAsked? = null,
         /** What of the request this turn runs without, because splice does not know it ([Provider.leftOut]). */
         val leftOut: List<String> = emptyList(),
+        /** Retry identity on both transports, independent of the streaming stop mark. */
+        val resendHash: String? = null,
     ) : Preparation() {
         val stream: Boolean get() = reply.stream
     }

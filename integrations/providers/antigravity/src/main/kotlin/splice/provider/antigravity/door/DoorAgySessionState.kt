@@ -23,7 +23,9 @@ internal data class SessionSnapshot(
     val mcpApplied: Boolean,
     val activePrompt: ActivePrompt?,
     val heard: List<String>,
-)
+) {
+    val ended: Boolean get() = closed || dead
+}
 
 private class PendingTeardown(
     private val connection: AcpConnection?,

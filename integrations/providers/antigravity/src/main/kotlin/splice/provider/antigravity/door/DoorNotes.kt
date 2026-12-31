@@ -26,11 +26,7 @@ internal object DoorNotes {
             }
             if (leading.isEmpty()) return@forEachIndexed
             val rest = blocks.drop(leading.size)
-            if (rest.isEmpty() || !rest.all { element ->
-                    val block = element as? JsonObject
-                    JsonScalars.str(block, ASK_TYPE) == ASK_TEXT && !JsonScalars.str(block, ASK_TEXT).isNullOrBlank()
-                }
-            ) return@forEachIndexed
+            if (rest.isEmpty() || !rest.all { isText(it as? JsonObject) }) return@forEachIndexed
             val anchor = digests.message(JsonObject(row + (ASK_CONTENT to JsonArray(rest))))
             val value = leading.joinToString("\n") { JsonScalars.str(it as JsonObject, ASK_TEXT).orEmpty() }
             // The digest list starts with the system prompt.
@@ -38,11 +34,13 @@ internal object DoorNotes {
         }
     }
 
+    private fun isText(block: JsonObject?): Boolean =
+        JsonScalars.str(block, ASK_TYPE) == ASK_TEXT && !JsonScalars.str(block, ASK_TEXT).isNullOrBlank()
+
     fun revisions(transcript: DoorAgyTranscript, previous: Map<Int, DoorNote>): String? =
         transcript.notes.mapNotNull { (at, note) ->
-            if (at == transcript.said.lastIndex || previous[at]?.anchor != note.anchor ||
-                previous[at]?.text == note.text
-            ) {
+            if (at == transcript.said.lastIndex) return@mapNotNull null
+            if (previous[at]?.anchor != note.anchor || previous[at]?.text == note.text) {
                 null
             } else {
                 "Updated background on earlier user message $at:\n${note.text}"

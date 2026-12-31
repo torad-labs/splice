@@ -203,7 +203,7 @@ internal class DoorAgySession(
             lastUsedMs = clock()
             finish(ask, driver, activeSession, outcome).also { settled = true }
         } catch (cancelled: CancellationException) {
-            finishCancelled(ask, driving, driving?.active?.mailbox ?: openedMailbox)
+            finishCancelled(ask, driving, openedMailbox)
             settled = true
             throw cancelled
         } finally {
@@ -253,7 +253,7 @@ internal class DoorAgySession(
         if (driver?.cancelled == true && !pages.unread()) {
             state.cancelled(ask, driver.answer, driver.interruptedAt)
         } else {
-            state.endPrompt(mailbox, "request cancelled", markDead = true)
+            state.endPrompt(driver?.active?.mailbox ?: mailbox, "request cancelled", markDead = true)
         }
     }
 

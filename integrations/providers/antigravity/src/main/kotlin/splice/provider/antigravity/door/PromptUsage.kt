@@ -23,17 +23,21 @@ internal data class PromptCounts(
 
     /** Only an exact partition of the reported live context identifies a single generation. */
     fun generationSince(before: PromptCounts, used: Long): PromptCounts? {
-        val size = delta(total, before.total) ?: return null
+        if (delta(total, before.total) != used) return null
         val prompt = delta(input, before.input) ?: return null
-        val generated = delta(output, before.output) ?: return null
+        val generated = delta(output, before.output)
+        if (generated == null || used - generated != prompt) return null
         val hits = delta(read, before.read) ?: return null
-        val writes = delta(write, before.write) ?: return null
-        if (size != used || size - generated != prompt || prompt - hits < writes) return null
-        return PromptCounts(prompt, generated, hits, writes, size)
+        val writes = delta(write, before.write)
+        return if (writes == null || prompt - hits < writes) {
+            null
+        } else {
+            PromptCounts(prompt, generated, hits, writes, used)
+        }
     }
 
     private fun delta(now: Long?, then: Long?): Long? =
-        if (now == null || then == null || now < then) null else now - then
+        if (now == null || then == null) null else (now - then).takeIf { it >= 0 }
 }
 
 internal object PromptCounterDecoder {

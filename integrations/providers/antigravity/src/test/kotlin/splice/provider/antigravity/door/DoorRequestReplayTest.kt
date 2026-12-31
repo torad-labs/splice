@@ -232,6 +232,13 @@ class DoorRequestReplayTest {
                 put("type", "thinking")
                 put("thinking", marker)
             }
+            else -> textOf(kind.lowercaseChar(), marker)
+        }
+        return DoorToolRpc.text(if (kind.isUpperCase()) "$text\n" else text)
+    }
+
+    private fun textOf(kind: Char, marker: String): String =
+        when (kind) {
             'r' -> "<system-reminder>report $marker</system-reminder>"
             'c' -> "This session is being continued from a previous conversation that ran out of context. $marker"
             '!' -> "[This turn ended before it finished.]\n"
@@ -239,6 +246,4 @@ class DoorRequestReplayTest {
             't' -> "  $marker  "
             else -> error("unknown block")
         }
-        return DoorToolRpc.text(if (kind.isUpperCase()) "$text\n" else text)
-    }
 }

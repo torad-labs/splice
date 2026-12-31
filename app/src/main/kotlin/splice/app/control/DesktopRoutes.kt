@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
@@ -209,7 +210,7 @@ internal class DesktopRoutes(
 
     /** The session a request names, or null once a request that names none is answered. */
     private suspend fun sessionOf(call: ApplicationCall): String? {
-        val session = call.request.queryParameters["session"]?.trim().orEmpty()
+        val session = call.request.queryParameters[SESSION_FIELD]?.trim().orEmpty()
         if (session.isNotEmpty()) return session
         JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
         return null
@@ -222,15 +223,7 @@ internal class DesktopRoutes(
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
-        val intent = if (body != null && ("gatewaySignature" in body || "session" in body || "priority" in body)) {
-            SteerIntent(
-                JsonScalars.str(body, "session").orEmpty(),
-                JsonScalars.str(body, "priority").orEmpty(),
-                JsonScalars.str(body, "gatewaySignature").orEmpty(),
-            )
-        } else {
-            null
-        }
+        val intent = SteerWire.intent(body)
         when (val result = steer.submit(target, id, text, signature, intent)) {
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
@@ -240,7 +233,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
-                    if (result.gateway) put("gateway", true)
+                    SteerWire.owner(this, result.gateway)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -257,7 +250,7 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
-                    if (result.gateway) put("gateway", true)
+                    SteerWire.owner(this, result.gateway)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
@@ -292,7 +285,7 @@ internal class DesktopRoutes(
                 put("id", found.id)
                 put(STEER_KEY_TARGET, found.target)
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
-                if (found.gateway) put("gateway", true)
+                SteerWire.owner(this, found.gateway)
             }.toString(),
         ).send(call)
     }
@@ -304,7 +297,7 @@ internal class DesktopRoutes(
             ControlBodies.errorJson(NOT_OPEN),
         ).send(call)
         val body = jsonBody.parse(call)
-        val session = JsonScalars.str(body, "session").orEmpty()
+        val session = JsonScalars.str(body, SESSION_FIELD).orEmpty()
         val turn = JsonScalars.str(body, "turn").orEmpty()
         if (session.isBlank() || turn.isBlank()) {
             val error = ControlBodies.errorJson("session and turn are required")
@@ -449,3 +442,21 @@ private const val STEER_POLL_DEFAULT_MS = 25_000L
 private const val STEER_KEY_TARGET = "target"
 private const val STEER_KEY_STATUS = "status"
 private const val STEER_KEY_DELIVERY = "delivery"
+
+private const val SESSION_FIELD = "session"
+
+private object SteerWire {
+    fun intent(body: JsonObject?): SteerIntent? {
+        if (body == null) return null
+        if (body.keys.none { it in setOf("gatewaySignature", SESSION_FIELD, "priority") }) return null
+        return SteerIntent(
+            JsonScalars.str(body, SESSION_FIELD).orEmpty(),
+            JsonScalars.str(body, "priority").orEmpty(),
+            JsonScalars.str(body, "gatewaySignature").orEmpty(),
+        )
+    }
+
+    fun owner(body: JsonObjectBuilder, gateway: Boolean) {
+        if (gateway) body.put("gateway", true)
+    }
+}

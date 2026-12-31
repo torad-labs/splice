@@ -14,7 +14,8 @@ public class DoorInput internal constructor(internal val session: String) {
     /** Reserve one delivery only after its durable receipt has been claimed. No second queue. */
     public fun offer(id: String, text: String, now: Boolean, receipt: DoorInputReceipt): Boolean =
         synchronized(lock) {
-            if (!open || pending != null || submitted?.id == id) return false
+            if (!open || pending != null) return false
+            if (submitted?.id == id) return false
             pending = Delivery(id, text, receipt)
             if (now) wake.complete(Unit)
             true
@@ -67,7 +68,7 @@ public class DoorInput internal constructor(internal val session: String) {
         }
     }
 
-    private class Delivery(val id: String, val text: String, val receipt: DoorInputReceipt)
+    private data class Delivery(val id: String, val text: String, val receipt: DoorInputReceipt)
 }
 
 /** An ACP acknowledgement, a proven non-send, or loss of proof after a write. */

@@ -21,6 +21,7 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
+import splice.core.client.SESSION_HEADER
 import splice.core.testing.TestPorts
 import java.net.URI
 import java.net.http.HttpClient
@@ -61,12 +62,19 @@ class TeamDoorDaemonTest {
         }
     }
 
-    private fun door(path: String, body: String?, key: String?, tag: String? = null): HttpResponse<String> {
+    private fun door(
+        path: String,
+        body: String?,
+        key: String?,
+        tag: String? = null,
+        session: String? = null,
+    ): HttpResponse<String> {
         val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
         val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/door/v1/$path"))
             .method(if (body == null) "GET" else "POST", publisher)
             .header("Content-Type", "application/json")
         key?.let { request.header("Authorization", "Bearer $it") }
+        session?.let { request.header(SESSION_HEADER, it) }
         tag?.let { request.header("x-team-tag", it) }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
     }
@@ -79,6 +87,22 @@ class TeamDoorDaemonTest {
     private fun models(key: String): List<String> =
         json.parseToJsonElement(door("models", null, key).body()).jsonObject.getValue("data").jsonArray
             .map { it.jsonObject.getValue("id").jsonPrimitive.content }
+
+    @Test
+    fun `team members sharing a session header cannot move each other with sends or denied requests`() {
+        fun send(model: String, key: String, text: String): HttpResponse<String> {
+            val body = """{"model":"$model","max_tokens":32,"messages":[{"role":"user","content":"$text"}]}"""
+            return door("messages", body, key, session = "same-team-header")
+        }
+
+        assertEquals(200, send("claude-beta--beta-1", everything, "first").statusCode())
+        assertEquals(200, send("claude-alpha--alpha-1", alphaOnly, "second").statusCode())
+        val betaTurn = send("haiku", everything, "third")
+        assertEquals(403, send("claude-beta--beta-1", alphaOnly, "fourth").statusCode())
+        val alphaTurn = send("haiku", alphaOnly, "fifth")
+        assertTrue("beta-ok" in betaTurn.body(), betaTurn.body())
+        assertTrue("alpha-ok" in alphaTurn.body(), alphaTurn.body())
+    }
 
     @Test
     fun `a person with no allowlist is served on every provider the server serves, with no head`() {

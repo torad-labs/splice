@@ -57,8 +57,8 @@ function phone(window = false) {
   const view = (details: object) => writeFileSync(screen, JSON.stringify({ focus: "editor", draft: "", ...details }));
   const shown = () => JSON.parse(readFileSync(screen, "utf8"));
   view({ page: "other" });
-  const run = (act?: object, port?: number, flags = window ? [] : ["--now"], requestId = id) => {
-    const raw = act ? JSON.stringify(act) : words;
+  const run = (act?: object, port?: number, flags = window ? [] : ["--now"], requestId = id, body = words) => {
+    const raw = act ? JSON.stringify(act) : body;
     const version = act ? "splice-cowork/act/v1" : flags.includes("--window-only") ? "splice-cowork/window/v1" : "splice-cowork/v1";
     const signature = sign(null, Buffer.from(JSON.stringify([version, target, requestId, raw])), privateKey).toString("base64");
     const args = ["--preload", preload, join(import.meta.dir, "main.ts"), act ? "act" : "bridge", target, "--id=" + requestId, ...flags];
@@ -67,7 +67,7 @@ function phone(window = false) {
       SPLICE_CONTROL_PORT: String(port ?? 0), SPLICE_KEY_HOLD_CMD: join(root, "key-hold"),
       BUN: process.execPath, FAKE: join(import.meta.dir, "test", "desktop.js"),
     } });
-    child.stdin.end(JSON.stringify(act ? { act: raw, signature } : { text: words, signature }));
+    child.stdin.end(JSON.stringify(act ? { act: raw, signature } : { text: body, signature }));
     let error = "";
     child.stderr.on("data", b => { error += b; });
     const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -524,3 +524,27 @@ for (const fault of [409, 503]) {
     rig.untouched();
   });
 }
+
+linux("the gateway receives signed multiline input before any composer normalization", async () => {
+  const rig = phone();
+  rig.log(start("first"));
+  rig.view({ page: "target", editable: true });
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const exact = "  first\r\n    second  \n";
+  const attempts: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      if (req.method === "GET") return Response.json({ id, target, delivery: "entered" });
+      attempts.push((await req.json() as { text: string }).text);
+      return Response.json({ id, target, delivery: "handed" });
+    },
+  });
+  clean.push(() => server.stop(true));
+  const next = rig.run(undefined, server.port, ["--now"], id, exact);
+  expect(await next()).toMatchObject({ id, status: "waiting", reason: expect.stringContaining("Splice has") });
+  expect(attempts).toEqual([exact]);
+  rig.log({ ...message, message: { content: exact } }, start("reply"));
+  expect(await next()).toMatchObject({ id, status: "delivered", uuid: "reply" });
+  rig.untouched();
+});

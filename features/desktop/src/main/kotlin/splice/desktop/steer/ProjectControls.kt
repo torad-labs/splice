@@ -60,6 +60,7 @@ public data class ProjectControlStatus(
     val status: String,
     val turn: String? = null,
     val stop: ProjectStop? = null,
+    val gatewayTurn: String? = null,
 ) : ProjectResult()
 
 @Serializable

@@ -155,8 +155,12 @@ internal class DoorToolBridge(
     fun isCallPending(mailbox: PromptMailbox, callId: String): Boolean =
         registry.isCallPending(mailbox, callId)
 
-    fun deliverResults(mailbox: PromptMailbox, ask: DoorAgyAsk, journal: DoorToolJournal) =
-        registry.deliverResults(mailbox, ask, journal)
+    fun deliverResults(
+        mailbox: PromptMailbox,
+        ask: DoorAgyAsk,
+        journal: DoorToolJournal,
+        updateContext: Runnable = Runnable {},
+    ): Boolean = registry.deliverResults(mailbox, ask, journal, updateContext)
 
     fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int =
         registry.supplyResults(mailbox, results)
@@ -345,7 +349,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {
-        // A parallel follow-up can repeat earlier answers, but a foreign result needs a fresh prompt.
+        // A parallel follow-up may repeat previously answered IDs from this mailbox.
         val relevant = mailbox.desktop.isNotEmpty() || results.any { pending[it.toolUseId]?.owner === mailbox }
         relevant && results.isNotEmpty() &&
             results.all { it.toolUseId in mailbox.answered || pending[it.toolUseId]?.owner === mailbox }
@@ -355,17 +359,29 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         pending[callId]?.owner === mailbox
     }
 
+    private fun accepts(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean {
+        if (activePrompt !== mailbox || !mailbox.open || mailbox.desktop.isEmpty()) return false
+        return results.isNotEmpty() && results.all { it.toolUseId in mailbox.desktop || it.toolUseId in mailbox.answered }
+    }
+
     /** Timeout must not remove an ID between choosing the correction's recipient, making the
      * receipt durable and completing the call. Only this session's MCP handlers share the lock. */
-    fun deliverResults(mailbox: PromptMailbox, ask: DoorAgyAsk, journal: DoorToolJournal) {
+    fun deliverResults(
+        mailbox: PromptMailbox,
+        ask: DoorAgyAsk,
+        journal: DoorToolJournal,
+        updateContext: Runnable,
+    ): Boolean {
         synchronized(stateLock) {
+            if (!accepts(mailbox, ask.trailingToolResults)) return false
             val callback = DoorDigests().of(ask.transcript.said)
-            if (!mailbox.callbacks.add(callback)) return
+            if (!mailbox.callbacks.add(callback)) return true
+            updateContext.run()
             val results = ask.pendingResults(mailbox.desktop)
             if (ask.besideResults.isNotEmpty()) {
                 journal.queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
             }
-            if (results.isEmpty()) return
+            if (results.isEmpty()) return true
             journal.finish(results)
             // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
             if (results.size == mailbox.desktop.size) {
@@ -376,6 +392,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             } else {
                 supplyResults(mailbox, results)
             }
+            return true
         }
     }
 

@@ -114,7 +114,7 @@ internal class DesktopSession(
     /** One message agy wrote. */
     override fun agy(message: JsonObject) {
         val active = state.session
-        when (val incoming = acp.classify(message)) {
+        when (val incoming = acp.classify(message, active?.id)) {
             is AcpIncoming.Update -> update(incoming.update)
             is AcpIncoming.Ignore -> Unit
             is AcpIncoming.Permission -> active?.let {

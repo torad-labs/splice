@@ -51,6 +51,7 @@ private class PendingTeardown(
 internal class DoorAgySessionState(
     private val bridge: DoorToolBridge,
     private val log: LogSink,
+    private val retireIdle: Runnable,
 ) {
     private val lock = Any()
     private var scratch: AgyScratch? = null
@@ -58,6 +59,7 @@ internal class DoorAgySessionState(
     private var session: AgySession? = null
     private var mcpApplied: Boolean = false
     private var activePrompt: ActivePrompt? = null
+    private var port: DoorInput? = null
 
     /** What agy's session holds: the conversation of the last turn it completed, with its own answer; empty before
      *  the first. */
@@ -69,6 +71,23 @@ internal class DoorAgySessionState(
 
     /** True once no further turn can run here: a turn left agy unusable, or agy ended by itself, even between turns. */
     val dead: Boolean get() = synchronized(lock) { unusable || session?.ended == true }
+
+    val input: DoorInput? get() = synchronized(lock) { port }
+
+    /** A matching tool callback borrows the original port. A warm conversation with no
+     * outstanding prompt starts a new turn even when the CLI session is unchanged. */
+    fun reserveInput(client: String?) = synchronized(lock) {
+        if (!dead && activePrompt == null) port = client?.let(::DoorInput)
+    }
+
+    /** Detach before returning the pool slot. Receipt listeners may re-enter the gateway. */
+    fun responseFinished() {
+        val finished = synchronized(lock) {
+            if (!dead && activePrompt != null) return
+            port.also { port = null }
+        }
+        finished?.close()
+    }
 
     fun isClosed(): Boolean = synchronized(lock) { closed }
 
@@ -108,10 +127,20 @@ internal class DoorAgySessionState(
     }
 
     fun close(): Boolean {
+        val finished: DoorInput?
         val teardown = synchronized(lock) {
             closed = true
             unusable = true
+            finished = port
+            port = null
             takeTeardownLocked(removeScratch = !turnRunning)
+        }
+        if (finished != null) {
+            HandledFailures.recordResult(
+                Cancellables.runCatchingBestEffort { finished.close() },
+                "antigravity.door_session.close_input",
+                log,
+            )
         }
         return teardown.run(bridge, log)
     }
@@ -145,17 +174,26 @@ internal class DoorAgySessionState(
         return accepted
     }
 
-    fun publishSession(opened: AgySession, applied: Boolean, resumed: List<String> = emptyList()): Boolean =
-        synchronized(lock) {
-            if (closed) {
-                false
-            } else {
-                heard = resumed
-                session = opened
-                mcpApplied = applied
-                true
-            }
+    fun publishSession(opened: AgySession, applied: Boolean, resumed: List<String> = emptyList()): Boolean {
+        val child = synchronized(lock) {
+            if (closed) return false
+            heard = resumed
+            session = opened
+            mcpApplied = applied
+            connection
         }
+        // A child can die while the client owns a tool and no driver is reading EOF.
+        // Watch only a successfully opened session, never the discarded keyring probe.
+        child?.afterExit {
+            val retire = synchronized(lock) {
+                if (session !== opened) return@afterExit
+                unusable = true
+                !turnRunning && activePrompt != null
+            }
+            if (retire) retireIdle.run()
+        }
+        return true
+    }
 
     fun publishPrompt(prompt: ActivePrompt): Boolean = synchronized(lock) {
         if (closed) {

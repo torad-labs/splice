@@ -3,6 +3,7 @@ package splice.provider.antigravity
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonScalars
 
 /** One classified incoming ACP message. */
@@ -23,25 +24,31 @@ internal data class AcpResult(
 
 /** ONE dispatcher for the ACP methods both agy sessions read. */
 internal class AcpDispatch {
-    fun classify(msg: JsonObject): AcpIncoming {
+    fun classify(msg: JsonObject, session: String?): AcpIncoming {
         val method = JsonScalars.str(msg, "method")
-        if (method == "session/update") return update(msg)
+        if (method == "session/update") return update(msg, session)
         val id = msg["id"] ?: return AcpIncoming.Ignore
         if (method == null) return answer(msg)
-        return classifyMethod(method, id, msg)
+        return classifyMethod(method, id, msg, session)
     }
 
-    private fun update(msg: JsonObject): AcpIncoming {
+    // Older children omit the envelope ID. An explicit ID is authoritative before any text,
+    // usage, permission or delivery proof reaches the active turn.
+    private fun belongs(params: JsonObject, session: String?): Boolean =
+        "sessionId" !in params || (session != null && params["sessionId"] == JsonPrimitive(session))
+
+    private fun update(msg: JsonObject, session: String?): AcpIncoming {
         val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
+        if (!belongs(params, session)) return AcpIncoming.Ignore
         return (params["update"] as? JsonObject)?.let(AcpIncoming::Update) ?: AcpIncoming.Ignore
     }
 
     private fun answer(msg: JsonObject): AcpIncoming =
         JsonScalars.long(msg, "id")?.let { AcpIncoming.Answer(it, msg) } ?: AcpIncoming.Ignore
 
-    private fun classifyMethod(method: String, id: JsonElement, msg: JsonObject): AcpIncoming {
+    private fun classifyMethod(method: String, id: JsonElement, msg: JsonObject, session: String?): AcpIncoming {
         val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
-        return if (method == "session/request_permission") {
+        return if (method == "session/request_permission" && belongs(params, session)) {
             AcpIncoming.Permission(id, params)
         } else {
             AcpIncoming.Refused(id, method, params)

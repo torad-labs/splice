@@ -131,7 +131,8 @@ public class AntigravityDoorEngine(
     public fun inputFor(session: String): DoorInput? = inputsFor(session).singleOrNull()
 
     public fun inputsFor(session: String): List<DoorInput> = synchronized(poolLock) {
-        sessions.values.asSequence().filter { it.inFlight == 1 && !it.retired }
+        // A paused prompt has no HTTP reader, but still owns its signed corrections.
+        sessions.values.asSequence().filterNot { it.isDisposable() }
             .mapNotNull { it.session.input }.filter { it.session == session }.toList()
     }
 
@@ -195,7 +196,7 @@ public class AntigravityDoorEngine(
             respond(entry.session.dispatch(ask))
         } finally {
             try {
-                entry.session.input?.close()
+                entry.session.responseFinished()
             } finally {
                 release(ask.conversationKey, entry)
             }

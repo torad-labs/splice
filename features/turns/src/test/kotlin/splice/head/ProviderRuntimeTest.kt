@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -66,6 +68,7 @@ class ProviderRuntimeTest {
         runtime: ProviderRuntime,
         turn: GatewayTurn,
         extra: Map<String, String> = emptyMap(),
+        count: Boolean = false,
     ): Answer {
         var answer: Answer? = null
         testApplication {
@@ -75,7 +78,7 @@ class ProviderRuntimeTest {
             routing {
                 post("/v1/messages") {
                     try {
-                        runtime.serve(call, turn)
+                        if (count) runtime.countTokens(call, turn) else runtime.serve(call, turn)
                     } finally {
                         returned.complete(Unit)
                     }
@@ -101,6 +104,33 @@ class ProviderRuntimeTest {
             val leaked = request.headers.filterValues { gatewayKey in it }.keys
             assertTrue(leaked.isEmpty(), "the gateway's key rode upstream in $leaked")
             assertFalse(gatewayKey in request.body, "the gateway's key rode upstream in the body")
+        }
+    }
+
+    private class Parsed(private val source: JsonObject) : Map<String, JsonElement> by source {
+        var read = false
+            private set
+
+        override fun get(key: String): JsonElement? {
+            if (key == "messages") read = true
+            return source[key]
+        }
+    }
+
+    @Test
+    fun `gateway count consumes the admitted object and still observes the byte cap`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp) {
+            val bytes = chatTurn("claude")
+            val parsed = Parsed(Json.parseToJsonElement(bytes.body.decodeToString()).jsonObject)
+            val structured = GatewayTurn(bytes.body, "claude", null, read = GatewayRead(request = JsonObject(parsed)))
+            val runtime = headless.chat(maxRequestBytes = bytes.body.size).runtime
+            val small = headless.chat(maxRequestBytes = bytes.body.size - 1).runtime
+            assertEquals(413, post(small, structured, count = true).status)
+            assertFalse(parsed.read, "byte cap must run before the request is used")
+            val count = post(runtime, structured, count = true)
+            assertEquals(200, count.status, count.text)
+            assertEquals(post(runtime, bytes, count = true).text, count.text)
+            assertTrue(parsed.read, "count decoded the gateway request a second time")
         }
     }
 

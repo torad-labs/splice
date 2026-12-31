@@ -19,5 +19,5 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["../../plays/protocol/verify.ts", "index.ts", "src/**/*.ts", "test/**/*.ts"]
+  "include": ["../../plays/protocol/verify.ts", "../../plays/protocol/delivery.test.ts", "index.ts", "src/**/*.ts", "test/**/*.ts"]
 }

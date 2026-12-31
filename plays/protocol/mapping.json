@@ -35,6 +35,373 @@
     "acp": ["session/cancel", "session/prompt"],
     "delivery": ["handed", "entered", "missed", "not_active", "unknown"]
   },
+  "splice": {
+    "externalHarness": {
+      "interrupt": "The optional external ACP harness cancels active work. UUID-scoped send_now promotion is unsupported there. Use the signed gateway route for a pending gateway ID."
+    },
+    "encoding": "Ed25519 over the compact UTF-8 JSON array of strings starting with the domain key, followed by these ordered values. Preserve whitespace and line endings. Encode version and choice as decimal strings, absent choice or turn as empty strings. Retain both reserved empty strings.",
+    "signatures": {
+      "splice-cowork/v1": ["target","id","text"],
+      "splice-cowork/v2": ["target","session","id","text","priority"],
+      "splice-cowork/v3": ["target","session","id","text","priority","gatewayTurn"],
+      "splice-project/v1": ["action","space","target","session","id","text"],
+      "splice-project-card/v1": ["action","space","target","session","id","text","card.id","card.revision","card.kind","card.choice"],
+      "splice-project-control/v1": ["action","chat.space","chat.target","chat.session","id","turn","version","",""]
+    },
+    "routes": {
+      "POST /api/desktop/steer": {
+        "auth": "MANAGEMENT",
+        "owner": "DesktopSteer",
+        "effect": "Claim before publication. Legacy v1 targets a native poll and cannot select a gateway owner. Bound v2 captures the unique gateway turn. Signed v3 pins that turn explicitly. Only unpinned v2 next or now may fall through to a registered native poll when no gateway port or prior claim exists.",
+        "recovery": "Reconcile the same ID after a lost response, handed or unknown. After an ambiguous 409 or startup 503, retain the same signed request for retry across restart. Independently entered matching words cannot acknowledge a rejected attempt. Promote pending gateway input with now under the same ID. A separate send gets a new ID.",
+        "request": {
+          "target": "Original Desktop destination",
+          "id": "Public message ID",
+          "text": "Exact signed words including indentation and line endings",
+          "signature": "Base64 v1 signature required for sends, optional for authenticated withdrawal",
+          "session": "Required CLI binding for v2 and v3",
+          "priority": "next queues, now promotes pending input, withdraw releases only unclaimed input",
+          "gatewaySignature": "Base64 v2 or v3 signature including priority, required for gateway intent",
+          "gatewayTurn": "Nonblank v3 turn pin from project-control, gateway only"
+        },
+        "response": {
+          "status": "handed, duplicate, not_active or ambiguous",
+          "delivery": "handed, entered, missed, unknown or not_active",
+          "id": "Public message ID",
+          "target": "Original Desktop destination",
+          "aliases": "Matched recipient identities on handoff",
+          "gateway": "True identifies the gateway path, including ambiguous ownership",
+          "effect": "Optional port effect next, now, claimed or unchanged. Only a receipt proves entry.",
+          "error": "Rejection reason including mismatched ID reuse"
+        },
+        "tests": [
+          "exact",
+          "phoneMultiline",
+          "phoneConflict",
+          "phoneAmbiguous",
+          "conflict",
+          "mixed",
+          "ticket",
+          "ambiguous",
+          "paused",
+          "exclusive",
+          "force",
+          "duplicate"
+        ],
+        "conflicts": {
+          "ambiguous": {
+            "match": {
+              "status": "ambiguous",
+              "gateway": true
+            },
+            "action": "HTTP 409. Keep the same ID and signed bytes. For v1, even one gateway owner blocks native delivery. Wait until none owns the destination. For v2 or v3, wait for a unique eligible gateway owner and honor any signed turn pin. Never bypass ambiguity through the window."
+          },
+          "idConflict": {
+            "match": {
+              "error": "string"
+            },
+            "action": "HTTP 409 for a conflicting claim. Inspect the original receipt. Keep this ID blocked across restart and idle transitions. Use a new ID only for a separate send."
+          }
+        }
+      },
+      "GET /api/desktop/steer/{id}": {
+        "auth": "MANAGEMENT",
+        "owner": "DesktopSteer",
+        "effect": "Read delivery without consuming the claim. Entry proves input acceptance only.",
+        "recovery": "Poll the same ID after silence. A 404 supplies no proof of nonexecution.",
+        "request": {
+          "id": "Path parameter for the public ID"
+        },
+        "response": {
+          "id": "Public message ID",
+          "target": "Original Desktop destination",
+          "delivery": "handed, entered, missed, unknown or not_active",
+          "gateway": "True identifies the gateway path, including ambiguous ownership"
+        },
+        "tests": [
+          "entry",
+          "mixed",
+          "idle"
+        ]
+      },
+      "GET /hooks/steer/next": {
+        "auth": "SESSION",
+        "owner": "DesktopSteer",
+        "effect": "Long poll for one message or an exact native stop. An empty poll returns 204.",
+        "recovery": "Return the attempt ticket unchanged to receipt. Report a stop through project events instead.",
+        "request": {
+          "session": "Registered CLI session in query",
+          "turn": "Optional native turn for a process-bound poll",
+          "timeout_ms": "Optional wait in milliseconds, bounded to 50–30000, default 25000"
+        },
+        "response": {
+          "stopTurn": "Exclusive stop instruction for the named turn",
+          "id": "Opaque delivery ticket or legacy ID",
+          "text": "Exact message content",
+          "asUser": "True for signed human input, false for peer mail",
+          "confirmation": "Optional bound target, card and step for validation"
+        },
+        "tests": [
+          "entry",
+          "ticket",
+          "stop"
+        ]
+      },
+      "POST /hooks/steer/receipt": {
+        "auth": "SESSION",
+        "owner": "DesktopSteer",
+        "effect": "Record native input proof. Project tickets go to ProjectInbox. Gateway proof belongs to its provider.",
+        "recovery": "Preserve the same ticket on late proof. Unknown keeps the operation uncertain. A rejected ticket returns 404.",
+        "request": {
+          "id": "Attempt ID exactly as returned by next",
+          "status": "entered confirms input, missed reports no entry, unknown leaves outcome open"
+        },
+        "response": {
+          "ok": "True for an accepted report"
+        },
+        "tests": [
+          "entry",
+          "ticket",
+          "mixed",
+          "miss"
+        ]
+      },
+      "POST /hooks/steer/idle": {
+        "auth": "SESSION",
+        "owner": "DesktopSteer",
+        "effect": "Release only a matching poll and return 204.",
+        "recovery": "A stale turn cannot release its replacement. Idle supplies no delivery proof.",
+        "request": {
+          "session": "CLI session query parameter",
+          "turn": "Optional query matching the poll turn"
+        },
+        "response": {},
+        "tests": [
+          "idle"
+        ]
+      },
+      "POST /hooks/steer/thread": {
+        "auth": "SESSION",
+        "owner": "DesktopThreadRelay",
+        "effect": "Without id, poll for verified thread mail. With id, report dispatch. Empty polls and reports return 204.",
+        "recovery": "Wait for the target command start to prove delivery. A refusal cannot cause a second attempt on that turn.",
+        "request": {
+          "session": "Registered CLI session",
+          "turn": "Exact native turn ID",
+          "id": "Optional dispatch ID switches polling to reporting",
+          "refused": "True reports refused dispatch",
+          "timeout_ms": "Optional wait in milliseconds, bounded to 50–30000, default 25000"
+        },
+        "response": {
+          "id": "Dispatch correlation ID",
+          "thread": "Verified destination thread",
+          "text": "Thread command content"
+        },
+        "tests": [
+          "mail",
+          "refused"
+        ]
+      },
+      "POST /hooks/steer/project": {
+        "auth": "SESSION",
+        "owner": "ProjectCoordinator",
+        "effect": "Observe authenticated turn facts. Return reserved helper work or 204. An abort settles only the matching stop.",
+        "recovery": "Match token and turn. Reject stale confirmation or displaced work before dispatch.",
+        "request": {
+          "session": "Registered CLI session",
+          "turn": "Exact native turn ID",
+          "event": "start, result, finish, abort, permission, clear, ready or confirm",
+          "notice": "Prior wake notice identity",
+          "token": "Reservation token for a result",
+          "thread": "Reported helper thread identity",
+          "restarted": "Signals a restarted helper",
+          "failed": "Marks a failed helper attempt",
+          "confirmation": "Echo of target, card and optional step",
+          "displaced": "Suppresses new work after stop accounting"
+        },
+        "response": {
+          "token": "Opaque reserved operation token",
+          "thread": "Optional existing helper thread"
+        },
+        "tests": [
+          "stop",
+          "wake",
+          "withdrawn",
+          "card"
+        ]
+      },
+      "POST /api/desktop/project-control": {
+        "auth": "MANAGEMENT_KEY",
+        "owner": "ProjectControls",
+        "effect": "Read status or request Stop for the captured native turn. Stopping awaits abort proof.",
+        "recovery": "Read the same ID and turn again. A replacement turn never inherits the stop. Use gatewayTurn only for a signed gateway action.",
+        "request": {
+          "action": "status or stop",
+          "chat": "Project address with space, target and session. Ordinary Cowork uses empty space.",
+          "id": "Stop ID, empty for status",
+          "turn": "Captured turn for stop, absent for status",
+          "version": "Reserved version zero",
+          "signature": "Required signed proof for stop only"
+        },
+        "response": {
+          "status": "Control outcome including stopping, already_over or conflict",
+          "turn": "Current native turn if known",
+          "stop": "Recorded id, turn, status and requestedAt",
+          "gatewayTurn": "Optional single gateway turn for pinned v3 input"
+        },
+        "tests": [
+          "stop",
+          "cowork",
+          "paused",
+          "ambiguous"
+        ]
+      },
+      "POST /api/desktop/project-helper": {
+        "auth": "MANAGEMENT_KEY",
+        "owner": "ProjectCoordinator",
+        "effect": "Explicit management enrollment only. Opening a Project or receiving input grants no wake authority.",
+        "recovery": "Respect explicitlyOff across restart. Reuse parked helpers only after enable.",
+        "request": {
+          "action": "status, enable or disable",
+          "main": "Project address with space, target and session"
+        },
+        "response": {
+          "status": "Current helper state",
+          "thread": "Current helper identity",
+          "reason": "Optional wait reason",
+          "retryAt": "Optional retry time",
+          "threads": "Known helper thread identities",
+          "explicitlyOff": "Persisted disable even before enrollment"
+        },
+        "tests": [
+          "off",
+          "enrollment",
+          "wake"
+        ]
+      },
+      "POST /api/desktop/project-inbox": {
+        "auth": "MANAGEMENT_KEY",
+        "owner": "ProjectInbox",
+        "effect": "Enqueue signed input, hurry or cancel by original identity. An outstanding ticket prevents changing the claim.",
+        "recovery": "Keep the same ID and exact words. Only a proven miss releases an attempt for retry. Changed or withdrawn choices grant no authority.",
+        "request": {
+          "action": "send, hurry or cancel",
+          "space": "Project space identifier",
+          "target": "Original Desktop destination",
+          "session": "Registered CLI session",
+          "id": "Public message ID",
+          "text": "Original words preserved across actions",
+          "signature": "Signed Project message or card proof",
+          "card": "Optional id, revision, kind and zero-based choice for choice, absent choice for own or skip"
+        },
+        "response": {
+          "id": "Public message ID",
+          "target": "Original Desktop destination",
+          "delivery": "Queue or receipt state for this message",
+          "reason": "Optional delivery explanation",
+          "retryAt": "Optional next opportunity",
+          "card": "Optional card outcome"
+        },
+        "tests": [
+          "queued",
+          "miss",
+          "card",
+          "withdrawn",
+          "exclusive"
+        ]
+      },
+      "GET /api/desktop/project-inbox/{id}": {
+        "auth": "MANAGEMENT_KEY",
+        "owner": "ProjectInbox",
+        "effect": "Read a public status without disclosing plaintext, signature or ticket.",
+        "recovery": "Reconcile the same ID through restart. A missing receipt is inconclusive.",
+        "request": {
+          "id": "Public ID in the path"
+        },
+        "response": {
+          "id": "Public message ID",
+          "target": "Original Desktop destination",
+          "delivery": "Queue or receipt state for this message",
+          "reason": "Optional delivery explanation",
+          "retryAt": "Optional next opportunity",
+          "card": "Optional card outcome"
+        },
+        "tests": [
+          "queued",
+          "upgrade",
+          "miss"
+        ]
+      }
+    },
+    "journeys": {
+      "P13": {
+        "active": {"status":"regression","scope":"HTTP to scripted Gemini, repeated promotion to one owner.","tests":["force"]},
+        "idle": {"status":"regression","scope":"Idle poll release and resting phone reply with a simulated window.","tests":["idle","resting"]},
+        "dormant": {"status":"regression","scope":"A failed wake preserves queued work without implicit enrollment.","tests":["wake","enrollment"]},
+        "off": {"status":"regression","scope":"Explicit disable before enrollment survives restart.","tests":["off"]},
+        "cowork": {"status":"regression","scope":"Space-free Cowork Stop and legacy handoff.","tests":["cowork","exact"]},
+        "longReply": {"status":"unverified","scope":"No timed real-client delivery during a long answer.","tests":["force"]},
+        "longTool": {"status":"regression","scope":"Parallel tool pauses with a queued correction. No wall-time claim.","tests":["paused"]},
+        "attachment": {"status":"unsupported","scope":"The signed steering request has no attachment field. Ordinary model prompts use a separate transport."},
+        "draft": {"status":"regression","scope":"Linux phone fixture preserves a newer draft.","tests":["draft"]},
+        "doublePress": {"status":"regression","scope":"Concurrent submissions and repeated promotion.","tests":["duplicate","force"]}
+      },
+      "P14": {
+        "completion": {"status":"regression","scope":"Scripted external ACP harness emits one task result across idle replay.","tests":["completion"]},
+        "quiet": {"status":"regression","scope":"Progress and foreign terminal stay silent in the scripted harness.","tests":["siblings"]},
+        "sibling": {"status":"regression","scope":"Sibling task IDs remain distinct. Thread mail requires the recorded main.","tests":["siblings","mail"]},
+        "widget": {"status":"unverified","scope":"Only fallback text is exercised. Client widget rendering needs separate observation.","tests":["siblings"]},
+        "notification": {"status":"unverified","scope":"A task_notification frame does not establish a visible system notification.","tests":["completion"]}
+      },
+      "P15": {
+        "v1": {"status":"regression","scope":"Linux bridge and native HTTP fixtures preserve signed indentation and line endings.","tests":["exact","phoneMultiline"]},
+        "v2": {"status":"regression","scope":"Registered CLI and attempt ticket gate entry.","tests":["ticket"]},
+        "unknown": {"status":"regression","scope":"Uncertain v2 intent blocks a second v1 poll until late proof.","tests":["mixed"]},
+        "competingOwners": {"status":"regression","scope":"Multiple gateway owners block Stop and fallback. A native claim excludes another writer. Matching audit text cannot confirm a rejected phone attempt.","tests":["ambiguous","exclusive","phoneAmbiguous"]},
+        "idConflict": {"status":"regression","scope":"Changed signed bytes conflict after restart. The phone fixture retries the conflicting ID after the chat becomes idle without a window copy.","tests":["conflict","phoneConflict"]},
+        "legacyTicket": {"status":"regression","scope":"Old dual claim and mixed-version ticket recovery.","tests":["upgrade","mixed"]},
+        "changedCard": {"status":"regression","scope":"Revision change or withdrawal before dispatch cannot authorize a press.","tests":["card","withdrawn"]},
+        "rollback": {"status":"unverified","scope":"An older binary reading upgraded state has no end-to-end rollback proof.","tests":["upgrade","off"]}
+      },
+      "P16": {
+        "gemini": {"status":"unverified","scope":"Scripted gateway only. Correlated real client action, provider proof and render still required.","tests":["force","paused"]},
+        "gpt": {"status":"unverified","scope":"No correlated real-client GPT send, steer and stop evidence."},
+        "native": {"status":"unverified","scope":"Native poll and Stop fixtures do not establish real-client rendering.","tests":["stop","entry"]}
+      }
+    },
+    "tests": {
+      "stop": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"Stop goes only to the named turn and is not confirmed until its abort"},
+      "cowork": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"Cowork Stop binds the full local and CLI ids and survives a gateway restart"},
+      "exact": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"a legacy Cowork handoff retains the exact signed indentation and line endings"},
+      "conflict": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"a changed signed v1 payload cannot inherit a prior entry after restart"},
+      "mixed": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"a v1 retry cannot take a second poll while a prior v2 ticket remains unknown"},
+      "ticket": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"only a registered CLI gets v2 text and only its attempt can settle the public ID"},
+      "ambiguous": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"competing Gemini prompts block native Stop and signed fallback including after restart"},
+      "exclusive": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectControlsHttpTest.kt","name":"a signed native handoff excludes a competing Project claim even before receipt"},
+      "entry": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopSteerHttpTest.kt","name":"signed steer hands to live mod, records entered receipt, and stores only digests on disk"},
+      "idle": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopSteerHttpTest.kt","name":"idle cancels waiter immediately and not_active leaves nothing pending for later polls"},
+      "duplicate": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopSteerHttpTest.kt","name":"the same message sent twice at once is given to one poll only"},
+      "upgrade": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectInboxHttpTest.kt","name":"an old dual claim cannot replay or hide a newer message after upgrade"},
+      "queued": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectInboxHttpTest.kt","name":"queued words survive restart with stable priority and cancellation even before a delayed send"},
+      "miss": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectInboxHttpTest.kt","name":"overlapping daemons claim once and only a proven miss unlocks another attempt"},
+      "off": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectHelperHttpTest.kt","name":"explicit Off before enrollment survives restart without waking the main"},
+      "enrollment": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectHelperHttpTest.kt","name":"neither opening a Project nor signed input starts a helper without management enrollment"},
+      "wake": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectHelperHttpTest.kt","name":"a crash during the wake names the registered helper and preserves the queued message"},
+      "card": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectHelperHttpTest.kt","name":"tampered choices and stale revisions cannot obtain a ticket and desk presses win before claim"},
+      "withdrawn": {"file":"app/src/test/kotlin/splice/app/desktop/ProjectHelperHttpTest.kt","name":"a desk press between ready and dispatch can neither steer nor close"},
+      "mail": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopThreadRelayHttpTest.kt","name":"only the recorded main can dispatch verified mail and only the target command start delivers it"},
+      "refused": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopThreadRelayHttpTest.kt","name":"recovered thread mail survives refusal without retry on the same turn or bypassing an unverified row"},
+      "force": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"one phone message and repeated Send now interrupt the running Project without another owner"},
+      "paused": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn"},
+      "completion": {"file":"integrations/providers/antigravity/src/test/kotlin/splice/provider/antigravity/DesktopCompletionDeliveryTest.kt","name":"replayed idle child receipt cannot reopen the pane or repeat its result during the next prompt"},
+      "siblings": {"file":"integrations/providers/antigravity/src/test/kotlin/splice/provider/antigravity/DesktopCompletionDeliveryTest.kt","name":"idle progress and foreign terminal stay quiet while siblings finish and an explicit new call reuses an id"},
+      "phoneMultiline": {"file":"tools/cowork/phone.test.ts","name":"the gateway receives signed multiline input before any composer normalization"},
+      "phoneConflict": {"file":"tools/cowork/phone.test.ts","name":"a conflicting steering ID stays blocked when the same bridge retries in an idle chat"},
+      "phoneAmbiguous": {"file":"tools/cowork/phone.test.ts","name":"matching words during an ambiguous POST cannot acknowledge an unaccepted phone message"},
+      "draft": {"file":"tools/cowork/phone.test.ts","name":"Enter followed by a new draft as the loan expires never sends or clears the new draft"},
+      "resting": {"file":"tools/cowork/phone.test.ts","name":"a resting phone reply preserves a draft and reconciles Enter during the paste"}
+    }
+  },
   "messages": {
     "user": {
       "owner": "session",

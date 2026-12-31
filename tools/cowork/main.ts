@@ -2,7 +2,7 @@
 // Reach a Desktop-owned session through Desktop, never by writing to a transcript or resuming a second CLI.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { createInterface } from "node:readline";
@@ -291,7 +291,15 @@ async function steer(message: Bridge, statusOnly: boolean): Promise<Delivery> {
     redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
-  if (response.status === 409) throw new SteerConflict("This ID already names another message. Use a new ID.");
+  if (!statusOnly && response.status === 409) {
+    const reply = await response.json() as { status?: string; id?: string; target?: string; gateway?: boolean; error?: string };
+    if (reply.status === "ambiguous" && reply.id === message.id && reply.target === message.target && reply.gateway === true) {
+      throw new SteerUnavailable("This signature cannot choose the active gateway turn. Retrying with the same ID");
+    }
+    if (!reply.status && typeof reply.error === "string") {
+      throw new SteerConflict("This ID already names another message. Check its receipt before starting a separate send.");
+    }
+  }
   if (!statusOnly && [401, 403, 404, 503].includes(response.status)) {
     throw new SteerUnavailable("Waiting for the signed reply service (HTTP " + response.status + ")");
   }
@@ -592,9 +600,23 @@ async function main() {
     if (act && (act.kind !== "reply" || act.request)) return took(act, since(chat.audit, start)) ? { status: "delivered" } : undefined;
     return receipt(chat.audit, start, words, uuid, card && card.body + card.address);
   };
-  const follow = async () => {
+  // The existing receipt is also the crash boundary. Only an explicit rejection is retryable.
+  // An old record or a crash during a possible submission still requires audit reconciliation.
+  const saveAttempt = (start: number, status?: "retry-signed" | "conflict") => {
+    const tmp = record + "." + process.pid;
+    writeFileSync(tmp, JSON.stringify({ hash, start, status }), { mode: 0o600 });
+    renameSync(tmp, record);
+  };
+  const prior = () => {
     const old = JSON.parse(readFileSync(record, "utf8"));
-    if (old.hash !== hash) throw Error("This ID already names another message. Use a new ID.");
+    if (old.hash !== hash || old.status === "conflict") {
+      throw new SteerConflict("This ID already names another message. Check its receipt before starting a separate send.");
+    }
+    return old;
+  };
+  const follow = async () => {
+    const old = prior();
+    if (old.status === "retry-signed") throw Error("Retry the original signed message with the same ID.");
     const look = seen(old.start, text, old.uuid);
     if (old.status === "delivered") return report({ uuid: old.uuid, status: old.status });
     await confirm(chat.audit, look, event => {
@@ -602,7 +624,7 @@ async function main() {
       report(event);
     });
   };
-  if (existsSync(record)) return follow();
+  if (existsSync(record) && prior().status !== "retry-signed") return follow();
   const desktopPid = () => {
     const candidate = currentPid(join(profile, "SingletonLock"));
     return candidate && existsSync("/proc/" + candidate) && realpathSync("/proc/" + candidate + "/exe") === realpathSync(desktop) ? candidate : 0;
@@ -738,7 +760,7 @@ async function main() {
         return "waits";
       }
       if (blockedTurn()) return "busy";
-      if (!windowOnly && !missed && Date.now() >= nextSteer && running && bridge.text.trim() === text &&
+      if (!windowOnly && !missed && Date.now() >= nextSteer && running &&
           existsSync(join(spliceStateDir(), "mgmt-key"))) return "steer";
     }
     pid = desktopPid();
@@ -768,13 +790,14 @@ async function main() {
           delivery = await steer(message, delivery === "handed");
         } catch (error) {
           if (error instanceof SteerConflict) {
-            unlinkSync(record);
+            saveAttempt(offset, "conflict");
             throw error;
           }
           if (error instanceof SteerUnavailable || (!delivery && (error as NodeJS.ErrnoException).code === "ECONNREFUSED")) {
+            saveAttempt(offset, "retry-signed");
             says(error instanceof SteerUnavailable ? error.message : "Waiting for Splice to accept the signed reply");
-            nextSteer = Date.now() + 5000;
-            return false;
+            await Bun.sleep(1000);
+            return "retry";
           }
           says("Signed reply unconfirmed: " + (error as Error).message + " Waiting for Desktop's log; not sending it again.");
           delivery = "unknown";
@@ -939,11 +962,22 @@ async function main() {
       }
     };
     try {
-      // Another run of this same request was ahead of this one.
-      if (existsSync(record)) break;
+      // Claim retries under the same composer lock as first attempts, never across a network wait.
+      const retry = existsSync(record);
+      if (retry && (prior().status !== "retry-signed" || !bridge || windowOnly)) break;
       shared.at = at;
       switched = false;
-      const route = await phoneRoute();
+      const route = retry ? "steer" : await phoneRoute();
+      if (route === "steer") {
+        // A rejected POST cannot own matching words typed independently before this attempt.
+        const offset = statSync(chat.audit).size;
+        saveAttempt(offset);
+        release();
+        const outcome = await awaitPhone(offset, bridge);
+        if (outcome === true) break;
+        if (outcome !== "retry") unlinkSync(record);
+        continue;
+      }
       if (route === "busy") return report({ status: "busy", turn: running });
       if (route === "gone") return report({ status: "gone" });
       if (route === "waits") {
@@ -1081,12 +1115,6 @@ async function main() {
       if (start === undefined) {
         start = statSync(chat.audit).size;
         writeFileSync(record, JSON.stringify({ hash, start }), { mode: 0o600, flag: "wx" });
-      }
-      if (route === "steer") {
-        release();
-        if (await awaitPhone(start, bridge)) break;
-        unlinkSync(record);
-        continue;
       }
       if (route === "window" && !press) unlinkSync(typing);
       const ended = await ui(press ? "press" : verifiedReference ? "submit-reference" : "submit");

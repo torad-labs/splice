@@ -106,6 +106,7 @@ internal class AgyTurn(
      *  turns while a background subagent was still running). */
     fun closeOpenSubagents() {
         openSubagents.keys.toList().forEach { id ->
+            outlived.remove(id)
             openSubagents.remove(id)
             out(taskFrames.notification(id, TASK_STOPPED, ""))
         }
@@ -124,7 +125,11 @@ internal class AgyTurn(
     private fun tool(call: JsonObject) {
         val id = JsonScalars.str(call, "toolCallId") ?: return
         if (id !in tools) {
-            if (id in outlived && JsonScalars.str(call, "sessionUpdate") == "tool_call_update") return afterTurn(call)
+            // A terminal update can only close an existing call. Replayed completions after
+            // turn end cannot synthesize a start or claim an ID from the next prompt.
+            val update = JsonScalars.str(call, "sessionUpdate") == "tool_call_update"
+            val needsStart = id in outlived || ending(call) != null
+            if (update && needsStart) return afterTurn(call)
             started(id, call)
         }
         val status = ending(call) ?: return
@@ -145,6 +150,7 @@ internal class AgyTurn(
     }
 
     private fun started(id: String, call: JsonObject): ToolCard {
+        outlived.remove(id)
         val card = cards.of(call)
         tools[id] = card
         draw.toolUse(id, card)

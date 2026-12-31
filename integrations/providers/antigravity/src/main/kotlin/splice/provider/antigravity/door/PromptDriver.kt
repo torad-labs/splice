@@ -27,7 +27,7 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
         }
 
     fun unconfirmed(): DoorAgyTurnResult.Failed = DoorAgyTurnResult.Failed(
-        "Gemini did not confirm all input. Delivery is uncertain. Splice kept the request for recovery.",
+        "Delivery is uncertain because Gemini did not confirm all input. Splice kept the request for recovery.",
         invalidRequest = true,
     )
 
@@ -113,7 +113,7 @@ internal class PromptDriver(
         while (result == null) {
             if (state.isClosed()) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
             val step = nextStep() ?: continue
-            if (step.requiresContext() && !bridge.contextReady) return tools.unconfirmed()
+            if (step is LoopStep.ToolCall && !step.call.contextConfirmed) return tools.unconfirmed()
             result = advanceStep(step)
         }
         return result
@@ -187,6 +187,7 @@ internal class PromptDriver(
     private suspend fun pauseForTools(): DoorAgyTurnResult {
         var next = tools.receiveNextToolCall(mailbox)
         while (next != null) {
+            if (!next.contextConfirmed) return tools.unconfirmed()
             forward(next)
             next = tools.receiveNextToolCall(mailbox)
         }
@@ -219,6 +220,7 @@ internal class PromptDriver(
     /** Only this coroutine reads ACP. Drain the old prompt before starting another one on its
      * session. A natural end crossing the cancel is already drained. No turn or process restart. */
     private suspend fun interruptPrompt(): DoorAgyTurnResult? {
+        if (!bridge.contextReady) return null
         val port = input ?: return null
         if (!tools.throttle.waiting) {
             bridge.endPrompt(mailbox, "superseded by the user")
@@ -444,8 +446,6 @@ internal class PromptDriver(
     }
 
     private sealed class LoopStep {
-        fun requiresContext(): Boolean = this is ToolCall || this == SendNow
-
         data class Interrupt(val prefix: List<String>) : LoopStep()
         data class ToolCall(val call: BridgedToolCall) : LoopStep()
         data class AcpMessage(val message: JsonObject) : LoopStep()

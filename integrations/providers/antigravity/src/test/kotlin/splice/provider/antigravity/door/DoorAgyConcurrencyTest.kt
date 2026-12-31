@@ -115,6 +115,7 @@ class DoorAgyConcurrencyTest {
                     val res3 = withTimeout(WAIT_MS) { engine.serve(req3, "gem-4-neon", sink3) }
                     assertEquals(DoorAgyTurnResult.Completed(false, false, 20, 12), res3)
                     assertEquals(listOf("NVDA=$142.50 AMD=$180.00"), sink3.text)
+                    assertTrue("Current environment" in Files.readString(tempDir.resolve("after-tools")))
                 }
             } finally {
                 gate.close()

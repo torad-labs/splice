@@ -203,7 +203,7 @@ internal class DoorAgySession(
             lastUsedMs = clock()
             finish(ask, driver, activeSession, outcome).also { settled = true }
         } catch (cancelled: CancellationException) {
-            finishCancelled(ask, driving, openedMailbox)
+            finishCancelled(ask, driving, driving?.active?.mailbox ?: openedMailbox)
             settled = true
             throw cancelled
         } finally {
@@ -221,7 +221,7 @@ internal class DoorAgySession(
     private fun retireInterrupted(settled: Boolean, opened: PromptMailbox?) {
         if (settled) return
         // No driver remains to drain a prompt after a failed SSE, local call or receipt write.
-        val mailbox = opened ?: state.snapshot().activePrompt?.mailbox ?: return
+        val mailbox = state.snapshot().activePrompt?.mailbox ?: opened ?: return
         state.endPrompt(mailbox, "prompt delivery interrupted", markDead = true)
     }
 

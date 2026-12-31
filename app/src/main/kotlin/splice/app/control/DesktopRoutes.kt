@@ -35,7 +35,6 @@
 // them.
 package splice.app.control
 
-import splice.desktop.steer.SteerIntent
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
@@ -72,6 +71,7 @@ import splice.desktop.steer.DesktopThreadRelay
 import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.ProjectPoll
 import splice.desktop.steer.SteerDelivery
+import splice.desktop.steer.SteerIntent
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
 import splice.http.JsonReply

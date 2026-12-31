@@ -54,6 +54,10 @@ internal class SignedPhone(dir: Path, gemini: AntigravityJoin) {
         )
     }
 
+    fun missed() {
+        assertEquals(SteerDelivery.MISSED, steer.status("photo")?.delivery)
+    }
+
     fun entered() {
         assertEquals(SteerDelivery.ENTERED, steer.status("photo")?.delivery)
         assertTrue("design" !in Files.readString(state))

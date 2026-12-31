@@ -1,10 +1,10 @@
 package splice.head.wire.direct
 
-import splice.core.client.AGENT_HEADER
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.client.AGENT_HEADER
 import splice.core.client.ClientVersionParser
 import splice.core.client.SESSION_HEADER
 import splice.core.parse.AnthropicParse

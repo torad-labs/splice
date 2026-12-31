@@ -1,13 +1,13 @@
 package splice.desktop.steer
 
-import splice.provider.antigravity.door.DoorInput
-import splice.provider.antigravity.door.DoorInputResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
+import splice.provider.antigravity.door.DoorInput
+import splice.provider.antigravity.door.DoorInputResult
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -163,11 +163,11 @@ public class DesktopSteer(
         val known = checkExisting(id, target, digest)
         if (known != null && (known !is SteerSubmission.Duplicate || !known.gateway ||
                 known.delivery != SteerDelivery.HANDED)) return known
+        if (paths?.boundSession(target) != intent.session) return known ?: SteerSubmission.NotActive(id, target)
         val port = gateway?.forSession(intent.session)
         if (port == null) {
             return if (intent.priority == "withdraw") known ?: SteerSubmission.NotActive(id, target) else known
         }
-        if (paths?.boundSession(target) != intent.session) return known ?: SteerSubmission.NotActive(id, target)
         return synchronized(lock) {
             // The first claim must be visible to the ACP reader before a concurrent upgrade can return.
             handToGateway(target, id, text, intent, digest, port)
@@ -198,8 +198,9 @@ public class DesktopSteer(
             }
             complete(id, delivery, intent.session)
         }
-        if (!offered) complete(id, SteerDelivery.MISSED, intent.session)
-        return claimed
+        if (offered) return claimed
+        complete(id, SteerDelivery.MISSED, intent.session)
+        return SteerSubmission.Duplicate(id, target, SteerDelivery.MISSED, gateway = true)
     }
 
     /** Hands an authenticated peer message to a live mod waiter with `asUser = false`, or returns `NotActive`.
@@ -225,7 +226,7 @@ public class DesktopSteer(
     ): SteerSubmission {
         val normalizedText = if (intent == null) text.trim() else text
         val digest = input.digest(target, normalizedText)
-        val aliases = paths?.resolveAliases(target) ?: setOf(target)
+        val aliases = if (intent == null) paths?.resolveAliases(target) ?: setOf(target) else setOf(target, intent.session)
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 

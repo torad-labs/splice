@@ -87,7 +87,7 @@ internal class PromptDriver(
             sink.onText("\n[Splice] Stopped for the new message.\n")
             DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
         }
-        LoopStep.SendNow -> replacePrompt(interrupt = true)
+        LoopStep.SendNow -> interruptPrompt()
         LoopStep.Retry -> if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
         is LoopStep.AcpMessage -> handleAcpMessage(step.message)
@@ -183,19 +183,21 @@ internal class PromptDriver(
 
     /** Only this coroutine reads ACP. Drain the old prompt before starting another one on its
      * session. A natural end crossing the cancel is already drained. No turn or process restart. */
-    private suspend fun replacePrompt(interrupt: Boolean): DoorAgyTurnResult? {
+    private suspend fun interruptPrompt(): DoorAgyTurnResult? {
         val port = input ?: return null
-        if (interrupt && !tools.throttle.waiting) {
+        if (!tools.throttle.waiting) {
             bridge.endPrompt(mailbox, "superseded by the user")
             agy.cancel()
             val ended = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged(crossing = true) }
             if (ended != true) {
-                state.markDead()
-                return DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
+                return DoorAgyTurnResult.Failed("Gemini did not confirm the interruption. The correction was not sent.")
             }
         }
         port.settle(DoorInputResult.UNKNOWN)
-        val text = port.next() ?: return null
+        return replacePrompt(port, port.claim() ?: return null)
+    }
+
+    private suspend fun replacePrompt(port: DoorInput, text: String): DoorAgyTurnResult? {
         val fresh = bridge.openPrompt()
         if (fresh == null) {
             port.settle(DoorInputResult.MISSED)
@@ -205,7 +207,8 @@ internal class PromptDriver(
         tools.throttle.begin()
         val id = agy.prompt(tools.pages.followUp(text))
         if (id == null) {
-            port.settle(DoorInputResult.MISSED)
+            // A failed flush may still have delivered a complete line.
+            port.settle(DoorInputResult.UNKNOWN)
             state.endPrompt(fresh, PROMPT_REJECTED_MSG, markDead = true)
             return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         }
@@ -229,7 +232,14 @@ internal class PromptDriver(
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message)) {
                 is AcpIncoming.Answer -> if (incoming.id == active.id) {
-                    return crossing || acp.result(incoming.message).stopReason == "cancelled"
+                    val result = acp.result(incoming.message)
+                    if (result.failure != null) return false
+                    if (result.stopReason == "cancelled") return true
+                    if (!crossing) return false
+                    val terminal = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
+                    if (terminal !is DoorAgyTurnResult.Completed) return false
+                    if (!tools.pages.unread()) input?.settle(DoorInputResult.ENTERED)
+                    return true
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
@@ -297,7 +307,11 @@ internal class PromptDriver(
         flushBanner()
         if (signedOut) return result
         tools.throttle.recovered()
-        if (input?.waiting() == true && !tools.pages.unread()) return replacePrompt(interrupt = false)
+        // Withdrawal and the sole reader compete for one claim. If withdrawal won, finish
+        // this terminal frame here instead of waiting for a second answer to the old prompt.
+        if (input != null && result is DoorAgyTurnResult.Completed && !tools.pages.unread()) {
+            input.claim()?.let { return replacePrompt(input, it) }
+        }
         return resumeOrFinish(result)
     }
 

@@ -9,7 +9,6 @@
 // (TerminalDoor). Decision 9: `claude` on its head hands the door's models to the door (ClaudeHeadLane).
 package splice.app.desktop
 
-import splice.desktop.steer.ActiveDesktopInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -71,6 +70,7 @@ import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.ActiveDesktopInput
 import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod

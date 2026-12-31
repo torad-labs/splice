@@ -42,9 +42,7 @@ public class DoorInput internal constructor(internal val session: String) {
 
     internal fun interrupt(): CompletableDeferred<Unit> = synchronized(lock) { wake }
 
-    internal fun waiting(): Boolean = synchronized(lock) { pending != null }
-
-    internal fun next(): String? = synchronized(lock) {
+    internal fun claim(): String? = synchronized(lock) {
         val message = pending ?: return null
         pending = null
         submitted = message

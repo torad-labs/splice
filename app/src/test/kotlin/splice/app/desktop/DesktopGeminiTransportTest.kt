@@ -257,6 +257,35 @@ class DesktopGeminiTransportTest {
         }
 
     @Test
+    fun `natural completion crossing cancel drains the old id before the correction`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the draft"))
+            assertEquals(listOf("Read the draft"), agy.given(0))
+            agy.cancelReply("""{"stopReason":"end_turn"}""")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.ends(1, 0, answeredTurn = 0)
+            agy.says(1, 1, "Edited")
+            agy.ends(1, 2)
+            assertEquals("Edited", reply.rest())
+            phone.entered()
+        }
+
+    @Test
+    fun `a malformed cancel answer cannot authorize another prompt`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the draft"))
+            assertEquals(listOf("Read the draft"), agy.given(0))
+            agy.cancelReply("{}")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            reply.rest()
+            assertTrue("did not confirm" in reply.failure, reply.failure)
+            phone.missed()
+        }
+
+    @Test
     fun `a normal follow-up waits for the prompt boundary and a withdrawn one never goes in`() =
         chat { desktop, agy ->
             val reply = desktop.send(listOf("Read the report"))
@@ -984,6 +1013,10 @@ class DesktopGeminiTransportTest {
             assertTrue(program.toFile().setExecutable(true))
         }
 
+        fun cancelReply(result: String) {
+            Files.writeString(dir.resolve("cancel-reply"), result)
+        }
+
         fun cancellations(): Int {
             val file = dir.resolve("cancelled")
             return if (Files.exists(file)) Files.readAllLines(file).size else 0
@@ -1079,8 +1112,8 @@ class DesktopGeminiTransportTest {
             }
         }
 
-        fun ends(turn: Int, line: Int, counts: JsonObject? = null) {
-            val asked = prompt(turn).getValue("id")
+        fun ends(turn: Int, line: Int, counts: JsonObject? = null, answeredTurn: Int = turn) {
+            val asked = prompt(answeredTurn).getValue("id")
             write(turn, line) {
                 put("id", asked)
                 putJsonObject("result") {
@@ -1181,7 +1214,11 @@ class DesktopGeminiTransportTest {
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do
                       if IFS= read -r -t 0.01 control && [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
                         printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
-                        answer '{"stopReason":"cancelled"}'
+                        if [[ -f "@DIR@/cancel-reply" ]]; then
+                          answer "${'$'}(cat "@DIR@/cancel-reply")"
+                        else
+                          answer '{"stopReason":"cancelled"}'
+                        fi
                         break 2
                       fi
                     done

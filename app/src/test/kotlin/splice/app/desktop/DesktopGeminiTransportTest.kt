@@ -2269,6 +2269,36 @@ internal class DesktopGeminiEffectRecoveryTest : GeminiTransportFixture() {
     }
 
     @Test
+    fun `an automatic continuation reuses the saved append without swallowing an intentional repeat`() {
+        val log = Files.createFile(tempDir.resolve("append-log"))
+        val append = DirectTool {
+            Files.writeString(log, "entry\n", java.nio.file.StandardOpenOption.APPEND)
+            DirectAnswer("Saved", error = false)
+        }
+        val modes = DirectModes { _, _, body, _ -> DirectOffer.Ready(body, mapOf("append_note" to append)) }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val first = desktop.send(request, tools = original)
+            assertEquals(request, agy.given(0))
+            assertEquals("Saved", agy.callTool("append_note", "{}"))
+            agy.says(0, 0, "Saved. ")
+            agy.givesUp(0, 1, "A response attempt was discarded due to a generation error")
+            assertTrue(agy.given(1).single().startsWith("Continue the interrupted turn"))
+            assertEquals("Saved", agy.callTool("append_note", "{}", 2))
+            agy.says(1, 0, "Checked.")
+            agy.ends(1, 1)
+            assertEquals("Saved. Checked.", first.rest())
+            assertEquals(listOf("entry"), Files.readAllLines(log))
+            val again = desktop.send(request + first.rest() + "Append it again", tools = original)
+            assertEquals(listOf("Append it again"), agy.given(2))
+            assertEquals("Saved", agy.callTool("append_note", "{}", 3))
+            agy.says(2, 0, "Done.")
+            agy.ends(2, 1)
+            assertEquals("Done.", again.rest())
+            assertEquals(listOf("entry", "entry"), Files.readAllLines(log))
+        }
+    }
+
+    @Test
     fun `after visible text and ACP EOF a restarted retry with refreshed tool docs reuses the completed effect`() {
         val log = Files.createFile(tempDir.resolve("release-notes"))
         val append = DirectTool {

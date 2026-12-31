@@ -87,7 +87,9 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
                 ProcessHandle.current().takeIf { owned && Files.readString(file).contains(id) }
             }
             val daemon = steerRig(
-                state, keys, xdg,
+                state,
+                keys,
+                xdg,
                 clock = WallClock { now },
                 projectOrigin = origin,
                 gatewayOwns = { it == gatewaySession },

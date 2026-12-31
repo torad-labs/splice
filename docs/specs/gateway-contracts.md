@@ -183,6 +183,7 @@ routes the old aggregate served; the full set is whatever the mounts under
 - **Native Stop for a Project or Cowork chat.** The bridge uses the management key for
   `POST /api/desktop/project-control` with `{"action":"status","chat":{"space":"…","target":"local_…","session":"…"}}`.
   Use the current Project ID (empty string only for ordinary Cowork), full Desktop ID and exact CLI UUID.
+  Gateway-owned exchanges stay on their original delivery path. Never use a native Stop for a gateway claim.
   Only an owned, interruptible native poll supplies a `turn`. Its absence is not proof of an idle chat.
   To interrupt, send `{action:"stop",chat,id,turn,signature}` to the same URL. Sign UTF-8 JSON of
   `["splice-project-control/v1","stop",chat.space,chat.target,chat.session,id,turn,"0","",""]`

@@ -14,7 +14,12 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
+public fun interface GatewayTurnOwner {
+    public operator fun invoke(session: String): Boolean
+}
+
 internal const val PROJECT_STOPPING = "stopping"
+private const val ALREADY_OVER = "already_over"
 
 /** The signed native control is separate from a steer or a window action. Ordinary Cowork has no space ID. */
 @Serializable
@@ -65,12 +70,13 @@ private data class StopRecord(val command: ProjectControl, val stop: ProjectStop
     }
 }
 
-/** Keep signed receipts across later turns and daemon handover. It never launches a session or sends a prompt. */
+/** Keep signed receipts across later turns and daemon handover. Never launch a session or send a prompt. */
 internal class ProjectControls(
     directory: Path,
     private val paths: SignedSteerPaths,
     private val verifier: SignedSteerVerifier,
     private val clock: WallClock,
+    private val gatewayOwns: GatewayTurnOwner,
 ) {
     private val projects = DesktopProjectChatLiveness()
     private val store = FileStateFile(directory.resolve("stops.json"), ListSerializer(StopRecord.serializer()))
@@ -100,7 +106,7 @@ internal class ProjectControls(
         if (request.action == "stop" && !verified(request)) return ProjectResult.Unsigned
         val chat = request.chat
         val file = file(chat) ?: return ProjectResult.Absent
-        val turn = poll?.takeIf { it.controls && it.owns(file, chat.session) }?.turn
+        val turn = poll?.takeIf { it.controls && !gatewayOwns(chat.session) && it.owns(file, chat.session) }?.turn
         if (request.action == "status") {
             val matching = current(chat.session)?.takeIf { it.command.chat == chat }
             return ProjectControlStatus("status", turn, matching?.report(clock()))
@@ -130,10 +136,10 @@ internal class ProjectControls(
         // Multiple presses on one live turn share its deadline, even between native polls.
         val receipt = when (last?.status) {
             PROJECT_STOPPING -> last.copy(id = request.id)
-            "stopped", "already_over" -> return ProjectControlStatus("already_over", turn, last)
+            "stopped", ALREADY_OVER -> return ProjectControlStatus(ALREADY_OVER, turn, last)
             else -> {
                 if (turn == null) return ProjectControlStatus("not_listening", stop = last)
-                if (turn != request.turn) return ProjectControlStatus("already_over", turn, last)
+                if (turn != request.turn) return ProjectControlStatus(ALREADY_OVER, turn, last)
                 ProjectStop(request.id, turn, PROJECT_STOPPING, clock())
             }
         }
@@ -143,7 +149,7 @@ internal class ProjectControls(
 
     /** Re-offer only to that exact live native turn, including if the first HTTP response was lost. */
     fun interrupt(session: String, poll: ProjectPoll): ProjectStop? {
-        if (!poll.controls) return null
+        if (!poll.controls || gatewayOwns(session)) return null
         val row = current(session, poll.turn) ?: return null
         val stop = row.report(clock())
         if (!stop.pending(poll.turn)) return null
@@ -154,7 +160,7 @@ internal class ProjectControls(
     fun finish(poll: ProjectPoll, event: ProjectHook) {
         val result = when (event.event) {
             "abort" -> "stopped"
-            "finish" -> "already_over"
+            "finish" -> ALREADY_OVER
             "stop_failed" -> "failed"
             else -> return
         }

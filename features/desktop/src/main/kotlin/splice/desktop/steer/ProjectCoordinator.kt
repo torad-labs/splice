@@ -11,6 +11,7 @@ private const val OPEN_HELPER = "Your message is saved; at the computer, choose 
 private const val OPEN_MAIN = "Your message is saved; send a message in this Project's main chat at the computer."
 private const val LAUNCH_GRACE_MS = 30_000L
 private const val PERMISSION_EVENT = "permission"
+private const val ABORT_EVENT = "abort"
 private const val PERMISSION = "A permission question is open in Claude Desktop; answer it at the computer."
 
 /** One durable enrollment per explicitly selected main. Presence in Desktop or a signed send is not enrollment. */
@@ -71,11 +72,11 @@ public class ProjectCoordinator internal constructor(
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
         inbox.controls.finish(poll, event)
-        if (event.event in setOf("start", "clear", "abort", "finish")) clearPermission(poll, event)
+        if (event.event in setOf("start", "clear", ABORT_EVENT, "finish")) clearPermission(poll, event)
         return when (event.event) {
             "confirm" -> confirm(poll, event)
-            PERMISSION_EVENT, "ready", "abort" -> {
-                if (event.event == "abort") hooks.handle(poll, event)
+            PERMISSION_EVENT, "ready", ABORT_EVENT -> {
+                if (event.event == ABORT_EVENT) hooks.handle(poll, event)
                 observe(poll, event)
                 null
             }
@@ -209,7 +210,7 @@ public class ProjectCoordinator internal constructor(
 
     private fun clearPermission(poll: ProjectPoll, event: ProjectHook) {
         val session = event.session
-        if (event.event == "abort" || event.event == "finish") ready.remove(session)
+        if (event.event == ABORT_EVENT || event.event == "finish") ready.remove(session)
         val waiting = permission[session] ?: return
         // A new authenticated turn supersedes a lost finish. A late clear cannot release its successor.
         val clears = if (event.event == "start") waiting.turn != event.turn else waiting.turn == event.turn

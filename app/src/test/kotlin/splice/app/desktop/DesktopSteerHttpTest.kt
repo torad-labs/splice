@@ -70,6 +70,7 @@ import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
 import splice.desktop.steer.DesktopThreadRelay
+import splice.desktop.steer.GatewayTurnOwner
 import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.SignedSteerPaths
 import splice.head.GatewayTurn
@@ -564,6 +565,7 @@ internal abstract class DesktopSteerHttpFixture {
         clock: WallClock = WallClock(System::currentTimeMillis),
         threads: DesktopThreadRelay? = null,
         projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
+        gatewayOwns: GatewayTurnOwner = GatewayTurnOwner { false },
     ): SteerRig {
         Files.createDirectories(stateDir)
         if (keys != null) {
@@ -621,6 +623,7 @@ internal abstract class DesktopSteerHttpFixture {
             rosters = rosters,
             poolRosters = PoolCatalogRosters(emptyMap()) { null },
             projectOrigin = projectOrigin,
+            gatewayOwns = gatewayOwns,
         )
         val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(mgmtKey, log = {}).guard()

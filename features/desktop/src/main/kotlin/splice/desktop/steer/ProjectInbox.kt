@@ -23,9 +23,10 @@ public class ProjectInbox internal constructor(
     private val verifier: SignedSteerVerifier,
     private val clock: WallClock,
     private val ready: ProjectReady,
+    gatewayOwns: GatewayTurnOwner,
 ) {
     public val coordinator: ProjectCoordinator = ProjectCoordinator(directory, paths, clock, this)
-    internal val controls = ProjectControls(directory, paths, verifier, clock)
+    internal val controls = ProjectControls(directory, paths, verifier, clock, gatewayOwns)
     private val journal = ProjectJournal(directory)
     private val chats = DesktopProjectChatLiveness()
     private val decisions = ProjectDecisions(paths)

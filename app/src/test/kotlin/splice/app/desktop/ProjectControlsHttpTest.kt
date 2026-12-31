@@ -39,6 +39,7 @@ private const val CONTROL_CHAT_PREFIX = 8
 
 internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
     private var now = 0L
+    private var gatewaySession: String? = null
     private val state get() = tempDir.resolve("state")
     private val xdg get() = tempDir.resolve("xdg")
     private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
@@ -85,7 +86,12 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
             val origin = ProjectOrigin { _, file, id ->
                 ProcessHandle.current().takeIf { owned && Files.readString(file).contains(id) }
             }
-            val daemon = steerRig(state, keys, xdg, clock = WallClock { now }, projectOrigin = origin)
+            val daemon = steerRig(
+                state, keys, xdg,
+                clock = WallClock { now },
+                projectOrigin = origin,
+                gatewayOwns = { it == gatewaySession },
+            )
             routing { daemon.routes.register(this) }
             Calls(client, daemon).run()
         }
@@ -200,6 +206,27 @@ internal class ProjectControlsHttpTest : DesktopSteerHttpFixture() {
         withDesktop {
             assertEquals("stopped", control(first).json().str("status"))
             assertEquals("stopped", control(second).json().str("status"))
+        }
+    }
+
+    @Test
+    fun `native Stop cannot claim a gateway turn or replay a pending abort to it`() = withDesktop {
+        coroutineScope {
+            val native = async { poll("busy") }
+            rig.steer.awaitWaiting(child.session, native)
+            val stop = signed(ProjectControl("stop", child, id = "cut", turn = "busy"))
+            gatewaySession = child.session
+            assertFalse("turn" in status(child))
+            assertEquals("not_listening", control(stop).json().str("status"))
+            gatewaySession = null
+            assertEquals("stopping", control(stop).json().str("status"))
+            assertEquals("""{"stopTurn":"busy"}""", native.await().bodyAsText())
+            gatewaySession = child.session
+            val retry = async { poll("busy") }
+            rig.steer.awaitWaiting(child.session, retry)
+            assertFalse("turn" in status(child))
+            rig.steer.markIdle(child.session, "busy")
+            assertEquals(HttpStatusCode.NoContent, retry.await().status)
         }
     }
 

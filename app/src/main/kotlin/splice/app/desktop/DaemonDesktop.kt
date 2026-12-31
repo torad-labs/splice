@@ -73,6 +73,7 @@ import splice.desktop.setup.DesktopSwitch
 import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.GatewayTurnOwner
 import splice.desktop.steer.HelperGateway
 import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.SignedSteerPaths
@@ -202,6 +203,7 @@ internal class DaemonDesktop(
         rosters: ModelRosters,
         poolRosters: PoolCatalogRosters,
         projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
+        gatewayOwns: GatewayTurnOwner = GatewayTurnOwner { false },
     ) {
         val machine = ShareMachine(log).name()
         val catalog = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), io)
@@ -248,6 +250,7 @@ internal class DaemonDesktop(
             steerPaths,
             steerClock,
             projectDirectory = statePaths.projectInbox,
+            gatewayOwns = gatewayOwns,
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

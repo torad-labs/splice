@@ -113,9 +113,10 @@ public class DesktopSteer(
     private val waitForModMs: Long = DEFAULT_WAIT_FOR_MOD_MS,
     private val pollSilenceUnknownMs: Long = DEFAULT_POLL_SILENCE_UNKNOWN_MS,
     projectDirectory: Path? = null,
+    gatewayOwns: GatewayTurnOwner = GatewayTurnOwner { false },
 ) {
     public val projects: ProjectInbox? = projectDirectory?.let {
-        ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject)
+        ProjectInbox(it, requireNotNull(paths), verifier, clock, ::offerProject, gatewayOwns)
     }
     private val input = SteerInput(verifier)
     private val lock = Any()

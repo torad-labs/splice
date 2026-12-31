@@ -114,7 +114,7 @@ internal data class ProjectBinding(
     }
 }
 
-/** Empty until the management owner explicitly enrolls an individual main. No discovery or enrollment on boot. */
+/** Only explicit enable or disable writes a main here. No discovery or enrollment on boot. */
 internal class ProjectHelpers(private val directory: Path) {
     private val file = directory.resolve("helpers.json")
 

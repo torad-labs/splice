@@ -1,8 +1,14 @@
 // Independent wire minima. Do not derive these expectations from the catalog or its verifier.
 import { expect, test } from "bun:test";
 
-const { splice } = await Bun.file(import.meta.dir + "/mapping.json").json();
-const routes = splice?.routes ?? {};
+let inventory: ReturnType<typeof JSON.parse>;
+function delivery() {
+  if (inventory) return inventory;
+  const result = Bun.spawnSync([process.execPath, "plays/protocol/verify.ts", "--delivery-json"]);
+  if (!result.success) throw Error(result.stderr.toString());
+  inventory = JSON.parse(result.stdout.toString());
+  return inventory;
+}
 const steer = "POST /api/desktop/steer";
 const inbox = "POST /api/desktop/project-inbox";
 const receipt = "id target delivery reason retryAt card";
@@ -21,6 +27,7 @@ const minima: Record<string, [string, string]> = {
 };
 
 test("the catalog covers the registered delivery endpoints including session hooks", async () => {
+  const routes = delivery()?.routes ?? {};
   const source = await Bun.file("app/src/main/kotlin/splice/app/control/DesktopRoutes.kt").text();
   const registered = [...source.matchAll(/route\.(get|post)\("((?:\/hooks\/steer\/|\/api\/desktop\/(?:project-|steer))[^"]*)"/g)]
     .map(([, verb, path]) => verb!.toUpperCase() + " " + path);
@@ -30,6 +37,7 @@ test("the catalog covers the registered delivery endpoints including session hoo
 
 for (const [route, [input, output]] of Object.entries(minima)) {
   test(route + " documents authority, fields and delivery semantics", () => {
+    const routes = delivery()?.routes ?? {};
     const row = routes[route];
     expect(row).toBeDefined();
     expect(row.auth).toMatch(/\S/);
@@ -44,6 +52,8 @@ for (const [route, [input, output]] of Object.entries(minima)) {
 }
 
 test("signatures preserve ordered values and conflict responses have distinct recovery actions", () => {
+  const splice = delivery();
+  const routes = splice?.routes ?? {};
   const signatures = splice?.signatures ?? {};
   expect(signatures["splice-cowork/v1"]).toEqual(["target", "id", "text"]);
   const gateway = ["target", "session", "id", "text", "priority"];
@@ -64,14 +74,15 @@ test("signatures preserve ordered values and conflict responses have distinct re
 });
 
 // Resolve test names only in repository test sources, never execute paths supplied by a catalog.
-const tests = splice?.tests ?? {};
 function evidence(row: { tests: string[] }) {
+  const tests = delivery()?.tests ?? {};
   expect(Array.isArray(row.tests)).toBe(true);
   expect(row.tests.length).toBeGreaterThan(0);
   for (const id of row.tests) expect(Object.hasOwn(tests, id), id).toBe(true);
 }
 
 test("each delivery route cites named regression evidence", async () => {
+  const { routes, tests } = delivery();
   expect(Object.keys(tests).length).toBeGreaterThan(0);
   for (const [id, ref] of Object.entries(tests) as [string, { file: string; name: string }][]) {
     expect(ref.file, id).toMatch(/^(?:(?:app|features\/desktop|integrations\/providers\/antigravity)\/src\/test\/kotlin\/[\w/]+Test\.kt|tools\/cowork\/[\w-]+\.test\.ts)$/);
@@ -85,6 +96,7 @@ test("each delivery route cites named regression evidence", async () => {
 });
 
 test("P13 through P16 distinguish regression coverage from unsupported or unverified journeys", () => {
+  const splice = delivery();
   const journeys = {
     P13: "active idle dormant off cowork longReply longTool attachment draft doublePress",
     P14: "completion quiet sibling widget notification",

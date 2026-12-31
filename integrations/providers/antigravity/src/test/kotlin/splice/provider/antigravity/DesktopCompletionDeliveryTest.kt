@@ -20,7 +20,7 @@ internal class DesktopCompletionDeliveryTest {
         val receipt = update("a", "completed", "audit finished")
         val first = listOf(start("a"), finish, receipt).joinToString("\n")
         val rig = AgyRig(tmp)
-        val seen = rig.run(ScriptedAgy(turns = listOf(first, "$receipt\n$finish"))) {
+        val seen = DesktopProcess.run(rig, ScriptedAgy(turns = listOf(first, "$receipt\n$finish"))) {
             send(user(1))
             result()
             next { it.str("subtype") == "task_notification" }
@@ -52,7 +52,7 @@ internal class DesktopCompletionDeliveryTest {
         ).joinToString("\n")
         val second = listOf(start("a"), update("a", "completed", "new audit"), finish).joinToString("\n")
         val rig = AgyRig(tmp)
-        val seen = rig.run(ScriptedAgy(turns = listOf(first, second))) {
+        val seen = DesktopProcess.run(rig, ScriptedAgy(turns = listOf(first, second))) {
             send(user(1))
             result()
             next { it.str("subtype") == "task_notification" && it.str("task_id") == "a" }
@@ -81,7 +81,7 @@ internal class DesktopCompletionDeliveryTest {
             update("a", "completed", "fresh audit"),
             finish,
         ).joinToString("\n")
-        val seen = AgyRig(tmp).run(ScriptedAgy(turns = listOf(turn))) {
+        val seen = DesktopProcess.run(AgyRig(tmp), ScriptedAgy(turns = listOf(turn))) {
             send(user(1))
             result()
         }.lines

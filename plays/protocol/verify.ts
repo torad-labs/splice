@@ -228,13 +228,6 @@ const recorded = Bun.file("fixtures/desktop-cli-protocol/desktop-requests.json")
 if (await harness.exists()) {
   const steer = map.gatewaySteer;
   const routesFile = await Bun.file("app/src/main/kotlin/splice/app/control/DesktopRoutes.kt").text();
-  // The independent suite pins request and response fields, signature order, conflict
-  // envelopes, journey coverage and actual test declarations. Never run a catalog test ID.
-  const contract = Bun.spawnSync([process.execPath, "test", "plays/protocol/delivery.test.ts"], {
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  requireThat(contract.success, "Splice delivery contract failed");
   const delivery = map.splice;
   const evidence = new Set(names(delivery.tests));
   for (const [route, row] of Object.entries(delivery.routes)) {
@@ -313,15 +306,25 @@ requireSubset(
   new Set(names(map.desktopCapabilities).filter((k) => Reflect.get(map.desktopCapabilities, k).length > 0)),
 );
 requireThat(map.agy.status.SUCCESS === expected.success, "Interrupted success is not a completion");
-console.log(
-  "Protocol inventory verified",
-  controls.size,
-  "requests,",
-  names(map.reverseControls).length,
-  "reverse requests,",
-  names(map.frames).length,
-  "return frames,",
-  acp.versions.map((v) => "v" + String(v.version) + " " + String(v.methods.length) + " methods").join(", "),
-  "agy",
-  agy.version,
-);
+if (Bun.argv.includes("--delivery-json")) {
+  console.log(JSON.stringify(map.splice));
+} else {
+  // Independent wire checks consume the validated inventory through this command.
+  const contract = Bun.spawnSync([process.execPath, "test", "plays/protocol/delivery.test.ts"], {
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  requireThat(contract.success, "Splice delivery contract failed");
+  console.log(
+    "Protocol inventory verified",
+    controls.size,
+    "requests,",
+    names(map.reverseControls).length,
+    "reverse requests,",
+    names(map.frames).length,
+    "return frames,",
+    acp.versions.map((v) => "v" + String(v.version) + " " + String(v.methods.length) + " methods").join(", "),
+    "agy",
+    agy.version,
+  );
+}

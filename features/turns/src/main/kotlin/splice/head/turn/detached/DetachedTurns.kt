@@ -38,6 +38,7 @@ internal class DetachedTurns {
     }
 
     private fun supersedingSession(inputs: TurnInputs): String? {
+        if (inputs.slot.harness?.ownsThread == false) return null
         val meta = inputs.built.meta
         if (!meta.compact && isAside(inputs)) return null
         return meta.scope.sessionId?.takeIf { it.isNotBlank() }

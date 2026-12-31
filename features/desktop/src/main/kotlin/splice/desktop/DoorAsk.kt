@@ -3,8 +3,9 @@ package splice.desktop
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.client.ActiveHistory
 import splice.core.model.ClientWindow
-import splice.core.util.JsonScalars
+import splice.head.ModelProbe
 import splice.head.port.ProjectWitness
 
 /** The window and optional local project witness supplied by this door, never by the request body. */
@@ -33,14 +34,12 @@ public data class DoorAsk(
     /** Whether this is Claude Code's model check: one token, not streamed (desktop-door.md's table). It is sent at
      *  start-up, where no one reads the answer, and before a model switch, where a failure refuses the switch. */
     public val probe: Boolean
-        get() = JsonScalars.long(request, REQUEST_MAX_TOKENS) == 1L &&
-            JsonScalars.str(request, REQUEST_STREAM) != "true"
+        get() = ModelProbe().matches(request)
 
-    /** The body as a head takes it: the same request, asking for [upstream], the ID that head runs the model as. */
-    public fun asking(upstream: String): JsonObject = JsonObject(request + (REQUEST_MODEL to JsonPrimitive(upstream)))
+    /** Send and count share the active conversation and the provider's model ID. */
+    public fun asking(upstream: String): JsonObject =
+        JsonObject(ActiveHistory().project(request) + (REQUEST_MODEL to JsonPrimitive(upstream)))
 }
 
 internal const val REQUEST_MODEL: String = "model"
-private const val REQUEST_MAX_TOKENS = "max_tokens"
-private const val REQUEST_STREAM = "stream"
 private const val REQUEST_TOOLS = "tools"

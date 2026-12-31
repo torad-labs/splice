@@ -62,7 +62,8 @@ internal class RequestDecoder(
         // Read once as the request arrives: a switch flipped now applies to the next request, never to this one. Taken
         // before the parse, so a body refused as unparseable is in the trace that records its refusal.
         val inbound = deps.stores.captures.trace?.takeIf { it.recording.on }?.let { inbound(call, body.text) }
-        val parsing = bodyParse.parse(body.text, GatewayTurns.of(call)?.read?.request)
+        val read = GatewayTurns.of(call)?.read
+        val parsing = bodyParse.parse(body.text, read?.request)
         val parsed = parsing.getOrNull() ?: return DecodedRequest.Refused(
             RefusedRequest(sessionId = headerSession, inbound = inbound).badBody(
                 body.bytes,
@@ -72,24 +73,26 @@ internal class RequestDecoder(
         )
         // The request names its session in metadata.user_id; the header carries the same id and stands in when the body
         // does not (verified on Claude Code 2.1.257, spec 7 identification).
-        lifecycleAdmission.parsed(call, parsed.sessionId)
+        val intent = read?.intent
+        val session = if (intent == null) parsed.sessionId ?: headerSession else intent.session
+        lifecycleAdmission.parsed(call, parsed.sessionId?.takeIf { it == session })
         val asked = RefusedRequest(
             parsed.typed.model,
-            parsed.sessionId ?: headerSession,
+            session,
             parsed.typed.stream,
             inbound,
             launchOwner = call.request.headers[LAUNCH_OWNER_HEADER]?.takeIf(String::isNotBlank),
         )
-        return shaped(parsed, asked, headerSession)
+        return shaped(parsed, asked, intent?.claims ?: listOfNotNull(headerSession))
     }
 
     private suspend fun shaped(
         parsed: AnthropicTurnBody,
         asked: RefusedRequest,
-        headerSession: String?,
+        claims: List<String>,
     ): DecodedRequest {
         val shape = Cancellables.runCatchingBestEffort {
-            sessions.shape(parsed, asked, headerSession)
+            sessions.shape(parsed, asked, claims)
         }.getOrElse { return DecodedRequest.Refused(asked.unprepared(it)) }
         return when (shape) {
             is Shaping.Refused -> DecodedRequest.Refused(shape.rejection)

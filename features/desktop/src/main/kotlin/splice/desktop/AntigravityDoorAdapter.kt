@@ -4,6 +4,7 @@ package splice.desktop
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.failure.FailureCause
@@ -59,8 +60,11 @@ public class AntigravityDoorAdapter(
     private val json = SpliceJson.ignoreUnknown
     private val handoff = DoorOpeningHandoff()
 
+    private fun request(turn: GatewayTurn): JsonObject? =
+        turn.read.request ?: JsonScalars.objectOrNull(json, turn.body.decodeToString())
+
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
-        val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())
+        val body = request(turn)
             ?: return voice.refuse(call, HttpStatus.BAD_REQUEST, "the request body is not a JSON object")
         val surface = DirectToolSurface(call, turn, body, policies)
         val upstreamModel = JsonScalars.str(body, "model").orEmpty()
@@ -135,7 +139,7 @@ public class AntigravityDoorAdapter(
     }
 
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
-        val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())
+        val body = request(turn)
         val active = body?.let(handoff::active)
         // Count the same history that will reach agy. Preserve the original wire estimate for an uncut request.
         val bytes = if (active == null || active === body) turn.body.size.toLong() else JsonWire.byteSize(active)

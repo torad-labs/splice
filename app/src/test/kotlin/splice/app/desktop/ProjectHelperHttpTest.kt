@@ -22,8 +22,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
+import splice.app.provider.ServedProvider
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
+import splice.core.model.ModelEntry
 import splice.core.util.WallClock
 import splice.desktop.record.DesktopKey
 import splice.desktop.steer.CardConfirmation
@@ -109,13 +111,13 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
         )
     }
 
-    private suspend fun rig(cli: Process? = null): SteerRig {
+    private suspend fun rig(cli: Process? = null, additional: List<ServedProvider> = emptyList()): SteerRig {
         listOf(main, helper, target).forEach { record(it) }
         val origin = ProjectOrigin { _, file, id ->
             val process = cli?.toHandle() ?: ProcessHandle.current()
             process.takeIf { it.isAlive && Files.readString(file).contains(id) }
         }
-        return steerRig(state, keys, xdg, clock = WallClock { now }, projectOrigin = origin)
+        return steerRig(state, keys, xdg, clock = WallClock { now }, projectOrigin = origin, additional = additional)
     }
 
     private inner class Calls(val http: HttpClient, val rig: SteerRig) {
@@ -131,9 +133,14 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
 
         suspend fun hook(event: ProjectHook) = post("/hooks/steer/project", Json.encodeToString(event), rig.turnToken)
 
-        suspend fun turn(chat: ProjectAddress, text: String): JsonObject {
-            val body = """{"model":"claude-codex--gpt-6.2-sol","max_tokens":200,""" +
-                """"tools":[{"name":"ToolSearch"},{"name":"$CLOSE_TOOL"}],""" +
+        suspend fun turn(chat: ProjectAddress, text: String, model: String? = null): JsonObject {
+            val localTools = if (model == null) {
+                """"tools":[{"name":"ToolSearch"},{"name":"$CLOSE_TOOL"}],"""
+            } else {
+                ""
+            }
+            val selector = model ?: "claude-codex--gpt-6.2-sol"
+            val body = """{"model":"$selector","max_tokens":200,$localTools""" +
                 """"messages":[{"role":"user","content":"$text"},{"role":"system","content":"environment"}]}"""
             val response = http.post("/door/v1/messages") {
                 header(HttpHeaders.Authorization, "Bearer $key")
@@ -213,6 +220,29 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
     }
 
     private fun JsonObject.str(field: String) = getValue(field).jsonPrimitive.content
+
+    @Test
+    fun `a local helper step does not switch the provider of its next ordinary request`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val served = mutableListOf<Pair<String, String>>()
+                val grok = DoorHttpFixture.recordingProvider(
+                    "grok",
+                    "grok-4.7",
+                    listOf(ModelEntry("grok-4.7", "Grok", contextWindow = 200_000)),
+                    recorded = served,
+                )
+                val daemon = rig(additional = listOf(grok))
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                val opened = calls.turn(helper, "Start here", "claude-grok--grok-4.7")
+                assertEquals("grok-4.7", opened.str("model"))
+                calls.start()
+                val followUp = calls.turn(helper, "Continue", "haiku")
+                assertEquals("grok-4.7", followUp["model"]?.jsonPrimitive?.content, followUp.toString())
+                assertEquals(listOf("grok" to "grok-4.7", "grok" to "grok-4.7"), served)
+            }
+        }
 
     @Test
     fun `switching off keeps the helper out of phone lists and on reuses it on the next main turn`() =

@@ -261,7 +261,9 @@ internal class DoorAgySession(
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (reusable(settled)) {
             journal.settled()
-            resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id)
+            // Live documentation may have changed. A tool callback cannot redefine the opening contract.
+            val documented = ask.tools.takeIf { sameTools(ask) }
+            resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id, documented)
         }
         return settled
     }

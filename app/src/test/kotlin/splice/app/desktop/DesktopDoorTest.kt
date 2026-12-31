@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.desktop.DoorHttpFixture.doorRig
+import splice.app.desktop.DoorHttpFixture.recordingProvider
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.client.SESSION_HEADER
@@ -35,6 +37,7 @@ import splice.core.model.ModelEntry
 import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
+import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
 import splice.desktop.ProviderLogin
 import splice.desktop.catalog.CatalogFile
@@ -42,6 +45,8 @@ import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.lane.TerminalDoor
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
 import splice.head.GatewayTurn
 import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
@@ -170,8 +175,10 @@ internal class DesktopDoorTest {
 
     private fun msgBody(model: String): String =
         """{"model":"$model","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}"""
+}
 
-    private suspend fun doorRig(
+internal object DoorHttpFixture {
+    suspend fun doorRig(
         stateDir: Path,
         serving: List<ServedProvider>,
         desktopOnly: List<ServedProvider> = emptyList(),
@@ -189,11 +196,15 @@ internal class DesktopDoorTest {
         val terminal = TerminalDoor(Topology(), paths, log)
         val (_, terminalCaller) = terminal.open(providers, "http://127.0.0.1:3096/door")
         val token = requireNotNull(requireNotNull(terminal.launch()).env["ANTHROPIC_AUTH_TOKEN"])
-        val door = DesktopDoor(callers = listOf(terminalCaller), providers = providers)
-        return Rig(door, token)
+        val desktopKey = DesktopKey(paths.desktopKeyFile, log)
+        val records = DesktopRecords(paths.desktopFile, log)
+        records.update { it.copy(on = true) }
+        val desktop = DesktopCaller(desktopKey, records, log)
+        val door = DesktopDoor(callers = listOf(terminalCaller, desktop), providers = providers)
+        return Rig(door, token, desktopKey.get())
     }
 
-    private fun recordingProvider(
+    fun recordingProvider(
         key: String,
         pinned: String,
         models: List<ModelEntry>,
@@ -226,12 +237,16 @@ internal class DesktopDoorTest {
                 ContentType.Application.Json,
             )
         }
-        override suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) = error("unused")
+        override suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
+            val body = Json.parseToJsonElement(turn.body.decodeToString()).jsonObject
+            recorded += key to body.getValue("model").jsonPrimitive.content
+            call.respondText("""{"input_tokens":17}""", ContentType.Application.Json)
+        }
     }
 
-    private data class Rig(val door: DesktopDoor, val token: String)
+    data class Rig(val door: DesktopDoor, val token: String, val desktop: String)
 }
 
 // The first sentence of Claude Code's auto-mode review prompt as Claude Code sends it, written out here rather than
 // read from AutoModeReviewMarker: a marker that no longer matches what the client sends has to fail these tests.
-private const val REVIEW_OPENING = "You are a security monitor for autonomous AI coding agents."
+internal const val REVIEW_OPENING = "You are a security monitor for autonomous AI coding agents."

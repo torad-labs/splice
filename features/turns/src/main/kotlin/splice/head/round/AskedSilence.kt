@@ -22,6 +22,19 @@ internal class AskedSilence {
         return texts(last).any { it.trimStart().startsWith(SUGGESTION_MODE) }
     }
 
+    /** Only an instruction from the client can start a suggestion. In particular, never inspect
+     * the contents of a tool result when deciding whether to continue a pending tool call. */
+    fun suggestion(body: JsonObject): Boolean {
+        val last = (body["messages"] as? JsonArray)?.lastOrNull() as? JsonObject ?: return false
+        if (role(last) != "user") return false
+        val content = last["content"]
+        if (content is JsonArray && content.any { !textBlock(it) }) return false
+        return texts(content ?: return false).any { it.trimStart().startsWith(SUGGESTION_MODE) }
+    }
+
+    private fun textBlock(item: JsonElement): Boolean =
+        ((item as? JsonObject)?.get("type") as? JsonPrimitive)?.content == "text"
+
     private fun role(item: JsonElement): String? = ((item as? JsonObject)?.get("role") as? JsonPrimitive)?.content
 
     private fun texts(element: JsonElement): Sequence<String> = when (element) {

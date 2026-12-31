@@ -16,6 +16,7 @@ import splice.core.wire.HttpStatus
 import splice.http.RefusalVoice
 import splice.server.relay.ProviderFilter
 import splice.server.relay.RoutedTeamTurn
+import splice.server.relay.TeamAccess
 import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
 import java.util.concurrent.CopyOnWriteArrayList
@@ -49,13 +50,12 @@ internal class DoorStandIn : TeamGateway {
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        serves: ProviderFilter,
-        mayInspectPending: ProviderFilter,
+        access: TeamAccess,
     ): RoutedTeamTurn? {
         val providerKey = "box"
         val providerNames = setOf(providerKey, "claude-team")
         val pending = if (modelPending) {
-            if (!serves(providerKey, providerNames) || !mayInspectPending(providerKey, providerNames)) {
+            if (!access.serves(providerKey, providerNames) || !access.mayInspectPending(providerKey, providerNames)) {
                 voice.refuse(call, HttpStatus.BAD_REQUEST, "model is not served here")
                 return null
             }

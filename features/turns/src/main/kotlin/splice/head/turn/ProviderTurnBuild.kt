@@ -14,6 +14,7 @@ import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.TurnPerf
 import splice.core.turn.ToolSurfaceRules
 import splice.core.turn.TurnCompaction
+import splice.head.GatewayIntent
 import splice.head.HeadDeps
 import splice.head.compact.CompactionReplay
 import splice.head.port.HarnessRequest
@@ -51,6 +52,7 @@ internal class ProviderTurnBuild(
         private val sessionId: String?,
         private val perf: TurnPerf,
         private val client: String?,
+        private val intent: GatewayIntent? = null,
     ) {
         val asked: JsonObject get() = original.raw
 
@@ -72,7 +74,10 @@ internal class ProviderTurnBuild(
                 sessionId,
             )
             // Claude Code's auto-mode reviews and side requests go upstream without the head's prompts.
-            val aside = review.recognized(parsed.typed, perf) || side.recognized(parsed.typed, client, perf)
+            // A verified main conversation can have all tools disabled. Keep its standing prompts.
+            val inferSide = compact || intent?.main != true
+            val aside = review.recognized(parsed.typed, perf) ||
+                (inferSide && side.recognized(parsed.typed, client, perf))
             val base = construct(parsed, compact, sessionId)
             return endingOnFailure(base) {
                 val withTail = tailed(base, effective, compact)
@@ -126,4 +131,8 @@ internal class ProviderTurnBuild(
 
 /** What the harness reads of one request, and how a request it edits is built for the turn's provider: null where the
  *  provider sends Messages. */
-internal data class HarnessAsked(val request: HarnessRequest, val rebuild: ProviderTurnBuild.Turn? = null)
+internal data class HarnessAsked(
+    val request: HarnessRequest,
+    val rebuild: ProviderTurnBuild.Turn? = null,
+    val ownsThread: Boolean = true,
+)

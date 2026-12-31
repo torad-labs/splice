@@ -11,6 +11,8 @@ import splice.core.perf.PromptTokenEstimate
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.head.ClientWindowWitness
+import splice.head.GatewayIntent
+import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.RelayHeaders
 import splice.head.UpstreamHeaders
@@ -33,6 +35,13 @@ internal data class TurnArrival(
     val surface: SessionSurface?,
     val leftOut: List<String>,
 )
+
+/** A parent header alone identifies no child thread. Keep the provider session for routing
+ * and policy, but never borrow the parent's tools, continuation or detached drive. */
+private class ThreadAdmission(intent: GatewayIntent?, agent: String?, workedFor: String?) {
+    val ownsThread = intent == null || intent.main || (intent.conversation && agent != null)
+    val votesForModel = intent?.main ?: (agent == null && workedFor == null)
+}
 
 /** Builds the provider's turn from a parsed request, applies its routing and hidden-round state,
  *  and answers byte-identical retries from the held/recorded answer when one matches. */
@@ -73,7 +82,8 @@ internal class TurnBuilder(
         deps.stores.shadow.record(parsed.typed, compactProbe)
         perf.mark(PerfKeys.PARSE)
         val client = call.request.headers[HttpHeaders.UserAgent]
-        val turn = providerTurns.Turn(parsed, compactProbe.compact, arrival.sessionId, perf, client)
+        val intent = GatewayTurns.of(call)?.read?.intent
+        val turn = providerTurns.Turn(parsed, compactProbe.compact, arrival.sessionId, perf, client, intent)
         val fromProvider = turn.initial(construct)
         val rebuild = turn.takeUnless { provider.sendsMessages }
         return providerTurns.endingOnFailure(fromProvider) {
@@ -110,7 +120,8 @@ internal class TurnBuilder(
         val relay = RelayHeaders.of(call)
         val route = fromProvider.meta.route.copy(relay = relay)
         val prepared = fromProvider.copy(meta = fromProvider.meta.copy(scope = scope, route = route))
-        toolLoop.join(prepared.meta, parsed, parsed.agentId)
+        val thread = ThreadAdmission(GatewayTurns.of(call)?.read?.intent, parsed.agentId, relay.workedFor)
+        if (thread.ownsThread) toolLoop.join(prepared.meta, parsed, parsed.agentId)
         // The caller's headers that ride upstream ([UpstreamHeaders]). Per-turn headers already outrank the
         // provider's own in TurnDriver's merge, so a forwarded value REPLACES a configured default (e.g. the caller's
         // anthropic-version wins over the provider's), and UpstreamClient folds the casing.
@@ -142,11 +153,11 @@ internal class TurnBuilder(
             messagesHash.takeIf { parsed.typed.stream },
             hasPriorExchange = answered,
             // A gatherer's request has no say in the command's usual model either (decision 9).
-            own = parsed.agentId == null && relay.workedFor == null,
+            own = thread.votesForModel,
             harness = HarnessAsked(
                 harnessRequests.of(
                     parsed,
-                    sessionId,
+                    sessionId.takeIf { thread.ownsThread },
                     call,
                     built.meta.route.upstreamModel,
                     HarnessShape(
@@ -159,6 +170,7 @@ internal class TurnBuilder(
                         door = relay.door,
                     ),
                 ),
+                ownsThread = thread.ownsThread,
             ),
             leftOut = arrival.leftOut,
         )

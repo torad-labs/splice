@@ -32,6 +32,7 @@ import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams
 import splice.server.relay.ProviderFilter
 import splice.server.relay.RoutedTeamTurn
+import splice.server.relay.TeamAccess
 import splice.server.relay.TeamGateway
 import splice.server.routes.ServerAnswer
 import splice.upstream.Waiter
@@ -179,8 +180,7 @@ internal class CatalogStandIn(@Volatile var rows: List<JsonObject>? = catalogRow
         call: ApplicationCall,
         voice: RefusalVoice,
         counting: Boolean,
-        serves: ProviderFilter,
-        mayInspectPending: ProviderFilter,
+        access: TeamAccess,
     ): RoutedTeamTurn? {
         voice.refuse(call, HttpStatus.NOT_FOUND, NO_TEAM_DOOR)
         return null

@@ -50,7 +50,8 @@ internal class DoorRoutingTest {
             codex to listOf(doorModel("codex", "gpt-6.2-sol"), doorModel("codex", "gpt-6-luna")),
         )
         val routing = DoorRouting()
-        routing.of(lineup, ask("codex--gpt-6.2-sol", session = "s-slot"), default = null, named = true)
+        val opening = ask("codex--gpt-6.2-sol", session = "s-slot")
+        routing.remember(null, opening, requireNotNull(routing.of(lineup, opening, default = null, named = true)))
 
         val review = routing.of(
             lineup,
@@ -80,7 +81,8 @@ internal class DoorRoutingTest {
             claude to listOf(doorModel("claude", "claude-sonnet-5", full = full)),
         )
         val routing = DoorRouting()
-        routing.of(lineup, ask("codex--gpt-6.2-sol", session = "q-1"), default = null, named = true)
+        val opening = ask("codex--gpt-6.2-sol", session = "q-1")
+        routing.remember(null, opening, requireNotNull(routing.of(lineup, opening, default = null, named = true)))
 
         val review = routing.of(
             lineup,
@@ -114,8 +116,11 @@ internal class DoorRoutingTest {
         val routing = DoorRouting()
 
         // Session starts on Claude.
-        val main = routing.of(lineup, ask("claude-opus-5-5", session = "cl-1"), default = null, named = true)
+        val opening = ask("claude-opus-5-5", session = "cl-1")
+        val main = routing.of(lineup, opening, default = null, named = true)
         assertEquals("claude" to "claude-opus-5-5", main?.let { it.provider.key to it.upstream })
+
+        routing.remember(null, opening, requireNotNull(main))
 
         // Explicit CLAUDE_CODE_AUTO_MODE_MODEL sends claude-codex--gpt-6.2-sol for the auto-mode review.
         val review = routing.of(
@@ -152,7 +157,8 @@ internal class DoorRoutingTest {
         val routing = DoorRouting()
 
         // A session on Codex is switched to Claude Sonnet: the check runs where the turn will.
-        routing.of(lineup, ask("codex--gpt-6.2-sol", session = "sw-1"), default = null, named = true)
+        val opening = ask("codex--gpt-6.2-sol", session = "sw-1")
+        routing.remember(null, opening, requireNotNull(routing.of(lineup, opening, default = null, named = true)))
         val held = routing.of(lineup, check("claude-sonnet-5", session = "sw-1"), default = null, named = true)
         assertEquals("claude" to "claude-sonnet-5", held?.let { it.provider.key to it.upstream })
 

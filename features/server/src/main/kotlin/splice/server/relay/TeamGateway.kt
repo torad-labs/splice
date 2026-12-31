@@ -23,6 +23,7 @@ public interface TeamGateway {
         counting: Boolean,
         serves: ProviderFilter,
         mayInspectPending: ProviderFilter,
+        person: String,
     ): RoutedTeamTurn?
 
     /** The models a person may pick, as a gateway client's `GET /v1/models` reads them: those of the providers

@@ -181,6 +181,7 @@ internal class CatalogStandIn(@Volatile var rows: List<JsonObject>? = catalogRow
         counting: Boolean,
         serves: ProviderFilter,
         mayInspectPending: ProviderFilter,
+        person: String,
     ): RoutedTeamTurn? {
         voice.refuse(call, HttpStatus.NOT_FOUND, NO_TEAM_DOOR)
         return null

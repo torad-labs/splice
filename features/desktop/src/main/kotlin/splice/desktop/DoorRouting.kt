@@ -31,6 +31,8 @@ internal data class DoorRoute(
     public val provider: DoorProvider,
     public val upstream: String,
     public val canonicalId: String? = null,
+    /** Only an explicit selector or a served picker model can change the session's provider. */
+    val selectsProvider: Boolean = false,
 ) {
     /** The model the turn's client is told it runs, as its body asks for the provider's own id: the canonical door
      *  id, with the `[1m]` hint [ask] named it by, which ClientWindowWitness reads and transcript replies drop. */
@@ -42,40 +44,47 @@ internal data class DoorRoute(
 internal class DoorRouting {
     private val tiers = AnthropicTiers()
 
-    // Session -> the provider of the last selector it named. Bounded: sessions come and go for the daemon's whole life.
     private val sessions = SessionProviders()
 
-    /** Where [ask] runs for its session, or null when the door does not serve it. A selector runs on its provider, and
-     *  the session is on that provider from then. [default] is the selector a session that named none runs, its
-     *  caller's. With [named], a served Claude ID also switches providers rather than being treated as a tier on the
-     *  old provider. */
-    public fun of(lineup: DesktopLineup, ask: DoorAsk, default: String?, named: Boolean): DoorRoute? {
-        val (provider, model) = lineup.find(ask.model)
-            ?: return tiered(lineup, ask, default, named)
-        return onProvider(lineup, ask, provider, model.upstream)
-    }
-
-    /** [provider] running [ask] as [upstream], with [ask]'s session on [provider] from now unless [ask] is an
-     *  auto-mode security review (side classifier calls never hijack the session's tracked provider). */
-    private fun onProvider(
+    /** Resolve the request without switching the session. The door may still handle it locally. */
+    public fun of(
         lineup: DesktopLineup,
         ask: DoorAsk,
-        provider: DoorProvider,
-        upstream: String,
-    ): DoorRoute {
-        if (!ask.autoModeReview) ask.session?.let { sessions.put(it, provider.key) }
-        return DoorRoute(provider, upstream, lineup.canonicalOf(provider, upstream))
+        default: String?,
+        named: Boolean,
+        caller: RouteOwner? = null,
+    ): DoorRoute? {
+        val (provider, model) = lineup.find(ask.model)
+            ?: return tiered(lineup, ask, default, named, caller)
+        return selected(lineup, provider, model.upstream)
     }
+
+    /** The admitting door calls this only for a main send after local handling has declined it. */
+    fun remember(caller: RouteOwner?, ask: DoorAsk, route: DoorRoute) {
+        if (!route.selectsProvider) return
+        val session = ask.session ?: return
+        sessions.put(CallerSession(caller, session), route.provider.key)
+    }
+
+    private fun selected(lineup: DesktopLineup, provider: DoorProvider, upstream: String): DoorRoute =
+        DoorRoute(provider, upstream, lineup.canonicalOf(provider, upstream), selectsProvider = true)
 
     /** An Anthropic ID's tier: run on the session's provider as that provider runs the tier, or else as the default
      *  model, its provider's model for the small tier when it names one. With the default model no longer in the door,
      *  the first provider runs the tier. With [named], only Claude Code's own calls run as the default model; any other
      *  runs the very model it names, where a provider serves it. */
-    private fun tiered(lineup: DesktopLineup, ask: DoorAsk, default: String?, named: Boolean): DoorRoute? {
+    private fun tiered(
+        lineup: DesktopLineup,
+        ask: DoorAsk,
+        default: String?,
+        named: Boolean,
+        caller: RouteOwner?,
+    ): DoorRoute? {
         val base = ModelTierSuffix.strip(ask.model)
         val tier = tiers.tierOf(base) ?: return null
         val native = tiers.modelOf(base)
-        if (ownCall(ask, tier)) return heldProvider(lineup, ask)?.let { onHeld(lineup, it, native, tier) }
+        val held = heldProvider(lineup, ask, caller)
+        if (ownCall(ask, tier)) return held?.let { onHeld(lineup, it, native, tier) }
         val picked = named && !ask.probe
         // A named model of Anthropic's a provider serves exactly runs there, as it always did. A bare Claude id no
         // provider serves is refused by name (Nov 17). Claude Code's own tier alias (`anthropic.<model>`) and its
@@ -87,7 +96,7 @@ internal class DoorRouting {
         // named a model it had stopped serving. With no provider serving the model, the check still runs the default.
         val exact = native?.takeIf { named || ask.autoModeReview }?.let { served(lineup, ask, it) }
         val decided = Tier(tier, native, default, picked)
-        return routeOf(lineup, ask, decided, exact, heldProvider(lineup, ask))
+        return routeOf(lineup, ask, decided, exact, held)
     }
 
     /** Whether [ask] is one of a launched session's own calls, which stay on its provider. */
@@ -142,8 +151,10 @@ internal class DoorRouting {
 
     /** The provider [ask]'s session is on: the one of the last selector it named, else the one of the command that
      *  started it; null for a session on none, and while that provider is not in the door. */
-    private fun heldProvider(lineup: DesktopLineup, ask: DoorAsk): DoorProvider? =
-        (ask.session?.let(sessions::get) ?: ask.launched)?.let { key -> lineup.providers.firstOrNull { it.key == key } }
+    private fun heldProvider(lineup: DesktopLineup, ask: DoorAsk, caller: RouteOwner?): DoorProvider? {
+        val key = ask.session?.let { sessions.get(CallerSession(caller, it)) } ?: ask.launched ?: return null
+        return lineup.providers.firstOrNull { it.key == key }
+    }
 
     /** [tier] on the [provider] the session is on: the very model it names where [provider] serves it, else the
      *  provider's model for the tier, else its pinned model. A provider with no tier for it ran its pinned model, which
@@ -164,7 +175,7 @@ internal class DoorRouting {
             ?: return null
         return lineup.providers
             .firstOrNull { it.key == row.provider && (!ask.autoModeReview || it.quotaFull() == null) }
-            ?.let { onProvider(lineup, ask, it, row.upstream) }
+            ?.let { selected(lineup, it, row.upstream) }
     }
 
     private fun names(row: DoorModel, native: String, skipFull: Boolean = false): Boolean =
@@ -191,17 +202,26 @@ private const val SMALL_TIER = "haiku"
 // The namespace Claude Code writes before a tier alias it asks for itself (`anthropic.claude-opus-5-5`).
 private const val ANTHROPIC_ALIAS = "anthropic."
 
+/** Local callers have independent keys, even when both log under the same door name. A team member
+ * is identified by the authenticated listener, never by a client-supplied session header. */
+internal sealed interface RouteOwner {
+    class Local : RouteOwner
+    data class Member(val person: String) : RouteOwner
+}
+
+private data class CallerSession(val caller: RouteOwner?, val session: String)
+
 /** Each session's provider: the one of the last selector it named, for the tiers it asks for later. The session heard
  *  from longest ago goes first. */
 private class SessionProviders {
-    private val providers = object : LinkedHashMap<String, String>(INITIAL, LruSizing.LOAD_FACTOR, ORDER) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+    private val providers = object : LinkedHashMap<CallerSession, String>(INITIAL, LruSizing.LOAD_FACTOR, ORDER) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CallerSession, String>?): Boolean =
             size > SESSIONS_KEPT
     }
 
-    fun put(session: String, provider: String) = synchronized(providers) { providers[session] = provider }
+    fun put(session: CallerSession, provider: String) = synchronized(providers) { providers[session] = provider }
 
-    fun get(session: String): String? = synchronized(providers) { providers[session] }
+    fun get(session: CallerSession): String? = synchronized(providers) { providers[session] }
 }
 
 // why: a few thousand Code tab sessions is more than a person opens between two daemon restarts.

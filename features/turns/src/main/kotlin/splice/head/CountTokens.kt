@@ -50,7 +50,7 @@ internal class CountTokens(
                 is BodyRead.Received -> {
                     readBytes = read.body.bytes.toLong()
                     Materialized.Done(
-                        bodyParse.parse(read.body.text).map { body ->
+                        bodyParse.parse(read.body.text, GatewayTurns.of(call)?.read?.request).map { body ->
                             val ask = counted(call, body)
                             other = others?.claim(ask)
                             scaled(call, ask, PromptTokenEstimate.forRequest(readBytes, body.typed))
@@ -82,7 +82,12 @@ internal class CountTokens(
 
     /** [body], a `count_tokens` of [call]'s, as another head is asked to count it. */
     private fun counted(call: ApplicationCall, body: AnthropicTurnBody): OtherAsk {
-        val session = body.sessionId ?: call.request.headers[SESSION_HEADER]?.takeIf(String::isNotBlank)
+        val intent = GatewayTurns.of(call)?.read?.intent
+        val session = if (intent == null) {
+            body.sessionId ?: call.request.headers[SESSION_HEADER]?.takeIf(String::isNotBlank)
+        } else {
+            intent.session
+        }
         return OtherAsk(body.typed.model, body.raw, session, counting = true)
     }
 }

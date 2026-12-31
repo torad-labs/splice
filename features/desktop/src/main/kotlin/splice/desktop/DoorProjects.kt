@@ -4,7 +4,6 @@ import io.ktor.http.Headers
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.core.client.SESSION_HEADER
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -25,28 +24,21 @@ internal class DoorProjects(private val home: Path) {
     private val forwarded = setOf("forwarded", "x-real-ip", "via")
     private val registration = ProjectRegistration(home)
 
-    public fun witness(call: ApplicationCall, caller: DoorCaller, body: JsonObject): ProjectWitness? {
+    public fun witness(call: ApplicationCall, caller: DoorCaller, id: String): ProjectWitness? {
         if (caller !is TerminalCaller && caller !is DesktopCaller) return null
-        val id = session(call.request.headers, body) ?: return null
         val peer = call.request.local
         val socket = LinuxDoorSocket(peer.remoteAddress, peer.remotePort, peer.localAddress, peer.localPort)
         return DoorProject(id, socket, home, registration)
     }
 
     /** Claims select a record to verify. Ambiguity withholds extensions without changing normal turn routing. */
-    internal fun session(headers: Headers, body: JsonObject): String? {
+    internal fun session(headers: Headers, ask: DoorAsk): String? {
+        val session = ask.session ?: return null
         if (headers.names().any { it.lowercase() in forwarded || it.startsWith("X-Forwarded-", true) }) return null
-        val values = headers.getAll(SESSION_HEADER).orEmpty()
-        val header = values.singleOrNull()
-        if (values.size > 1 || header?.isBlank() == true) return null
-        return agreed(header, body)
-    }
-
-    private fun agreed(header: String?, body: JsonObject): String? {
-        val metadata = (body["metadata"] as? JsonObject)?.get("user_id") ?: return header
+        // A native extension needs a strict string claim even for a client whose ordinary messages parse leniently.
+        val metadata = (ask.request["metadata"] as? JsonObject)?.get("user_id") ?: return session
         val ids = JsonScalars.strictObjectOrNull(Json, JsonScalars.strIfString(metadata)) ?: return null
-        val named = JsonScalars.strIfString(ids["session_id"])
-        return named.takeIf { it.isNotBlank() }?.takeIf { header == null || header == it }
+        return session.takeIf { JsonScalars.strIfString(ids["session_id"]) == it }
     }
 }
 

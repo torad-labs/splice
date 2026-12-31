@@ -16,14 +16,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.GatewayDiscovery
-import splice.core.client.AGENT_HEADER
 import splice.core.client.LAUNCH_PROVIDER_HEADER
-import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
-import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DOOR_MODEL_WAITING
 import splice.desktop.catalog.DesktopLineup
@@ -32,6 +29,7 @@ import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.ModelDiscovery
 import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.steer.HelperGateway
+import splice.head.GatewayIntent
 import splice.http.JsonReply
 import splice.http.RefusalVoice
 import splice.launch.install.GEMINI_CODE_HELP
@@ -119,39 +117,29 @@ public class DesktopDoor(
         val request = read(call, caller, lineup) ?: return
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
         val headers = call.request.headers
+        val intent = GatewayIntent(headers, request, counting)
         val ask = DoorAsk(
             request,
             model,
-            headers[SESSION_HEADER],
+            intent.session,
             appMode = windows.app(headers),
             appRevision = headers[CONFIG_REVISION_HEADER],
-            autoModeReview = AutoModeReviewMarker.matchesRequest(request),
+            autoModeReview = intent.review,
             launched = headers[LAUNCH_PROVIDER_HEADER],
-            subagent = headers[AGENT_HEADER] != null,
+            subagent = intent.child,
         )
         caller.asked(ask)
         val default = caller.default(lineup)
-        val route = routing.of(lineup, ask, default, caller.runsNamedModels)
+        val route = routing.of(lineup, ask, default, caller.runsNamedModels, caller.owner)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        val project = if (local && !counting) {
-            if (helperStep(call, caller, ask)) return
-            projects.witness(call, caller, request)
-        } else {
-            null
-        }
+        val cli = if (local && intent.main) projects.session(headers, ask) else null
+        if (cli != null && caller is DesktopCaller && helpers?.answer(call, ask, cli) == true) return
+        val project = cli?.let { projects.witness(call, caller, it) }
         val admission = DoorAdmission(caller.window(lineup), project)
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
-        toProvider.send(call, caller, route, resolved, counting)
-    }
-
-    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk): Boolean {
-        if (caller !is DesktopCaller || ask.probe) return false
-        val gateway = helpers ?: return false
-        val headers = call.request.headers
-        if (ask.autoModeReview || !headers[AGENT_HEADER].isNullOrBlank()) return false
-        val cli = projects.session(headers, ask.request) ?: return false
-        return gateway.answer(call, ask, cli)
+        if (intent.main) routing.remember(caller.owner, ask, route)
+        toProvider.send(call, caller, route, resolved, counting, intent)
     }
 
     /** Desktop project Chat also uses Claude Code headers and tools. The Desktop key identifies the caller. */

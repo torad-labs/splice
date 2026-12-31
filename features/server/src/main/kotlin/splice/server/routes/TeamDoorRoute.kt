@@ -76,7 +76,7 @@ internal class TeamDoorRoute(
         if (notice != null) return upgradeNotice(call, key, gateway, notice)
         val held = admission.beforeDoor(call, key) ?: return
         try {
-            val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person)) ?: return
+            val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person), person) ?: return
             val provider = ProviderCommand(routed.provider, routed.names)
             val withheld = withheld(call)
             val relay = object : AdmittedRelay {
@@ -100,7 +100,7 @@ internal class TeamDoorRoute(
 
     private suspend fun upgradeNotice(call: ApplicationCall, key: ServerKey, gateway: TeamGateway, notice: String) {
         val person = TurnIdentity.of(call, key).person
-        val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person)) ?: return
+        val routed = gateway.routed(call, voice, counting = false, served(), mayInspect(person), person) ?: return
         val provider = ProviderCommand(routed.provider, routed.names)
         if (!upgrade.refuses(call, key, provider, notice)) {
             routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld(call)))
@@ -111,7 +111,7 @@ internal class TeamDoorRoute(
 
     /** A token count: no slot, but the person's allowlist holds as it does for a turn. */
     private suspend fun counted(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
-        val routed = gateway.routed(call, voice, counting = true, served(), mayInspect(key.person)) ?: return
+        val routed = gateway.routed(call, voice, counting = true, served(), mayInspect(key.person), key.person) ?: return
         val refusal = parts.limits.access.refusal(key.person, ProviderCommand(routed.provider, routed.names))
         if (refusal != null) return voice.refuse(call, HttpStatus.FORBIDDEN, refusal)
         if (!refusesPending(call, routed)) routed.serve(TeamTurnMeta(withheldHeaders = withheld(call)))

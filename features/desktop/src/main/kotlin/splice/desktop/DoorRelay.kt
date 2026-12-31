@@ -13,13 +13,10 @@
 package splice.desktop
 
 import io.ktor.server.application.ApplicationCall
-import kotlinx.serialization.json.JsonObject
-import splice.core.client.AGENT_HEADER
-import splice.core.parse.lenientJson
-import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 import splice.desktop.record.DesktopLastTurn
+import splice.head.GatewayIntent
 import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import splice.storage.speed.SessionSpeeds
@@ -37,20 +34,20 @@ internal class DoorRelay(
         route: DoorRoute,
         ask: DoorAsk,
         counting: Boolean,
+        intent: GatewayIntent = GatewayIntent(call.request.headers, ask.request, counting),
     ) {
         val request = ask.asking(route.upstream)
         val turn = GatewayTurn(
             JsonWire.bytes(request),
             caller.named,
             sessionWindow(caller, ask),
-            read = GatewayRead(route.askedModel(ask), ask.appWindow, request, ask.admission?.project),
+            read = GatewayRead(route.askedModel(ask), ask.appWindow, request, ask.admission?.project, intent),
         )
         if (counting) return route.provider.countTokens(call, turn)
-        val at = Instant.ofEpochMilli(clock()).toString()
-        caller.sending(DesktopLastTurn(at, ask.session, route.provider.key, ask.model, route.upstream))
-        if (!ask.probe && call.request.headers[AGENT_HEADER].isNullOrBlank()) {
-            val session = bodySessionId(ask.request) ?: ask.session
-            sessionSpeeds?.ran(session, route.upstream, provider = route.provider.booksKey)
+        if (intent.main) {
+            val at = Instant.ofEpochMilli(clock()).toString()
+            caller.sending(DesktopLastTurn(at, intent.session, route.provider.key, ask.model, route.upstream))
+            sessionSpeeds?.ran(intent.session, route.upstream, provider = route.provider.booksKey)
         }
         route.provider.serve(call, turn)
     }
@@ -58,10 +55,4 @@ internal class DoorRelay(
     /** The window [caller]'s sessions hold; none for a request of Claude Desktop's app mode, which says its own. */
     private fun sessionWindow(caller: DoorCaller, ask: DoorAsk): Long? =
         if (ask.appMode) null else ask.admission?.window ?: caller.window()
-
-    private fun bodySessionId(raw: JsonObject): String? {
-        val text = JsonScalars.str((raw["metadata"] as? JsonObject)?.get("user_id")) ?: return null
-        val ids = JsonScalars.objectOrNull(lenientJson, text)
-        return JsonScalars.str(ids, "session_id")?.takeIf(String::isNotBlank)
-    }
 }

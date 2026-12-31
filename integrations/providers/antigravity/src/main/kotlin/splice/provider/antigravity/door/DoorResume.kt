@@ -21,7 +21,8 @@ internal class DoorResume(
     tools: List<AnthropicToolDef>,
 ) {
     private val digests = DoorDigests()
-    private val surface = digests.of(tools.sortedBy { it.name }.map { it.toString() })
+    private var documentedTools = tools
+    private var surface = digest(tools)
     private var completed: Pair<Path, String>? = null
     private var indexed = false
 
@@ -29,6 +30,9 @@ internal class DoorResume(
         val scope = directory?.toAbsolutePath()?.normalize() ?: return AgyFolders().make()
         return AgyFolders().reserve(digests.of(listOf(scope.toString(), key)), log)
     }
+
+    private fun digest(tools: List<AnthropicToolDef>): String =
+        digests.of(tools.sortedBy { it.name }.map { it.toString() })
 
     private fun file(key: String, heard: List<String>, needsReader: Boolean): Path? {
         val suffix = if (needsReader) ".indexed.session" else ".session"
@@ -75,7 +79,11 @@ internal class DoorResume(
         completed = null
     }
 
-    fun completed(key: String, heard: List<String>, session: String) {
+    fun completed(key: String, heard: List<String>, session: String, tools: List<AnthropicToolDef>? = null) {
+        if (tools != null && tools != documentedTools) {
+            surface = digest(tools)
+            documentedTools = tools
+        }
         completed = file(key, heard, indexed)?.let { it to session }
     }
 

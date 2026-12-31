@@ -51,6 +51,7 @@ internal class DoorStandIn : TeamGateway {
         counting: Boolean,
         serves: ProviderFilter,
         mayInspectPending: ProviderFilter,
+        person: String,
     ): RoutedTeamTurn? {
         val providerKey = "box"
         val providerNames = setOf(providerKey, "claude-team")

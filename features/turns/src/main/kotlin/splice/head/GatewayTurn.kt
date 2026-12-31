@@ -64,6 +64,7 @@ public data class GatewayRead(
     val window: ClientWindow? = null,
     val request: JsonObject? = null,
     val project: ProjectWitness? = null,
+    val intent: GatewayIntent? = null,
 )
 
 /** What the authenticated listener in front of the gateway says of a turn: the server its person prefers, the id it named

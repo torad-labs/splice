@@ -39,10 +39,10 @@ internal class SessionSurface(
 }
 
 internal class SessionRequest(private val resolver: ToolSurfacePolicyResolver?) {
-    fun shape(body: AnthropicTurnBody, asked: RefusedRequest, header: String?): Shaping {
+    fun shape(body: AnthropicTurnBody, asked: RefusedRequest, claims: List<String>): Shaping {
         val active = asked.sessionId?.let { resolver?.resolve(it, asked.launchOwner) }
-        val other = header?.takeUnless { it == asked.sessionId }
-        if (other != null) {
+        for (other in claims) {
+            if (other == asked.sessionId) continue
             val bound = active != null || resolver?.resolve(other, asked.launchOwner) != null
             if (bound) return rejected(asked, "Conflicting sessions for a tool-surface policy")
         }

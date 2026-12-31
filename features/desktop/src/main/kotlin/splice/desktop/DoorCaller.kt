@@ -14,6 +14,8 @@ public abstract class DoorCaller(
     /** What a turn's row names the door this caller's turns came through. */
     public val named: String,
 ) {
+    internal val owner = RouteOwner.Local()
+
     /** Whether [header], a request's Authorization, presents this caller's key, compared in constant time. */
     public abstract fun presents(header: String?): Boolean
 

@@ -148,12 +148,18 @@ internal class DesktopSession(
         val existing = state.parts
         if (state.opened && existing != null) return existing
         state.opened = true
+        // agy can announce even an empty command roster before session/new answers. Classify
+        // these frames in order once we know which session opened, before building Desktop's menu.
+        val opening = mutableListOf<JsonObject>()
         val sink = object : AgyMessageSink {
-            override fun accept(message: JsonObject) = agy(message)
+            override fun accept(message: JsonObject) {
+                if (acp.isOpeningUpdate(message)) opening.add(message) else agy(message)
+            }
         }
         val res = coordinator.open(desktopSpecs, sink)
         state.session = res.session
         state.unusable = res.unusable
+        if (res.session != null) opening.forEach { agy(it) }
         val resolvedId = claude.sessionId ?: claude.resume ?: res.session?.id ?: UUID.randomUUID().toString()
         val built = partsFactory.build(resolvedId)
         val agyTurn = AgyTurn(

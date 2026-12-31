@@ -32,6 +32,17 @@ internal class AcpDispatch {
         return classifyMethod(method, id, msg, session)
     }
 
+    /** Only these updates populate Desktop state before its first turn. Keep their session envelope intact. */
+    fun isOpeningUpdate(msg: JsonObject): Boolean {
+        if (JsonScalars.str(msg, "method") != "session/update") return false
+        val params = msg["params"] as? JsonObject
+        val update = params?.get("update") as? JsonObject ?: return false
+        return when (sessionUpdate(update)) {
+            "available_commands_update", "usage_update" -> true
+            else -> false
+        }
+    }
+
     // Older children omit the envelope ID. An explicit ID is authoritative before any text,
     // usage, permission or delivery proof reaches the active turn.
     private fun belongs(params: JsonObject, session: String?): Boolean =

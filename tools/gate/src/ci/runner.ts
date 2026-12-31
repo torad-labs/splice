@@ -1,4 +1,4 @@
-import { hostedCompiler } from "../../../lib/hosted-compiler.ts";
+import { hostedCompiler } from "./hosted-compiler.ts";
 import { macMatrix, splitJourneys, shardCommand } from "./journey-shards.ts";
 import { dockerLanes, macLanes } from "./platforms.ts";
 import { randomUUID } from "node:crypto";

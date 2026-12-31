@@ -3,7 +3,7 @@
 // person would, a turn sent through splice's door with tools, and a stand-in model server that speaks OpenAI's Chat
 // Completions and the Responses API and calls the template's tool when it is offered.
 
-import { hostedCompiler } from "../../../../tools/lib/hosted-compiler.ts";
+import { hostedCompiler } from "../../../../tools/gate/src/ci/hosted-compiler.ts";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,

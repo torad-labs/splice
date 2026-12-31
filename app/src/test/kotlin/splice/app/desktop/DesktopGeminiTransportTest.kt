@@ -265,9 +265,9 @@ class DesktopGeminiTransportTest {
             val phone = SignedPhone(tempDir, desktop.gemini)
             phone.hand("now")
             assertEquals(listOf(phone.text), agy.given(1))
-            agy.ends(1, 0, answeredTurn = 0)
-            agy.says(1, 1, "Edited")
-            agy.ends(1, 2)
+            agy.replayEnd(0)
+            agy.says(1, 0, "Edited")
+            agy.ends(1, 1)
             assertEquals("Edited", reply.rest())
             phone.entered()
         }
@@ -1143,8 +1143,14 @@ class DesktopGeminiTransportTest {
             }
         }
 
-        fun ends(turn: Int, line: Int, counts: JsonObject? = null, answeredTurn: Int = turn) {
-            val asked = prompt(answeredTurn).getValue("id")
+        fun replayEnd(turn: Int) {
+            val asked = prompt(turn).getValue("id")
+            val frame = """{"jsonrpc":"2.0","id":$asked,"result":{"stopReason":"end_turn"}}"""
+            Files.writeString(dir.resolve("late.$turn"), "$frame\n")
+        }
+
+        fun ends(turn: Int, line: Int, counts: JsonObject? = null) {
+            val asked = prompt(turn).getValue("id")
             write(turn, line) {
                 put("id", asked)
                 putJsonObject("result") {
@@ -1256,6 +1262,7 @@ class DesktopGeminiTransportTest {
                         break 2
                       fi
                     done
+                    if [[ ${'$'}turn == 1 && ${'$'}at == 0 && -f "@DIR@/late.0" ]]; then cat "@DIR@/late.0"; fi
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done

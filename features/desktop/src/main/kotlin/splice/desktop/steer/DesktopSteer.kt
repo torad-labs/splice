@@ -227,7 +227,11 @@ public class DesktopSteer(
     ): SteerSubmission {
         val normalizedText = if (intent == null) text.trim() else text
         val digest = input.digest(target, normalizedText)
-        val aliases = if (intent == null) paths?.resolveAliases(target) ?: setOf(target) else setOf(target, intent.session)
+        val aliases = if (intent == null) {
+            paths?.resolveAliases(target) ?: setOf(target)
+        } else {
+            setOf(target, intent.session)
+        }
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 

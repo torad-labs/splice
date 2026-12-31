@@ -252,7 +252,8 @@ internal object DoorAgyRequestParser {
         notes: Map<Int, DoorNote>,
     ): String {
         val first = messages.indexOfFirst { JsonScalars.str(it, ASK_ROLE) == ASK_USER }
-        val seed = notes[first + 1]?.anchor ?: messages.getOrNull(first)?.let { formatContent(it[ASK_CONTENT]) }.orEmpty()
+        val seed = notes[first + 1]?.anchor
+            ?: messages.getOrNull(first)?.let { formatContent(it[ASK_CONTENT]) }.orEmpty()
         val combined = listOfNotNull(sessionHint?.takeIf { it.isNotBlank() }, seed.takeIf { it.isNotBlank() })
             .joinToString("|")
         if (combined.isEmpty()) return "ephemeral-${UUID.randomUUID()}"

@@ -1,5 +1,7 @@
 package splice.app.desktop
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -41,7 +43,9 @@ internal class SignedPhone(dir: Path, gemini: AntigravityJoin) {
             paths,
             waitForModMs = 0,
             pollSilenceUnknownMs = 0,
-            gateway = ActiveDesktopInput { key -> gemini().filterIsInstance<ActiveDesktopInput>().single().forSession(key) },
+            gateway = ActiveDesktopInput { key ->
+                gemini().filterIsInstance<ActiveDesktopInput>().single().forSession(key)
+            },
         )
     }
 
@@ -68,7 +72,17 @@ internal class SignedPhone(dir: Path, gemini: AntigravityJoin) {
     fun rejectTampering() {
         assertEquals(SteerSubmission.InvalidSignature, submit("photo", "now", signed = "next"))
         assertEquals(SteerSubmission.InvalidSignature, submit("photo", "now", signedFor = "other"))
-        assertEquals(SteerSubmission.NotActive("wrong", target), submit("wrong", "now", targetSession = "other"))
+        runBlocking {
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) { steer.takeNext(session) }
+            try {
+                val wrong = submit("wrong", "now", targetSession = "other")
+                assertEquals(SteerSubmission.NotActive("wrong", target), wrong)
+                assertTrue(steer.isListening(session))
+            } finally {
+                steer.markIdle(session)
+            }
+            assertEquals(null, waiter.await())
+        }
         assertEquals(null, steer.status("photo"))
     }
 

@@ -64,7 +64,7 @@ internal class GatewayMessage(
     fun update(port: DoorInput, turn: String, previous: SteerSubmission): SteerSubmission {
         if (!previous.pendingGateway()) return previous
         if (intent.priority == "now" && previous is SteerSubmission.Duplicate) {
-            val effect = port.hurry(id, turn)
+            val effect = port.hurry(id, turn, pinned = intent.gatewayTurn != null)
             return previous.copy(effect = effect?.name?.lowercase() ?: "unchanged")
         }
         if (intent.withdraw && port.withdraw(id)) return missed()

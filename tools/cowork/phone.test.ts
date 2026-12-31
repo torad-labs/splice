@@ -57,7 +57,8 @@ function phone(window = false) {
   const view = (details: object) => writeFileSync(screen, JSON.stringify({ focus: "editor", draft: "", ...details }));
   const shown = () => JSON.parse(readFileSync(screen, "utf8"));
   view({ page: "other" });
-  const run = (act?: object, port?: number, flags = window ? [] : ["--now"], requestId = id, body = words) => {
+  const run = (act?: object, port?: number, flags = window ? [] : ["--now"], requestId = id, body = words,
+    intent?: { priority: string; gatewayTurn?: string; tamper?: boolean }) => {
     const raw = act ? JSON.stringify(act) : body;
     const version = act ? "splice-cowork/act/v1" : flags.includes("--window-only") ? "splice-cowork/window/v1" : "splice-cowork/v1";
     const signature = sign(null, Buffer.from(JSON.stringify([version, target, requestId, raw])), privateKey).toString("base64");
@@ -67,7 +68,14 @@ function phone(window = false) {
       SPLICE_CONTROL_PORT: String(port ?? 0), SPLICE_KEY_HOLD_CMD: join(root, "key-hold"),
       BUN: process.execPath, FAKE: join(import.meta.dir, "test", "desktop.js"),
     } });
-    child.stdin.end(JSON.stringify(act ? { act: raw, signature } : { text: body, signature }));
+    const gateway = intent && {
+      session: "cli", priority: intent.priority, gatewayTurn: intent.gatewayTurn,
+      gatewaySignature: sign(null, Buffer.from(JSON.stringify([
+        intent.gatewayTurn ? "splice-cowork/v3" : "splice-cowork/v2", target, "cli", requestId, body,
+        intent.tamper ? "next" : intent.priority, ...intent.gatewayTurn ? [intent.gatewayTurn] : [],
+      ])), privateKey).toString("base64"),
+    };
+    child.stdin.end(JSON.stringify(act ? { act: raw, signature } : { text: body, signature, ...gateway }));
     let error = "";
     child.stderr.on("data", b => { error += b; });
     const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -629,5 +637,173 @@ linux("matching words during an ambiguous POST cannot acknowledge an unaccepted 
   rig.log(message, start("reply"));
   expect(await next()).toMatchObject({ id, status: "delivered", uuid: "reply" });
   expect(rig.shown().inserted).toBeUndefined();
+  rig.untouched();
+});
+
+for (const gatewayTurn of ["turn-a", undefined]) {
+  linux(`signed gateway ${gatewayTurn ? "v3" : "v2"} promotes the same ID across bridge restarts`, async () => {
+    const rig = phone();
+    // A gateway waiting for a tool can outlive Desktop's last visible command.
+    rig.log(start("first"), finished);
+    writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+    const text = "  keep\r\n  these words  ";
+    const priorities: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(req) {
+        const body = await req.json() as Record<string, string>;
+        const payload = [gatewayTurn ? "splice-cowork/v3" : "splice-cowork/v2", target, "cli", id, text, body.priority];
+        if (gatewayTurn) payload.push(gatewayTurn);
+        if (body.gatewayTurn !== gatewayTurn || body.session !== "cli" || body.id !== id || body.target !== target ||
+            body.text !== text || !verify(null, Buffer.from(JSON.stringify(payload)), rig.publicKey,
+              Buffer.from(body.gatewaySignature ?? "", "base64"))) return new Response(null, { status: 403 });
+        priorities.push(body.priority!);
+        const entered = priorities.length === 3;
+        return Response.json({ target, id, gateway: true, delivery: entered ? "entered" : "handed",
+          effect: entered ? "claimed" : body.priority });
+      },
+    });
+    clean.push(() => server.stop(true));
+    const send = (priority: string) => rig.run(undefined, server.port, priority === "now" ? ["--now"] : [],
+      id, text, { priority, gatewayTurn })();
+    expect(await send("next")).toMatchObject({ id, gateway: true, delivery: "handed", effect: "next" });
+    expect(await send("now")).toMatchObject({ id, gateway: true, delivery: "handed", effect: "now" });
+    expect(await send("now")).toMatchObject({ id, gateway: true, delivery: "entered" });
+    expect(priorities).toEqual(["next", "now", "now"]);
+    expect(rig.shown().inserted).toBeUndefined();
+    rig.untouched();
+  });
+}
+
+linux("an altered gateway priority never becomes an ordinary window send", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", editable: true, focused: true, clipboard: "keep" });
+  await expect(rig.run(undefined, undefined, ["--now"], id, words,
+    { priority: "now", gatewayTurn: "turn-a", tamper: true })()).rejects.toThrow(/signature/i);
+  expect(rig.shown().submitted).toBeUndefined();
+  rig.untouched();
+});
+
+for (const restart of [false, true]) {
+  linux(`handed message recovers a confirmed miss after ${restart ? "bridge restart" : "status outage"}`, async () => {
+    const rig = phone();
+    rig.log(start("first"));
+    rig.view({ page: "target", editable: true });
+    writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+    const requests: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      fetch(req) {
+        requests.push(req.method);
+        if (req.method === "POST") return Response.json({ target, id, delivery: "handed" });
+        if (requests.length === 2) {
+          if (!restart) rig.log({ ...message, uuid: "independent" }, start("independent"));
+          return new Response(null, { status: 503 });
+        }
+        return Response.json({ target, id, delivery: "missed" });
+      },
+    });
+    clean.push(() => server.stop(true));
+    let next = rig.run(undefined, server.port);
+    expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("Splice has") });
+    if (restart) {
+      await next.crash();
+      rig.log({ ...message, uuid: "independent" }, start("independent"));
+      next = rig.run(undefined, server.port);
+    }
+    const recovering = await next();
+    expect(recovering.status).toBe("waiting");
+    expect(await next()).toMatchObject({ status: "delivered", uuid: "reply" });
+    expect(requests).toEqual(["POST", "GET", "GET"]);
+    expect(rig.shown().submitted).toBe(words);
+    rig.untouched();
+  });
+}
+
+linux("a signed retry preserves a question opened while the service was starting", async () => {
+  const { rig, server, attempts } = retryingPhone(503);
+  const next = rig.run(undefined, server.port);
+  expect(await next()).toMatchObject({ status: "waiting" });
+  rig.log(question);
+  expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("prompt") });
+  expect(attempts).toHaveLength(1);
+  rig.log(answer);
+  expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("Splice has") });
+  rig.log(message, start("reply"));
+  expect(await next()).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(attempts).toEqual([attempts[0]!, attempts[0]!]);
+  rig.untouched();
+});
+
+linux("a proven gateway non-entry releases only the separately signed window attempt", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", editable: true, focused: true, clipboard: "keep" });
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: req => req.method === "POST"
+      ? Response.json({ target, id, delivery: "not_active" })
+      : new Response(null, { status: 404 }),
+  });
+  clean.push(() => server.stop(true));
+  const offer = rig.run(undefined, server.port, ["--now"], id, words, { priority: "now", gatewayTurn: "old" });
+  expect(await offer()).toMatchObject({ id, delivery: "not_active" });
+  expect(rig.shown().submitted).toBeUndefined();
+  const window = () => rig.run(undefined, server.port, ["--window-only", "--now"])();
+  expect(await window()).toMatchObject({ id, status: "delivered", uuid: "reply" });
+  expect(await window()).toMatchObject({ id, status: "delivered", uuid: "reply" });
+  expect(rig.shown().messages).toEqual([words]);
+  rig.untouched();
+});
+
+linux("a conflicting gateway attempt cannot inherit the other payload's receipt", async () => {
+  const rig = phone();
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: req => req.method === "POST"
+      ? Response.json({ error: "Check the original ID" }, { status: 409 })
+      : Response.json({ target, id, delivery: "entered", gateway: true }),
+  });
+  clean.push(() => server.stop(true));
+  const offer = rig.run(undefined, server.port, ["--now"], id, words, { priority: "now", gatewayTurn: "old" });
+  await expect(offer()).rejects.toThrow(/ID/);
+  await expect(rig.run(undefined, server.port)()).rejects.toThrow(/ID/);
+  expect(rig.shown().inserted).toBeUndefined();
+  rig.untouched();
+});
+
+linux("a late miss cannot erase a newer composer claim at the same audit position", async () => {
+  const rig = phone();
+  rig.log(start("first"));
+  rig.view({ page: "target", editable: true, interrupt: "enter" });
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const reading = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<void>();
+  let reads = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      if (req.method === "POST") return Response.json({ target, id, delivery: "handed" });
+      if (++reads === 1) {
+        reading.resolve();
+        await stale.promise;
+      }
+      return Response.json({ target, id, delivery: "missed" });
+    },
+  });
+  clean.push(() => { stale.resolve(); server.stop(true); });
+  const first = rig.run(undefined, server.port);
+  expect(await first()).toMatchObject({ status: "waiting", reason: expect.stringContaining("Splice has") });
+  await reading.promise;
+  const second = rig.run(undefined, server.port);
+  expect(await second()).toMatchObject({ status: "waiting", reason: expect.stringContaining("log") });
+  expect(rig.shown().inserted).toBe(words);
+  // Desktop took Enter, but its log hasn't advanced. The first receipt reader is now obsolete.
+  stale.resolve();
+  expect(await first()).toMatchObject({ status: "waiting", reason: expect.stringContaining("log") });
+  rig.log(message, start("reply"));
+  expect(await second()).toMatchObject({ status: "delivered", uuid: "reply" });
+  expect(await first()).toMatchObject({ status: "delivered", uuid: "reply" });
   rig.untouched();
 });

@@ -80,6 +80,7 @@ import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
@@ -1014,6 +1015,62 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
 
 internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
     @Test
+    fun `a second signed correction can retry the same id after the first leaves the pending slot`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val reply = desktop.send(listOf("Original"))
+                assertEquals(listOf("Original"), agy.given(0))
+                val originalTurn = turn()
+                send("next")
+                receipt("handed")
+                val secondId = "second-correction"
+                val secondText = "  Follow up on the correction  "
+                val second = payload("next", originalTurn, secondId, secondText)
+                // Backpressure can leave this request with the sender. Retry the exact signed bytes.
+                submit(second).bodyAsText()
+                post(payload("now", originalTurn))
+                assertEquals(listOf(text), agy.given(1))
+                assertEquals("handed", post(second).getValue("delivery").jsonPrimitive.content)
+                agy.says(1, 0, "First received")
+                agy.ends(1, 1)
+                assertEquals(listOf(secondText), agy.given(2))
+                receipt("entered")
+                agy.says(2, 0, "Second received")
+                agy.ends(2, 1)
+                val answer = reply.rest()
+                assertTrue("First received" in answer && "Second received" in answer, answer)
+                receipt("entered", secondId)
+                agy.assertSingleOwner()
+            }
+        }
+
+    @Test
+    fun `force selects the second correction and withdrawal still targets only the first`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val reply = desktop.send(listOf("Original"))
+                assertEquals(listOf("Original"), agy.given(0))
+                val original = turn()
+                send("next")
+                val urgent = "second-correction"
+                val words = "Use this instead"
+                post(payload("next", original, urgent, words))
+                receipt("handed", urgent)
+                val promote = payload("now", original, urgent, words)
+                post(promote)
+                assertEquals(listOf(words), agy.given(1))
+                post(promote)
+                post(payload("withdraw", original))
+                receipt("missed")
+                agy.says(1, 0, "Just the second")
+                agy.ends(1, 1)
+                assertEquals("Just the second", reply.rest())
+                receipt("entered", urgent)
+                agy.assertSingleOwner(2)
+            }
+        }
+
+    @Test
     fun `a delayed first force keeps its words but cannot cancel a later prompt`() = chat { desktop, agy ->
         PausePhone(tempDir, desktop.gemini).exercise {
             val first = desktop.send(listOf("First"))
@@ -1052,6 +1109,57 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             }
         }
     }
+
+    @Test
+    fun `a failed receipt write on close cannot strand the other unread correction`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val reply = desktop.send(listOf("Original"))
+                assertEquals(listOf("Original"), agy.given(0))
+                val owner = desktop.gemini().filterIsInstance<ActiveDesktopInput>().single()
+                    .matches("desktop-chat").single()
+                val failed = this@DesktopGeminiPauseTest.tempDir.resolve("first-receipt")
+                owner.offer("write-failure", "First", false, turn()) { result ->
+                    Files.writeString(failed, result.name)
+                    throw IOException("First receipt write failed")
+                }
+                agy.cancelReply("EOF")
+                send("now")
+                reply.rest()
+                assertEquals("MISSED", Files.readString(failed))
+                receipt("missed")
+                assertEquals(1, agy.cancellations())
+            }
+        }
+
+    @Test
+    fun `replaying a second legacy force after a tool pause cannot interrupt the first correction`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                assertEquals(listOf("Read both markers"), agy.given(0))
+                val read = agy.readMarker(names.first(), 1)
+                assertEquals("", original.rest())
+                val call = original.calls.single()
+                send("now")
+                val second = payload("now", id = "later", text = "After that")
+                assertEquals("next", post(second)["effect"]?.jsonPrimitive?.content)
+                val reply = desktop.sendMessages(results(original.calls, call), tools = tools)
+                assertEquals(listOf(text), agy.given(1))
+                assertEquals("done", read.await())
+                assertEquals("next", post(second)["effect"]?.jsonPrimitive?.content)
+                agy.says(1, 0, "First")
+                agy.ends(1, 1)
+                assertEquals(listOf("After that"), agy.given(2))
+                agy.says(2, 0, "Second")
+                agy.ends(2, 1)
+                val answer = reply.rest()
+                assertTrue("First" in answer && "Second" in answer, answer)
+                receipt("entered")
+                receipt("entered", "later")
+                agy.assertSingleOwner()
+            }
+        }
 
     @Test
     fun `a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn`() =
@@ -1166,7 +1274,12 @@ private class PausePhone(private val root: Path, private val providers: ServingP
         return status.getValue("gatewayTurn").jsonPrimitive.content
     }
 
-    fun payload(priority: String, turn: String? = null) = buildJsonObject {
+    fun payload(
+        priority: String,
+        turn: String? = null,
+        id: String = this.id,
+        text: String = this.text,
+    ) = buildJsonObject {
         put("id", id)
         put("target", target)
         put("session", session)
@@ -1183,17 +1296,19 @@ private class PausePhone(private val root: Path, private val providers: ServingP
 
     suspend fun send(priority: String): JsonObject = post(payload(priority))
 
+    suspend fun submit(payload: JsonObject) = http.post("/api/desktop/steer") {
+        header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        contentType(ContentType.Application.Json)
+        setBody(payload.toString())
+    }
+
     suspend fun post(payload: JsonObject): JsonObject {
-        val response = http.post("/api/desktop/steer") {
-            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
-            contentType(ContentType.Application.Json)
-            setBody(payload.toString())
-        }
+        val response = submit(payload)
         assertEquals(HttpStatusCode.OK, response.status)
         return Json.parseToJsonElement(response.bodyAsText()).jsonObject
     }
 
-    suspend fun receipt(expected: String) {
+    suspend fun receipt(expected: String, id: String = this.id) {
         val result = http.get("/api/desktop/steer/$id") {
             header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
         }

@@ -271,16 +271,34 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest", "window-only"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest", "window-only", "signed-steer"];
 
 /** Only an ordinary bridge signature authorizes steer. Never turn a card or prompt answer into a new prompt. */
 type Bridge = { target: string; id: string; text: string; signature: string };
 type Delivery = "not_active" | "handed" | "entered" | "missed" | "unknown";
 
+// Forward the signer's decision, including its original turn. An unsigned CLI flag cannot
+// confer interrupt authority. Partial or changed envelopes must never degrade to a paste.
+function signedIntent(state: string, message: Bridge, input: string) {
+  const raw = JSON.parse(input);
+  if (!["gatewaySignature", "gatewayTurn", "priority", "session"].some(field => field in raw)) return;
+  const { gatewaySignature, gatewayTurn, priority, session } = raw;
+  const pinned = "gatewayTurn" in raw;
+  const fields = [pinned ? "splice-cowork/v3" : "splice-cowork/v2", message.target, session, message.id, message.text, priority];
+  if (pinned) fields.push(gatewayTurn);
+  const key = createPublicKey(readFileSync(join(state, "torad-code.pub")));
+  if (typeof session !== "string" || !session.trim() || !["next", "now", "withdraw"].includes(priority) ||
+      (pinned && (typeof gatewayTurn !== "string" || !gatewayTurn.trim())) || typeof gatewaySignature !== "string" ||
+      !verify(null, Buffer.from(JSON.stringify(fields)), key, Buffer.from(gatewaySignature, "base64"))) {
+    throw Error("Invalid gateway signature. Supply the original signed priority, session and turn.");
+  }
+  return { ...message, session, priority, gatewaySignature, gatewayTurn };
+}
+
 class SteerConflict extends Error {}
 class SteerUnavailable extends Error {}
 
-async function steer(message: Bridge, statusOnly: boolean): Promise<Delivery> {
+async function steer(message: Bridge, statusOnly: boolean) {
   const port = Number(process.env.SPLICE_CONTROL_PORT || process.env.CONTROL_PROXY_PORT || 3096);
   const url = "http://127.0.0.1:" + port + "/api/desktop/steer";
   const key = readFileSync(join(spliceStateDir(), "mgmt-key"), "utf8").trim();
@@ -304,12 +322,14 @@ async function steer(message: Bridge, statusOnly: boolean): Promise<Delivery> {
     throw new SteerUnavailable("Waiting for the signed reply service (HTTP " + response.status + ")");
   }
   if (!response.ok) throw Error("Splice returned HTTP " + response.status + " for the signed reply.");
-  const { id, target, delivery } = await response.json() as { id: string; target: string; delivery: Delivery };
+  const { id, target, delivery, gateway, effect } = await response.json() as {
+    id: string; target: string; delivery: Delivery; gateway?: boolean; effect?: string;
+  };
   if (id !== message.id || target !== message.target ||
       !["not_active", "handed", "entered", "missed", "unknown"].includes(delivery)) {
     throw Error("Splice did not identify this signed reply.");
   }
-  return delivery;
+  return { delivery, gateway, effect };
 }
 
 /** Asks the GNOME extension. Null where the extension isn't on the bus. */
@@ -583,6 +603,7 @@ async function main() {
   const given = windowOnly ? signed(state, "splice-cowork/window/v1", target, id, input, "text") :
     act?.kind === "reply" ? act.text : action === "bridge" ? bridgeReply(state, target, id, input) : "";
   const bridge: Bridge | undefined = action === "bridge" ? { target, id, text: given, signature: JSON.parse(input).signature } : undefined;
+  const intent = bridge && !windowOnly ? signedIntent(state, bridge, input) : undefined;
   const text = desktopText(given);
   if (!ink(text) && (!act || act.kind === "reply")) throw Error("Supply non-empty reply text on stdin.");
   const record = join(state, digest(chat.id + ":" + id));
@@ -602,9 +623,9 @@ async function main() {
   };
   // The existing receipt is also the crash boundary. Only an explicit rejection is retryable.
   // An old record or a crash during a possible submission still requires audit reconciliation.
-  const saveAttempt = (start: number, status?: "retry-signed" | "conflict") => {
+  const saveAttempt = (start: number, status?: "retry-signed" | "conflict" | "handed" | "gateway" | "released", attempt?: string) => {
     const tmp = record + "." + process.pid;
-    writeFileSync(tmp, JSON.stringify({ hash, start, status }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ hash, start, status, attempt }), { mode: 0o600 });
     renameSync(tmp, record);
   };
   const prior = () => {
@@ -614,8 +635,13 @@ async function main() {
     }
     return old;
   };
-  const follow = async () => {
+  const follow = async (audited = false) => {
     const old = prior();
+    if (old.status === "released") return report({ status: "missed" });
+    if (old.status === "gateway" || (old.status === "handed" && !audited)) {
+      const result = await steer(bridge!, true);
+      return report({ status: result.delivery, ...result });
+    }
     if (old.status === "retry-signed") throw Error("Retry the original signed message with the same ID.");
     const look = seen(old.start, text, old.uuid);
     if (old.status === "delivered") return report({ uuid: old.uuid, status: old.status });
@@ -624,7 +650,32 @@ async function main() {
       report(event);
     });
   };
-  if (existsSync(record) && prior().status !== "retry-signed") return follow();
+  // The gateway owns scheduling and deduplication. A repeated signed press must reach
+  // that owner even while Desktop is between tool callbacks or has no visible command.
+  if (intent) {
+    // Serialize only competing presses for this ID. Never hold the composer over HTTP.
+    const finish = await lock(record + ".press");
+    try {
+      const release = await lock(join(state, "composer.lock"));
+      try {
+        const existing = existsSync(record) && prior();
+        if (existing && !["gateway", "released", "retry-signed"].includes(existing.status)) return follow();
+        saveAttempt(existing ? existing.start : statSync(chat.audit).size, "gateway");
+      } finally { release(); }
+      try {
+        const result = await steer(intent, false);
+        if (intent.priority !== "withdraw" && (result.delivery === "not_active" || result.delivery === "missed")) {
+          saveAttempt(0, "released");
+        }
+        return report({ status: result.delivery, ...result });
+      } catch (error) {
+        if (error instanceof SteerConflict) saveAttempt(0, "conflict");
+        throw error;
+      }
+    } finally { finish(); }
+  }
+  const reusable = (status: string) => windowOnly ? status === "released" : status === "handed" || status === "retry-signed";
+  if (existsSync(record) && !reusable(prior().status)) return follow();
   const desktopPid = () => {
     const candidate = currentPid(join(profile, "SingletonLock"));
     return candidate && existsSync("/proc/" + candidate) && realpathSync("/proc/" + candidate + "/exe") === realpathSync(desktop) ? candidate : 0;
@@ -747,7 +798,7 @@ async function main() {
   // Only the signer can issue the Stop for this exact turn. Release the lock and
   // return it the blocker, with no claim or paste. Never wait for the editor to blur.
   const blockedTurn = () => windowOnly && windowMode === "now" && !prompt && running;
-  const phoneRoute = async (): Promise<"steer" | "visible" | "window" | "waits" | "gone" | "busy"> => {
+  const phoneRoute = async (retry: boolean): Promise<"steer" | "visible" | "window" | "waits" | "gone" | "busy"> => {
     refresh();
     if (!open) return "gone";
     if (open === "behind") {
@@ -759,6 +810,7 @@ async function main() {
         says("Waiting for the open prompt in this chat to be answered");
         return "waits";
       }
+      if (retry) return "steer";
       if (blockedTurn()) return "busy";
       if (!windowOnly && !missed && Date.now() >= nextSteer && running &&
           existsSync(join(spliceStateDir(), "mgmt-key"))) return "steer";
@@ -781,14 +833,21 @@ async function main() {
 
   // Only a definite miss releases the request for another route. A timeout after POST, a disappearing
   // button or Enter clearing the box can all mean success. Keep the original receipt and check its audit.
-  const awaitPhone = async (offset: number, message?: Bridge) => {
+  const awaitPhone = async (offset: number, message?: Bridge, resume = false, attempt?: string) => {
     const found = seen(offset);
-    let delivery: Delivery | undefined;
+    let delivery: Delivery | undefined = resume ? "handed" : undefined;
     while (!ending) {
       if (message && delivery !== "entered" && delivery !== "unknown") {
         try {
-          delivery = await steer(message, delivery === "handed");
+          const result = await steer(message, delivery === "handed");
+          if (!delivery && result.delivery === "handed") saveAttempt(offset, "handed", attempt);
+          delivery = result.delivery;
         } catch (error) {
+          if (delivery === "handed") {
+            says("Checking the original receipt again after a connection problem");
+            await Bun.sleep(1000);
+            continue;
+          }
           if (error instanceof SteerConflict) {
             saveAttempt(offset, "conflict");
             throw error;
@@ -809,7 +868,7 @@ async function main() {
           return false;
         }
       }
-      if (found()) return true;
+      if (delivery !== "handed" && found()) return true;
       if (delivery !== "unknown") says(delivery === "handed" ? "Splice has the reply; waiting for the chat to take it" :
         "Waiting for Desktop's log to confirm the original action; not sending it again");
       await Bun.sleep(1000);
@@ -963,19 +1022,31 @@ async function main() {
     };
     try {
       // Claim retries under the same composer lock as first attempts, never across a network wait.
-      const retry = existsSync(record);
-      if (retry && (prior().status !== "retry-signed" || !bridge || windowOnly)) break;
+      const attempt = existsSync(record) && prior();
+      if (attempt && (!bridge || !reusable(attempt.status))) break;
+      if (attempt && windowOnly) unlinkSync(record);
+      const resume = attempt && attempt.status === "handed";
       shared.at = at;
       switched = false;
-      const route = retry ? "steer" : await phoneRoute();
+      const route = resume ? "steer" : await phoneRoute(!!attempt && !windowOnly);
       if (route === "steer") {
         // A rejected POST cannot own matching words typed independently before this attempt.
-        const offset = statSync(chat.audit).size;
-        saveAttempt(offset);
+        const offset = resume ? attempt.start : statSync(chat.audit).size;
+        const token = resume ? attempt.attempt : crypto.randomUUID();
+        if (!resume) saveAttempt(offset, undefined, token);
         release();
-        const outcome = await awaitPhone(offset, bridge);
-        if (outcome === true) break;
-        if (outcome !== "retry") unlinkSync(record);
+        const outcome = await awaitPhone(offset, bridge, resume, token);
+        if (outcome === true) return follow(true);
+        if (outcome !== "retry") {
+          const unlock = await lock(join(state, "composer.lock"));
+          try {
+            const saved = existsSync(record) && prior();
+            // A second reader may already have moved this ID to the composer. Its audit
+            // position can still be identical until Desktop actually records the submit.
+            if (saved && token && saved.attempt === token) unlinkSync(record);
+            else if (saved) says("Waiting for Desktop's log to confirm the original action; not sending it again");
+          } finally { unlock(); }
+        }
         continue;
       }
       if (route === "busy") return report({ status: "busy", turn: running });

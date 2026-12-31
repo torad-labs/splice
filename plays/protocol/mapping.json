@@ -76,6 +76,12 @@
         },
         "tests": [
           "exact",
+          "twoPending",
+          "legacyForceReplay",
+          "receiptFailure",
+          "selectPending",
+          "signedRelease",
+          "signedConflict",
           "phoneMultiline",
           "phoneConflict",
           "phoneAmbiguous",
@@ -119,6 +125,7 @@
           "gateway": "True identifies the gateway path, including ambiguous ownership"
         },
         "tests": [
+          "lateMiss",
           "entry",
           "mixed",
           "idle"
@@ -395,6 +402,13 @@
       "paused": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn"},
       "completion": {"file":"integrations/providers/antigravity/src/test/kotlin/splice/provider/antigravity/DesktopCompletionDeliveryTest.kt","name":"replayed idle child receipt cannot reopen the pane or repeat its result during the next prompt"},
       "siblings": {"file":"integrations/providers/antigravity/src/test/kotlin/splice/provider/antigravity/DesktopCompletionDeliveryTest.kt","name":"idle progress and foreign terminal stay quiet while siblings finish and an explicit new call reuses an id"},
+      "legacyForceReplay": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"replaying a second legacy force after a tool pause cannot interrupt the first correction"},
+      "receiptFailure": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"a failed receipt write on close cannot strand the other unread correction"},
+      "twoPending": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"a second signed correction can retry the same id after the first leaves the pending slot"},
+      "selectPending": {"file":"app/src/test/kotlin/splice/app/desktop/DesktopGeminiTransportTest.kt","name":"force selects the second correction and withdrawal still targets only the first"},
+      "signedRelease": {"file":"tools/cowork/phone.test.ts","name":"a proven gateway non-entry releases only the separately signed window attempt"},
+      "signedConflict": {"file":"tools/cowork/phone.test.ts","name":"a conflicting gateway attempt cannot inherit the other payload's receipt"},
+      "lateMiss": {"file":"tools/cowork/phone.test.ts","name":"a late miss cannot erase a newer composer claim at the same audit position"},
       "phoneMultiline": {"file":"tools/cowork/phone.test.ts","name":"the gateway receives signed multiline input before any composer normalization"},
       "phoneConflict": {"file":"tools/cowork/phone.test.ts","name":"a conflicting steering ID stays blocked when the same bridge retries in an idle chat"},
       "phoneAmbiguous": {"file":"tools/cowork/phone.test.ts","name":"matching words during an ambiguous POST cannot acknowledge an unaccepted phone message"},

@@ -41,9 +41,9 @@ internal class AgyTurn(
     private val answered = HashSet<String>()
     private val openSubagents = LinkedHashMap<String, SubagentCall>()
 
-    // Updates can be replayed across prompts. Until an explicit new call reuses the ID, the
-    // previous turn owns all updates for an outliving call or an already closed child.
-    private val previousCalls = HashSet<String>()
+    /** Calls answered for agy before it finished them, which may outlive their turn: what agy says of one later draws
+     *  no second card or result. */
+    private val outlived = HashSet<String>()
 
     /** The message being drawn, the model it names and the context it reports. */
     val draw: MessageDraw = MessageDraw(frames, out)
@@ -64,7 +64,8 @@ internal class AgyTurn(
         if (JsonScalars.str(update, "sessionUpdate") != "tool_call_update") return
         val id = JsonScalars.str(update, "toolCallId") ?: return
         val status = ending(update) ?: return
-        if (id in openSubagents) closeSubagent(id, status, cards.resultText(update))
+        outlived.remove(id)
+        if (openSubagents.remove(id) != null) out(taskFrames.notification(id, status, cards.resultText(update)))
     }
 
     /** The card of the call agy asks permission for, drawn first when agy has not shown it yet; the message that
@@ -87,7 +88,7 @@ internal class AgyTurn(
 
     /** Ends the message still open, with the turn's [stop], pairing any still-open tool call with its `tool_result`
      *  for `claude --resume` and closing open subagent panes as `stopped` when the turn was cancelled or failed. The
-     *  turn's cards are then forgotten, so agy may explicitly start new calls with the same ids. */
+     *  turn's calls are then forgotten, so agy may use their ids again. */
     fun end(stop: String?, close: TurnClose = TurnClose.NORMAL) {
         finish(if (draw.callsTools) TOOL_USE_BLOCK else stop)
         val (fallback, failed) = when (close) {
@@ -104,19 +105,17 @@ internal class AgyTurn(
     /** Closes every still-open subagent pane as `stopped` (used on turn cancellation and when agy exits between
      *  turns while a background subagent was still running). */
     fun closeOpenSubagents() {
-        openSubagents.keys.toList().forEach { id -> closeSubagent(id, TASK_STOPPED, "") }
-    }
-
-    private fun closeSubagent(id: String, status: String, summary: String) {
-        if (openSubagents.remove(id) == null) return
-        previousCalls += id
-        out(taskFrames.notification(id, status, summary))
+        openSubagents.keys.toList().forEach { id ->
+            outlived.remove(id)
+            openSubagents.remove(id)
+            out(taskFrames.notification(id, TASK_STOPPED, ""))
+        }
     }
 
     private fun closePendingTools(fallback: String, failed: Boolean) {
         for (id in tools.keys) {
             if (answered.add(id)) {
-                previousCalls += id
+                outlived += id
                 emitResult(id, fallback, failed)
             }
         }
@@ -126,15 +125,17 @@ internal class AgyTurn(
     private fun tool(call: JsonObject) {
         val id = JsonScalars.str(call, "toolCallId") ?: return
         if (id !in tools) {
-            if (id in previousCalls && JsonScalars.str(call, "sessionUpdate") == "tool_call_update") {
-                return afterTurn(call)
-            }
+            // A terminal update can only close an existing call. Replayed completions after
+            // turn end cannot synthesize a start or claim an ID from the next prompt.
+            val update = JsonScalars.str(call, "sessionUpdate") == "tool_call_update"
+            if (update && (id in outlived || ending(call) != null)) return afterTurn(call)
             started(id, call)
         }
         val status = ending(call) ?: return
+        outlived.remove(id)
         val text = cards.resultText(call)
         if (answered.add(id)) emitResult(id, text, status == TOOL_FAILED)
-        if (id in openSubagents) closeSubagent(id, status, text)
+        if (openSubagents.remove(id) != null) out(taskFrames.notification(id, status, text))
     }
 
     /** How [call] ended, completed or failed; null while it has not. */
@@ -148,7 +149,7 @@ internal class AgyTurn(
     }
 
     private fun started(id: String, call: JsonObject): ToolCard {
-        previousCalls.remove(id)
+        outlived.remove(id)
         val card = cards.of(call)
         tools[id] = card
         draw.toolUse(id, card)

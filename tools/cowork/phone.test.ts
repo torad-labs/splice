@@ -731,6 +731,44 @@ linux("a signed retry preserves a question opened while the service was starting
   expect(await next()).toMatchObject({ status: "waiting", reason: expect.stringContaining("Splice has") });
   rig.log(message, start("reply"));
   expect(await next()).toMatchObject({ status: "delivered", uuid: "reply" });
-  expect(attempts).toEqual([attempts[0], attempts[0]]);
+  expect(attempts).toEqual([attempts[0]!, attempts[0]!]);
+  rig.untouched();
+});
+
+linux("a proven gateway non-entry releases only the separately signed window attempt", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", editable: true, focused: true, clipboard: "keep" });
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: req => req.method === "POST"
+      ? Response.json({ target, id, delivery: "not_active" })
+      : new Response(null, { status: 404 }),
+  });
+  clean.push(() => server.stop(true));
+  const offer = rig.run(undefined, server.port, ["--now"], id, words, { priority: "now", gatewayTurn: "old" });
+  expect(await offer()).toMatchObject({ id, delivery: "not_active" });
+  expect(rig.shown().submitted).toBeUndefined();
+  const window = () => rig.run(undefined, server.port, ["--window-only", "--now"])();
+  expect(await window()).toMatchObject({ id, status: "delivered", uuid: "reply" });
+  expect(await window()).toMatchObject({ id, status: "delivered", uuid: "reply" });
+  expect(rig.shown().messages).toEqual([words]);
+  rig.untouched();
+});
+
+linux("a conflicting gateway attempt cannot inherit the other payload's receipt", async () => {
+  const rig = phone();
+  writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: req => req.method === "POST"
+      ? Response.json({ error: "Check the original ID" }, { status: 409 })
+      : Response.json({ target, id, delivery: "entered", gateway: true }),
+  });
+  clean.push(() => server.stop(true));
+  const offer = rig.run(undefined, server.port, ["--now"], id, words, { priority: "now", gatewayTurn: "old" });
+  await expect(offer()).rejects.toThrow(/ID/);
+  await expect(rig.run(undefined, server.port)()).rejects.toThrow(/ID/);
+  expect(rig.shown().inserted).toBeUndefined();
   rig.untouched();
 });

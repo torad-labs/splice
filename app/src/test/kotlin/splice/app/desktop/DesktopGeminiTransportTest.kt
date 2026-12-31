@@ -773,14 +773,20 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             assertEquals(listOf("Which tree?"), agy.given(0))
             assertTrue("ALDER" in agy.hook(0))
             val phone = SignedPhone(tempDir, desktop.gemini)
-            phone.hand("now")
+            phone.hand("next")
+            repeat(9) { phone.hand("now") }
+            agy.beforeConfirmation()
             phone.cannotBeSettledByMod()
             assertEquals(0, agy.cancellations())
             agy.confirm()
             assertEquals(listOf(phone.text), agy.given(1))
+            phone.hand("now")
+            assertTrue("ALDER" in agy.hook(0))
+            assertEquals("{}", agy.hook(1))
             agy.says(1, 0, "Updated")
             agy.ends(1, 1)
             assertEquals("Updated", reply.rest())
+            agy.assertSingleOwner(2)
             assertEquals(1, agy.cancellations())
             phone.entered()
         }
@@ -822,6 +828,7 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             agy.says(1, 0, "Edited")
             agy.ends(1, 1)
             assertEquals("Edited", reply.rest())
+            agy.assertSingleOwner(2)
             phone.entered()
         }
 
@@ -836,7 +843,49 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             assertEquals("", reply.rest())
             assertEquals(1, agy.cancellations())
             assertTrue("did not confirm" in reply.failure, reply.failure)
+            agy.assertSingleOwner(1)
             phone.missed()
+        }
+
+    @Test
+    fun `EOF while draining cancellation leaves the correction unsent and recoverable`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the draft"))
+            assertEquals(listOf("Read the draft"), agy.given(0))
+            agy.cancelReply("EOF")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next")
+            phone.hand("now")
+            assertEquals("", reply.rest())
+            assertTrue(reply.failure.isNotEmpty())
+            agy.assertSingleOwner(1)
+            phone.missed()
+            // Explicitly recover only the known non-send in a fresh conversation.
+            agy.archiveFirstPrompt()
+            val recovered = desktop.send(listOf(phone.text))
+            assertEquals(listOf(phone.text), agy.given(0))
+            agy.says(0, 0, "Recovered")
+            agy.ends(0, 1)
+            assertEquals("Recovered", recovered.rest())
+            phone.missed()
+        }
+
+    @Test
+    fun `promoting queued input during a rate wait never cancels an already ended prompt`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Check status"))
+            assertEquals(listOf("Check status"), agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next")
+            agy.givesUp(0, 0, "Resource exhausted", limited = true)
+            assertTrue("limiting requests" in reply.notice())
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Ready")
+            agy.ends(1, 1)
+            assertEquals("Ready", reply.rest())
+            assertEquals(0, agy.cancellations())
+            phone.entered()
         }
 
     @Test
@@ -970,6 +1019,35 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
 }
 
 internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
+    @Test
+    fun `a delayed first force keeps its words but cannot cancel a later prompt`() = chat { desktop, agy ->
+        PausePhone(tempDir, desktop.gemini).exercise {
+            val first = desktop.send(listOf("First"))
+            assertEquals(listOf("First"), agy.given(0))
+            val delayed = payload("now", turn())
+            agy.says(0, 0, "Ready")
+            agy.ends(0, 1)
+            assertEquals("Ready", first.rest())
+
+            val second = desktop.send(listOf("First", "Ready", "Second"))
+            assertEquals(listOf("Second"), agy.given(1))
+            repeat(2) {
+                val result = post(delayed)
+                assertEquals("next", result["effect"]?.jsonPrimitive?.content)
+                receipt("handed")
+            }
+            agy.says(1, 0, "Second reply")
+            agy.ends(1, 1)
+            assertEquals(listOf(text), agy.given(2))
+            agy.says(2, 0, "Updated")
+            agy.ends(2, 1)
+            val answer = second.rest()
+            assertTrue("Second reply" in answer && "Updated" in answer, answer)
+            assertEquals(0, agy.cancellations())
+            receipt("entered")
+        }
+    }
+
     private val names = listOf("read_elm", "read_ash")
     private val tools = buildJsonArray {
         names.forEach { name ->
@@ -1082,16 +1160,36 @@ private class PausePhone(private val root: Path, private val providers: ServingP
         return Base64.getEncoder().encodeToString(signer.sign())
     }
 
-    suspend fun send(priority: String): JsonObject {
-        val payload = buildJsonObject {
-            put("id", id)
-            put("target", target)
-            put("session", session)
-            put("text", text)
-            put("priority", priority)
-            put("signature", sign("splice-cowork/v1", target, id, text))
-            put("gatewaySignature", sign("splice-cowork/v2", target, session, id, text, priority))
+    suspend fun turn(): String {
+        val result = http.post("/api/desktop/project-control") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody("""{"action":"status","chat":{"space":"","target":"$target","session":"$session"}}""")
         }
+        assertEquals(HttpStatusCode.OK, result.status)
+        val status = Json.parseToJsonElement(result.bodyAsText()).jsonObject
+        assertTrue("gatewayTurn" in status, status.toString())
+        return status.getValue("gatewayTurn").jsonPrimitive.content
+    }
+
+    fun payload(priority: String, turn: String? = null) = buildJsonObject {
+        put("id", id)
+        put("target", target)
+        put("session", session)
+        put("text", text)
+        put("priority", priority)
+        put("signature", sign("splice-cowork/v1", target, id, text))
+        if (turn == null) {
+            put("gatewaySignature", sign("splice-cowork/v2", target, session, id, text, priority))
+        } else {
+            put("gatewayTurn", turn)
+            put("gatewaySignature", sign("splice-cowork/v3", target, session, id, text, priority, turn))
+        }
+    }
+
+    suspend fun send(priority: String): JsonObject = post(payload(priority))
+
+    suspend fun post(payload: JsonObject): JsonObject {
         val response = http.post("/api/desktop/steer") {
             header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
             contentType(ContentType.Application.Json)
@@ -1124,6 +1222,7 @@ private class PausePhone(private val root: Path, private val providers: ServingP
             send("now") // Drop the first response at the caller and reconnect by ID.
             val retry = send("now")
             assertEquals("true", retry["gateway"].toString())
+            assertEquals("now", retry["effect"]?.jsonPrimitive?.content)
             assertEquals("handed", retry.getValue("delivery").jsonPrimitive.content)
             receipt("handed")
         } finally {
@@ -1347,12 +1446,31 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
         fun readMarker(name: String, id: Int) = scope.async { callTool(name, "{}", id) }
 
-        fun assertSingleOwner() {
+        fun beforeConfirmation() {
+            // A method refusal proves the ACP reader made progress with the force already pending.
+            write(0, 0) {
+                put("id", "before-ack")
+                put("method", "test/barrier")
+            }
+            awaitFile("observed")
+            assertEquals(1, Files.readAllLines(dir.resolve("owners")).size)
+        }
+
+        fun archiveFirstPrompt() {
+            Files.move(dir.resolve("prompt.0"), dir.resolve("old-prompt"))
+        }
+
+        fun assertSingleOwner(count: Int = 3) {
             val owners = Files.readAllLines(dir.resolve("owners"))
-            assertEquals(3, owners.size)
+            assertEquals(count, owners.size)
             assertEquals(1, owners.distinct().size)
-            val prompts = (0..2).map { prompt(it) }
-            assertEquals(3, prompts.map { it.getValue("id") }.distinct().size)
+            val prompts = (0 until count).map { prompt(it) }
+            assertEquals(count, prompts.map { it.getValue("id") }.distinct().size)
+            val cancel = Json.parseToJsonElement(Files.readAllLines(dir.resolve("cancelled")).single()).jsonObject
+            val session = prompts.first().getValue("params").jsonObject.getValue("sessionId")
+            assertEquals(session, cancel.getValue("params").jsonObject.getValue("sessionId"))
+            assertTrue(!Files.exists(dir.resolve("overlap")))
+            if (Files.exists(dir.resolve("cancel-reply"))) assertTrue(Files.exists(dir.resolve("drained")))
             assertEquals(1, prompts.map { it.getValue("params").jsonObject.getValue("sessionId") }.distinct().size)
             assertEquals(1, cancellations())
         }
@@ -1380,18 +1498,20 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             return result.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
         }
 
-        private fun prompt(turn: Int): JsonObject {
-            val file = dir.resolve("prompt.$turn")
+        private fun prompt(turn: Int) = Json.parseToJsonElement(Files.readString(awaitFile("prompt.$turn"))).jsonObject
+
+        private fun awaitFile(name: String): Path {
+            val file = dir.resolve(name)
             dir.fileSystem.newWatchService().use { made ->
                 dir.register(made, ENTRY_CREATE)
                 while (!Files.exists(file)) {
                     val key = made.poll(WAIT_MS.toLong(), TimeUnit.MILLISECONDS)
-                    assertTrue(key != null, "agy was given no prompt $turn")
+                    assertTrue(key != null, "agy did not produce $name")
                     key?.pollEvents()
                     key?.reset()
                 }
             }
-            return Json.parseToJsonElement(Files.readString(file)).jsonObject
+            return file
         }
 
         /** The texts of the prompt that began [turn]. */
@@ -1527,7 +1647,17 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                       done > "@DIR@/hook.${'$'}turn"
                   fi
             }
+            observe() {
+              case "${'$'}1" in
+                *'"method":"session/prompt"'*)
+                  echo "${'$'}${'$'}" >> "@DIR@/owners"
+                  if [[ "${'$'}2" == active ]]; then printf '%s\n' "${'$'}1" >> "@DIR@/overlap"; fi ;;
+                *'"method":"session/cancel"'*) printf '%s\n' "${'$'}1" >> "@DIR@/cancelled" ;;
+                *'"id":"before-ack"'*) : > "@DIR@/observed" ;;
+              esac
+            }
             while IFS= read -r line; do
+              observe "${'$'}line" idle
               case "${'$'}line" in
                 *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
                 *'"method":"session/new"'*|*'"method":"session/resume"'*)
@@ -1535,7 +1665,6 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
-                  echo "${'$'}${'$'}" >> "@DIR@/owners"
                   invoke_hook
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
@@ -1546,10 +1675,20 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                         IFS= read -r rest
                         control+="${'$'}rest"
                       fi
+                      observe "${'$'}control" active
                       if [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
-                        printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
                         if [[ -f "@DIR@/cancel-reply" ]]; then
                           echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stale"}}}}'
+                          # Hold the old terminal until the reader has processed the preceding update.
+                          echo '{"jsonrpc":"2.0","id":"drain","method":"test/barrier","params":{}}'
+                          while IFS= read -r control; do
+                            observe "${'$'}control" active
+                            if [[ ${'$'}control == *'"id":"drain"'* ]]; then
+                              : > "@DIR@/drained"
+                              break
+                            fi
+                          done
+                          if [[ ${'$'}(cat "@DIR@/cancel-reply") == EOF ]]; then exit 0; fi
                           answer "${'$'}(cat "@DIR@/cancel-reply")"
                         else
                           answer '{"stopReason":"cancelled"}'

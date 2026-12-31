@@ -13,8 +13,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.WallClock
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 private const val TARGET = "handover-chat"
 private const val FIRST = "correction-a"
@@ -33,6 +35,35 @@ internal object SteerClaimReader {
     fun main(args: Array<String>) {
         val status = mailbox(Path.of(args[0])).status(args[1])
         println("receipt=${status?.target}/${status?.delivery}")
+    }
+}
+
+/** Two independent writers wait behind the parent's exclusive start lock. Shared locks let both proceed. */
+internal object SteerClaimWriter {
+    @JvmStatic
+    fun main(args: Array<String>) = runBlocking {
+        val store = mailbox(Path.of(args[0]))
+        val poll = async(start = CoroutineStart.UNDISPATCHED) { store.takeNext(TARGET) }
+        check(store.isListening(TARGET))
+        FileChannel.open(Path.of(args[1]), StandardOpenOption.READ).use { gate ->
+            println("poll-armed")
+            System.out.flush()
+            gate.lock(0L, Long.MAX_VALUE, true).release()
+        }
+        val result = store.submitPeer(TARGET, FIRST, "correct $FIRST")
+        store.markIdle(TARGET)
+        val message = poll.await()
+        when (result) {
+            is SteerSubmission.Handed -> {
+                check(message == DeliveredSteer(FIRST, "correct $FIRST", asUser = false))
+                println("claim=delivered")
+            }
+            SteerSubmission.Duplicate(FIRST, TARGET, SteerDelivery.HANDED) -> {
+                check(message == null)
+                println("claim=duplicate")
+            }
+            else -> error("unexpected claim result: $result")
+        }
     }
 }
 
@@ -75,6 +106,46 @@ class DesktopSteerHandoverTest {
         store.markIdle(TARGET)
         assertNull(poll.await(), "retry delivered $id a second time")
         assertEquals(SteerSubmission.Duplicate(id, TARGET, expected), result)
+    }
+
+    @Test
+    fun `simultaneous writers in separate JVMs deliver one copy across handover`() = runBlocking {
+        val gate = directory.resolve("start.lock")
+        val writers = mutableListOf<Process>()
+        try {
+            val readers = FileChannel.open(gate, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
+                channel.lock().use {
+                    repeat(2) {
+                        writers += ProcessBuilder(
+                            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                            "-cp",
+                            System.getProperty("java.class.path"),
+                            SteerClaimWriter::class.java.name,
+                            file.toString(),
+                            gate.toString(),
+                        ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+                    }
+                    writers.map { writer ->
+                        val reader = writer.inputStream.bufferedReader()
+                        assertEquals("poll-armed", reader.readLine())
+                        reader
+                    }
+                }
+            }
+            val outcomes = readers.mapIndexed { index, reader ->
+                val output = reader.use { it.readText() }
+                assertEquals(0, writers[index].waitFor(), output)
+                output.trim()
+            }
+            assertEquals(listOf("claim=delivered", "claim=duplicate"), outcomes.sorted())
+            assertPersisted(FIRST, SteerDelivery.HANDED)
+            retry(mailbox(file), FIRST, SteerDelivery.HANDED)
+        } finally {
+            writers.forEach { writer ->
+                if (writer.isAlive) writer.destroyForcibly()
+                writer.waitFor()
+            }
+        }
     }
 
     @Test
@@ -134,6 +205,30 @@ class DesktopSteerHandoverTest {
         val broken = saved.trimEnd().dropLast(1)
         Files.writeString(file, broken)
 
+        assertReplayBlocked()
+        assertEquals(broken, Files.readString(file))
+        Files.writeString(file, saved)
+        retry(mailbox(file), FIRST, SteerDelivery.ENTERED)
+    }
+
+    @Test
+    fun `a symbolic link at the receipt path cannot be replaced by a fresh claim`() = runBlocking {
+        val retiring = mailbox(file)
+        handOff(retiring, FIRST)
+        assertTrue(retiring.recordReceipt(FIRST, SteerDelivery.ENTERED))
+        val saved = Files.move(file, directory.resolve("saved.json"))
+        val original = Files.readString(saved)
+        Files.createSymbolicLink(file, saved.fileName)
+
+        assertReplayBlocked()
+        assertEquals(saved.fileName, Files.readSymbolicLink(file))
+        assertEquals(original, Files.readString(saved))
+        Files.delete(file)
+        Files.move(saved, file)
+        retry(mailbox(file), FIRST, SteerDelivery.ENTERED)
+    }
+
+    private suspend fun assertReplayBlocked() = coroutineScope {
         val result: Any = try {
             val replacement = mailbox(file)
             val poll = async(start = CoroutineStart.UNDISPATCHED) { replacement.takeNext(TARGET) }
@@ -155,8 +250,5 @@ class DesktopSteerHandoverTest {
                 result == SteerSubmission.Duplicate(FIRST, TARGET, SteerDelivery.ENTERED),
             "expected unavailable or existing claim, got $result",
         )
-        assertEquals(broken, Files.readString(file))
-        Files.writeString(file, saved)
-        retry(mailbox(file), FIRST, SteerDelivery.ENTERED)
     }
 }

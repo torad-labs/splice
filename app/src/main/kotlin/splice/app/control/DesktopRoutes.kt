@@ -91,6 +91,7 @@ internal class DesktopRoutes(
     private val projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
 ) {
     private val projects = ProjectInboxRoutes()
+    private val wire = SteerWire()
     private val io = ProcessDispatchers().io()
     private val jsonBody = JsonBody()
     private val voice = RefusalVoice(DESKTOP_ERROR_PREFIX)
@@ -217,7 +218,7 @@ internal class DesktopRoutes(
 
     /** The session a request names, or null once a request that names none is answered. */
     private suspend fun sessionOf(call: ApplicationCall): String? {
-        val session = call.request.queryParameters[SESSION_FIELD]?.trim().orEmpty()
+        val session = call.request.queryParameters[STEER_KEY_SESSION]?.trim().orEmpty()
         if (session.isNotEmpty()) return session
         JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
         return null
@@ -230,7 +231,7 @@ internal class DesktopRoutes(
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
-        val intent = SteerWire.intent(body)
+        val intent = wire.intent(body)
         when (val result = steer.submit(target, id, text, signature, intent)) {
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
@@ -240,7 +241,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
-                    SteerWire.owner(this, result.gateway)
+                    wire.owner(this, result.gateway)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -257,12 +258,12 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
-                    SteerWire.owner(this, result.gateway)
+                    wire.owner(this, result.gateway)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
-            is SteerSubmission.Ambiguous -> SteerWire.ambiguous(result).send(call)
+            is SteerSubmission.Ambiguous -> wire.ambiguous(result).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
                 HttpStatusCode.Conflict,
                 ControlBodies.errorJson("This ID already names another message. Use a new ID."),
@@ -293,7 +294,7 @@ internal class DesktopRoutes(
                 put("id", found.id)
                 put(STEER_KEY_TARGET, found.target)
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
-                SteerWire.owner(this, found.gateway)
+                wire.owner(this, found.gateway)
             }.toString(),
         ).send(call)
     }
@@ -305,7 +306,7 @@ internal class DesktopRoutes(
             ControlBodies.errorJson(NOT_OPEN),
         ).send(call)
         val body = jsonBody.parse(call)
-        val session = JsonScalars.str(body, SESSION_FIELD).orEmpty()
+        val session = JsonScalars.str(body, STEER_KEY_SESSION).orEmpty()
         val turn = JsonScalars.str(body, "turn").orEmpty()
         if (session.isBlank() || turn.isBlank()) {
             val error = ControlBodies.errorJson("session and turn are required")
@@ -455,9 +456,9 @@ private const val STEER_KEY_TARGET = "target"
 private const val STEER_KEY_STATUS = "status"
 private const val STEER_KEY_DELIVERY = "delivery"
 
-private const val SESSION_FIELD = "session"
+private const val STEER_KEY_SESSION = "session"
 
-private object SteerWire {
+private class SteerWire {
     fun ambiguous(result: SteerSubmission.Ambiguous) = JsonReply(
         HttpStatusCode.Conflict,
         buildJsonObject {
@@ -470,9 +471,9 @@ private object SteerWire {
 
     fun intent(body: JsonObject?): SteerIntent? {
         if (body == null) return null
-        if (body.keys.none { it in setOf("gatewaySignature", SESSION_FIELD, "priority") }) return null
+        if (body.keys.none { it in setOf("gatewaySignature", STEER_KEY_SESSION, "priority") }) return null
         return SteerIntent(
-            JsonScalars.str(body, SESSION_FIELD).orEmpty(),
+            JsonScalars.str(body, STEER_KEY_SESSION).orEmpty(),
             JsonScalars.str(body, "priority").orEmpty(),
             JsonScalars.str(body, "gatewaySignature").orEmpty(),
         )

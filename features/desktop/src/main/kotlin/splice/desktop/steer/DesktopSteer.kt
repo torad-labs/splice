@@ -77,6 +77,8 @@ public data class SteerStatus(
 
 /** Result of submitting a Torad Code signed steering message via `/api/desktop/steer`. */
 public sealed class SteerSubmission {
+    internal fun pendingGateway(): Boolean = this is Duplicate && gateway && delivery == SteerDelivery.HANDED
+
     public data class Handed(
         public val id: String,
         public val target: String,
@@ -132,6 +134,7 @@ public class DesktopSteer(
         }
     }
     private val input = SteerInput(verifier)
+    private val routing = GatewaySteer(paths, gateway)
     private val lock = Any()
     private val compactJson = SpliceJson.ignoreUnknown
     private val prettyJson = SpliceJson.pretty
@@ -170,7 +173,7 @@ public class DesktopSteer(
     private fun submitActive(target: String, id: String, text: String, intent: SteerIntent): SteerSubmission? {
         val digest = input.digest(target, text)
         val known = checkExisting(id, target, digest)
-        if (known != null && !GatewaySteer.pendingGateway(known)) return known
+        if (known != null && !known.pendingGateway()) return known
         val message = GatewayMessage(target, id, text, intent)
         if (paths?.boundFile(target, intent.session) == null) return known ?: message.inactive
         val ports = gateway?.matches(intent.session).orEmpty()
@@ -208,7 +211,7 @@ public class DesktopSteer(
     ): SteerSubmission {
         val normalizedText = if (intent == null) text.trim() else text
         val digest = input.digest(target, normalizedText)
-        val aliases = GatewaySteer.deliveryAliases(paths, target, intent)
+        val aliases = routing.deliveryAliases(target, intent)
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 
@@ -278,7 +281,7 @@ public class DesktopSteer(
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
         if (id.isBlank() || !delivery.terminal()) return false
         if (id.startsWith(PROJECT_TICKET)) return projects?.record(id, delivery) == true
-        val original = synchronized(lock) { NativeReceipt.resolve(id, state.accepted) } ?: return false
+        val original = synchronized(lock) { input.original(id, state.accepted) } ?: return false
         return complete(original, delivery, null, id.takeUnless { it == original })
     }
 
@@ -461,7 +464,7 @@ public class DesktopSteer(
         val parsed = SteerDelivery.entries.firstOrNull { it.wire == entry.delivery } ?: SteerDelivery.UNKNOWN
         if (parsed != SteerDelivery.HANDED) return parsed
         if (entry.owner != null) {
-            return GatewaySteer.delivery(gateway, entry, nowMs - entry.updatedAtMs < pollSilenceUnknownMs)
+            return routing.delivery(entry, nowMs - entry.updatedAtMs < pollSilenceUnknownMs)
         }
         val keys = if (entry.aliases.isNotEmpty()) entry.aliases else listOf(entry.target)
         if (keys.any { it in waiters }) return SteerDelivery.HANDED

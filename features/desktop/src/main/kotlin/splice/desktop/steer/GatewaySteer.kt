@@ -26,19 +26,14 @@ public data class SteerIntent(
             verifier.verifyFields(listOf("splice-cowork/v2", target, session, id, text, priority), signature)
 }
 
-internal object GatewaySteer {
-    fun deliveryAliases(paths: SignedSteerPaths?, target: String, intent: SteerIntent?): Set<String> =
+internal class GatewaySteer(private val paths: SignedSteerPaths?, private val gateway: ActiveDesktopInput?) {
+    fun deliveryAliases(target: String, intent: SteerIntent?): Set<String> =
         if (intent == null) paths?.resolveAliases(target) ?: setOf(target) else setOf(target, intent.session)
 
-    fun delivery(gateway: ActiveDesktopInput?, entry: AcceptedSteer, recent: Boolean): SteerDelivery {
+    fun delivery(entry: AcceptedSteer, recent: Boolean): SteerDelivery {
         if (recent) return SteerDelivery.HANDED
         val alive = gateway?.matches(requireNotNull(entry.owner)).orEmpty().any { it.owns(entry.id) }
         return if (alive) SteerDelivery.HANDED else SteerDelivery.UNKNOWN
-    }
-
-    fun pendingGateway(claim: SteerSubmission): Boolean {
-        if (claim !is SteerSubmission.Duplicate) return false
-        return claim.gateway && claim.delivery == SteerDelivery.HANDED
     }
 }
 
@@ -59,7 +54,7 @@ internal class GatewayMessage(
     }
 
     fun update(port: DoorInput, previous: SteerSubmission): SteerSubmission {
-        if (!GatewaySteer.pendingGateway(previous)) return previous
+        if (!previous.pendingGateway()) return previous
         if (intent.priority == "now") port.hurry(id)
         if (intent.withdraw && port.withdraw(id)) return missed()
         return previous

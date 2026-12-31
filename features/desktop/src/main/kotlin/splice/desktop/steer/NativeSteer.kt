@@ -8,7 +8,7 @@ internal class NativeRecipient(
     private val target: String,
     val session: String,
 ) {
-    val ticket = NativeReceipt.issue()
+    val ticket = NATIVE_STEER_RECEIPT_PREFIX + UUID.randomUUID()
 
     fun owns(poll: ProjectPoll?): Boolean {
         val file = paths?.boundFile(target, session) ?: return false
@@ -16,14 +16,4 @@ internal class NativeRecipient(
     }
 }
 
-/** The mod already echoes the delivery ID verbatim. Keep the public ID out of the receipt capability. */
-internal object NativeReceipt {
-    private const val PREFIX = "native:"
-
-    fun issue(): String = PREFIX + UUID.randomUUID()
-
-    fun resolve(id: String, accepted: Map<String, AcceptedSteer>): String? {
-        if (!id.startsWith(PREFIX)) return id
-        return accepted.values.singleOrNull { it.ticket == id }?.id
-    }
-}
+internal const val NATIVE_STEER_RECEIPT_PREFIX = "native:"

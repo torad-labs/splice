@@ -16,6 +16,9 @@ files:
   # first shipped. GZIPOutputStream on the request path is the fingerprint (response GZIPInputStream ok).
   - "**/src/main/**/*.kt"
   - "**/src/main/**/*.kts"
+# The build sends no request: it gzips the code-mode host it packages.
+ignores:
+  - "build-logic/**"
 # A package-qualified constructor is a navigation_expression callee, which the bare pattern cannot
 # see, so it has its own branch. `GZIPInputStream(...)` and a bare import are neither.
 rule:

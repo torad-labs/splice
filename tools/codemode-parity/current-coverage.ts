@@ -36,7 +36,7 @@ export type NativeProvenance = {
   artifacts: Array<{
     platform: string; release?: string; sourceRevision: string; archiveSha256: string;
     sha256: string; origin: string; assetId?: number;
-    packagedGzip?: Artifact; packagedManifest?: Artifact;
+    packagedGzip?: { path: string }; packagedManifest?: Artifact;
     sourceLinkage: { state: "verified"; method: "sigstore-attestation" | "official-actions-artifact";
       sourceRevision: string; executableSha256: string; evidence: Artifact[];
       workflowRunId?: number; artifactId?: number; artifactDigest?: string; archiveMembers?: string[] };
@@ -171,21 +171,19 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
     const prefix = `native provenance ${item.platform}`;
     let packagedBytes: Buffer | undefined;
     if (item.sourceRevision !== expected.sourceRevision || !item.origin?.startsWith("https://github.com/openai/codex/releases/")) findings.push(`${prefix}: official source/release origin is missing`);
-    for (const [entry, label] of [[item.packagedGzip, "packaged gzip"], [item.packagedManifest, "packaged manifest"]] as const) {
-      try {
-        if (!entry) throw new Error("missing packaged payload proof");
-        const bytes = await readFile(resolve(import.meta.dir, "../..", entry.path));
-        if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) findings.push(`${prefix}: ${label} bytes changed`);
-        if (label === "packaged gzip") {
-          packagedBytes = gunzipSync(bytes);
-          if (sha256(packagedBytes) !== item.sha256) findings.push(`${prefix}: packaged native executable identity changed`);
-        }
-        if (label === "packaged manifest") {
-          const properties = new Map(bytes.toString().split(/\r?\n/).filter(line => line.includes("=")).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
-          if (properties.get("sourceRevision") !== expected.sourceRevision || properties.get("sha256") !== item.sha256 || properties.get("release") !== expected.release) findings.push(`${prefix}: packaged source manifest does not match verified reference`);
-        }
-      } catch (err) { recordHandledError("parity.coverage.packaged-payload", err); findings.push(`${prefix}: ${label} unavailable; restore the repository native payloads`); }
-    }
+    try {
+      if (!item.packagedGzip) throw new Error("missing packaged payload proof");
+      packagedBytes = gunzipSync(await readFile(resolve(import.meta.dir, "../..", item.packagedGzip.path)));
+      if (sha256(packagedBytes) !== item.sha256) findings.push(`${prefix}: packaged native executable identity changed`);
+    } catch (err) { recordHandledError("parity.coverage.packaged-payload", err); findings.push(`${prefix}: packaged gzip unavailable; run ./gradlew :integrations-codemode:stageNativeCodeModeHost -Psplice.allPlatforms=true`); }
+    try {
+      const entry = item.packagedManifest;
+      if (!entry) throw new Error("missing packaged manifest proof");
+      const bytes = await readFile(resolve(import.meta.dir, "../..", entry.path));
+      if (bytes.length !== entry.bytes || sha256(bytes) !== entry.sha256) findings.push(`${prefix}: packaged manifest bytes changed`);
+      const properties = new Map(bytes.toString().split(/\r?\n/).filter(line => line.includes("=")).map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+      if (properties.get("sourceRevision") !== expected.sourceRevision || properties.get("sha256") !== item.sha256 || properties.get("release") !== expected.release) findings.push(`${prefix}: packaged source manifest does not match verified reference`);
+    } catch (err) { recordHandledError("parity.coverage.packaged-manifest", err); findings.push(`${prefix}: packaged manifest unavailable`); }
     const linkage = item.sourceLinkage;
     if (!linkage || linkage.state !== "verified" || !["sigstore-attestation", "official-actions-artifact"].includes(linkage.method) || linkage.sourceRevision !== expected.sourceRevision || linkage.executableSha256 !== item.sha256 || !Array.isArray(linkage.evidence) || !linkage.evidence.length) { findings.push(`${prefix}: actual verified source linkage evidence is absent`); continue; }
     let release: any, bundlePath: string | undefined;

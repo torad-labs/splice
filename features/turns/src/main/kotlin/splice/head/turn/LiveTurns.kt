@@ -287,9 +287,9 @@ public class LiveTurns(
 /** Desktop retries may omit a trailing environment marker or just the final system item's
  *  per-turn output_config. Keep instructions and all other fields in the replay identity. */
 internal object MessagesHash {
-    fun of(request: JsonObject): String? {
+    fun of(request: JsonObject, requestedModel: String? = null): String? {
         val messages = request["messages"] ?: return null
-        val desktop = JsonScalars.str(request, "model")?.startsWith("claude-antigravity--") == true
+        val desktop = (requestedModel ?: JsonScalars.str(request, "model"))?.startsWith("claude-antigravity--") == true
         val hashed = if (desktop && messages is JsonArray) stableMessages(messages) else messages
         val digest = MessageDigest.getInstance("SHA-256")
         DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(hashed, it) }

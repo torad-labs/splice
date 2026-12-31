@@ -84,6 +84,12 @@ describe("desktop-terminal", () => {
     expect((await doorTurn(d.url, { key: d.key, model: d.model, session: crypto.randomUUID() })).status).toBe(200);
     await launch(s, "claude-astra");
     rotateKey(s);
+    // The peer registry removes a departing socket's key after its record.
+    // Wait only for that transient shape. Settings and any other unexpected
+    // files still fail immediately, and even a key must disappear.
+    await until("the retiring peer releases its registry key", () =>
+      !under(join(s.home, ".claude")).some((path) => /^sessions\/\d+\.[a-f0-9]{64}\.key$/.test(path)),
+    );
     expect(under(join(s.home, ".claude"))).toEqual([]);
     expect(s.cli(["desktop", "off"]).code).toBe(0);
     expect(under(join(s.home, ".claude"))).toEqual([]);

@@ -66,9 +66,7 @@
         ]
       },
       "packagedGzip": {
-        "path": "integrations/codemode/native/linux-amd64/codex-code-mode-host.gz",
-        "sha256": "b1a1489f54c2a16923c6b6f6d15b10f235c3e95f42965dc4e35f267d55c8a1af",
-        "bytes": 23038464
+        "path": "integrations/codemode/build/generated/resources/native-code-mode-host/splice/codemode/native/linux-amd64/codex-code-mode-host.gz"
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/linux-amd64/host.properties",
@@ -141,9 +139,7 @@
         ]
       },
       "packagedGzip": {
-        "path": "integrations/codemode/native/linux-aarch64/codex-code-mode-host.gz",
-        "sha256": "acb73d22cb54ee0d9923d382fd299553e9ec373d04f55ba87324e358fa3173fc",
-        "bytes": 23384342
+        "path": "integrations/codemode/build/generated/resources/native-code-mode-host/splice/codemode/native/linux-aarch64/codex-code-mode-host.gz"
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/linux-aarch64/host.properties",
@@ -209,9 +205,7 @@
         ]
       },
       "packagedGzip": {
-        "path": "integrations/codemode/native/darwin-aarch64/codex-code-mode-host.gz",
-        "sha256": "08dc38874d710b52fc578850fc3ca7cf756ad3f5472492ef4c0c033ab29fefff",
-        "bytes": 21002870
+        "path": "integrations/codemode/build/generated/resources/native-code-mode-host/splice/codemode/native/darwin-aarch64/codex-code-mode-host.gz"
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/darwin-aarch64/host.properties",
@@ -278,9 +272,7 @@
         ]
       },
       "packagedGzip": {
-        "path": "integrations/codemode/native/windows-amd64/codex-code-mode-host.gz",
-        "sha256": "ca2ed8ff19746be6b9f2326a6e6b5176b79c020c3d6aa3a8e0be0ed0b2803531",
-        "bytes": 26288745
+        "path": "integrations/codemode/build/generated/resources/native-code-mode-host/splice/codemode/native/windows-amd64/codex-code-mode-host.gz"
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/windows-amd64/host.properties",

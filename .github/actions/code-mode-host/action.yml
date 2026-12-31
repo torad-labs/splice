@@ -1,0 +1,12 @@
+name: Code-mode host
+description: Keep the pinned code-mode host downloads between runs
+# stageNativeCodeModeHost downloads each platform's host from the release its host.properties pins (about 90 MB for all
+# four) into this folder when it isn't there, and checks it against the pinned SHA-256. release.yml doesn't use this
+# step: a release always downloads and checks its own.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.gradle/splice-code-mode-host
+        key: code-mode-host-${{ hashFiles('integrations/codemode/native/*/host.properties') }}

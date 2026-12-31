@@ -1,7 +1,9 @@
 The native code-mode runtime loads only the artifact embedded by `stageNativeCodeModeHost`.
 It never discovers Codex through PATH or a local Codex installation. Each platform holds
-`host.properties` and a deterministic `gzip -n` payload. The task verifies the decompressed
-SHA-256 before packaging; the runtime verifies it again before execution.
+`host.properties`, which pins the release archive (`origin`, `archiveSha256`) and the executable in it
+(`sha256`). The task downloads each archive once per machine into
+`<Gradle user home>/splice-code-mode-host/`, verifies both checksums and packages the executable gzipped,
+so only the first build needs the network. The runtime verifies the executable again before execution.
 The runtime connects through `grpc+stdio://`. Its vendored protobuf schema and checked
 descriptor come from the same official source revision as the packaged hosts.
 

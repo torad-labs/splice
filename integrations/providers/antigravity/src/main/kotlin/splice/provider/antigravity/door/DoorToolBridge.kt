@@ -54,6 +54,7 @@ internal data class BridgedToolCall(
     val id: String,
     val name: String,
     val input: JsonObject,
+    val contextConfirmed: Boolean = true,
 )
 
 /** One tool result Desktop Chat returned in its follow-up `/v1/messages` request, its [content] as MCP items. */
@@ -325,7 +326,10 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         val prompt = activePrompt?.takeIf { it.open }
         if (closed || prompt == null) return@synchronized false
         pending[id] = PendingCall(prompt, future)
-        if (!prompt.tryEnqueue(BridgedToolCall(id, name, input))) {
+        // A parallel call may sit in the mailbox while Desktop adds instructions for the next
+        // invocation. Until the outstanding result is released, calls still belong to the old batch.
+        val confirmed = hook.complete || prompt.desktop.isNotEmpty()
+        if (!prompt.tryEnqueue(BridgedToolCall(id, name, input, confirmed))) {
             pending.remove(id)
             return@synchronized false
         }

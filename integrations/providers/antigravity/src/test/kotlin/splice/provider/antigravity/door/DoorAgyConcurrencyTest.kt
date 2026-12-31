@@ -16,7 +16,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -25,11 +24,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import java.net.InetSocketAddress
-import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -491,40 +486,8 @@ class DoorAgyConcurrencyTest {
         }
     }
 
-    private fun invocation(client: HttpClient, bridge: DoorToolBridge): JsonObject {
-        val spec = bridge.acpServerSpec()
-        val url = spec.getValue("url").jsonPrimitive.content.substringBeforeLast('/') + "/" + DOOR_HOOK_SERVER
-        val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
-        val request = HttpRequest.newBuilder(URI.create(url)).header("Authorization", auth)
-            .POST(HttpRequest.BodyPublishers.ofString("{}")).build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        assertEquals(200, response.statusCode())
-        return Json.parseToJsonElement(response.body()).jsonObject
-    }
-
     private fun textResult(id: String, text: String) =
         BridgedToolResult(id, listOf(DoorToolRpc.text(text)), isError = false)
-
-    private fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: String, symbol: String): String {
-        val spec = bridge.acpServerSpec()
-        val url = spec.getValue("url").jsonPrimitive.content
-        val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
-        val body = buildJsonObject {
-            put("jsonrpc", "2.0")
-            put("id", 1)
-            put("method", "tools/call")
-            putJsonObject("params") {
-                put("name", name)
-                putJsonObject("arguments") { put("symbol", symbol) }
-            }
-        }
-        val req = HttpRequest.newBuilder(URI.create(url))
-            .header("Authorization", auth)
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
-            .build()
-        return client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body()
-    }
 
     private class PausingSink(
         private val arrived: CompletableDeferred<Unit>,

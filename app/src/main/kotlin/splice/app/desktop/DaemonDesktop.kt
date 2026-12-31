@@ -70,6 +70,7 @@ import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.ActiveDesktopInput
 import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
@@ -251,6 +252,9 @@ internal class DaemonDesktop(
             steerClock,
             projectDirectory = statePaths.projectInbox,
             gatewayOwns = gatewayOwns,
+            gateway = ActiveDesktopInput { session ->
+                desktopOnly().filterIsInstance<ActiveDesktopInput>().singleOrNull()?.forSession(session)
+            },
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

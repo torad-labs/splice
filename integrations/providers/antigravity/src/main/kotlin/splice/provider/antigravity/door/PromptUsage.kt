@@ -1,0 +1,88 @@
+// One ACP prompt can run many generations, even across multiple Desktop HTTP requests.
+package splice.provider.antigravity.door
+
+import kotlinx.serialization.json.JsonObject
+import splice.core.util.JsonScalars
+
+/** agy reports counters accumulated since session/prompt. Input here includes cache, as in core Usage. */
+internal data class PromptCounts(
+    val input: Long?,
+    val output: Long?,
+    val read: Long?,
+    val write: Long?,
+    val total: Long?,
+) {
+    fun applyTo(end: DoorAgyTurnResult.Completed): DoorAgyTurnResult.Completed = end.copy(
+        inputTokens = input ?: end.inputTokens,
+        outputTokens = output ?: end.outputTokens,
+        measuredInput = input != null,
+        measuredOutput = output != null,
+        cachedReadTokens = read,
+        cachedWriteTokens = write,
+    )
+
+    /** Only an exact partition of the reported live context identifies a single generation. */
+    fun generationSince(before: PromptCounts, used: Long): PromptCounts? {
+        val size = delta(total, before.total) ?: return null
+        val prompt = delta(input, before.input) ?: return null
+        val generated = delta(output, before.output) ?: return null
+        val hits = delta(read, before.read) ?: return null
+        val writes = delta(write, before.write) ?: return null
+        if (size != used || size - generated != prompt || prompt - hits < writes) return null
+        return PromptCounts(prompt, generated, hits, writes, size)
+    }
+
+    private fun delta(now: Long?, then: Long?): Long? =
+        if (now == null || then == null || now < then) null else now - then
+}
+
+internal object PromptCounterDecoder {
+    fun read(usage: JsonObject?): PromptCounts {
+        fun count(vararg keys: String): Long? = JsonScalars.firstLong(usage, *keys)?.takeIf { it >= 0 }
+        val input = count("inputTokens", "input_tokens")
+        val output = count("outputTokens", "output_tokens")
+        val read = count("cachedReadTokens", "cacheReadInputTokens", "cache_read_input_tokens")
+        val write = count("cachedWriteTokens", "cacheCreationInputTokens", "cache_creation_input_tokens")
+        val total = count("totalTokens", "total_tokens")
+        // Peers that report inclusive input identify it with their total. agy normally reports fresh input.
+        val context = when {
+            input == null -> null
+            output != null && total != null && total - output == input -> input
+            else -> plusCount(plusCount(input, read), write)
+        }
+        return PromptCounts(context, output, read, write, total)
+    }
+
+    private fun plusCount(previous: Long?, amount: Long?): Long? = when {
+        previous == null || amount == null -> previous
+        amount > Long.MAX_VALUE - previous -> null
+        else -> previous + amount
+    }
+}
+
+/** Lives only on the active prompt. A tool result resumes its counters. A new prompt starts at zero. */
+internal class PromptUsage {
+    var context = 0L
+        private set
+    private var counters = PromptCounts(0, 0, 0, 0, 0)
+    private var latest: PromptCounts? = null
+
+    fun observe(update: JsonObject, used: Long?) {
+        if (used == null || used <= 0) return
+        val meta = update["_meta"] as? JsonObject
+        val agy = meta?.get("antigravity") as? JsonObject
+        val next = PromptCounterDecoder.read(agy?.get("turnUsage") as? JsonObject)
+        if (next.total != null && next.total <= (counters.total ?: 0)) return
+        context = used
+        latest = next.generationSince(counters, used)
+        if (next.total != null) counters = next
+    }
+
+    /** Keep the provider totals for accounting. Only Desktop needs the context of the last generation. */
+    fun forClient(end: DoorAgyTurnResult.Completed): DoorAgyTurnResult.Completed {
+        val generation = latest ?: return end
+        if (!end.hasToolUse && counters.applyTo(end) != end) return end
+        latest = null
+        return generation.applyTo(end)
+    }
+}

@@ -70,6 +70,15 @@ public class SignedSteerPaths(
         }
     }.singleOrNull()
 
+    /** Re-read the unique record. A stale alias or a second profile never authorizes an interrupt. */
+    internal fun boundSession(target: String): String? {
+        if (!target.startsWith("local_")) return null
+        val file = projectFile(target) ?: return null
+        val obj = JsonScalars.strictObjectOrNull(Json, Files.readString(file)) ?: return null
+        if (JsonScalars.str(obj, "sessionId") != target) return null
+        return JsonScalars.str(obj, "cliSessionId")?.takeIf(String::isNotBlank)
+    }
+
     private fun addLocalAliases(target: String, out: MutableSet<String>) {
         val filename = "$target.json"
         for (profile in desktopProfiles()) {

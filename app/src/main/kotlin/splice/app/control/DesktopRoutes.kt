@@ -71,6 +71,7 @@ import splice.desktop.steer.DesktopThreadRelay
 import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.ProjectPoll
 import splice.desktop.steer.SteerDelivery
+import splice.desktop.steer.SteerIntent
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
 import splice.http.JsonReply
@@ -228,7 +229,16 @@ internal class DesktopRoutes(
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
-        when (val result = steer.submit(target, id, text, signature)) {
+        val intent = if (body != null && ("gatewaySignature" in body || "session" in body || "priority" in body)) {
+            SteerIntent(
+                JsonScalars.str(body, "session").orEmpty(),
+                JsonScalars.str(body, "priority").orEmpty(),
+                JsonScalars.str(body, "gatewaySignature").orEmpty(),
+            )
+        } else {
+            null
+        }
+        when (val result = steer.submit(target, id, text, signature, intent)) {
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
@@ -237,6 +247,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
+                    if (result.gateway) put("gateway", true)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -253,6 +264,7 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
+                    if (result.gateway) put("gateway", true)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
@@ -287,6 +299,7 @@ internal class DesktopRoutes(
                 put("id", found.id)
                 put(STEER_KEY_TARGET, found.target)
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
+                if (found.gateway) put("gateway", true)
             }.toString(),
         ).send(call)
     }

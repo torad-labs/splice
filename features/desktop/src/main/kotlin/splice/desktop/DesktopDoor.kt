@@ -134,7 +134,7 @@ public class DesktopDoor(
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
         val cli = if (local && intent.main) projects.session(headers, ask) else null
-        if (cli != null && helperStep(call, caller, ask, cli)) return
+        if (helperStep(call, caller, ask, cli)) return
         val project = cli?.let { projects.witness(call, caller, it) }
         val admission = DoorAdmission(caller.window(lineup), project)
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
@@ -142,8 +142,8 @@ public class DesktopDoor(
         toProvider.send(call, caller, route, resolved, counting, intent)
     }
 
-    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String): Boolean {
-        if (caller !is DesktopCaller) return false
+    private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String?): Boolean {
+        if (cli == null || caller !is DesktopCaller) return false
         return helpers?.answer(call, ask, cli) == true
     }
 

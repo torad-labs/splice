@@ -85,7 +85,10 @@ internal class HelperHooks(
     // to the other registered ID, which was idle at restart. The retired row uses no working slot.
     private fun successor(binding: ProjectBinding): ProjectBinding? {
         val current = binding.worker ?: return binding
-        if (current.phase == HelperPhase.PARKED && chats.retired(current)) return binding.copy(worker = null)
+        if (current.phase == HelperPhase.PARKED) {
+            if (chats.retired(current)) return binding.copy(worker = null)
+            if (!chats.reusable(binding.main, current)) return null
+        }
         if (!current.rotate) return binding
         val next = binding.parked?.takeUnless(chats::retired)
         if (next != null && !chats.reusable(binding.main, next)) return null

@@ -237,6 +237,9 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
                 assertEquals("msg_1", calls.turn(main, "ordinary").str("id"))
                 assertEquals(HttpStatusCode.NoContent, calls.hook(ProjectHook(main.session, "off", "start")).status)
                 assertEquals("enrolled", calls.setup("enable").json().str("status"))
+                record(helper.copy(session = UUID.randomUUID().toString()))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(ProjectHook(main.session, "changed", "start")).status)
+                record(helper)
                 val next = calls.hook(ProjectHook(main.session, "back", "start")).json()
                 assertEquals(helper.target, next.str("thread"))
             }

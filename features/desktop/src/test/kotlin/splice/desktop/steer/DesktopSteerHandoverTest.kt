@@ -53,16 +53,13 @@ internal object SteerClaimWriter {
         val result = store.submitPeer(TARGET, FIRST, "correct $FIRST")
         store.markIdle(TARGET)
         val message = poll.await()
-        when (result) {
-            is SteerSubmission.Handed -> {
-                check(message == DeliveredSteer(FIRST, "correct $FIRST", asUser = false))
-                println("claim=delivered")
-            }
-            SteerSubmission.Duplicate(FIRST, TARGET, SteerDelivery.HANDED) -> {
-                check(message == null)
-                println("claim=duplicate")
-            }
-            else -> error("unexpected claim result: $result")
+        if (result is SteerSubmission.Handed) {
+            check(message == DeliveredSteer(FIRST, "correct $FIRST", asUser = false))
+            println("claim=delivered")
+        } else {
+            check(result == SteerSubmission.Duplicate(FIRST, TARGET, SteerDelivery.HANDED)) { "unexpected claim: $result" }
+            check(message == null)
+            println("claim=duplicate")
         }
     }
 }

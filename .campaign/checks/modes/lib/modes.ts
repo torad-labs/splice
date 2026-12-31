@@ -3,6 +3,7 @@
 // person would, a turn sent through splice's door with tools, and a stand-in model server that speaks OpenAI's Chat
 // Completions and the Responses API and calls the template's tool when it is offered.
 
+import { hostedCompiler } from "../../../../tools/lib/hosted-compiler.ts";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -225,7 +226,9 @@ export class Tree {
 
   /** `./gradlew <args>` in this copy, run to its end. */
   gradle(args: string[]): Ran {
-    return run("./gradlew", ["--console=plain", ...args], this.dir);
+    // Each copy starts Gradle itself, outside the gate runner's compiler settings.
+    const compiler = process.env.GITHUB_ACTIONS === "true" ? [hostedCompiler] : [];
+    return run("./gradlew", ["--console=plain", ...compiler, ...args], this.dir);
   }
 
   /** `bun tools/gate <args>` in this copy. */

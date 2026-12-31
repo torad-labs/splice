@@ -23,7 +23,7 @@ const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modCl
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":loginRenewalPackaged", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
 
-const PAGES = ["pagesServer", "pagesHarness", "pagesGateway", "pagesConsole", "pagesSignin"];
+const PAGES = ["pagesServer", "pagesHarness", "pagesModes", "pagesGateway", "pagesConsole", "pagesSignin"];
 
 const durations: Record<string, number> = observedDurations;
 const seconds = (path: string) => durations[path] ?? 30;

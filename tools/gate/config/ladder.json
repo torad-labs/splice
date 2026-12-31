@@ -127,10 +127,17 @@
     },
     {
       "task": "pagesHarness",
-      "inputs": [".campaign/checks/harness/**",".campaign/checks/modes/**",".campaign/checks/muse/**",".campaign/checks/speed/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/console-own/**","tools/gate/src/lib/repo.ts"],
+      "inputs": [".campaign/checks/harness/**",".campaign/checks/muse/**",".campaign/checks/speed/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/console-own/**","tools/gate/src/lib/repo.ts"],
       "dependsOn": [":app:shadowJar"],
-      "why": "The page checks of what a session on a provider can do: its tools, modes, Muse tool changes and speed commands (.campaign/checks/{harness,modes,muse,speed}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
-      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/harness", "./.campaign/checks/modes", "./.campaign/checks/muse", "./.campaign/checks/speed"]
+      "why": "The page checks of what a session on a provider can do: its tools, Muse tool changes and speed commands (.campaign/checks/{harness,muse,speed}): real daemons from this build, stand-in providers, and Chromium where a page is judged. Until Dec 29, 2026 CI only typechecked them, and the faults they would have caught reached main.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--parallel=4", "--timeout=60000", "./.campaign/checks/harness", "./.campaign/checks/muse", "./.campaign/checks/speed"]
+    },
+    {
+      "task": "pagesModes",
+      "inputs": [".campaign/checks/modes/**",".campaign/checks/*/lib/**","tools/e2e/**","tools/lib/**","package.json","bun.lock","tools/console-own/**","tools/gate/src/lib/repo.ts"],
+      "dependsOn": [":app:shadowJar"],
+      "why": "Mode checks build scratch copies with their own Gradle processes. Run the files serially so several builds cannot exhaust the shared Kotlin compiler heap.",
+      "command": ["env", "SPLICE_CHECK_NO_BUILD=1", "bun", "test", "--timeout=60000", "./.campaign/checks/modes"]
     },
     {
       "task": "pagesGateway",

@@ -1,3 +1,4 @@
+import { hostedCompiler } from "../../../lib/hosted-compiler.ts";
 import { macMatrix, splitJourneys, shardCommand } from "./journey-shards.ts";
 import { dockerLanes, macLanes } from "./platforms.ts";
 import { randomUUID } from "node:crypto";
@@ -231,7 +232,7 @@ export async function execute(id: string): Promise<number> {
         // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
         // default exhausted its heap on a hosted JVM shard before tests could finish.
         const compiler = process.env.GITHUB_ACTIONS === "true" && id.startsWith("jvm-")
-          ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
+          ? [hostedCompiler]
           : [];
         rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...compiler,
           ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]),

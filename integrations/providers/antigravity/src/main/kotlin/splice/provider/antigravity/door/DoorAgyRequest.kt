@@ -37,6 +37,7 @@ internal object DoorAgyRequestParser {
             """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
     )
     private val digests = DoorDigests()
+    private val annotations = DoorNotes()
     private val toolResults = DoorToolResults()
     private val handoff = DoorOpeningHandoff()
     private val reader = DoorConversationReader()
@@ -54,7 +55,7 @@ internal object DoorAgyRequestParser {
         val systemPrompt = parseSystemPrompt(request["system"])
         val results = extractToolResults(content)
         val speech = messages.map(digests::message)
-        val notesByTurn = if (turn.sessionHint.isNullOrBlank()) emptyMap() else DoorNotes.of(messages)
+        val notesByTurn = if (turn.sessionHint.isNullOrBlank()) emptyMap() else annotations.of(messages)
         val notes = conversation.context.mapNotNull(::parseSystemPrompt)
         return DoorAgyAsk(
             model = upstreamModel,

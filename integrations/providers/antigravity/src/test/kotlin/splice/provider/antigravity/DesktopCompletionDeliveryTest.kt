@@ -1,10 +1,13 @@
 package splice.provider.antigravity
 
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.provider.antigravity.JsonFields.array
+import splice.provider.antigravity.JsonFields.obj
 import splice.provider.antigravity.JsonFields.str
 import java.nio.file.Path
 
@@ -64,6 +67,33 @@ internal class DesktopCompletionDeliveryTest {
         assertEquals(setOf("completed"), notices.map { it.str("status") }.toSet())
         assertFalse(seen.any { "quiet FYI" in it.toString() || "foreign" in it.toString() })
         assertEquals(2, rig.asked("session/prompt").size)
+    }
+
+    @Test
+    fun `unknown terminal child update cannot open a pane or consume the next explicit start`() {
+        // A replay after receipt eviction has no matching call in this session.
+        val turn = listOf(
+            update("a", "completed", "stale audit"),
+            """upd '{"sessionUpdate":"tool_call_update","toolCallId":"read","kind":"read","status":"in_progress"}'""",
+            """upd '{"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed","rawOutput":"file ok"}'""",
+            start("a"),
+            update("a", "completed", "fresh audit"),
+            finish,
+        ).joinToString("\n")
+        val seen = AgyRig(tmp).run(ScriptedAgy(turns = listOf(turn))) {
+            send(user(1))
+            result()
+        }.lines
+
+        val starts = seen.filter { it.str("subtype") == "task_started" }
+        assertEquals(listOf("a"), starts.map { it.str("task_id") })
+        assertEquals("Auditor", starts.single().str("description"))
+        val notices = seen.filter { it.str("subtype") == "task_notification" }
+        assertEquals(listOf("fresh audit"), notices.map { it.str("summary") })
+        val results = seen.filter { it.str("type") == "user" }.flatMap { it.obj("message").array("content") }
+            .map { it.jsonObject }.filter { it.str("type") == "tool_result" }
+        assertEquals(listOf("read", "a"), results.map { it.str("tool_use_id") })
+        assertEquals(listOf("file ok", "fresh audit"), results.map { it.str("content") })
     }
 
     private val finish = "stop \"\$id\" end_turn"

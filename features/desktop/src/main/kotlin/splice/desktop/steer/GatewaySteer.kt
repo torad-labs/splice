@@ -6,6 +6,9 @@ import splice.provider.antigravity.door.DoorInputResult
 /** Lookup on the serving provider, never a second pool or an ID inferred from the active window. */
 public fun interface ActiveDesktopInput {
     public fun forSession(session: String): DoorInput?
+
+    /** One snapshot distinguishes absence from competing owners. */
+    public fun matches(session: String): List<DoorInput> = listOfNotNull(forSession(session))
 }
 
 /** Force is an explicit human instruction. The v1 signature alone can never interrupt a prompt. */

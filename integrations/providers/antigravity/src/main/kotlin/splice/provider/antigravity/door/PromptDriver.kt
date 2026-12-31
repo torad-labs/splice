@@ -212,7 +212,10 @@ internal class PromptDriver(
             agy.cancel()
             val ended = withTimeoutOrNull(CANCEL_ACK_MS) { cancellationAcknowledged(crossing = true) }
             if (ended != true) {
-                return DoorAgyTurnResult.Failed("Gemini did not confirm the interruption. The correction was not sent.")
+                return DoorAgyTurnResult.Failed(
+                    "Gemini did not confirm the interruption. The correction was not sent.",
+                    invalidRequest = true,
+                )
             }
         }
         port.settle(DoorInputResult.UNKNOWN)

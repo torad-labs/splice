@@ -128,9 +128,11 @@ public class AntigravityDoorEngine(
 
     /** Return only an unambiguous, live, authenticated main request. A thread, auxiliary request,
      * pooled idle process or shared conversation prefix confers no ownership. */
-    public fun inputFor(session: String): DoorInput? = synchronized(poolLock) {
+    public fun inputFor(session: String): DoorInput? = inputsFor(session).singleOrNull()
+
+    public fun inputsFor(session: String): List<DoorInput> = synchronized(poolLock) {
         sessions.values.asSequence().filter { it.inFlight == 1 && !it.retired }
-            .mapNotNull { it.session.input }.singleOrNull { it.session == session }
+            .mapNotNull { it.session.input }.filter { it.session == session }.toList()
     }
 
     /** Runs one Anthropic Messages request against a pooled `agy acp` session. */

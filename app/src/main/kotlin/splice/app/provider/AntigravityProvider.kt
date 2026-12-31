@@ -223,6 +223,8 @@ internal class AntigravityProvider(
 ) : ServedProvider, ActiveDesktopInput {
     override fun forSession(session: String): DoorInput? = doorEngine?.inputFor(session)
 
+    override fun matches(session: String): List<DoorInput> = doorEngine?.inputsFor(session).orEmpty()
+
     override val key: String = ANTIGRAVITY_KEY
     override val tiers: Map<String, String> = emptyMap()
     override val pinnedModel: String? = catalog.pinnedModel.ifEmpty { null }

@@ -144,10 +144,7 @@ internal class DesktopSession(
         finish(reason)
     }
 
-    override suspend fun ensureOpen(desktopSpecs: List<AgyMcpSpec>): DesktopParts {
-        val existing = state.parts
-        if (state.opened && existing != null) return existing
-        state.opened = true
+    private suspend fun openAgy(desktopSpecs: List<AgyMcpSpec>): LiveOpenResult {
         // agy can announce even an empty command roster before session/new answers. Classify
         // these frames in order once we know which session opened, before building Desktop's menu.
         val opening = mutableListOf<JsonObject>()
@@ -160,6 +157,14 @@ internal class DesktopSession(
         state.session = res.session
         state.unusable = res.unusable
         if (res.session != null) opening.forEach { agy(it) }
+        return res
+    }
+
+    override suspend fun ensureOpen(desktopSpecs: List<AgyMcpSpec>): DesktopParts {
+        val existing = state.parts
+        if (state.opened && existing != null) return existing
+        state.opened = true
+        val res = openAgy(desktopSpecs)
         val resolvedId = claude.sessionId ?: claude.resume ?: res.session?.id ?: UUID.randomUUID().toString()
         val built = partsFactory.build(resolvedId)
         val agyTurn = AgyTurn(

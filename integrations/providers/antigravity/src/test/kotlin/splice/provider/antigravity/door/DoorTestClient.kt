@@ -19,11 +19,14 @@ internal fun invocation(client: HttpClient, bridge: DoorToolBridge, part: Int = 
     val spec = bridge.acpServerSpec()
     val url = spec.getValue("url").jsonPrimitive.content.substringBeforeLast('/') + "/" + DOOR_HOOK_SERVER
     val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
-    val suffix = if (part == 0) "" else "?part=$part"
-    val request = HttpRequest.newBuilder(URI.create(url + suffix)).header("Authorization", auth)
-        .POST(HttpRequest.BodyPublishers.ofString("{}")).build()
-    val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+    fun post(query: String): HttpResponse<String> {
+        val request = HttpRequest.newBuilder(URI.create("$url?$query")).header("Authorization", auth)
+            .POST(HttpRequest.BodyPublishers.ofString("{}")).build()
+        return client.send(request, HttpResponse.BodyHandlers.ofString())
+    }
+    val response = post(bridge.systemHook.query(part))
     assertEquals(200, response.statusCode())
+    assertEquals(200, post(bridge.systemHook.query(part, ack = true)).statusCode())
     return Json.parseToJsonElement(response.body()).jsonObject
 }
 

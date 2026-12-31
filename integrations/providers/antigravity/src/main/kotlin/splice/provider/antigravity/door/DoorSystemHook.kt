@@ -16,11 +16,14 @@ import splice.provider.antigravity.MCP_WIRE_PREFIX
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.UUID
 
 internal class DoorSystemHook {
     private var location: Path? = null
     private var command = ""
-    private var installed = 0
+    private var url = ""
+    private var generation = UUID.randomUUID()
+    val complete: Boolean get() = pending.isEmpty()
 
     // All pending steps belong to the current prompt, guarded by the bridge's mailbox lock.
     private val pending = mutableListOf<HookPart?>()
@@ -33,9 +36,8 @@ internal class DoorSystemHook {
         SecureFile.writeAtomic0600(authFile, auth.toByteArray(Charsets.UTF_8))
         val quotedAuth = "'" + authFile.toString().replace("'", "'\\''") + "'"
         location = agents.resolve(DOOR_HOOKS_FILE)
-        command = "curl -fsS -X POST -d @- -K $quotedAuth " +
-            "http://127.0.0.1:$port$MCP_WIRE_PREFIX$DOOR_HOOK_SERVER"
-        installed = 0
+        command = "curl -fsS -X POST -K $quotedAuth"
+        url = "http://127.0.0.1:$port$MCP_WIRE_PREFIX$DOOR_HOOK_SERVER"
         configure()
     }
 
@@ -44,16 +46,16 @@ internal class DoorSystemHook {
     private fun configure() {
         val path = location ?: return
         val count = pending.size.coerceAtLeast(1)
-        if (count == installed) return
         val hooks = buildJsonObject {
             putJsonObject(DOOR_HOOK_OWNER) {
                 putJsonArray(DOOR_PRE_INVOCATION_EVENT) {
                     repeat(count) { part ->
-                        val suffix = if (part == 0) "" else "?part=$part"
+                        val fetch = "$command -d @- '$url?${query(part)}'"
+                        val confirm = "$command -o /dev/null '$url?${query(part, true)}'"
                         add(
                             buildJsonObject {
                                 put("type", "command")
-                                put("command", "$command$suffix || printf '{}'")
+                                put("command", "$fetch && $confirm")
                                 put("timeout", DOOR_HOOK_TIMEOUT_SECONDS)
                             },
                         )
@@ -62,10 +64,13 @@ internal class DoorSystemHook {
             }
         }
         SecureFile.writeAtomic0600(path, JsonWire.bytes(hooks))
-        installed = count
     }
 
     fun stage(system: String? = null, history: String? = null, users: List<String> = emptyList()) {
+        val hasContext = !system.isNullOrBlank() || !history.isNullOrBlank()
+        if (!hasContext && users.isEmpty()) return
+        // A former command must never acquire a later batch, even when its part number matches.
+        generation = UUID.randomUUID()
         section(DOOR_HOOK_BRIEF_TITLE, system)
         section(DOOR_HOOK_HISTORY_TITLE, history)
         for (message in users) {
@@ -93,7 +98,7 @@ internal class DoorSystemHook {
 
     private fun append(step: JsonObject) {
         val bytes = JsonWire.byteSize(step) + 1 // comma between steps
-        val current = pending.lastOrNull()
+        val current = pending.lastOrNull()?.takeUnless { it.issued }
         val part = if (current == null || current.bytes + bytes > HOOK_BYTES) {
             HookPart().also { pending.add(it) }
         } else {
@@ -103,11 +108,35 @@ internal class DoorSystemHook {
         part.bytes += bytes
     }
 
-    fun take(part: Int): String {
+    fun query(part: Int, ack: Boolean = false): String {
+        val operation = if (ack) "ack" else "part"
+        return "$operation=$part&generation=$generation"
+    }
+
+    /** The command confirms only after curl has written the entire response to its stdout.
+     * Until then an issued part is uncertain, never available for another fetch. */
+    fun handle(request: String?): String? {
+        val part = request?.substringBefore('&')?.substringAfter('=')?.toIntOrNull() ?: return null
+        return when (request) {
+            query(part) -> issue(part)
+            query(part, true) -> confirm(part)
+            else -> null
+        }
+    }
+
+    private fun issue(part: Int): String? {
         val batch = pending.getOrNull(part) ?: return "{}"
+        if (batch.issued) return null
+        batch.issued = true
+        return JsonWire.string(buildJsonObject { put("injectSteps", JsonArray(batch.steps)) })
+    }
+
+    private fun confirm(part: Int): String? {
+        val batch = pending.getOrNull(part) ?: return "{}"
+        if (!batch.issued) return null
         pending[part] = null
         if (pending.all { it == null }) clear()
-        return JsonWire.string(buildJsonObject { put("injectSteps", JsonArray(batch.steps)) })
+        return "{}"
     }
 
     fun clear() {
@@ -116,6 +145,7 @@ internal class DoorSystemHook {
 
     private class HookPart {
         val steps = mutableListOf<JsonObject>()
+        var issued = false
         var bytes = 0L
     }
 }

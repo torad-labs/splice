@@ -180,10 +180,12 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
                 val call = requireNotNull(first.call)
                 val next = desktop.sendMessages(callback(call), tools = tools)
                 assertEquals("BIRCH", reading.await())
+                agy.invokeBefore(5)
                 agy.sample(5, 12872, answer)
                 agy.says(0, 6, "UPDATED BIRCH")
                 agy.ends(0, 7, answer)
                 assertEquals("UPDATED BIRCH", next.rest())
+                assertTrue("Prefix with UPDATED" in agy.hook(0))
                 first.assertUsage(2529, 10002, 65)
                 next.assertUsage(2302, 10482, 88)
             }
@@ -705,6 +707,19 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
 
 internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
     @Test
+    fun `a skipped hook never presents an answer without the requested history`() =
+        chat { desktop, agy ->
+            agy.skipHook()
+            val reply = desktop.send(listOf("Remember ALDER", "Recorded", "Which tree?"))
+            assertEquals(listOf("Which tree?"), agy.given(0))
+            agy.says(0, 0, "Wrong answer")
+            agy.ends(0, 1)
+            assertEquals("", reply.rest())
+            assertTrue("Delivery is uncertain" in reply.failure, reply.failure)
+            assertEquals("invalid_request_error", reply.kind)
+        }
+
+    @Test
     fun `one phone message and repeated Send now interrupt the running Project without another owner`() =
         chat { desktop, agy ->
             val reply = desktop.send(listOf("Wait for both reviews"))
@@ -887,10 +902,9 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
     }
 }
 
-internal abstract class GeminiTransportFixture protected constructor() {
+internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     @TempDir
     lateinit var tempDir: Path
-    private var launch = 0
 
     protected fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
@@ -1072,6 +1086,14 @@ internal abstract class GeminiTransportFixture protected constructor() {
             assertTrue(program.toFile().setExecutable(true))
         }
 
+        fun skipHook() {
+            Files.createFile(dir.resolve("skip-hook"))
+        }
+
+        fun invokeBefore(line: Int) {
+            Files.createFile(dir.resolve("invoke.$line"))
+        }
+
         fun cancelReply(result: String) {
             Files.writeString(dir.resolve("cancel-reply"), result)
         }
@@ -1240,6 +1262,15 @@ internal abstract class GeminiTransportFixture protected constructor() {
               fi
             done
             answer() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "${'$'}(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<<"${'$'}line")" "${'$'}1"; }
+            invoke_hook() {
+                  if [[ -f ".agents/hooks.json" && ! -f "@DIR@/skip-hook" ]]; then
+                    grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
+                      while IFS= read -r cmd; do
+                        (cd / && printf '{}' | sh -c "${'$'}cmd")
+                        printf '\n'
+                      done > "@DIR@/hook.${'$'}turn"
+                  fi
+            }
             while IFS= read -r line; do
               case "${'$'}line" in
                 *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
@@ -1248,13 +1279,7 @@ internal abstract class GeminiTransportFixture protected constructor() {
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
-                  if [[ -f ".agents/hooks.json" ]]; then
-                    grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
-                      while IFS= read -r cmd; do
-                        (cd / && printf '{}' | sh -c "${'$'}cmd")
-                        printf '\n'
-                      done > "@DIR@/hook.${'$'}turn"
-                  fi
+                  invoke_hook
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
                     until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do
@@ -1269,6 +1294,7 @@ internal abstract class GeminiTransportFixture protected constructor() {
                       fi
                     done
                     if [[ ${'$'}turn == 1 && ${'$'}at == 0 && -f "@DIR@/late.0" ]]; then cat "@DIR@/late.0"; fi
+                    if [[ -f "@DIR@/invoke.${'$'}at" ]]; then invoke_hook; fi
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done

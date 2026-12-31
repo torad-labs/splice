@@ -92,7 +92,7 @@ class DoorRequestReplayTest {
             val parts = commands(folder)
             assertTrue(parts.size >= 3)
             val steps = parts.flatMapIndexed { i, command ->
-                if (i > 0) assertTrue("/hook?part=$i " in command)
+                assertTrue("/hook?part=$i&generation=" in command)
                 val body = invocation(client, bridge, i)
                 assertTrue(body.toString().encodeToByteArray().size <= 1_048_576)
                 assertTrue(invocation(client, bridge, i).isEmpty())
@@ -116,6 +116,70 @@ class DoorRequestReplayTest {
             bridge.openPrompt()
             assertTrue(invocation(client, bridge).isEmpty())
         }
+    }
+
+    @Test
+    fun `a delayed command cannot claim the same part on another prompt`(@TempDir folder: Path) {
+        DoorToolBridge().use { bridge ->
+            bridge.installHook(folder)
+            val first = requireNotNull(bridge.openPrompt())
+            bridge.armOpeningContext("First generation")
+            val stale = commands(folder).single()
+            bridge.endPrompt(first, "superseded")
+            requireNotNull(bridge.openPrompt())
+            bridge.armOpeningContext("Second generation")
+            val late = execute(stale)
+            assertTrue(late.first != 0)
+            assertFalse("Second generation" in late.second)
+            assertFalse(bridge.contextReady)
+            val current = execute(commands(folder).single())
+            assertEquals(0, current.first)
+            assertTrue("Second generation" in current.second)
+            assertTrue(bridge.contextReady)
+        }
+    }
+
+    @Test
+    fun `a failed response write cannot acknowledge or replay a correction`(@TempDir folder: Path) {
+        DoorToolBridge().use { bridge ->
+            bridge.installHook(folder)
+            requireNotNull(bridge.openPrompt())
+            bridge.armOpeningContext("Marker " + "content".repeat(20_000))
+            val command = commands(folder).single()
+            val failed = execute(command, full = true)
+            assertTrue(failed.first != 0)
+            assertFalse(bridge.contextReady)
+            val repeated = execute(command)
+            assertTrue(repeated.first != 0)
+            assertFalse("Marker" in repeated.second)
+            assertFalse(bridge.contextReady)
+        }
+    }
+
+    @Test
+    fun `every middle part is required even when the final command succeeds`(@TempDir folder: Path) {
+        DoorToolBridge().use { bridge ->
+            bridge.installHook(folder)
+            requireNotNull(bridge.openPrompt())
+            bridge.armOpeningContext("abcdefghij".repeat(230_000))
+            val commands = commands(folder)
+            assertTrue(commands.size >= 3)
+            commands.forEachIndexed { index, command ->
+                if (index != 1) assertEquals(0, execute(command).first)
+            }
+            assertFalse(bridge.contextReady)
+            assertEquals(0, execute(commands[1]).first)
+            assertTrue(bridge.contextReady)
+        }
+    }
+
+    private fun execute(command: String, full: Boolean = false): Pair<Int, String> {
+        val builder = ProcessBuilder("sh", "-c", command).redirectError(ProcessBuilder.Redirect.DISCARD)
+        if (full) builder.redirectOutput(Path.of("/dev/full").toFile())
+        val process = builder.start()
+        process.outputStream.use { it.write("{}".encodeToByteArray()) }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        return process.waitFor() to output
     }
 
     private fun commands(folder: Path): List<String> =

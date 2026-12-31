@@ -99,7 +99,7 @@ internal class DoorToolBridge(
         setOf(CHAT_MCP_SERVER, DOOR_HOOK_SERVER),
     )
     private val toolsRef = AtomicReference<List<AnthropicToolDef>>(emptyList())
-    private val systemHook = DoorSystemHook()
+    val systemHook = DoorSystemHook()
     private val registry = PromptRegistry(systemHook)
     private val executor = Executors.newCachedThreadPool { task ->
         Executors.defaultThreadFactory().newThread(task).apply {
@@ -118,6 +118,8 @@ internal class DoorToolBridge(
     fun setTools(tools: List<AnthropicToolDef>) {
         toolsRef.set(tools)
     }
+
+    val contextReady: Boolean get() = registry.contextReady
 
     fun installHook(folder: Path) {
         systemHook.install(folder, port, tokenHex)
@@ -181,9 +183,9 @@ internal class DoorToolBridge(
             val serverName = wire.validate(exchange) ?: return
             if (serverName == DOOR_HOOK_SERVER) {
                 exchange.requestBody.transferTo(OutputStream.nullOutputStream())
-                val query = exchange.requestURI.rawQuery
-                val part = if (query == null) 0 else query.substringAfter("part=", "").toIntOrNull() ?: -1
-                wire.send(exchange, HttpStatus.OK, registry.takeInvocation(part))
+                val body = registry.invocation(exchange.requestURI.rawQuery)
+                val status = if (body == null) HttpStatus.CONFLICT else HttpStatus.OK
+                wire.send(exchange, status, body.orEmpty())
                 return
             }
             val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
@@ -263,6 +265,7 @@ internal class DoorToolBridge(
 private class PromptRegistry(private val hook: DoorSystemHook) {
     private val stateLock = Any()
     private var activePrompt: PromptMailbox? = null
+    private var waitingForHook: DoorToolJournal? = null
     private val pending = HashMap<String, PendingCall>()
     private var closed = false
 
@@ -270,7 +273,16 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         synchronized(stateLock) { hook.stage(system, history) }
     }
 
-    fun takeInvocation(part: Int): String = synchronized(stateLock) { hook.take(part) }
+    val contextReady: Boolean get() = synchronized(stateLock) { hook.complete }
+
+    fun invocation(query: String?): String? = synchronized(stateLock) {
+        val body = hook.handle(query)
+        if (hook.complete) {
+            waitingForHook?.markMessagesSupplied()
+            waitingForHook = null
+        }
+        body
+    }
 
     fun openPrompt(): PromptMailbox? {
         val (mailbox, drained) = synchronized(stateLock) {
@@ -339,9 +351,14 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             if (results.isEmpty()) return
             journal.finish(results)
             // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
-            hook.stage(users = journal.pendingUsers())
-            val delivered = supplyResults(mailbox, journal.withAttachments(results))
-            if (delivered == results.size) journal.markMessagesSupplied()
+            if (results.size == mailbox.desktop.size) {
+                val users = journal.pendingUsers()
+                hook.stage(users = users)
+                if (users.isNotEmpty()) waitingForHook = journal
+                supplyResults(mailbox, journal.withAttachments(results))
+            } else {
+                supplyResults(mailbox, results)
+            }
         }
     }
 
@@ -374,6 +391,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             if (closed) return@synchronized null
             closed = true
             activePrompt?.closeChannel()
+            waitingForHook = null
             hook.clear()
             activePrompt = null
             val entries = pending.entries.map { it.key to it.value.future }
@@ -387,6 +405,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     private fun drainPromptLocked(mailbox: PromptMailbox): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
         if (activePrompt === mailbox) {
             activePrompt = null
+            waitingForHook = null
             hook.clear()
         }
         mailbox.closeChannel()

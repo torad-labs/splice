@@ -129,8 +129,12 @@ jobs:
       - name: Validate Desktop, ACP and agy routes
         if: ${{ github.event_name == 'pull_request' }}
         env:
-          PROTOCOL_BASE: ${{ github.event.pull_request.base.sha }}
-        run: bun plays/protocol/verify.ts
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The event base can predate the tested merge. Use the same verified parent as plan-pr.
+          PROTOCOL_BASE=$(bun -e 'import { pullRequestBase } from "./tools/gate/src/ci/pr-base.ts"; console.log(pullRequestBase(process.cwd(), process.env.PR_HEAD_SHA))')
+          export PROTOCOL_BASE="${PROTOCOL_BASE:?Missing tested merge base}"
+          bun plays/protocol/verify.ts
 
       - name: Derive selected tasks and execution ownership
         id: plan

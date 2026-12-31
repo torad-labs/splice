@@ -118,6 +118,35 @@ internal class ProjectInboxHttpTest : DesktopSteerHttpFixture() {
     }
 
     @Test
+    fun `an old dual claim cannot replay or hide a newer message after upgrade`() =
+        UserHome.within(tempDir.resolve("home")) {
+            chat()
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val phone = Bridge(client, daemon)
+                assertEquals("queued", phone.send(message("old")).value())
+                assertEquals("queued", phone.send(message("new", text = "Fresh")).value())
+            }
+            // A previous release allowed the retiring gateway to record this ID independently.
+            val record = StatePaths(baseOverride = state).desktopSteerFile
+            val previous = """
+                {"version":1,"accepted":{"old":{"id":"old","target":"$target","digest":"prior",
+                "delivery":"unknown","updatedAtMs":1,"owner":"$session"}}}
+            """.trimIndent()
+            Files.writeString(record, previous)
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val phone = Bridge(client, daemon)
+                assertEquals("Fresh", phone.poll().value("text"))
+                assertEquals("unknown", phone.status("old").value())
+                assertEquals("cancelled", phone.send(message("old", action = "cancel")).value())
+                assertEquals(previous, Files.readString(record))
+            }
+        }
+
+    @Test
     fun `only the signed verb destination and original exact words reach a waiting mod`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {

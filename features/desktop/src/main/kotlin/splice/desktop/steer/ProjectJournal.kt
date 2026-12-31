@@ -86,9 +86,17 @@ internal class ProjectJournal(private val directory: Path) {
         FileChannel.open(folder, StandardOpenOption.READ).use { it.force(true) }
     }
 
-    inline fun <T> edit(block: (MutableList<PendingMessage>) -> T): T {
+    /** Steering and inbox admission share this lock. Never acquire it again inside edit. */
+    inline fun <T> locked(block: () -> T): T {
         SecureFile.ownerOnlyDirectory(directory)?.let { throw IOException("Project inbox privacy: $it") }
-        return TopologyFileLock.held(pending) {
+        return TopologyFileLock.held(pending, block)
+    }
+
+    fun claimedLocked(id: String): Boolean =
+        stamp(id) != null || (hasWork() && read<List<PendingMessage>>(pending).any { it.message.id == id })
+
+    inline fun <T> edit(block: (MutableList<PendingMessage>) -> T): T =
+        locked {
             val before = if (hasWork()) read<List<PendingMessage>>(pending) else emptyList()
             val rows = before.filterTo(mutableListOf()) { stamp(it.message.id) == null }
             val result = block(rows)
@@ -99,7 +107,6 @@ internal class ProjectJournal(private val directory: Path) {
             }
             result
         }
-    }
 
     private fun receiptFile(id: String): Path {
         val hash = MessageDigest.getInstance("SHA-256").digest(id.encodeToByteArray())

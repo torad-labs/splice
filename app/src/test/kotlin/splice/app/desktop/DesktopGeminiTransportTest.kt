@@ -1,14 +1,26 @@
 package splice.app.desktop
 
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,7 +35,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -43,6 +58,8 @@ import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.steer.ActiveDesktopInput
+import splice.desktop.steer.ProjectOrigin
 import splice.head.wire.direct.DirectAnswer
 import splice.head.wire.direct.DirectModes
 import splice.head.wire.direct.DirectOffer
@@ -57,6 +74,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -756,14 +777,20 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             assertEquals(listOf("Which tree?"), agy.given(0))
             assertTrue("ALDER" in agy.hook(0))
             val phone = SignedPhone(tempDir, desktop.gemini)
-            phone.hand("now")
+            phone.hand("next")
+            repeat(9) { phone.hand("now") }
+            agy.beforeConfirmation()
             phone.cannotBeSettledByMod()
             assertEquals(0, agy.cancellations())
             agy.confirm()
             assertEquals(listOf(phone.text), agy.given(1))
+            phone.hand("now")
+            assertTrue("ALDER" in agy.hook(0))
+            assertEquals("{}", agy.hook(1))
             agy.says(1, 0, "Updated")
             agy.ends(1, 1)
             assertEquals("Updated", reply.rest())
+            agy.assertSingleOwner(2)
             assertEquals(1, agy.cancellations())
             phone.entered()
         }
@@ -805,6 +832,7 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             agy.says(1, 0, "Edited")
             agy.ends(1, 1)
             assertEquals("Edited", reply.rest())
+            agy.assertSingleOwner(2)
             phone.entered()
         }
 
@@ -816,9 +844,52 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
             agy.cancelReply("{}")
             val phone = SignedPhone(tempDir, desktop.gemini)
             phone.hand("now")
-            reply.rest()
+            assertEquals("", reply.rest())
+            assertEquals(1, agy.cancellations())
             assertTrue("did not confirm" in reply.failure, reply.failure)
+            agy.assertSingleOwner(1)
             phone.missed()
+        }
+
+    @Test
+    fun `EOF while draining cancellation leaves the correction unsent and recoverable`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the draft"))
+            assertEquals(listOf("Read the draft"), agy.given(0))
+            agy.cancelReply("EOF")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next")
+            phone.hand("now")
+            assertEquals("", reply.rest())
+            assertTrue(reply.failure.isNotEmpty())
+            agy.assertSingleOwner(1)
+            phone.missed()
+            // Explicitly recover only the known non-send in a fresh conversation.
+            agy.archiveFirstPrompt()
+            val recovered = desktop.send(listOf(phone.text))
+            assertEquals(listOf(phone.text), agy.given(0))
+            agy.says(0, 0, "Recovered")
+            agy.ends(0, 1)
+            assertEquals("Recovered", recovered.rest())
+            phone.missed()
+        }
+
+    @Test
+    fun `promoting queued input during a rate wait never cancels an already ended prompt`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Check status"))
+            assertEquals(listOf("Check status"), agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next")
+            agy.givesUp(0, 0, "Resource exhausted", limited = true)
+            assertTrue("limiting requests" in reply.notice())
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Ready")
+            agy.ends(1, 1)
+            assertEquals("Ready", reply.rest())
+            assertEquals(0, agy.cancellations())
+            phone.entered()
         }
 
     @Test
@@ -951,6 +1022,220 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
     }
 }
 
+internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
+    @Test
+    fun `a delayed first force keeps its words but cannot cancel a later prompt`() = chat { desktop, agy ->
+        PausePhone(tempDir, desktop.gemini).exercise {
+            val first = desktop.send(listOf("First"))
+            assertEquals(listOf("First"), agy.given(0))
+            val delayed = payload("now", turn())
+            agy.says(0, 0, "Ready")
+            agy.ends(0, 1)
+            assertEquals("Ready", first.rest())
+
+            val second = desktop.send(listOf("First", "Ready", "Second"))
+            assertEquals(listOf("Second"), agy.given(1))
+            repeat(2) {
+                val result = post(delayed)
+                assertEquals("next", result["effect"]?.jsonPrimitive?.content)
+                receipt("handed")
+            }
+            agy.says(1, 0, "Second reply")
+            agy.ends(1, 1)
+            assertEquals(listOf(text), agy.given(2))
+            agy.says(2, 0, "Updated")
+            agy.ends(2, 1)
+            val answer = second.rest()
+            assertTrue("Second reply" in answer && "Updated" in answer, answer)
+            assertEquals(0, agy.cancellations())
+            receipt("entered")
+        }
+    }
+
+    private val names = listOf("read_elm", "read_ash")
+    private val tools = buildJsonArray {
+        names.forEach { name ->
+            addJsonObject {
+                put("name", name)
+                put("description", "Read one marker")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+    }
+
+    @Test
+    fun `a queued correction survives parallel tool pauses and repeated force reaches only the original Gemini turn`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val first = desktop.send(listOf("Read both markers"), tools = tools)
+                assertEquals(listOf("Read both markers"), agy.given(0))
+                send("next")
+                receipt("handed")
+                val reads = names.mapIndexed { index, name -> name to agy.readMarker(name, index + 1) }.toMap()
+                assertEquals("", first.rest())
+                assertTrue(first.calls.isNotEmpty())
+                receipt("handed")
+                val one = first.calls.first()
+                val partial = desktop.sendMessages(results(first.calls, one), tools = tools)
+                val notice = partial.rest()
+                val calls = first.calls + partial.calls
+                // The same two requests can straddle the provider's 40 ms batching window.
+                assertEquals(names.sorted(), calls.map { it.getValue("name").jsonPrimitive.content }.sorted())
+                assertEquals(names.size, calls.map { it.getValue("id") }.distinct().size)
+                if (partial.calls.isEmpty()) assertTrue("Still waiting" in notice, notice)
+                assertEquals("done", reads.getValue(one.getValue("name").jsonPrimitive.content).await())
+                receipt("handed")
+                promoteDuringPoll()
+                val resumed = results(calls, calls.last())
+                val last = desktop.sendMessages(resumed, tools = tools)
+                assertEquals(listOf(text), agy.given(1))
+                reads.values.forEach { assertEquals("done", it.await()) }
+                agy.says(1, 0, "Corrected")
+                agy.ends(1, 1)
+                assertEquals("Corrected", last.rest())
+                assertTrue(last.calls.isEmpty())
+                receipt("entered")
+                val transcript = buildJsonArray {
+                    resumed.forEach { add(it) }
+                    addJsonObject { put("role", "assistant"); put("content", "Corrected") }
+                    addJsonObject { put("role", "user"); put("content", "Continue") }
+                }
+                val successor = desktop.sendMessages(transcript, tools = tools)
+                assertEquals(listOf("Continue"), agy.given(2))
+                val replay = send("now")
+                assertEquals("entered", replay.getValue("delivery").jsonPrimitive.content)
+                agy.says(2, 0, "Done")
+                agy.ends(2, 1)
+                assertEquals("Done", successor.rest())
+                receipt("entered")
+                agy.assertSingleOwner()
+            }
+        }
+
+    private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
+        addJsonObject { put("role", "user"); put("content", "Read both markers") }
+        addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", answered.getValue("id"))
+                    put("content", "done")
+                }
+            }
+        }
+    }
+}
+
+/** The control plane shares the serving provider with the real Messages socket. */
+private class PausePhone(private val root: Path, private val providers: ServingProviders) : DesktopSteerHttpFixture() {
+    private val session = "desktop-chat"
+    private val target = "local_${UUID.randomUUID()}"
+    private val id = "pause-correction"
+    private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    val text = "  Send the corrected version  "
+    private lateinit var http: HttpClient
+    private lateinit var rig: SteerRig
+
+    fun exercise(scenario: suspend PausePhone.() -> Unit) = testApplication {
+        val xdg = root.resolve("xdg")
+        val folder = Files.createDirectories(xdg.resolve("Claude-3p/local-agent-mode-sessions/test/account"))
+        val file = folder.resolve("$target.json")
+        Files.writeString(file, """{"sessionId":"$target","cliSessionId":"$session","hostLoopMode":true}""")
+        rig = steerRig(
+            root.resolve("control"),
+            keys,
+            xdg,
+            projectOrigin = ProjectOrigin { _, chat, cli ->
+                ProcessHandle.current().takeIf { chat == file && cli == session }
+            },
+            desktopOnly = providers,
+        )
+        routing { rig.routes.register(this) }
+        http = client
+        scenario(this@PausePhone)
+    }
+
+    private fun sign(vararg fields: String): String {
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(keys.private)
+        signer.update(Json.encodeToString(fields.toList()).encodeToByteArray())
+        return Base64.getEncoder().encodeToString(signer.sign())
+    }
+
+    suspend fun turn(): String {
+        val result = http.post("/api/desktop/project-control") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody("""{"action":"status","chat":{"space":"","target":"$target","session":"$session"}}""")
+        }
+        assertEquals(HttpStatusCode.OK, result.status)
+        val status = Json.parseToJsonElement(result.bodyAsText()).jsonObject
+        assertTrue("gatewayTurn" in status, status.toString())
+        return status.getValue("gatewayTurn").jsonPrimitive.content
+    }
+
+    fun payload(priority: String, turn: String? = null) = buildJsonObject {
+        put("id", id)
+        put("target", target)
+        put("session", session)
+        put("text", text)
+        put("priority", priority)
+        put("signature", sign("splice-cowork/v1", target, id, text))
+        if (turn == null) {
+            put("gatewaySignature", sign("splice-cowork/v2", target, session, id, text, priority))
+        } else {
+            put("gatewayTurn", turn)
+            put("gatewaySignature", sign("splice-cowork/v3", target, session, id, text, priority, turn))
+        }
+    }
+
+    suspend fun send(priority: String): JsonObject = post(payload(priority))
+
+    suspend fun post(payload: JsonObject): JsonObject {
+        val response = http.post("/api/desktop/steer") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+            contentType(ContentType.Application.Json)
+            setBody(payload.toString())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        return Json.parseToJsonElement(response.bodyAsText()).jsonObject
+    }
+
+    suspend fun receipt(expected: String) {
+        val result = http.get("/api/desktop/steer/$id") {
+            header(HttpHeaders.Authorization, "Bearer ${rig.mgmtToken}")
+        }
+        assertEquals(HttpStatusCode.OK, result.status)
+        val body = Json.parseToJsonElement(result.bodyAsText()).jsonObject
+        assertEquals(id, body.getValue("id").jsonPrimitive.content)
+        assertEquals(target, body.getValue("target").jsonPrimitive.content)
+        assertEquals("true", body["gateway"].toString())
+        assertEquals(expected, body.getValue("delivery").jsonPrimitive.content)
+    }
+
+    suspend fun promoteDuringPoll() = coroutineScope {
+        val native = async {
+            http.get("/hooks/steer/next?controls=1&session=$session&turn=busy&timeout_ms=5000") {
+                header(HttpHeaders.Authorization, "Bearer ${rig.turnToken}")
+            }
+        }
+        rig.steer.awaitWaiting(session, native)
+        try {
+            send("now") // Drop the first response at the caller and reconnect by ID.
+            val retry = send("now")
+            assertEquals("true", retry["gateway"].toString())
+            assertEquals("now", retry["effect"]?.jsonPrimitive?.content)
+            assertEquals("handed", retry.getValue("delivery").jsonPrimitive.content)
+            receipt("handed")
+        } finally {
+            rig.steer.markIdle(session, "busy")
+        }
+        assertEquals(HttpStatusCode.NoContent, native.await().status)
+    }
+}
+
 internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     @TempDir
     lateinit var tempDir: Path
@@ -969,7 +1254,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             val key = DesktopKey(state.desktopKeyFile, log)
             val records = DesktopRecords(state.desktopFile, log).also { kept -> kept.update { it.copy(on = true) } }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")))
+            val agy = Agy(Files.createDirectories(dir.resolve("agent-${launch++}")), scope)
             val command = listOf(agy.program.toString(), "acp")
             val gemini = AntigravityJoin(
                 ConfigService(state),
@@ -1064,8 +1349,8 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     protected class Reply(private val http: HttpURLConnection) {
         private val shown = StringBuilder()
         private var usage: JsonObject? = null
-        var call: JsonObject? = null
-            private set
+        val calls = mutableListOf<JsonObject>()
+        val call: JsonObject? get() = calls.lastOrNull()
 
         fun assertUsage(fresh: Int, read: Int, output: Int) {
             val counts = requireNotNull(usage)
@@ -1100,7 +1385,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                     kind = it.getValue("type").jsonPrimitive.content
                 }
                 val block = told["content_block"] as? JsonObject
-                if (block?.get("type")?.jsonPrimitive?.content == "tool_use") call = block
+                if (block?.get("type")?.jsonPrimitive?.content == "tool_use") calls.add(block)
                 if (told["type"]?.jsonPrimitive?.content == "message_delta") usage = told["usage"] as? JsonObject
                 val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
@@ -1127,7 +1412,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
     }
 
     /** `agy`'s end: a process that keeps each prompt as it read it, and writes what the test tells it to, when it does. */
-    protected class Agy(private val dir: Path) {
+    protected class Agy(private val dir: Path, private val scope: CoroutineScope) {
         val program: Path = dir.resolve("agy")
 
         init {
@@ -1163,6 +1448,37 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
         fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
 
+        fun readMarker(name: String, id: Int) = scope.async { callTool(name, "{}", id) }
+
+        fun beforeConfirmation() {
+            // A method refusal proves the ACP reader made progress with the force already pending.
+            write(0, 0) {
+                put("id", "before-ack")
+                put("method", "test/barrier")
+            }
+            awaitFile("observed")
+            assertEquals(1, Files.readAllLines(dir.resolve("owners")).size)
+        }
+
+        fun archiveFirstPrompt() {
+            Files.move(dir.resolve("prompt.0"), dir.resolve("old-prompt"))
+        }
+
+        fun assertSingleOwner(count: Int = 3) {
+            val owners = Files.readAllLines(dir.resolve("owners"))
+            assertEquals(count, owners.size)
+            assertEquals(1, owners.distinct().size)
+            val prompts = (0 until count).map { prompt(it) }
+            assertEquals(count, prompts.map { it.getValue("id") }.distinct().size)
+            val cancel = Json.parseToJsonElement(Files.readAllLines(dir.resolve("cancelled")).single()).jsonObject
+            val session = prompts.first().getValue("params").jsonObject.getValue("sessionId")
+            assertEquals(session, cancel.getValue("params").jsonObject.getValue("sessionId"))
+            assertTrue(!Files.exists(dir.resolve("overlap")))
+            if (Files.exists(dir.resolve("cancel-reply"))) assertTrue(Files.exists(dir.resolve("drained")))
+            assertEquals(1, prompts.map { it.getValue("params").jsonObject.getValue("sessionId") }.distinct().size)
+            assertEquals(1, cancellations())
+        }
+
         fun readPage(page: Int): String = callTool("splice_read_message", """{"page":$page}""", page)
 
         fun readRecord(record: Int, page: Int): String =
@@ -1186,18 +1502,20 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             return result.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
         }
 
-        private fun prompt(turn: Int): JsonObject {
-            val file = dir.resolve("prompt.$turn")
+        private fun prompt(turn: Int) = Json.parseToJsonElement(Files.readString(awaitFile("prompt.$turn"))).jsonObject
+
+        private fun awaitFile(name: String): Path {
+            val file = dir.resolve(name)
             dir.fileSystem.newWatchService().use { made ->
                 dir.register(made, ENTRY_CREATE)
                 while (!Files.exists(file)) {
                     val key = made.poll(WAIT_MS.toLong(), TimeUnit.MILLISECONDS)
-                    assertTrue(key != null, "agy was given no prompt $turn")
+                    assertTrue(key != null, "agy did not produce $name")
                     key?.pollEvents()
                     key?.reset()
                 }
             }
-            return Json.parseToJsonElement(Files.readString(file)).jsonObject
+            return file
         }
 
         /** The texts of the prompt that began [turn]. */
@@ -1333,7 +1651,17 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                       done > "@DIR@/hook.${'$'}turn"
                   fi
             }
+            observe() {
+              case "${'$'}1" in
+                *'"method":"session/prompt"'*)
+                  echo "${'$'}${'$'}" >> "@DIR@/owners"
+                  if [[ "${'$'}2" == active ]]; then printf '%s\n' "${'$'}1" >> "@DIR@/overlap"; fi ;;
+                *'"method":"session/cancel"'*) printf '%s\n' "${'$'}1" >> "@DIR@/cancelled" ;;
+                *'"id":"before-ack"'*) : > "@DIR@/observed" ;;
+              esac
+            }
             while IFS= read -r line; do
+              observe "${'$'}line" idle
               case "${'$'}line" in
                 *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
                 *'"method":"session/new"'*|*'"method":"session/resume"'*)
@@ -1351,9 +1679,20 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                         IFS= read -r rest
                         control+="${'$'}rest"
                       fi
+                      observe "${'$'}control" active
                       if [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
-                        printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
                         if [[ -f "@DIR@/cancel-reply" ]]; then
+                          echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stale"}}}}'
+                          # Hold the old terminal until the reader has processed the preceding update.
+                          echo '{"jsonrpc":"2.0","id":"drain","method":"test/barrier","params":{}}'
+                          while IFS= read -r control; do
+                            observe "${'$'}control" active
+                            if [[ ${'$'}control == *'"id":"drain"'* ]]; then
+                              : > "@DIR@/drained"
+                              break
+                            fi
+                          done
+                          if [[ ${'$'}(cat "@DIR@/cancel-reply") == EOF ]]; then exit 0; fi
                           answer "${'$'}(cat "@DIR@/cancel-reply")"
                         else
                           answer '{"stopReason":"cancelled"}'
@@ -1371,5 +1710,146 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
               esac
             done
         """.trimIndent() + "\n"
+    }
+}
+
+internal class DesktopGeminiForeignTest : GeminiTransportFixture() {
+    @Test
+    fun `another ACP session cannot prove entry or inject text into a signed correction`() = chat { desktop, agy ->
+        val reply = desktop.send(listOf("Read the draft"))
+        assertEquals(listOf("Read the draft"), agy.given(0))
+        val phone = SignedPhone(tempDir, desktop.gemini)
+        phone.hand("now")
+        assertEquals(listOf(phone.text), agy.given(1))
+
+        injectForeignUpdate(agy.program.parent)
+        // Run in order so even a false receipt leaves the visible answer independently checked.
+        assertAll(
+            { phone.cannotBeSettledByMod() },
+            {
+                agy.says(1, 2, "Edited")
+                agy.ends(1, 3)
+                assertEquals("Edited", reply.rest())
+            },
+            { phone.entered() },
+            { agy.assertSingleOwner(2) },
+        )
+    }
+
+    private fun injectForeignUpdate(dir: Path) {
+        val foreign = """
+            {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other-chat",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"foreign reply"}}}}
+        """.trimIndent().replace("\n", "")
+        val barrier = """{"jsonrpc":"2.0","id":"before-ack","method":"test/barrier","params":{}}"""
+        // The shared child records the reader's refusal of this method. No genuine prompt evidence
+        // is published until the reader has consumed the preceding foreign frame.
+        dir.fileSystem.newWatchService().use { events ->
+            dir.register(events, ENTRY_CREATE)
+            listOf(foreign, barrier).forEachIndexed { index, frame ->
+                val part = Files.writeString(dir.resolve("foreign.part"), "$frame\n")
+                Files.move(part, dir.resolve("line.1.$index"), ATOMIC_MOVE)
+            }
+            while (!Files.exists(dir.resolve("observed"))) {
+                val key = events.poll(20, TimeUnit.SECONDS) ?: error("ACP reader did not answer the barrier")
+                key.pollEvents()
+                check(key.reset())
+            }
+        }
+    }
+}
+
+internal class DesktopGeminiStaleTest : GeminiTransportFixture() {
+    private val tools = buildJsonArray {
+        for (name in listOf("read_elm", "read_ash")) {
+            addJsonObject {
+                put("name", name)
+                put("description", "Read one marker")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+    }
+
+    @Test
+    fun `a delayed result from the prior turn cannot replace the paused Gemini owner or take its correction`() =
+        chat { desktop, agy ->
+            val old = completedTurn(desktop, agy)
+            val next = buildJsonArray {
+                old.forEach { add(it) }
+                addJsonObject { put("role", "assistant"); put("content", "Elm recorded") }
+                addJsonObject { put("role", "user"); put("content", "Read ash") }
+            }
+            val second = desktop.sendMessages(next, tools = tools)
+            assertEquals(listOf("Read ash"), agy.given(1))
+            val gateway = desktop.gemini().filterIsInstance<ActiveDesktopInput>().single()
+            val owner = gateway.matches("desktop-chat").single()
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next")
+            val ash = agy.readMarker("read_ash", 2)
+            assertEquals("", second.rest())
+            val call = second.calls.single()
+            assertEquals("read_ash", call.getValue("name").jsonPrimitive.content)
+
+            // Replay A verbatim while B still owns a different, unresolved MCP call.
+            val stale = desktop.sendMessages(old, tools = tools)
+            val shown = stale.rest()
+            assertEquals(2, Files.readAllLines(agy.program.resolveSibling("owners")).size)
+            assertTrue(stale.calls.isEmpty())
+            assertTrue(stale.failure.isNotBlank() || shown.isNotBlank())
+            assertFalse("Elm recorded" in shown)
+            assertSame(owner, gateway.matches("desktop-chat").single())
+            assertTrue(owner.owns("photo"))
+            assertTrue(ash.isActive)
+            assertEquals(0, agy.cancellations())
+            phone.cannotBeSettledByMod()
+
+            phone.hand("now")
+            val reply = desktop.sendMessages(callback(next, call, "ASH"), tools = tools)
+            assertEquals("ASH", runBlocking { ash.await() })
+            assertEquals(listOf(phone.text), agy.given(2))
+            agy.says(2, 0, "Corrected")
+            agy.ends(2, 1)
+            assertEquals("Corrected", reply.rest())
+            assertTrue(reply.calls.isEmpty())
+            phone.entered()
+            agy.assertSingleOwner()
+        }
+
+    private fun completedTurn(desktop: Desktop, agy: Agy): JsonArray {
+        val first = buildJsonArray {
+            addJsonObject { put("role", "user"); put("content", "Read elm") }
+        }
+        val reply = desktop.sendMessages(first, tools = tools)
+        assertEquals(listOf("Read elm"), agy.given(0))
+        val elm = agy.readMarker("read_elm", 1)
+        assertEquals("", reply.rest())
+        val call = reply.calls.single()
+        assertEquals("read_elm", call.getValue("name").jsonPrimitive.content)
+        val old = callback(first, call, "ELM")
+        val resumed = desktop.sendMessages(old, tools = tools)
+        assertEquals("ELM", runBlocking { elm.await() })
+        agy.says(0, 0, "Elm recorded")
+        agy.ends(0, 1)
+        assertEquals("Elm recorded", resumed.rest())
+        assertTrue(resumed.calls.isEmpty())
+        return old
+    }
+
+    private fun callback(history: JsonArray, call: JsonObject, result: String) = buildJsonArray {
+        history.forEach { add(it) }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") { add(call) }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", call.getValue("id"))
+                    put("content", result)
+                }
+            }
+        }
     }
 }

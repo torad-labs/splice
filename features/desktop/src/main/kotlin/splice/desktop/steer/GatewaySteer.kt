@@ -16,14 +16,22 @@ public data class SteerIntent(
     public val session: String,
     public val priority: String,
     public val signature: String,
+    public val gatewayTurn: String? = null,
 ) {
     internal val withdraw: Boolean get() = priority == "withdraw"
 
     internal fun recipient(paths: SignedSteerPaths?, target: String) = NativeRecipient(paths, target, session)
 
-    internal fun valid(verifier: SignedSteerVerifier, target: String, id: String, text: String): Boolean =
-        session.isNotBlank() && priority in setOf("next", "now", "withdraw") &&
-            verifier.verifyFields(listOf("splice-cowork/v2", target, session, id, text, priority), signature)
+    internal fun valid(verifier: SignedSteerVerifier, target: String, id: String, text: String): Boolean {
+        if (session.isBlank() || priority !in setOf("next", "now", "withdraw")) return false
+        val fields = if (gatewayTurn == null) {
+            listOf("splice-cowork/v2", target, session, id, text, priority)
+        } else {
+            if (gatewayTurn.isBlank()) return false
+            listOf("splice-cowork/v3", target, session, id, text, priority, gatewayTurn)
+        }
+        return verifier.verifyFields(fields, signature)
+    }
 }
 
 internal class GatewaySteer(private val paths: SignedSteerPaths?, private val gateway: ActiveDesktopInput?) {
@@ -49,20 +57,27 @@ internal class GatewayMessage(
     fun withoutPort(known: SteerSubmission?, ambiguous: Boolean): SteerSubmission? = when {
         known != null -> known
         ambiguous -> SteerSubmission.Ambiguous(id, target)
-        intent.withdraw -> inactive
+        intent.withdraw || intent.gatewayTurn != null -> inactive
         else -> null
     }
 
-    fun update(port: DoorInput, previous: SteerSubmission): SteerSubmission {
+    fun update(port: DoorInput, turn: String, previous: SteerSubmission): SteerSubmission {
         if (!previous.pendingGateway()) return previous
-        if (intent.priority == "now") port.hurry(id)
+        if (intent.priority == "now" && previous is SteerSubmission.Duplicate) {
+            val effect = port.hurry(id, turn)
+            return previous.copy(effect = effect?.name?.lowercase() ?: "unchanged")
+        }
         if (intent.withdraw && port.withdraw(id)) return missed()
         return previous
     }
 
-    fun offer(port: DoorInput, claim: SteerSubmission, complete: SteerReceiptListener): SteerSubmission {
-        if (claim !is SteerSubmission.Handed) return claim
-        val offered = port.offer(id, text, intent.priority == "now") { result ->
+    fun offer(
+        port: DoorInput,
+        turn: String,
+        claim: SteerSubmission.Handed,
+        complete: SteerReceiptListener,
+    ): SteerSubmission {
+        val effect = port.offer(id, text, intent.priority == "now", turn) { result ->
             val delivery = when (result) {
                 DoorInputResult.ENTERED -> SteerDelivery.ENTERED
                 DoorInputResult.MISSED -> SteerDelivery.MISSED
@@ -70,7 +85,7 @@ internal class GatewayMessage(
             }
             complete(delivery)
         }
-        if (offered) return claim
+        if (effect != null) return claim.copy(effect = effect.name.lowercase())
         complete(SteerDelivery.MISSED)
         return missed()
     }

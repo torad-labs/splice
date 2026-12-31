@@ -1,9 +1,10 @@
 package splice.provider.antigravity.door
 
 import kotlinx.coroutines.CompletableDeferred
+import java.util.UUID
 
 /** A signed message travels through the gateway's existing response. The caller retains the outbox.
- * This port lasts only as long as the request that owns the ACP reader. */
+ * This port follows a turn across HTTP tool callbacks. Only the ACP reader claims its input. */
 public class DoorInput internal constructor(internal val session: String) {
     private val lock = Any()
     private var open = true
@@ -11,21 +12,36 @@ public class DoorInput internal constructor(internal val session: String) {
     private var submitted: Delivery? = null
     private var wake = CompletableDeferred<Unit>()
 
-    /** Reserve one delivery only after its durable receipt has been claimed. No second queue. */
-    public fun offer(id: String, text: String, now: Boolean, receipt: DoorInputReceipt): Boolean =
-        synchronized(lock) {
-            if (!open || pending != null) return false
-            if (submitted?.id == id) return false
-            pending = Delivery(id, text, receipt)
-            if (now) wake.complete(Unit)
-            true
-        }
+    private var generation = UUID.randomUUID().toString()
 
-    /** Repeated presses upgrade the exact same message. Never interrupt its own answer. */
-    public fun hurry(id: String) {
-        synchronized(lock) {
-            if (pending?.id == id) wake.complete(Unit)
+    /** Opaque cancellation target. A delayed press may still queue its words, but cannot stop a successor. */
+    public val turn: String? get() = synchronized(lock) { generation.takeIf { open } }
+
+    public fun offer(
+        id: String,
+        text: String,
+        now: Boolean,
+        turn: String,
+        receipt: DoorInputReceipt,
+    ): DoorInputEffect? = synchronized(lock) {
+        if (!open || pending != null) return null
+        if (submitted?.id == id) return null
+        pending = Delivery(id, text, receipt)
+        priority(now, turn)
+    }
+
+    /** A repeated press can upgrade only a pending message. It cannot interrupt its own answer. */
+    public fun hurry(id: String, turn: String): DoorInputEffect? = synchronized(lock) {
+        when (id) {
+            pending?.id -> priority(true, turn)
+            submitted?.id -> DoorInputEffect.CLAIMED
+            else -> null
         }
+    }
+
+    private fun priority(now: Boolean, turn: String): DoorInputEffect {
+        if (now && generation == turn) wake.complete(Unit)
+        return if (wake.isCompleted) DoorInputEffect.NOW else DoorInputEffect.NEXT
     }
 
     /** The caller may withdraw only input the sole ACP reader hasn't claimed yet. */
@@ -47,6 +63,7 @@ public class DoorInput internal constructor(internal val session: String) {
         val message = pending ?: return null
         pending = null
         submitted = message
+        generation = UUID.randomUUID().toString()
         wake = CompletableDeferred()
         message.text
     }
@@ -70,6 +87,9 @@ public class DoorInput internal constructor(internal val session: String) {
 
     private data class Delivery(val id: String, val text: String, val receipt: DoorInputReceipt)
 }
+
+/** Scheduling outcome only. Provider delivery still requires its receipt. */
+public enum class DoorInputEffect { NEXT, NOW, CLAIMED }
 
 /** An ACP acknowledgement, a proven non-send, or loss of proof after a write. */
 public enum class DoorInputResult { ENTERED, MISSED, UNKNOWN }

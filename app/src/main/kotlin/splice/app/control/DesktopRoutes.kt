@@ -232,7 +232,8 @@ internal class DesktopRoutes(
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
         val intent = wire.intent(body)
-        when (val result = steer.submit(target, id, text, signature, intent)) {
+        val submission = withContext(io) { steer.submit(target, id, text, signature, intent) }
+        when (val result = submission) {
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
@@ -241,7 +242,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
-                    wire.owner(this, result.gateway)
+                    wire.owner(this, result.gateway, result.effect)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -258,7 +259,7 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
-                    wire.owner(this, result.gateway)
+                    wire.owner(this, result.gateway, result.effect)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
@@ -266,7 +267,7 @@ internal class DesktopRoutes(
             is SteerSubmission.Ambiguous -> wire.ambiguous(result).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
                 HttpStatusCode.Conflict,
-                ControlBodies.errorJson("This ID already names another message. Use a new ID."),
+                ControlBodies.errorJson("Check this ID’s receipt. Use a new ID only for a separate send."),
             ).send(call)
             is SteerSubmission.InvalidInput -> JsonReply(
                 HttpStatusCode.BadRequest,
@@ -284,7 +285,7 @@ internal class DesktopRoutes(
     private suspend fun steerStatus(call: ApplicationCall) {
         val steer = steerOf(call) ?: return
         val id = call.parameters["id"]?.trim().orEmpty()
-        val found = steer.status(id)
+        val found = withContext(io) { steer.status(id) }
         if (found == null) {
             return JsonReply(HttpStatusCode.NotFound, ControlBodies.errorJson("unknown steer id")).send(call)
         }
@@ -471,15 +472,18 @@ private class SteerWire {
 
     fun intent(body: JsonObject?): SteerIntent? {
         if (body == null) return null
-        if (body.keys.none { it in setOf("gatewaySignature", STEER_KEY_SESSION, "priority") }) return null
+        val fields = setOf("gatewaySignature", STEER_KEY_SESSION, "priority", "gatewayTurn")
+        if (body.keys.none { it in fields }) return null
         return SteerIntent(
             JsonScalars.str(body, STEER_KEY_SESSION).orEmpty(),
             JsonScalars.str(body, "priority").orEmpty(),
             JsonScalars.str(body, "gatewaySignature").orEmpty(),
+            if ("gatewayTurn" in body) JsonScalars.str(body, "gatewayTurn").orEmpty() else null,
         )
     }
 
-    fun owner(body: JsonObjectBuilder, gateway: Boolean) {
+    fun owner(body: JsonObjectBuilder, gateway: Boolean, effect: String? = null) {
+        if (effect != null) body.put("effect", effect)
         if (gateway) body.put("gateway", true)
     }
 }

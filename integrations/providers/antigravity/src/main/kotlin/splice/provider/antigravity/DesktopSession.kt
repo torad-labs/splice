@@ -114,7 +114,7 @@ internal class DesktopSession(
     /** One message agy wrote. */
     override fun agy(message: JsonObject) {
         val active = state.session
-        when (val incoming = acp.classify(message)) {
+        when (val incoming = acp.classify(message, active?.id)) {
             is AcpIncoming.Update -> update(incoming.update)
             is AcpIncoming.Ignore -> Unit
             is AcpIncoming.Permission -> active?.let {
@@ -144,16 +144,27 @@ internal class DesktopSession(
         finish(reason)
     }
 
-    override suspend fun ensureOpen(desktopSpecs: List<AgyMcpSpec>): DesktopParts {
-        val existing = state.parts
-        if (state.opened && existing != null) return existing
-        state.opened = true
+    private suspend fun openAgy(desktopSpecs: List<AgyMcpSpec>): LiveOpenResult {
+        // agy can announce even an empty command roster before session/new answers. Classify
+        // these frames in order once we know which session opened, before building Desktop's menu.
+        val opening = mutableListOf<JsonObject>()
         val sink = object : AgyMessageSink {
-            override fun accept(message: JsonObject) = agy(message)
+            override fun accept(message: JsonObject) {
+                if (acp.isOpeningUpdate(message)) opening.add(message) else agy(message)
+            }
         }
         val res = coordinator.open(desktopSpecs, sink)
         state.session = res.session
         state.unusable = res.unusable
+        if (res.session != null) opening.forEach { agy(it) }
+        return res
+    }
+
+    override suspend fun ensureOpen(desktopSpecs: List<AgyMcpSpec>): DesktopParts {
+        val existing = state.parts
+        if (state.opened && existing != null) return existing
+        state.opened = true
+        val res = openAgy(desktopSpecs)
         val resolvedId = claude.sessionId ?: claude.resume ?: res.session?.id ?: UUID.randomUUID().toString()
         val built = partsFactory.build(resolvedId)
         val agyTurn = AgyTurn(

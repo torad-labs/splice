@@ -47,15 +47,16 @@ internal class DoorAgySession(
     private var steer = CompletableDeferred<List<String>>()
     private var running = emptyList<String>()
     private var pausedAt = emptyList<String>()
-    var input: DoorInput? = null
-        private set
+    val input: DoorInput? get() = state.input
 
-    /** Both reservation methods are serialized by the engine pool lock. */
+    /** Reservation and transcript interruption are serialized by the engine pool lock. */
     fun reserved(ask: DoorAgyAsk) {
-        input = ask.clientSession?.let(::DoorInput)
+        state.reserveInput(ask.clientSession)
         running = ask.transcript.said
         steer = CompletableDeferred()
     }
+
+    fun responseFinished() = state.responseFinished()
 
     fun interruptFor(ask: DoorAgyAsk) {
         val prefix = ask.transcript.said.dropLast(1)
@@ -71,7 +72,9 @@ internal class DoorAgySession(
         ask.trailingToolResults.isEmpty() && !ask.transcript.continuation &&
             ask.transcript.startsWith(pausedAt, opener.notes) && sameTools(ask)
     private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
-    private val state = DoorAgySessionState(bridge, log)
+    private val state = DoorAgySessionState(bridge, log) {
+        scope.launch(io) { close() }
+    }
     private val owner = DoorOwner(resumeDir, io)
     private val resume = DoorResume(resumeDir, log, initialTools)
     private val opener = DoorSessionOpener(
@@ -107,26 +110,28 @@ internal class DoorAgySession(
     fun needsFreshSession(ask: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
         val currentPrompt = snapshot.activePrompt
-        val local = ask.tools.filter { it.local }.associateBy { it.name }
         return when {
             snapshot.closed || snapshot.dead -> true
-            // Never transfer a pending call between Desktop and a mode. agy caches descriptions at session/new.
-            currentPrompt != null ->
-                localAtStart.keys != local.keys || !canContinuePause(currentPrompt, ask)
+            // A callback can answer or miss the paused mailbox. It cannot replace its owner.
+            currentPrompt != null -> ask.trailingToolResults.isEmpty() && !canQueue(ask)
             snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> true
             else -> !sameTools(ask)
         }
     }
 
-    private fun canContinuePause(prompt: ActivePrompt, ask: DoorAgyAsk): Boolean =
-        bridge.outstanding(prompt.mailbox).isNotEmpty() && (canResumePrompt(prompt, ask) || intervening(ask))
+    private fun canQueue(ask: DoorAgyAsk): Boolean = sameRecipient(ask) && awaitingTool && intervening(ask)
+
+    /** Never transfer a pending call between Desktop and a mode or another input owner. */
+    private fun sameRecipient(ask: DoorAgyAsk): Boolean =
+        input?.session == ask.clientSession &&
+            localAtStart.keys == ask.tools.filter { it.local }.map { it.name }.toSet()
 
     /** A pending tool result resumes the MCP mailbox; it is not another session/prompt. */
     suspend fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {
-        if (state.snapshot().activePrompt != null) {
-            if (intervening(ask)) return queueBesideTool(ask)
-            return ready(ask)
-        }
+        val snapshot = state.snapshot()
+        if (snapshot.dead) return DoorAgyDispatch.Ready { DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) }
+        val paused = snapshot.activePrompt
+        if (paused != null) return dispatchPaused(ask, paused)
         val opened = opener.ensureOpen(ask)
         if (opened is DoorStep.Failed) {
             // A streaming response can render its error after the failed entry has been retired.
@@ -146,6 +151,12 @@ internal class DoorAgySession(
         return ready(prepared)
     }
 
+    private fun dispatchPaused(ask: DoorAgyAsk, paused: ActivePrompt): DoorAgyDispatch = when {
+        intervening(ask) -> queueBesideTool(ask)
+        sameRecipient(ask) && bridge.matchesAll(paused.mailbox, ask.trailingToolResults) -> ready(ask, paused)
+        else -> DoorAgyDispatch.Ready { staleResult() }
+    }
+
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
         if (ask.transcript.said != pausedAt) {
             journal.queue(ask)
@@ -159,10 +170,15 @@ internal class DoorAgySession(
         DoorAgyTurnResult.Completed(false, false, 0, 0)
     }
 
-    private fun ready(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink -> runTurn(ask, sink) }
+    private fun ready(ask: DoorAgyAsk, paused: ActivePrompt? = null) =
+        DoorAgyDispatch.Ready { sink -> runTurn(ask, sink, paused) }
 
     /** Runs one HTTP `/v1/messages` turn against this session (either fresh prompt or tool_result resume). */
-    private suspend fun runTurn(ask: DoorAgyAsk, sink: DoorAgySink): DoorAgyTurnResult = mutex.withLock {
+    private suspend fun runTurn(
+        ask: DoorAgyAsk,
+        sink: DoorAgySink,
+        paused: ActivePrompt?,
+    ): DoorAgyTurnResult = mutex.withLock {
         if (!state.enterTurn()) return@withLock DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         var driving: PromptDriver? = null
         var openedMailbox: PromptMailbox? = null
@@ -173,11 +189,14 @@ internal class DoorAgySession(
                 is DoorStep.Ready -> opened.value
                 is DoorStep.Failed -> return@withLock failureResult(opened.failure)
             }
-            opener.offer(ask.tools)
             val onOpened = MailboxObserver { openedMailbox = it }
-            val prompt = when (val prepared = preparePrompt(activeSession, ask, onOpened)) {
+            val prompt = when (val prepared = preparePrompt(activeSession, ask, paused, onOpened)) {
                 is DoorStep.Ready -> prepared.value
-                is DoorStep.Failed -> return@withLock failureResult(prepared.failure)
+                is DoorStep.Failed -> {
+                    // Refusing a stale callback must leave the live prompt and other calls intact.
+                    settled = true
+                    return@withLock failureResult(prepared.failure)
+                }
             }
             openedMailbox = prompt.mailbox
             val remaining = bridge.outstanding(prompt.mailbox)
@@ -216,6 +235,9 @@ internal class DoorAgySession(
         lastUsedMs = clock()
         if (state.snapshot().activePrompt == null) pages.clear()
         state.exitTurnAndCleanupIfClosed()
+        // Settle terminal input before the client can observe the final SSE frame. The
+        // reservation's finally also covers admission failures that never ran a driver.
+        state.responseFinished()
     }
 
     private fun retireInterrupted(settled: Boolean, opened: PromptMailbox?) {
@@ -265,9 +287,10 @@ internal class DoorAgySession(
         }
     }
 
-    private fun canResumePrompt(prompt: ActivePrompt, ask: DoorAgyAsk): Boolean =
-        ask.trailingToolResults.isNotEmpty() &&
-            bridge.matchesAll(prompt.mailbox, ask.trailingToolResults)
+    private fun staleResult() = DoorAgyTurnResult.Failed(
+        "This tool result no longer matches the pending call. Return the result for the current tool.",
+        invalidRequest = true,
+    )
 
     private fun failureResult(failure: DoorAgyTurnResult.Failed): DoorAgyTurnResult =
         if (state.isClosed()) DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) else failure
@@ -275,18 +298,19 @@ internal class DoorAgySession(
     private suspend fun preparePrompt(
         activeSession: AgySession,
         ask: DoorAgyAsk,
+        paused: ActivePrompt?,
         onOpened: MailboxObserver,
     ): DoorStep<ActivePrompt> {
-        val snap = state.snapshot()
-        val existing = if (snap.closed) null else snap.activePrompt
-        return if (existing != null && canResumePrompt(existing, ask)) {
-            opener.updateContext(ask)
-            bridge.deliverResults(existing.mailbox, ask, journal)
-            DoorStep.Ready(existing)
-        } else {
-            if (existing != null) state.endPrompt(existing.mailbox, "replaced by new prompt", markDead = false)
-            startNewPrompt(activeSession, ask, onOpened)
+        if (paused == null) {
+            opener.offer(ask.tools)
+            return startNewPrompt(activeSession, ask, onOpened)
         }
+        // Expiry may win after dispatch. Never turn a missed callback into another prompt.
+        val delivered = bridge.deliverResults(paused.mailbox, ask, journal) {
+            opener.offer(ask.tools)
+            opener.updateContext(ask)
+        }
+        return if (delivered) DoorStep.Ready(paused) else DoorStep.Failed(staleResult())
     }
 
     private suspend fun startNewPrompt(

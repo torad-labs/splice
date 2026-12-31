@@ -23,6 +23,7 @@ internal class DoorSystemHook {
     private var command = ""
     private var url = ""
     private var generation = UUID.randomUUID()
+    private var batchId = 0L
     val complete: Boolean get() = pending.isEmpty()
 
     // All pending steps belong to the current prompt, guarded by the bridge's mailbox lock.
@@ -41,21 +42,19 @@ internal class DoorSystemHook {
         configure()
     }
 
-    // agy reloads hooks before each invocation. Publish all commands atomically before releasing an
-    // MCP result or sending session/prompt. Only the path to the auth file goes into the commands.
-    private fun configure() {
+    // agy can cache these commands for all MCP continuations of a prompt. Rebind them
+    // when opening a mailbox, even if the first invocation has no context.
+    fun configure() {
         val path = location ?: return
         val count = pending.size.coerceAtLeast(1)
         val hooks = buildJsonObject {
             putJsonObject(DOOR_HOOK_OWNER) {
                 putJsonArray(DOOR_PRE_INVOCATION_EVENT) {
                     repeat(count) { part ->
-                        val fetch = "$command -d @- '$url?${query(part)}'"
-                        val confirm = "$command -o /dev/null '$url?${query(part, true)}'"
                         add(
                             buildJsonObject {
                                 put("type", "command")
-                                put("command", "$fetch && $confirm")
+                                put("command", commandFor(part))
                                 put("timeout", DOOR_HOOK_TIMEOUT_SECONDS)
                             },
                         )
@@ -66,11 +65,19 @@ internal class DoorSystemHook {
         SecureFile.writeAtomic0600(path, JsonWire.bytes(hooks))
     }
 
+    // A cached command spans multiple batches. Snapshot the batch once per invocation.
+    // A delayed ACK (even one from an empty fetch) must never confirm later instructions.
+    private fun commandFor(part: Int): String {
+        val snapshot = "batch=\$($command '$url?batch=$generation') || exit 1"
+        val fetch = "$command -d @- '$url?part=$part&generation=$generation&batch='\$batch"
+        val ack = "$command -o /dev/null '$url?ack=$part&generation=$generation&batch='\${batch:-$batchId}"
+        return "$snapshot; $fetch && $ack"
+    }
+
     fun stage(system: String? = null, history: String? = null, users: List<String> = emptyList()) {
         val hasContext = !system.isNullOrBlank() || !history.isNullOrBlank()
         if (!hasContext && users.isEmpty()) return
-        // A former command must never acquire a later batch, even when its part number matches.
-        generation = UUID.randomUUID()
+        if (complete) batchId++
         section(DOOR_HOOK_BRIEF_TITLE, system)
         section(DOOR_HOOK_HISTORY_TITLE, history)
         for (message in users) {
@@ -110,12 +117,13 @@ internal class DoorSystemHook {
 
     fun query(part: Int, ack: Boolean = false): String {
         val operation = if (ack) "ack" else "part"
-        return "$operation=$part&generation=$generation"
+        return "$operation=$part&generation=$generation&batch=$batchId"
     }
 
     /** The command confirms only after curl has written the entire response to its stdout.
      * Until then an issued part is uncertain, never available for another fetch. */
     fun handle(request: String?): String? {
+        if (request == "batch=$generation") return batchId.toString()
         val part = request?.substringBefore('&')?.substringAfter('=')?.toIntOrNull() ?: return null
         return when (request) {
             query(part) -> issue(part)
@@ -135,12 +143,16 @@ internal class DoorSystemHook {
         val batch = pending.getOrNull(part) ?: return "{}"
         if (!batch.issued) return null
         pending[part] = null
-        if (pending.all { it == null }) clear()
+        if (pending.all { it == null }) pending.clear()
         return "{}"
     }
 
-    fun clear() {
-        pending.clear()
+    // A null slot is an acknowledged part. Neither it nor a fetched part may be replayed.
+    val untouched: Boolean get() = pending.all { it != null && !it.issued }
+
+    fun retire(carry: Boolean = false) {
+        generation = UUID.randomUUID()
+        if (!carry) pending.clear()
     }
 
     private class HookPart {

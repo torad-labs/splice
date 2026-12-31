@@ -78,7 +78,7 @@ internal class ProjectInboxRoutes {
         ProjectResult.Unsigned ->
             JsonReply(HttpStatusCode.Forbidden, ControlBodies.errorJson("invalid Project signature"))
         ProjectResult.Conflict ->
-            JsonReply(HttpStatusCode.Conflict, ControlBodies.errorJson("ID belongs to another Project message"))
+            JsonReply(HttpStatusCode.Conflict, ControlBodies.errorJson("Check the original receipt for this ID."))
         ProjectResult.Absent ->
             JsonReply(HttpStatusCode.NotFound, ControlBodies.errorJson("unknown Project chat or message"))
     }

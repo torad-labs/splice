@@ -190,6 +190,20 @@ routes the old aggregate served; the full set is whatever the mounts under
   or uncertain writes by ID without submitting to another route. Multiple active owners return HTTP 409
   with `status: "ambiguous"` and `gateway: true`. No message is claimed. Keep the signed input pending
   until ownership resolves. No native poll may receive that input or a Stop during ambiguity.
+  While Gemini waits for a Desktop tool, its gateway turn still owns input. The reader picks up the
+  correction on the matching callback. A partial callback does not release the turn or replay the tool.
+  A steering POST can return an `effect` separately from the receipt. `now` means the interrupt was
+  requested, `next` schedules delivery at the next prompt boundary, `claimed` means the reader already
+  took that input and `unchanged` means the press changed nothing. None is proof of entry.
+
+  For turn-specific force, capture `gatewayTurn` from project-control status at the time of the press.
+  Include it in the POST and replace the v2 signature with a signature over
+  `["splice-cowork/v3",target,session,id,text,priority,gatewayTurn]`. Keep the v1 signature.
+  Retry the exact body. If the turn changed within the same chat before delivery, the words go next
+  without interrupting the new reply. A fresh press can target the current turn with the same pending
+  ID and a new signature. Without a gateway owner this version never hands the message to a native poll.
+  Older v2 presses name the current session only and cannot identify a turn that ended before arrival.
+
   With no gateway owner, the signed v2 fallback requires the exact CLI session and a poll from the registered
   process in the target chat. Its opaque `native:` receipt ID is specific to this handoff. Echo it unchanged
   on the receipt hook. Continue to use the original public ID for status and retries.
@@ -197,6 +211,7 @@ routes the old aggregate served; the full set is whatever the mounts under
   `POST /api/desktop/project-control` with `{"action":"status","chat":{"space":"…","target":"local_…","session":"…"}}`.
   Use the current Project ID (empty string only for ordinary Cowork), full Desktop ID and exact CLI UUID.
   Gateway-owned exchanges stay on their original delivery path. Never use a native Stop for a gateway claim.
+  A single gateway input can supply `gatewayTurn` for signed steering. Never send it as a native Stop.
   Only an owned, interruptible native poll supplies a `turn`. Its absence is not proof of an idle chat.
   To interrupt, send `{action:"stop",chat,id,turn,signature}` to the same URL. Sign UTF-8 JSON of
   `["splice-project-control/v1","stop",chat.space,chat.target,chat.session,id,turn,"0","",""]`

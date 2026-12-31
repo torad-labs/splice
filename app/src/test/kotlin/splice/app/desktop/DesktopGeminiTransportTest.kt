@@ -35,7 +35,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -55,6 +58,7 @@ import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
+import splice.desktop.steer.ActiveDesktopInput
 import splice.desktop.steer.ProjectOrigin
 import splice.head.wire.direct.DirectAnswer
 import splice.head.wire.direct.DirectModes
@@ -1706,5 +1710,146 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
               esac
             done
         """.trimIndent() + "\n"
+    }
+}
+
+internal class DesktopGeminiForeignTest : GeminiTransportFixture() {
+    @Test
+    fun `another ACP session cannot prove entry or inject text into a signed correction`() = chat { desktop, agy ->
+        val reply = desktop.send(listOf("Read the draft"))
+        assertEquals(listOf("Read the draft"), agy.given(0))
+        val phone = SignedPhone(tempDir, desktop.gemini)
+        phone.hand("now")
+        assertEquals(listOf(phone.text), agy.given(1))
+
+        injectForeignUpdate(agy.program.parent)
+        // Run in order so even a false receipt leaves the visible answer independently checked.
+        assertAll(
+            { phone.cannotBeSettledByMod() },
+            {
+                agy.says(1, 2, "Edited")
+                agy.ends(1, 3)
+                assertEquals("Edited", reply.rest())
+            },
+            { phone.entered() },
+            { agy.assertSingleOwner(2) },
+        )
+    }
+
+    private fun injectForeignUpdate(dir: Path) {
+        val foreign = """
+            {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other-chat",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"foreign reply"}}}}
+        """.trimIndent().replace("\n", "")
+        val barrier = """{"jsonrpc":"2.0","id":"before-ack","method":"test/barrier","params":{}}"""
+        // The shared child records the reader's refusal of this method. No genuine prompt evidence
+        // is published until the reader has consumed the preceding foreign frame.
+        dir.fileSystem.newWatchService().use { events ->
+            dir.register(events, ENTRY_CREATE)
+            listOf(foreign, barrier).forEachIndexed { index, frame ->
+                val part = Files.writeString(dir.resolve("foreign.part"), "$frame\n")
+                Files.move(part, dir.resolve("line.1.$index"), ATOMIC_MOVE)
+            }
+            while (!Files.exists(dir.resolve("observed"))) {
+                val key = events.poll(20, TimeUnit.SECONDS) ?: error("ACP reader did not answer the barrier")
+                key.pollEvents()
+                check(key.reset())
+            }
+        }
+    }
+}
+
+internal class DesktopGeminiStaleTest : GeminiTransportFixture() {
+    private val tools = buildJsonArray {
+        for (name in listOf("read_elm", "read_ash")) {
+            addJsonObject {
+                put("name", name)
+                put("description", "Read one marker")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+    }
+
+    @Test
+    fun `a delayed result from the prior turn cannot replace the paused Gemini owner or take its correction`() =
+        chat { desktop, agy ->
+            val old = completedTurn(desktop, agy)
+            val next = buildJsonArray {
+                old.forEach { add(it) }
+                addJsonObject { put("role", "assistant"); put("content", "Elm recorded") }
+                addJsonObject { put("role", "user"); put("content", "Read ash") }
+            }
+            val second = desktop.sendMessages(next, tools = tools)
+            assertEquals(listOf("Read ash"), agy.given(1))
+            val gateway = desktop.gemini().filterIsInstance<ActiveDesktopInput>().single()
+            val owner = gateway.matches("desktop-chat").single()
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next")
+            val ash = agy.readMarker("read_ash", 2)
+            assertEquals("", second.rest())
+            val call = second.calls.single()
+            assertEquals("read_ash", call.getValue("name").jsonPrimitive.content)
+
+            // Replay A verbatim while B still owns a different, unresolved MCP call.
+            val stale = desktop.sendMessages(old, tools = tools)
+            val shown = stale.rest()
+            assertEquals(2, Files.readAllLines(agy.program.resolveSibling("owners")).size)
+            assertTrue(stale.calls.isEmpty())
+            assertTrue(stale.failure.isNotBlank() || shown.isNotBlank())
+            assertFalse("Elm recorded" in shown)
+            assertSame(owner, gateway.matches("desktop-chat").single())
+            assertTrue(owner.owns("photo"))
+            assertTrue(ash.isActive)
+            assertEquals(0, agy.cancellations())
+            phone.cannotBeSettledByMod()
+
+            phone.hand("now")
+            val reply = desktop.sendMessages(callback(next, call, "ASH"), tools = tools)
+            assertEquals("ASH", runBlocking { ash.await() })
+            assertEquals(listOf(phone.text), agy.given(2))
+            agy.says(2, 0, "Corrected")
+            agy.ends(2, 1)
+            assertEquals("Corrected", reply.rest())
+            assertTrue(reply.calls.isEmpty())
+            phone.entered()
+            agy.assertSingleOwner()
+        }
+
+    private fun completedTurn(desktop: Desktop, agy: Agy): JsonArray {
+        val first = buildJsonArray {
+            addJsonObject { put("role", "user"); put("content", "Read elm") }
+        }
+        val reply = desktop.sendMessages(first, tools = tools)
+        assertEquals(listOf("Read elm"), agy.given(0))
+        val elm = agy.readMarker("read_elm", 1)
+        assertEquals("", reply.rest())
+        val call = reply.calls.single()
+        assertEquals("read_elm", call.getValue("name").jsonPrimitive.content)
+        val old = callback(first, call, "ELM")
+        val resumed = desktop.sendMessages(old, tools = tools)
+        assertEquals("ELM", runBlocking { elm.await() })
+        agy.says(0, 0, "Elm recorded")
+        agy.ends(0, 1)
+        assertEquals("Elm recorded", resumed.rest())
+        assertTrue(resumed.calls.isEmpty())
+        return old
+    }
+
+    private fun callback(history: JsonArray, call: JsonObject, result: String) = buildJsonArray {
+        history.forEach { add(it) }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") { add(call) }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", call.getValue("id"))
+                    put("content", result)
+                }
+            }
+        }
     }
 }

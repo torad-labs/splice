@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
@@ -71,6 +72,7 @@ import splice.desktop.steer.DesktopThreadRelay
 import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.ProjectPoll
 import splice.desktop.steer.SteerDelivery
+import splice.desktop.steer.SteerIntent
 import splice.desktop.steer.SteerSubmission
 import splice.http.JsonBody
 import splice.http.JsonReply
@@ -89,6 +91,7 @@ internal class DesktopRoutes(
     private val projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
 ) {
     private val projects = ProjectInboxRoutes()
+    private val wire = SteerWire()
     private val io = ProcessDispatchers().io()
     private val jsonBody = JsonBody()
     private val voice = RefusalVoice(DESKTOP_ERROR_PREFIX)
@@ -118,18 +121,7 @@ internal class DesktopRoutes(
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
         route.post("/api/desktop/rotate-key") { guard.guarded(call) { act(call) { it.switch.rotate() } } }
         route.post("/api/desktop/publish") { guard.guarded(call) { publish(call) } }
-        route.post("/api/desktop/project-helper") {
-            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
-        }
-        route.post("/hooks/steer/project") {
-            guard.guarded(call, Door.SESSION) { steerOf(call)?.let { projects.hook(call, it.projects, projectOrigin) } }
-        }
-        route.post("/api/desktop/project-inbox") {
-            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
-        }
-        route.get("/api/desktop/project-inbox/{id}") {
-            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.status(call, it.projects) } }
-        }
+        projectRoutes(route)
         route.post("/api/desktop/steer") { guard.guarded(call) { steer(call) } }
         route.get("/api/desktop/steer/{id}") { guard.guarded(call) { steerStatus(call) } }
         route.get("/hooks/steer/next") { guard.guarded(call, Door.SESSION) { steerNext(call) } }
@@ -197,6 +189,24 @@ internal class DesktopRoutes(
         JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
     }
 
+    private fun projectRoutes(route: Route) {
+        route.post("/api/desktop/project-control") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { opened(call)?.let { projects.control(call, it) } }
+        }
+        route.post("/api/desktop/project-helper") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.helper(call, it.projects) } }
+        }
+        route.post("/hooks/steer/project") {
+            guard.guarded(call, Door.SESSION) { steerOf(call)?.let { projects.hook(call, it.projects, projectOrigin) } }
+        }
+        route.post("/api/desktop/project-inbox") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.submit(call, it.projects) } }
+        }
+        route.get("/api/desktop/project-inbox/{id}") {
+            guard.guarded(call, Door.MANAGEMENT_KEY) { steerOf(call)?.let { projects.status(call, it.projects) } }
+        }
+    }
+
     /** The open Desktop part's steer line, or null once its absence is answered. */
     private suspend fun steerOf(call: ApplicationCall): DesktopSteer? {
         val steer = (opened(call) ?: return null).steer
@@ -208,7 +218,7 @@ internal class DesktopRoutes(
 
     /** The session a request names, or null once a request that names none is answered. */
     private suspend fun sessionOf(call: ApplicationCall): String? {
-        val session = call.request.queryParameters["session"]?.trim().orEmpty()
+        val session = call.request.queryParameters[STEER_KEY_SESSION]?.trim().orEmpty()
         if (session.isNotEmpty()) return session
         JsonReply(HttpStatusCode.BadRequest, ControlBodies.errorJson("session is required")).send(call)
         return null
@@ -221,7 +231,8 @@ internal class DesktopRoutes(
         val id = JsonScalars.str(body, "id").orEmpty()
         val text = JsonScalars.str(body, "text").orEmpty()
         val signature = JsonScalars.str(body, "signature").orEmpty()
-        when (val result = steer.submit(target, id, text, signature)) {
+        val intent = wire.intent(body)
+        when (val result = steer.submit(target, id, text, signature, intent)) {
             is SteerSubmission.Handed -> JsonReply(
                 HttpStatusCode.OK,
                 buildJsonObject {
@@ -230,6 +241,7 @@ internal class DesktopRoutes(
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                     put("aliases", JsonArray(result.aliases.map(::JsonPrimitive)))
+                    wire.owner(this, result.gateway)
                 }.toString(),
             ).send(call)
             is SteerSubmission.NotActive -> JsonReply(
@@ -246,10 +258,12 @@ internal class DesktopRoutes(
                 buildJsonObject {
                     put(STEER_KEY_STATUS, "duplicate")
                     put(STEER_KEY_DELIVERY, result.delivery.wire)
+                    wire.owner(this, result.gateway)
                     put("id", result.id)
                     put(STEER_KEY_TARGET, result.target)
                 }.toString(),
             ).send(call)
+            is SteerSubmission.Ambiguous -> wire.ambiguous(result).send(call)
             is SteerSubmission.IdConflict -> JsonReply(
                 HttpStatusCode.Conflict,
                 ControlBodies.errorJson("This ID already names another message. Use a new ID."),
@@ -280,6 +294,7 @@ internal class DesktopRoutes(
                 put("id", found.id)
                 put(STEER_KEY_TARGET, found.target)
                 put(STEER_KEY_DELIVERY, found.delivery.wire)
+                wire.owner(this, found.gateway)
             }.toString(),
         ).send(call)
     }
@@ -291,7 +306,7 @@ internal class DesktopRoutes(
             ControlBodies.errorJson(NOT_OPEN),
         ).send(call)
         val body = jsonBody.parse(call)
-        val session = JsonScalars.str(body, "session").orEmpty()
+        val session = JsonScalars.str(body, STEER_KEY_SESSION).orEmpty()
         val turn = JsonScalars.str(body, "turn").orEmpty()
         if (session.isBlank() || turn.isBlank()) {
             val error = ControlBodies.errorJson("session and turn are required")
@@ -330,6 +345,10 @@ internal class DesktopRoutes(
         JsonReply(
             HttpStatusCode.OK,
             buildJsonObject {
+                if (delivered.stopTurn != null) {
+                    put("stopTurn", delivered.stopTurn)
+                    return@buildJsonObject
+                }
                 put("id", delivered.id)
                 put("text", delivered.text)
                 put("asUser", delivered.asUser)
@@ -436,3 +455,31 @@ private const val STEER_POLL_DEFAULT_MS = 25_000L
 private const val STEER_KEY_TARGET = "target"
 private const val STEER_KEY_STATUS = "status"
 private const val STEER_KEY_DELIVERY = "delivery"
+
+private const val STEER_KEY_SESSION = "session"
+
+private class SteerWire {
+    fun ambiguous(result: SteerSubmission.Ambiguous) = JsonReply(
+        HttpStatusCode.Conflict,
+        buildJsonObject {
+            put(STEER_KEY_STATUS, "ambiguous")
+            put("id", result.id)
+            put(STEER_KEY_TARGET, result.target)
+            put("gateway", true)
+        }.toString(),
+    )
+
+    fun intent(body: JsonObject?): SteerIntent? {
+        if (body == null) return null
+        if (body.keys.none { it in setOf("gatewaySignature", STEER_KEY_SESSION, "priority") }) return null
+        return SteerIntent(
+            JsonScalars.str(body, STEER_KEY_SESSION).orEmpty(),
+            JsonScalars.str(body, "priority").orEmpty(),
+            JsonScalars.str(body, "gatewaySignature").orEmpty(),
+        )
+    }
+
+    fun owner(body: JsonObjectBuilder, gateway: Boolean) {
+        if (gateway) body.put("gateway", true)
+    }
+}

@@ -25,6 +25,8 @@ private const val READY_MS = 3_000L
 private const val BELL = "These threads have ended their turns, were stopped, or wait for the user: "
 private const val RESUMED = "The app was quit while you were working. Please continue from where you left off."
 private const val PHONE_WAKE = "Phone inbox: "
+private const val SILENT_RETRY = "[Your previous response had no visible output. " +
+    "Please continue and produce a user-visible response.]"
 
 /** A disconnected client can leave a Ktor writer suspended until its next write. Do not spend a wake on it. */
 internal class HelperHold(
@@ -48,7 +50,7 @@ public class HelperGateway(
 
     /** Return false for an ordinary turn: the existing provider gets the original request, tools and history. */
     public suspend fun answer(call: ApplicationCall, ask: DoorAsk, cli: String): Boolean = withContext(io) {
-        val bindings = coordinator.book.read()
+        val bindings = coordinator.book.all()
         if (bindings.isEmpty()) return@withContext false
         val tools = ask.request["tools"] as? JsonArray ?: return@withContext false
         val names = tools.mapNotNull { JsonScalars.str(it as? JsonObject, "name") }
@@ -70,12 +72,24 @@ public class HelperGateway(
     private data class Bound(val binding: ProjectBinding, val helper: Boolean, val file: Path)
 
     private fun select(binding: ProjectBinding, cli: String, last: String): Match? {
-        val worker = binding.worker ?: return null
+        if (!binding.enabled) return closing(binding, cli, last)
+        val worker = binding.worker?.takeUnless { it.phase == HelperPhase.PARKED } ?: return null
         if (worker.session == cli || starting(worker, last)) return Match(binding, true)
         val bell = binding.bell ?: return null
-        if (cli == binding.main.session) return mainStep(binding, bell, last)
-        val forwarded = cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token)
-        return if (forwarded) Match(binding, false) else null
+        return if (cli == binding.main.session) mainStep(binding, bell, last) else forwarded(binding, bell, cli, last)
+    }
+
+    private fun forwarded(binding: ProjectBinding, bell: HelperBell, cli: String, last: String): Match? {
+        val recipient = cli == bell.destination?.session && last.contains(PHONE_WAKE + bell.token)
+        return if (recipient) Match(binding, false) else null
+    }
+
+    private fun closing(binding: ProjectBinding, cli: String, last: String): Match? {
+        val bell = binding.bell ?: return null
+        val retry = last.trim() == SILENT_RETRY
+        if (binding.worker?.session == cli && retry) return Match(binding, true)
+        if (binding.main.session != cli || bell.turn == null) return null
+        return Match(binding, false).takeIf { retry || last.trim() == BELL + bell.predecessor }
     }
 
     private fun mainStep(binding: ProjectBinding, bell: HelperBell, last: String): Match? {
@@ -130,6 +144,7 @@ public class HelperGateway(
             } else {
                 hold(binding, worker, cli, HelperHold(worker.token, call, match.file, cli, origin), tool)
             }
+            HelperPhase.PARKED -> null
             HelperPhase.RINGING, HelperPhase.STOPPED, HelperPhase.FAILED, HelperPhase.CREATING -> null
         }
     }

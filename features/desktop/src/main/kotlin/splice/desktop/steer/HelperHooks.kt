@@ -16,6 +16,7 @@ public data class ProjectHook(
     val restarted: Boolean = false,
     val failed: Boolean = false,
     val confirmation: CardConfirmation? = null,
+    val displaced: Boolean = false,
 )
 
 /** An opaque coordination message only. Human input goes exclusively to its destination's own waiter. */
@@ -30,14 +31,29 @@ internal class HelperHooks(
     private val local = Regex("local_[0-9a-fA-F-]{36}")
 
     fun handle(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
-        val binding = book.read().singleOrNull { it.main.session == event.session } ?: return null
+        val binding = book.all().singleOrNull { it.main.session == event.session } ?: return null
         val file = chats.mainFile(binding.main) ?: return null
         if (!poll.owns(file, event.session)) return null
-        return when (event.event) {
+        return if (binding.enabled) {
+            active(binding, event)
+        } else {
+            binding.bell?.let { closing(it, event) }
+            null
+        }
+    }
+
+    private fun active(binding: ProjectBinding, event: ProjectHook): HelperDispatch? =
+        when (event.event) {
             "start" -> begin(binding, event)
             "result" -> result(binding, event)
             "finish" -> forward(binding, event)
             else -> null
+        }
+
+    private fun closing(bell: HelperBell, event: ProjectHook) {
+        when (event.event) {
+            "start" -> if (bell.predecessor == event.notice) book.settle(bell, bell.copy(turn = event.turn))
+            "finish", "abort" -> if (bell.turn == event.turn) book.settle(bell, null)
         }
     }
 
@@ -49,7 +65,7 @@ internal class HelperHooks(
             if (bell.turn == null) book.settle(bell, bell.copy(turn = event.turn))
             return null
         }
-        val current = binding.worker
+        val current = binding.worker?.takeUnless { it.phase == HelperPhase.PARKED }
         if (current != null && !expected(binding, event)) return null
         val plan = successor(binding) ?: return null
         val token = UUID.randomUUID().toString()
@@ -70,7 +86,14 @@ internal class HelperHooks(
     // to the other registered ID, which was idle at restart. The retired row uses no working slot.
     private fun successor(binding: ProjectBinding): ProjectBinding? {
         val current = binding.worker ?: return binding
-        if (!current.rotate) return binding
+        if (current.phase == HelperPhase.PARKED) {
+            if (chats.retired(current)) return binding.copy(worker = null)
+            if (!chats.reusable(binding.main, current)) return null
+        }
+        return if (current.rotate) rotate(binding, current) else binding
+    }
+
+    private fun rotate(binding: ProjectBinding, current: HelperThread): ProjectBinding? {
         val next = binding.parked?.takeUnless(chats::retired)
         if (next != null && !chats.reusable(binding.main, next)) return null
         return binding.copy(worker = next, parked = current.copy(rotate = false))

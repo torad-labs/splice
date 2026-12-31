@@ -7,6 +7,7 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -65,11 +66,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * wrote it, when it wrote it. Desktop's end is a socket and `agy`'s end is a process of its own; only what passes at
  * those two ends is compared.
  */
-class DesktopGeminiTransportTest {
-    @TempDir
-    lateinit var tempDir: Path
-    private var launch = 0
-
+internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
     @ParameterizedTest
     @MethodSource("written")
     fun `agy is given exactly what the person wrote, in a new chat and in one that goes on`(
@@ -138,6 +135,99 @@ class DesktopGeminiTransportTest {
         agy.says(1, 0, "7")
         agy.ends(1, 1)
         assertEquals("7", next.rest())
+    }
+
+    @Test
+    fun `a successful answer wins over a rate limit diagnostic in the prompt log`() =
+        chat(tempDir, waits = emptyList()) { desktop, agy ->
+            val reply = desktop.send(listOf("Finish the current work"))
+            agy.exhausted()
+            agy.says(0, 0, "Finished once.")
+            agy.ends(0, 1)
+            assertEquals("Finished once.", reply.rest())
+            assertEquals("", reply.failure)
+            val next = desktop.send(listOf("Finish the current work", "Finished once.", "Status?"))
+            assertEquals(listOf("Status?"), agy.given(1))
+            agy.says(1, 0, "Ready.")
+            agy.ends(1, 1)
+            assertEquals("Ready.", next.rest())
+        }
+
+    /** Three consecutive samples recorded with Helium, including its internal lookup before the Desktop call. */
+    @Test
+    fun `Desktop receives generation usage on both sides of a tool pause and never the accumulated prompt`() =
+        chat { desktop, agy ->
+            val tools = buildJsonArray {
+                addJsonObject {
+                    put("name", "get_marker")
+                    put("description", "Read a marker")
+                    putJsonObject("input_schema") { put("type", "object") }
+                }
+            }
+            val first = desktop.send(listOf("Read the marker"), tools = tools)
+            val lookup = counts(12274, 191, 0, 12465)
+            val tool = counts(14803, 256, 10002, 25061)
+            val answer = counts(17105, 344, 20484, 37933)
+            agy.sample(0, 12465, lookup)
+            agy.sample(1, 12596, tool)
+            agy.sample(2, 12596, tool)
+            agy.sample(3, 12465, lookup)
+            agy.says(0, 4, "Reading.")
+            assertEquals("Reading.", first.until("Reading.".length))
+            runBlocking {
+                val reading = async(Dispatchers.IO) { agy.callTool("get_marker", "{}") }
+                assertEquals("Reading.", first.rest())
+                val call = requireNotNull(first.call)
+                val next = desktop.sendMessages(callback(call), tools = tools)
+                assertEquals("BIRCH", reading.await())
+                agy.invokeBefore(5)
+                agy.sample(5, 12872, answer)
+                agy.says(0, 6, "UPDATED BIRCH")
+                agy.ends(0, 7, answer)
+                assertEquals("UPDATED BIRCH", next.rest())
+                assertTrue("Prefix with UPDATED" in agy.hook(0))
+                first.assertUsage(2529, 10002, 65)
+                next.assertUsage(2302, 10482, 88)
+            }
+        }
+
+    private fun counts(fresh: Int, output: Int, read: Int, total: Int): JsonObject = buildJsonObject {
+        put("inputTokens", fresh)
+        put("outputTokens", output)
+        put("cachedReadTokens", read)
+        put("cachedWriteTokens", 0)
+        put("totalTokens", total)
+    }
+
+    private fun callback(call: JsonObject): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "user")
+            put("content", "Read the marker")
+        }
+        addJsonObject {
+            put("role", "assistant")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Reading.")
+                }
+                add(call)
+            }
+        }
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                addJsonObject {
+                    put("type", "tool_result")
+                    put("tool_use_id", call.getValue("id"))
+                    put("content", "BIRCH")
+                }
+                addJsonObject {
+                    put("type", "text")
+                    put("text", "Prefix with UPDATED")
+                }
+            }
+        }
     }
 
     @ParameterizedTest
@@ -288,6 +378,102 @@ class DesktopGeminiTransportTest {
         assertEquals("", again.rest())
         assertEquals(400, again.status)
         assertEquals("invalid_request_error", again.kind)
+    }
+
+    @Test
+    fun `a retry without its trailing environment note belongs to the same failure but a new request does not`() =
+        chat { desktop, agy ->
+            val messages = buildJsonArray {
+                addJsonObject {
+                    put("role", "user")
+                    put("content", "Check the build.")
+                }
+                addJsonObject {
+                    put("role", "system")
+                    put("content", "Current environment")
+                }
+            }
+            val first = desktop.sendMessages(messages, stream = false)
+            agy.givesUp(0, 0, "Internal error")
+            assertEquals("", first.rest())
+            assertEquals(529, first.status)
+            val again = desktop.send(listOf("Check the build."), stream = false)
+            assertEquals("", again.rest())
+            assertEquals(400, again.status)
+            val changed = desktop.send(listOf("Check the test instead."), stream = false)
+            assertEquals("", changed.rest())
+            assertEquals(529, changed.status)
+        }
+
+    @Test
+    fun `a terminal frame after native work must deliver an answer without repeating the user's command`() =
+        chat { desktop, agy ->
+            val first = desktop.send(listOf("Check the marker once."))
+            agy.nativeWork()
+            agy.ends(0, 1)
+            val repair = agy.given(1).single()
+            assertTrue("Check the marker" !in repair && "text" in repair)
+            agy.says(1, 0, "It was BIRCH.")
+            agy.ends(1, 1)
+            assertEquals("It was BIRCH.", first.rest())
+            val next = desktop.send(listOf("Check the marker once.", "It was BIRCH.", "Thanks."))
+            assertEquals(listOf("Thanks."), agy.given(2))
+            agy.says(2, 0, "Welcome.")
+            agy.ends(2, 1)
+            assertEquals("Welcome.", next.rest())
+        }
+
+    @Test
+    fun `a memory refresh and new tool documentation reach the same running chat exactly once`() =
+        chat { desktop, agy ->
+            val first = desktop.sendMessages(annotated("ALDER"), tools = mail("initial"))
+            assertTrue(agy.given(0).joinToString("").contains("ALDER"))
+            agy.says(0, 0, "Ready.")
+            agy.ends(0, 1)
+            assertEquals("Ready.", first.rest())
+
+            val second = desktop.sendMessages(annotated("BIRCH", "Ready.", "Next?"), tools = mail("new wording"))
+            assertEquals(listOf("Next?"), agy.given(1))
+            val hook = agy.hook(1)
+            assertTrue("new wording" in hook && "ALDER" !in hook && "BIRCH" in hook)
+            agy.says(1, 0, "Done.")
+            agy.ends(1, 1)
+            assertEquals("Done.", second.rest())
+            val later = annotated("BIRCH", "Ready.", "Next?", "Done.", "Still there?")
+            val third = desktop.sendMessages(later, tools = mail("new wording"))
+            assertEquals(listOf("Still there?"), agy.given(2))
+            assertEquals("{}", agy.hook(2))
+            agy.says(2, 0, "Yes.")
+            agy.ends(2, 1)
+            assertEquals("Yes.", third.rest())
+        }
+
+    private fun annotated(note: String, vararg rest: String): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("role", "user")
+            putJsonArray("content") {
+                for (part in listOf("<system-reminder>$note</system-reminder>", "Start.")) {
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", part)
+                    }
+                }
+            }
+        }
+        rest.forEachIndexed { at, item ->
+            addJsonObject {
+                put("role", if (at % 2 == 0) "assistant" else "user")
+                put("content", item)
+            }
+        }
+    }
+
+    private fun mail(help: String): JsonArray = buildJsonArray {
+        addJsonObject {
+            put("name", "mail")
+            put("description", help)
+            putJsonObject("input_schema") { put("type", "object") }
+        }
     }
 
     @Test
@@ -454,6 +640,207 @@ class DesktopGeminiTransportTest {
     }
 
     @Test
+    fun `local door mode tools execute silently without leaking status lines into chat text`() {
+        val mailTool = buildJsonObject {
+            put("name", "mcp__desktoppeers__mail")
+            put("description", "Read project mail")
+            putJsonObject("input_schema") { put("type", "object") }
+        }
+        val modes = DirectModes { _, _, body, _ ->
+            val existing = (body["tools"] as? JsonArray).orEmpty()
+            val updated = JsonObject(body + ("tools" to buildJsonArray { existing.forEach(::add); add(mailTool) }))
+            DirectOffer.Ready(
+                updated,
+                mapOf("mcp__desktoppeers__mail" to DirectTool { DirectAnswer("No unread mail.", error = false) }),
+            )
+        }
+        val desktopTools = buildJsonArray {
+            addJsonObject {
+                put("name", "Read")
+                put("description", "Read a file")
+                putJsonObject("input_schema") { put("type", "object") }
+            }
+        }
+        chat(tempDir, modes = modes) { desktop, agy ->
+            val reply = desktop.send(listOf("Take over the project."), tools = desktopTools)
+            assertEquals(listOf("Take over the project."), agy.given(0))
+            assertEquals("No unread mail.", agy.callTool("mcp__desktoppeers__mail", """{"action":"list"}"""))
+            agy.says(0, 0, "Checked mail. Taking over.")
+            agy.ends(0, 1)
+            assertEquals("Checked mail. Taking over.", reply.rest())
+
+            val next = desktop.send(
+                listOf("Take over the project.", "Checked mail. Taking over.", "Great, proceed."),
+                tools = desktopTools,
+            )
+            assertEquals(listOf("Great, proceed."), agy.given(1))
+            agy.says(1, 0, "Proceeding.")
+            agy.ends(1, 1)
+            assertEquals("Proceeding.", next.rest())
+        }
+    }
+
+    private companion object {
+        const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
+        const val BROKEN = "A response attempt was discarded due to a generation error"
+        const val BLOCKED = "A response attempt was blocked by content safety filters"
+
+        @JvmStatic
+        fun interruptions(): List<String> = listOf(
+            "[This turn ended before it finished.]\n",
+            "[Request interrupted by user]\n",
+            "[Request interrupted by user for tool use]\n",
+        )
+
+        /** What a careless hop would change. */
+        @JvmStatic
+        fun written(): List<String> = listOf(
+            "  leading and trailing spaces  ",
+            "first line\n\n  indented line\n\ttabbed line\nlast line",
+            """say "hi" to C:\new\table and {"id":7,"a":[1,"\n"]} \\ end""",
+            "añadir 日本語 العربية 👩‍👩‍👧 e\u0301 ✅",
+            "<USER_REQUEST>not a tag</USER_REQUEST> & <b>bold</b>",
+            "0123456789 señal ".repeat(7_000),
+        )
+    }
+}
+
+internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
+    @Test
+    fun `removing just output_config keeps the same failure and a later successful retry gets through`() {
+        for ((index, note) in listOf("", "Inspect the staging build").withIndex()) {
+            chat(Files.createDirectories(tempDir.resolve("fallback-$index"))) { desktop, agy ->
+                fun messages(config: Boolean, content: String = note, name: String? = null) = buildJsonArray {
+                    addJsonObject { put("role", "user"); put("content", "Check the build.") }
+                    addJsonObject {
+                        put("role", "system")
+                        put("content", content)
+                        if (name != null) put("name", name)
+                        if (config) putJsonObject("output_config") { put("effort", "high") }
+                    }
+                }
+                val first = desktop.sendMessages(messages(true), stream = false)
+                agy.givesUp(0, 0, "Internal error")
+                assertEquals(529, first.status)
+                assertEquals(400, desktop.sendMessages(messages(true), stream = false).status)
+                assertEquals(400, desktop.sendMessages(messages(false), stream = false).status)
+                val changed = messages(false, content = "$note changed")
+                assertEquals(529, desktop.sendMessages(changed, stream = false).status)
+                val named = messages(false, name = "policy")
+                assertEquals(529, desktop.sendMessages(named, stream = false).status)
+                agy.says(0, 0, "Recovered")
+                agy.ends(0, 1)
+                assertEquals("Recovered", desktop.sendMessages(messages(false)).rest())
+            }
+        }
+    }
+
+    @Test
+    fun `a skipped hook never presents an answer without the requested history`() =
+        chat { desktop, agy ->
+            agy.skipHook()
+            val reply = desktop.send(listOf("Remember ALDER", "Recorded", "Which tree?"))
+            assertEquals(listOf("Which tree?"), agy.given(0))
+            agy.says(0, 0, "Wrong answer")
+            agy.ends(0, 1)
+            assertEquals("", reply.rest())
+            assertTrue("Delivery is uncertain" in reply.failure, reply.failure)
+            assertEquals("invalid_request_error", reply.kind)
+        }
+
+    @Test
+    fun `Send now before the final hook receipt interrupts once after confirmation without model output`() =
+        chat { desktop, agy ->
+            agy.holdConfirmation()
+            val reply = desktop.send(listOf("Remember ALDER", "Recorded", "Which tree?"))
+            assertEquals(listOf("Which tree?"), agy.given(0))
+            assertTrue("ALDER" in agy.hook(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            phone.cannotBeSettledByMod()
+            assertEquals(0, agy.cancellations())
+            agy.confirm()
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Updated")
+            agy.ends(1, 1)
+            assertEquals("Updated", reply.rest())
+            assertEquals(1, agy.cancellations())
+            phone.entered()
+        }
+
+    @Test
+    fun `one phone message and repeated Send now interrupt the running Project without another owner`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Wait for both reviews"))
+            assertEquals(listOf("Wait for both reviews"), agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.rejectTampering()
+            phone.hand("next")
+            phone.cannotBeSettledByMod()
+            repeat(9) { phone.hand("now") }
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "I see the screenshot")
+            agy.ends(1, 1)
+            assertEquals("I see the screenshot", reply.rest())
+            phone.entered()
+            phone.hand("now")
+            val next = desktop.send(listOf("Wait for both reviews", "I see the screenshot", "Continue"))
+            assertEquals(listOf("Continue"), agy.given(2))
+            agy.says(2, 0, "Continuing")
+            agy.ends(2, 1)
+            assertEquals("Continuing", next.rest())
+            assertEquals(1, agy.cancellations())
+        }
+
+    @Test
+    fun `natural completion crossing cancel drains the old id before the correction`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the draft"))
+            assertEquals(listOf("Read the draft"), agy.given(0))
+            agy.cancelReply("""{"stopReason":"end_turn"}""")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.replayEnd(0)
+            agy.says(1, 0, "Edited")
+            agy.ends(1, 1)
+            assertEquals("Edited", reply.rest())
+            phone.entered()
+        }
+
+    @Test
+    fun `a malformed cancel answer cannot authorize another prompt`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the draft"))
+            assertEquals(listOf("Read the draft"), agy.given(0))
+            agy.cancelReply("{}")
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            reply.rest()
+            assertTrue("did not confirm" in reply.failure, reply.failure)
+            phone.missed()
+        }
+
+    @Test
+    fun `a normal follow-up waits for the prompt boundary and a withdrawn one never goes in`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Read the report"))
+            assertEquals(listOf("Read the report"), agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("next", "first")
+            phone.withdraw("first")
+            phone.hand("next")
+            agy.says(0, 0, "Read")
+            agy.ends(0, 1)
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, "Corrected")
+            agy.ends(1, 1)
+            assertEquals("Read\n\nCorrected", reply.rest())
+            phone.entered()
+            assertEquals(0, agy.cancellations())
+        }
+
+    @Test
     fun `long fresh-session history travels via PreInvocation without paging and keeps tool records readable`() =
         chat { desktop, agy ->
             val opening = "Initial brief: " + "context-".repeat(15_000) + " [START_MARK]"
@@ -495,9 +882,40 @@ class DesktopGeminiTransportTest {
             val next = desktop.sendMessages(followUp, system = "Project instructions: follow all rules.")
             assertEquals(listOf("Next step?"), agy.given(1))
             assertEquals("{}", agy.hook(1))
+            assertEquals(record, (1..pages).joinToString("") { agy.readRecord(1, it) })
             agy.says(1, 0, "Step two.")
             agy.ends(1, 1)
             assertEquals("Step two.", next.rest())
+        }
+
+    @Test
+    fun `a switched chat keeps megabyte spoken history across bounded hooks and answers the first prompt`() =
+        chat { desktop, agy ->
+            val reminder = "<system-reminder>Keep the literal example</system-reminder>"
+            val history = buildJsonArray {
+                repeat(48) { index ->
+                    addJsonObject {
+                        put("role", if (index % 2 == 0) "user" else "assistant")
+                        put("content", "ANCHOR_$index $reminder " + "prose detail ".repeat(2_000))
+                    }
+                }
+                addJsonObject { put("role", "user"); put("content", "Take over.") }
+            }
+            val reply = desktop.sendMessages(history)
+            assertEquals(listOf("Take over."), agy.given(0))
+            val parts = agy.hook(0).lines()
+            assertTrue(parts.size > 1)
+            val injected = parts.joinToString("") { part ->
+                assertTrue(part.encodeToByteArray().size < 1_048_576)
+                Json.parseToJsonElement(part).jsonObject.getValue("injectSteps").jsonArray.joinToString("") {
+                    it.jsonObject.getValue("systemMessage").jsonObject.getValue("systemMessage")
+                        .jsonPrimitive.content.substringAfter('\n')
+                }
+            }
+            repeat(48) { assertTrue("ANCHOR_$it $reminder" in injected) }
+            agy.says(0, 0, "Ready.")
+            agy.ends(0, 1)
+            assertEquals("Ready.", reply.rest())
         }
 
     private fun longHistoryMessages(opening: String, archive: String, summary: String): JsonArray = buildJsonArray {
@@ -531,51 +949,15 @@ class DesktopGeminiTransportTest {
         addJsonObject { put("role", "assistant"); put("content", summary) }
         addJsonObject { put("role", "user"); put("content", "Take over and report the status.") }
     }
+}
 
-    @Test
-    fun `local door mode tools execute silently without leaking status lines into chat text`() {
-        val mailTool = buildJsonObject {
-            put("name", "mcp__desktoppeers__mail")
-            put("description", "Read project mail")
-            putJsonObject("input_schema") { put("type", "object") }
-        }
-        val modes = DirectModes { _, _, body, _ ->
-            val existing = (body["tools"] as? JsonArray).orEmpty()
-            val updated = JsonObject(body + ("tools" to buildJsonArray { existing.forEach(::add); add(mailTool) }))
-            DirectOffer.Ready(
-                updated,
-                mapOf("mcp__desktoppeers__mail" to DirectTool { DirectAnswer("No unread mail.", error = false) }),
-            )
-        }
-        val desktopTools = buildJsonArray {
-            addJsonObject {
-                put("name", "Read")
-                put("description", "Read a file")
-                putJsonObject("input_schema") { put("type", "object") }
-            }
-        }
-        chat(tempDir, modes = modes) { desktop, agy ->
-            val reply = desktop.send(listOf("Take over the project."), tools = desktopTools)
-            assertEquals(listOf("Take over the project."), agy.given(0))
-            assertEquals("No unread mail.", agy.callTool("mcp__desktoppeers__mail", """{"action":"list"}"""))
-            agy.says(0, 0, "Checked mail. Taking over.")
-            agy.ends(0, 1)
-            assertEquals("Checked mail. Taking over.", reply.rest())
+internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
+    @TempDir
+    lateinit var tempDir: Path
 
-            val next = desktop.send(
-                listOf("Take over the project.", "Checked mail. Taking over.", "Great, proceed."),
-                tools = desktopTools,
-            )
-            assertEquals(listOf("Great, proceed."), agy.given(1))
-            agy.says(1, 0, "Proceeding.")
-            agy.ends(1, 1)
-            assertEquals("Proceeding.", next.rest())
-        }
-    }
+    protected fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
 
-    private fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)
-
-    private fun chat(
+    protected fun chat(
         dir: Path,
         waits: List<Duration> = doorLimitWaits,
         modes: DirectModes? = null,
@@ -607,7 +989,7 @@ class DesktopGeminiTransportTest {
                 assertTrue(gemini.join(scope), "Gemini did not join")
                 providers.publish()
                 server.start(wait = false)
-                talk(Desktop(server.engine.resolvedConnectors().single().port, key.get()), agy)
+                talk(Desktop(server.engine.resolvedConnectors().single().port, key.get(), gemini), agy)
             } finally {
                 server.stop(0, 0)
                 gemini.close()
@@ -617,7 +999,7 @@ class DesktopGeminiTransportTest {
     }
 
     /** Desktop's end of the wire. */
-    private class Desktop(private val port: Int, private val key: String) {
+    protected class Desktop(private val port: Int, private val key: String, val gemini: AntigravityJoin) {
         /** Sends the chat so far: what the person said and what was answered, in turn. */
         fun send(
             said: List<String>,
@@ -679,8 +1061,18 @@ class DesktopGeminiTransportTest {
     }
 
     /** The text of one reply, as its events come in. */
-    private class Reply(private val http: HttpURLConnection) {
+    protected class Reply(private val http: HttpURLConnection) {
         private val shown = StringBuilder()
+        private var usage: JsonObject? = null
+        var call: JsonObject? = null
+            private set
+
+        fun assertUsage(fresh: Int, read: Int, output: Int) {
+            val counts = requireNotNull(usage)
+            assertEquals(fresh.toString(), counts["input_tokens"].toString())
+            assertEquals(read.toString(), counts["cache_read_input_tokens"].toString())
+            assertEquals(output.toString(), counts["output_tokens"].toString())
+        }
 
         /** What Desktop was told went wrong; empty when nothing did. */
         var failure: String = ""
@@ -707,6 +1099,9 @@ class DesktopGeminiTransportTest {
                     failure = it.getValue("message").jsonPrimitive.content
                     kind = it.getValue("type").jsonPrimitive.content
                 }
+                val block = told["content_block"] as? JsonObject
+                if (block?.get("type")?.jsonPrimitive?.content == "tool_use") call = block
+                if (told["type"]?.jsonPrimitive?.content == "message_delta") usage = told["usage"] as? JsonObject
                 val delta = told["delta"] as? JsonObject
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
             }
@@ -732,12 +1127,38 @@ class DesktopGeminiTransportTest {
     }
 
     /** `agy`'s end: a process that keeps each prompt as it read it, and writes what the test tells it to, when it does. */
-    private class Agy(private val dir: Path) {
+    protected class Agy(private val dir: Path) {
         val program: Path = dir.resolve("agy")
 
         init {
             Files.writeString(program, PROGRAM.replace("@DIR@", dir.toString()))
             assertTrue(program.toFile().setExecutable(true))
+        }
+
+        fun holdConfirmation() {
+            Files.createFile(dir.resolve("hold-ack"))
+        }
+
+        fun confirm() {
+            Files.delete(dir.resolve("hold-ack"))
+            assertEquals(0, ProcessBuilder("sh", dir.resolve("ack").toString()).start().waitFor())
+        }
+
+        fun skipHook() {
+            Files.createFile(dir.resolve("skip-hook"))
+        }
+
+        fun invokeBefore(line: Int) {
+            Files.createFile(dir.resolve("invoke.$line"))
+        }
+
+        fun cancelReply(result: String) {
+            Files.writeString(dir.resolve("cancel-reply"), result)
+        }
+
+        fun cancellations(): Int {
+            val file = dir.resolve("cancelled")
+            return if (Files.exists(file)) Files.readAllLines(file).size else 0
         }
 
         fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
@@ -803,11 +1224,47 @@ class DesktopGeminiTransportTest {
             }
         }
 
-        fun ends(turn: Int, line: Int) {
+        fun nativeWork() = write(0, 0) {
+            put("method", "session/update")
+            putJsonObject("params") {
+                put("sessionId", "chat")
+                putJsonObject("update") {
+                    put("sessionUpdate", "tool_call")
+                    put("toolCallId", "test-1")
+                    put("status", "completed")
+                    put("title", "Read file")
+                }
+            }
+        }
+
+        fun sample(line: Int, used: Int, counts: JsonObject) = write(0, line) {
+            put("method", "session/update")
+            putJsonObject("params") {
+                put("sessionId", "chat")
+                putJsonObject("update") {
+                    put("sessionUpdate", "usage_update")
+                    put("used", used)
+                    putJsonObject("_meta") {
+                        putJsonObject("antigravity") { put("turnUsage", counts) }
+                    }
+                }
+            }
+        }
+
+        fun replayEnd(turn: Int) {
+            val asked = prompt(turn).getValue("id")
+            val frame = """{"jsonrpc":"2.0","id":$asked,"result":{"stopReason":"end_turn"}}"""
+            Files.writeString(dir.resolve("late.$turn"), "$frame\n")
+        }
+
+        fun ends(turn: Int, line: Int, counts: JsonObject? = null) {
             val asked = prompt(turn).getValue("id")
             write(turn, line) {
                 put("id", asked)
-                putJsonObject("result") { put("stopReason", "end_turn") }
+                putJsonObject("result") {
+                    put("stopReason", "end_turn")
+                    if (counts != null) put("usage", counts)
+                }
             }
         }
 
@@ -851,28 +1308,6 @@ class DesktopGeminiTransportTest {
     private companion object {
         const val MODEL = "claude-antigravity--gem-4-neon"
         const val WAIT_MS = 20_000
-        const val BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
-        const val BROKEN = "A response attempt was discarded due to a generation error"
-        const val BLOCKED = "A response attempt was blocked by content safety filters"
-
-        @JvmStatic
-        fun interruptions(): List<String> = listOf(
-            "[This turn ended before it finished.]\n",
-            "[Request interrupted by user]\n",
-            "[Request interrupted by user for tool use]\n",
-        )
-
-        /** What a careless hop would change. */
-        @JvmStatic
-        fun written(): List<String> = listOf(
-            "  leading and trailing spaces  ",
-            "first line\n\n  indented line\n\ttabbed line\nlast line",
-            """say "hi" to C:\new\table and {"id":7,"a":[1,"\n"]} \\ end""",
-            "añadir 日本語 العربية 👩‍👩‍👧 e\u0301 ✅",
-            "<USER_REQUEST>not a tag</USER_REQUEST> & <b>bold</b>",
-            "0123456789 señal ".repeat(7_000),
-        )
-
         val PROGRAM = """
             #!/usr/bin/env bash
             set -euo pipefail
@@ -885,6 +1320,19 @@ class DesktopGeminiTransportTest {
               fi
             done
             answer() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "${'$'}(sed -n 's/.*"id":\([0-9]*\).*/\1/p' <<<"${'$'}line")" "${'$'}1"; }
+            invoke_hook() {
+                  if [[ -f ".agents/hooks.json" && ! -f "@DIR@/skip-hook" ]]; then
+                    grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
+                      while IFS= read -r cmd; do
+                        if [[ -f "@DIR@/hold-ack" ]]; then
+                          printf '%s\n' "${'$'}{cmd#* && }" > "@DIR@/ack"
+                          cmd="${'$'}{cmd%% && *}"
+                        fi
+                        (cd / && printf '{}' | sh -c "${'$'}cmd")
+                        printf '\n'
+                      done > "@DIR@/hook.${'$'}turn"
+                  fi
+            }
             while IFS= read -r line; do
               case "${'$'}line" in
                 *'"method":"initialize"'*) answer '{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}' ;;
@@ -893,13 +1341,28 @@ class DesktopGeminiTransportTest {
                   answer '{"sessionId":"chat","configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini 4 Neon"}]}]}'
                   echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"usage_update","used":0,"size":1048576}}}' ;;
                 *'"method":"session/prompt"'*)
-                  if [[ -f ".agents/hooks.json" ]]; then
-                    cmd=${'$'}(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' .agents/hooks.json)
-                    (cd / && printf '{}' | sh -c "${'$'}cmd") > "@DIR@/hook.${'$'}turn"
-                  fi
+                  invoke_hook
                   printf '%s\n' "${'$'}line" > "@DIR@/reading" && mv "@DIR@/reading" "@DIR@/prompt.${'$'}turn"
                   for ((at = 0; ; at++)); do
-                    until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do sleep 0.01; done
+                    until [[ -e "@DIR@/line.${'$'}turn.${'$'}at" ]]; do
+                      # A timed read may consume part of a cancel frame. Finish that line before matching it.
+                      if ! IFS= read -r -t 0.01 control; then
+                        [[ -n "${'$'}control" ]] || continue
+                        IFS= read -r rest
+                        control+="${'$'}rest"
+                      fi
+                      if [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
+                        printf '%s\n' "${'$'}control" >> "@DIR@/cancelled"
+                        if [[ -f "@DIR@/cancel-reply" ]]; then
+                          answer "${'$'}(cat "@DIR@/cancel-reply")"
+                        else
+                          answer '{"stopReason":"cancelled"}'
+                        fi
+                        break 2
+                      fi
+                    done
+                    if [[ ${'$'}turn == 1 && ${'$'}at == 0 && -f "@DIR@/late.0" ]]; then cat "@DIR@/late.0"; fi
+                    if [[ -f "@DIR@/invoke.${'$'}at" ]]; then invoke_hook; fi
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done

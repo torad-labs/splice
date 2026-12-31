@@ -7,6 +7,8 @@ package splice.provider.antigravity.door
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
@@ -42,13 +44,17 @@ internal data class AnthropicToolDef(
     val description: String,
     val inputSchema: JsonObject,
     val local: Boolean = false,
-)
+) {
+    /** Descriptions are live documentation. A different executor or input schema changes the tool itself. */
+    fun contract(): AnthropicToolDef = copy(description = "")
+}
 
 /** One tool call agy invoked on our loopback MCP server, paused waiting for Desktop Chat's result. */
 internal data class BridgedToolCall(
     val id: String,
     val name: String,
     val input: JsonObject,
+    val contextConfirmed: Boolean = true,
 )
 
 /** One tool result Desktop Chat returned in its follow-up `/v1/messages` request, its [content] as MCP items. */
@@ -67,7 +73,6 @@ internal class PromptMailbox {
     val answered = mutableSetOf<String>()
     val desktop = mutableSetOf<String>()
     val callbacks = mutableSetOf<String>()
-    val users = mutableListOf<String>()
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel
 
@@ -97,8 +102,8 @@ internal class DoorToolBridge(
         setOf(CHAT_MCP_SERVER, DOOR_HOOK_SERVER),
     )
     private val toolsRef = AtomicReference<List<AnthropicToolDef>>(emptyList())
-    private val systemHook = DoorSystemHook()
-    private val registry = PromptRegistry()
+    val systemHook = DoorSystemHook()
+    private val registry = PromptRegistry(systemHook)
     private val executor = Executors.newCachedThreadPool { task ->
         Executors.defaultThreadFactory().newThread(task).apply {
             name = "splice-agy-door-mcp"
@@ -116,6 +121,9 @@ internal class DoorToolBridge(
     fun setTools(tools: List<AnthropicToolDef>) {
         toolsRef.set(tools)
     }
+
+    val contextReady: Boolean get() = registry.contextReady
+    val pendingContext: Deferred<Unit>? get() = registry.pendingContext
 
     fun installHook(folder: Path) {
         systemHook.install(folder, port, tokenHex)
@@ -179,7 +187,9 @@ internal class DoorToolBridge(
             val serverName = wire.validate(exchange) ?: return
             if (serverName == DOOR_HOOK_SERVER) {
                 exchange.requestBody.transferTo(OutputStream.nullOutputStream())
-                wire.send(exchange, HttpStatus.OK, registry.takeInvocation(systemHook))
+                val body = registry.invocation(exchange.requestURI.rawQuery)
+                val status = if (body == null) HttpStatus.CONFLICT else HttpStatus.OK
+                wire.send(exchange, status, body.orEmpty())
                 return
             }
             val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
@@ -256,24 +266,35 @@ internal class DoorToolBridge(
 }
 
 /** Coordinates atomic prompt-mailbox ownership and pending tool futures under one in-memory monitor. */
-private class PromptRegistry {
+private class PromptRegistry(private val hook: DoorSystemHook) {
     private val stateLock = Any()
     private var activePrompt: PromptMailbox? = null
+    private var confirmation: CompletableDeferred<Unit>? = null
+    private var waitingForHook: DoorToolJournal? = null
     private val pending = HashMap<String, PendingCall>()
     private var closed = false
 
-    private var context: Pair<String?, String?>? = null
-
     fun armContext(system: String?, history: String?) {
-        synchronized(stateLock) { context = system to history }
+        synchronized(stateLock) { hook.stage(system, history) }
     }
 
-    /** Take context and user input together. Replacing a prompt cannot forward its corrections. */
-    fun takeInvocation(hook: DoorSystemHook): String = synchronized(stateLock) {
-        val users = activePrompt?.users
-        val body = hook.payload(context?.first, context?.second, users.orEmpty())
-        users?.clear()
-        context = null
+    val contextReady: Boolean get() = synchronized(stateLock) { hook.complete }
+
+    // Subscribe under the same lock as the last ACK so it cannot race past the reader.
+    val pendingContext: Deferred<Unit>?
+        get() = synchronized(stateLock) {
+            if (hook.complete) null else confirmation ?: CompletableDeferred<Unit>().also { confirmation = it }
+        }
+
+    fun invocation(query: String?): String? = synchronized(stateLock) {
+        val body = hook.handle(query)
+        if (hook.complete) {
+            waitingForHook?.markMessagesSupplied()
+            waitingForHook = null
+            val ready = confirmation
+            confirmation = null
+            ready?.complete(Unit)
+        }
         body
     }
 
@@ -305,7 +326,10 @@ private class PromptRegistry {
         val prompt = activePrompt?.takeIf { it.open }
         if (closed || prompt == null) return@synchronized false
         pending[id] = PendingCall(prompt, future)
-        if (!prompt.tryEnqueue(BridgedToolCall(id, name, input))) {
+        // A parallel call may sit in the mailbox while Desktop adds instructions for the next
+        // invocation. Until the outstanding result is released, calls still belong to the old batch.
+        val confirmed = hook.complete || prompt.desktop.isNotEmpty()
+        if (!prompt.tryEnqueue(BridgedToolCall(id, name, input, confirmed))) {
             pending.remove(id)
             return@synchronized false
         }
@@ -344,9 +368,14 @@ private class PromptRegistry {
             if (results.isEmpty()) return
             journal.finish(results)
             // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
-            mailbox.users.addAll(journal.pendingUsers())
-            val delivered = supplyResults(mailbox, journal.withAttachments(results))
-            if (delivered == results.size) journal.markMessagesSupplied()
+            if (results.size == mailbox.desktop.size) {
+                val users = journal.pendingUsers()
+                hook.stage(users = users)
+                if (users.isNotEmpty()) waitingForHook = journal
+                supplyResults(mailbox, journal.withAttachments(results))
+            } else {
+                supplyResults(mailbox, results)
+            }
         }
     }
 
@@ -379,6 +408,9 @@ private class PromptRegistry {
             if (closed) return@synchronized null
             closed = true
             activePrompt?.closeChannel()
+            waitingForHook = null
+            confirmation = null
+            hook.clear()
             activePrompt = null
             val entries = pending.entries.map { it.key to it.value.future }
             pending.clear()
@@ -389,7 +421,12 @@ private class PromptRegistry {
     }
 
     private fun drainPromptLocked(mailbox: PromptMailbox): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
-        if (activePrompt === mailbox) activePrompt = null
+        if (activePrompt === mailbox) {
+            activePrompt = null
+            waitingForHook = null
+            confirmation = null
+            hook.clear()
+        }
         mailbox.closeChannel()
         val drained = mutableListOf<Pair<String, CompletableFuture<BridgedToolResult>>>()
         val iterator = pending.entries.iterator()

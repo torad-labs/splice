@@ -11,7 +11,9 @@ import splice.provider.antigravity.AgySession
 internal data class ActivePrompt(
     val id: Long,
     val mailbox: PromptMailbox,
-)
+) {
+    val usage = PromptUsage()
+}
 
 internal data class SessionSnapshot(
     val closed: Boolean,
@@ -203,7 +205,7 @@ internal class DoorAgySessionState(
         answer: String,
     ): DoorAgyTurnResult {
         if (outcome.hasToolUse) {
-            if (!isClosed()) return outcome
+            if (!isClosed()) return prompt.usage.forClient(outcome)
             bridge.endPrompt(prompt.mailbox, "session closed")
             return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         }
@@ -219,7 +221,7 @@ internal class DoorAgySessionState(
                 "read=${outcome.cachedReadTokens} write=${outcome.cachedWriteTokens}\n",
         )
         bridge.endPrompt(prompt.mailbox, "prompt completed")
-        return outcome
+        return prompt.usage.forClient(outcome)
     }
 
     private fun takeTeardownLocked(removeScratch: Boolean): PendingTeardown {

@@ -22,6 +22,7 @@ internal data class DoorAgyAsk(
     val trailingToolResults: List<BridgedToolResult>,
     val latestUserContent: JsonElement,
     val besideResults: List<JsonObject> = emptyList(),
+    val clientSession: String? = null,
 ) {
     val turnRoot: String get() = transcript.turnRoot
 
@@ -36,6 +37,7 @@ internal object DoorAgyRequestParser {
             """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
     )
     private val digests = DoorDigests()
+    private val annotations = DoorNotes()
     private val toolResults = DoorToolResults()
     private val handoff = DoorOpeningHandoff()
     private val reader = DoorConversationReader()
@@ -53,6 +55,7 @@ internal object DoorAgyRequestParser {
         val systemPrompt = parseSystemPrompt(request["system"])
         val results = extractToolResults(content)
         val speech = messages.map(digests::message)
+        val notesByTurn = if (turn.sessionHint.isNullOrBlank()) emptyMap() else annotations.of(messages)
         val notes = conversation.context.mapNotNull(::parseSystemPrompt)
         return DoorAgyAsk(
             model = upstreamModel,
@@ -62,15 +65,17 @@ internal object DoorAgyRequestParser {
                 systemOnlyPrefix = handoff.systemPrefix(systemPrompt),
                 history = handoff.history(conversation.history.mapNotNull { formatMessage(it) }),
                 earlier = conversation.history,
+                notes = notesByTurn,
                 turnRoot = digests.of(listOf(systemPrompt.orEmpty()) + speech.take(conversation.turnLength)),
                 turnContext = notes.joinToString("\n\n").ifEmpty { null },
                 continuation = conversation.continuation,
                 said = listOf(digests.of(listOf(systemPrompt.orEmpty()))) + speech,
             ),
-            conversationKey = deriveConversationKey(messages, turn.sessionHint),
+            conversationKey = deriveConversationKey(messages, turn.sessionHint, notesByTurn),
             trailingToolResults = results,
             besideResults = if (results.isEmpty()) emptyList() else extractBeside(content),
             latestUserContent = freshPromptContent(content, messages),
+            clientSession = turn.sessionHint?.takeIf { turn.desktopInput && !turn.compaction && !turn.auxiliary },
         )
     }
 
@@ -196,7 +201,7 @@ internal object DoorAgyRequestParser {
 
     private fun formatContent(content: JsonElement?, records: DoorHistoryRecords? = null): String = when (content) {
         null -> ""
-        is JsonPrimitive -> JsonScalars.str(content)?.trim().orEmpty()
+        is JsonPrimitive -> JsonScalars.str(content).orEmpty()
         is JsonArray -> content.mapNotNull { item ->
             val block = item as? JsonObject ?: return@mapNotNull null
             formatBlock(block, records)
@@ -206,7 +211,7 @@ internal object DoorAgyRequestParser {
 
     private fun formatBlock(block: JsonObject, records: DoorHistoryRecords?): String? {
         return when (JsonScalars.str(block, ASK_TYPE)) {
-            ASK_TEXT -> JsonScalars.str(block, ASK_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+            ASK_TEXT -> JsonScalars.str(block, ASK_TEXT)?.takeIf { it.isNotEmpty() }
             BLOCK_TOOL_USE -> historicalCall(block, records)
             BLOCK_TOOL_RESULT -> {
                 val label = if (JsonScalars.str(block, "is_error") == "true") "Tool error" else "Tool result"
@@ -242,9 +247,14 @@ internal object DoorAgyRequestParser {
         return title?.let { "[document: $it]" } ?: "[document]"
     }
 
-    private fun deriveConversationKey(messages: List<JsonObject>, sessionHint: String?): String {
-        val firstUser = messages.firstOrNull { JsonScalars.str(it, ASK_ROLE) == ASK_USER }
-        val seed = firstUser?.let { formatContent(it[ASK_CONTENT]) }.orEmpty()
+    private fun deriveConversationKey(
+        messages: List<JsonObject>,
+        sessionHint: String?,
+        notes: Map<Int, DoorNote>,
+    ): String {
+        val first = messages.indexOfFirst { JsonScalars.str(it, ASK_ROLE) == ASK_USER }
+        val seed = notes[first + 1]?.anchor
+            ?: messages.getOrNull(first)?.let { formatContent(it[ASK_CONTENT]) }.orEmpty()
         val combined = listOfNotNull(sessionHint?.takeIf { it.isNotBlank() }, seed.takeIf { it.isNotBlank() })
             .joinToString("|")
         if (combined.isEmpty()) return "ephemeral-${UUID.randomUUID()}"

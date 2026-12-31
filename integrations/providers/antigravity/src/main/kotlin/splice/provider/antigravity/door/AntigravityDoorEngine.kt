@@ -126,6 +126,15 @@ public class AntigravityDoorEngine(
         }
     }
 
+    /** Return only an unambiguous, live, authenticated main request. A thread, auxiliary request,
+     * pooled idle process or shared conversation prefix confers no ownership. */
+    public fun inputFor(session: String): DoorInput? = inputsFor(session).singleOrNull()
+
+    public fun inputsFor(session: String): List<DoorInput> = synchronized(poolLock) {
+        sessions.values.asSequence().filter { it.inFlight == 1 && !it.retired }
+            .mapNotNull { it.session.input }.filter { it.session == session }.toList()
+    }
+
     /** Runs one Anthropic Messages request against a pooled `agy acp` session. */
     public suspend fun serve(
         request: JsonObject,
@@ -134,11 +143,12 @@ public class AntigravityDoorEngine(
         sessionHint: String? = null,
         compaction: Boolean = false,
         auxiliary: Boolean = false,
+        desktopInput: Boolean = false,
     ): DoorAgyTurnResult =
         withTurn(
             request,
             upstreamModel,
-            DoorTurnScope(sessionHint, sink.localTools.keys, compaction, auxiliary),
+            DoorTurnScope(sessionHint, sink.localTools.keys, compaction, auxiliary, desktopInput),
         ) { turn ->
             when (turn) {
                 is DoorAgyDispatch.Ready -> turn.run(sink)
@@ -184,7 +194,11 @@ public class AntigravityDoorEngine(
         return try {
             respond(entry.session.dispatch(ask))
         } finally {
-            release(ask.conversationKey, entry)
+            try {
+                entry.session.input?.close()
+            } finally {
+                release(ask.conversationKey, entry)
+            }
         }
     }
 

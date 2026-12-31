@@ -215,6 +215,59 @@ internal class ProjectHelperHttpTest : DesktopSteerHttpFixture() {
     private fun JsonObject.str(field: String) = getValue(field).jsonPrimitive.content
 
     @Test
+    fun `switching off keeps the helper out of phone lists and on reuses it on the next main turn`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                calls.start()
+                val disabled = calls.setup("disable").json()
+                assertEquals("disabled", disabled.str("status"))
+                assertEquals(helper.target, disabled.getValue("threads").jsonArray.single().jsonPrimitive.content)
+                val retry = "[Your previous response had no visible output. " +
+                    "Please continue and produce a user-visible response.]"
+                assertNotEquals("msg_1", calls.turn(helper, retry).str("id"))
+                val closing = ProjectHook(main.session, "end", "start", notice = helper.target)
+                assertEquals(HttpStatusCode.NoContent, calls.hook(closing).status)
+                assertNotEquals("msg_1", calls.turn(main, NOTICE + helper.target).str("id"))
+                assertNotEquals("msg_1", calls.turn(main, retry).str("id"))
+                assertEquals("msg_1", calls.turn(main, "Explain $retry").str("id"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(closing.copy(event = "finish")).status)
+                assertEquals("msg_1", calls.turn(main, "ordinary").str("id"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(ProjectHook(main.session, "off", "start")).status)
+                assertEquals("enrolled", calls.setup("enable").json().str("status"))
+                record(helper.copy(session = UUID.randomUUID().toString()))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(ProjectHook(main.session, "changed", "start")).status)
+                record(helper)
+                val next = calls.hook(ProjectHook(main.session, "back", "start")).json()
+                assertEquals(helper.target, next.str("thread"))
+            }
+        }
+
+    @Test
+    fun `explicit Off before enrollment survives restart without waking the main`() =
+        UserHome.within(tempDir.resolve("home")) {
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                assertFalse("explicitlyOff" in calls.setup("status").json())
+                assertEquals("true", calls.setup("disable").json().str("explicitlyOff"))
+            }
+            testApplication {
+                val daemon = rig()
+                routing { daemon.routes.register(this) }
+                val calls = Calls(client, daemon)
+                assertEquals("true", calls.setup("status").json().str("explicitlyOff"))
+                assertEquals(HttpStatusCode.NoContent, calls.hook(ProjectHook(main.session, "off", "start")).status)
+                assertEquals("msg_1", calls.turn(main, "ordinary").str("id"))
+                assertEquals("enrolled", calls.setup("enable").json().str("status"))
+                assertFalse("explicitlyOff" in calls.setup("status").json())
+            }
+        }
+
+    @Test
     fun `neither opening a Project nor signed input starts a helper without management enrollment`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {

@@ -24,6 +24,8 @@ internal const val STEER_PUBLIC_KEY_NAME: String = "torad-code.pub"
 internal const val STEER_ID_PATTERN: String = "^[\\w.-]{1,96}$"
 
 private const val CLAUDE_PROFILE_DIR: String = "Claude-3p"
+private const val SESSION_DIRECTORY = "local-agent-mode-sessions"
+private const val LOCAL_PREFIX = "local_"
 private const val SESSION_WALK_DEPTH: Int = 3
 private const val DP_SUFFIX_LENGTH: Int = 28
 
@@ -52,7 +54,7 @@ public class SignedSteerPaths(
     public fun resolveAliases(target: String): Set<String> {
         val out = linkedSetOf(target)
         when {
-            target.startsWith("local_") -> addLocalAliases(target, out)
+            target.startsWith(LOCAL_PREFIX) -> addLocalAliases(target, out)
             target.startsWith("dp-") -> addDesktopPeerAliases(target, out)
         }
         return out
@@ -60,7 +62,7 @@ public class SignedSteerPaths(
 
     /** Exactly one Desktop record. Never search by a short ID, follow a link or select between profiles. */
     internal fun projectFile(target: String): Path? = desktopProfiles().flatMap { profile ->
-        val root = profile.resolve("local-agent-mode-sessions")
+        val root = profile.resolve(SESSION_DIRECTORY)
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return@flatMap emptyList()
         Files.walk(root, SESSION_WALK_DEPTH).use { files ->
             files.filter { it.fileName.toString() == "$target.json" }
@@ -70,10 +72,37 @@ public class SignedSteerPaths(
         }
     }.singleOrNull()
 
+    /** Re-read the unique record. A stale alias or a second profile never authorizes an interrupt. */
+    internal fun boundFile(target: String, session: String): Path? {
+        if (!target.startsWith(LOCAL_PREFIX)) return null
+        val file = projectFile(target) ?: return null
+        val obj = JsonScalars.strictObjectOrNull(Json, Files.readString(file)) ?: return null
+        if (JsonScalars.str(obj, "sessionId") != target) return null
+        return file.takeIf { JsonScalars.str(obj, "cliSessionId") == session }
+    }
+
+    /** Only overlapping polls pay for a reverse lookup. A sibling cannot evict a live registered owner. */
+    internal fun canReplace(session: String, previous: ProjectPoll?, incoming: ProjectPoll?): Boolean {
+        if (previous == null) return true
+        return desktopProfiles().none { profile ->
+            val root = profile.resolve(SESSION_DIRECTORY)
+            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return@none false
+            Files.walk(root, SESSION_WALK_DEPTH).use { files ->
+                files.filter {
+                    val name = it.fileName.toString()
+                    name.startsWith(LOCAL_PREFIX) && name.endsWith(".json")
+                }
+                    .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                    .filter { readCliSessionId(it) == session }
+                    .anyMatch { previous.owns(it, session) && incoming?.owns(it, session) != true }
+            }
+        }
+    }
+
     private fun addLocalAliases(target: String, out: MutableSet<String>) {
         val filename = "$target.json"
         for (profile in desktopProfiles()) {
-            val sessionsRoot = profile.resolve("local-agent-mode-sessions")
+            val sessionsRoot = profile.resolve(SESSION_DIRECTORY)
             if (!Files.isDirectory(sessionsRoot, LinkOption.NOFOLLOW_LINKS)) continue
             val cliId = findCliSessionId(sessionsRoot, filename)
             if (cliId != null) out += cliId
@@ -82,7 +111,7 @@ public class SignedSteerPaths(
 
     private fun addDesktopPeerAliases(peer: String, out: MutableSet<String>) {
         for (profile in desktopProfiles()) {
-            val sessionsRoot = profile.resolve("local-agent-mode-sessions")
+            val sessionsRoot = profile.resolve(SESSION_DIRECTORY)
             if (!Files.isDirectory(sessionsRoot, LinkOption.NOFOLLOW_LINKS)) continue
             findDesktopPeerIds(sessionsRoot, peer, out)
         }
@@ -93,7 +122,7 @@ public class SignedSteerPaths(
             stream.toList()
                 .filter { path ->
                     val name = path.fileName?.toString().orEmpty()
-                    name.startsWith("local_") && name.endsWith(".json") &&
+                    name.startsWith(LOCAL_PREFIX) && name.endsWith(".json") &&
                         Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                 }
                 .forEach { path -> matchDesktopPeerFile(path, peer, out) }

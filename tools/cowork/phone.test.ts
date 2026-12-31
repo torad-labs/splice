@@ -464,6 +464,15 @@ linux("Enter clearing the box before Send reconciles the original reply, not a s
   rig.untouched();
 });
 
+linux("verbose GJS diagnostics cannot overflow the child pipe or obscure the action result", async () => {
+  const rig = phone(true);
+  rig.view({ page: "target", noisy: true, focused: true });
+  rig.log(start("busy"));
+  const result = await rig.run({ kind: "stop", turn: "busy" }, undefined, ["--now"], "noisy-action")();
+  expect(result).toMatchObject({ status: "delivered" });
+  expect(rig.shown().stopped).toEqual(["busy"]);
+});
+
 for (const page of ["target", "other"]) {
   linux(`Send now, ${page} window focused: a turn started during the window wait, then the same message lands once`, async () => {
     const rig = phone(true);

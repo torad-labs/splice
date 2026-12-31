@@ -21,6 +21,7 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.desktop.AntigravityDoorAdapter
 import splice.desktop.ProviderLogin
+import splice.desktop.steer.ActiveDesktopInput
 import splice.head.GatewayTurn
 import splice.head.wire.direct.DirectModes
 import splice.http.RefusalVoice
@@ -32,6 +33,7 @@ import splice.provider.antigravity.AgyRoster
 import splice.provider.antigravity.agyCommand
 import splice.provider.antigravity.door.AgyChatFolder
 import splice.provider.antigravity.door.AntigravityDoorEngine
+import splice.provider.antigravity.door.DoorInput
 import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.io.FileStateRecords
@@ -218,7 +220,11 @@ internal class AntigravityProvider(
     private val doorEngine: AntigravityDoorEngine? = null,
     policies: ToolSurfacePolicyResolver? = null,
     modes: DirectModes? = null,
-) : ServedProvider {
+) : ServedProvider, ActiveDesktopInput {
+    override fun forSession(session: String): DoorInput? = doorEngine?.inputFor(session)
+
+    override fun matches(session: String): List<DoorInput> = doorEngine?.inputsFor(session).orEmpty()
+
     override val key: String = ANTIGRAVITY_KEY
     override val tiers: Map<String, String> = emptyMap()
     override val pinnedModel: String? = catalog.pinnedModel.ifEmpty { null }

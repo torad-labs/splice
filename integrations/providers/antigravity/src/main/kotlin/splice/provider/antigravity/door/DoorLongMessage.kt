@@ -83,6 +83,15 @@ internal class DoorLongMessage(names: Set<String>) {
         return ask.copy(latestUserContent = prompt, transcript = sent)
     }
 
+    /** A follow-up uses the same paging budget as a tool-free turn. Preserve indexed history. */
+    fun followUp(text: String): JsonElement {
+        direct = true
+        images = emptyList()
+        next = 0
+        pages = if (text.length > DIRECT_CHARS) DoorPageSlices().split(text, direct = true) else emptyList()
+        return if (unread()) nextPart() else JsonPrimitive(text)
+    }
+
     fun indexHistory(transcript: DoorAgyTranscript): DoorAgyTranscript {
         val current = transcript.history ?: return transcript
         val history = records?.value?.history ?: return transcript

@@ -268,10 +268,50 @@ class LiveTurnsTest {
     }
 
     @Test
-    fun `the messages hash reads the messages alone, not stream or anything else in the body`() {
+    fun `the stop mark ignores stream and only the trailing Gemini environment control`() {
         assertEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(request("go", stream = false)))
         assertNotEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(request("stop", stream = true)))
         assertNull(MessagesHash.of(Json.parseToJsonElement("""{"stream":false}""").jsonObject))
+
+        val withPerTurnControl = Json.parseToJsonElement(
+            """{"model":"claude-antigravity--gem-4-neon","stream":true,
+                "messages":[
+                  {"role":"user","content":"go"},
+                  {"role":"system","content":"# Environment","output_config":{"effort":"high"}}
+                ]}""",
+        ).jsonObject
+        val withoutPerTurnControl = Json.parseToJsonElement(
+            """{"model":"claude-antigravity--gem-4-neon","stream":false,
+                "messages":[
+                  {"role":"user","content":"go"},
+                  {"role":"developer","content":"# Environment updated"}
+                ]}""",
+        ).jsonObject
+        assertEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(withPerTurnControl))
+        assertEquals(MessagesHash.of(withPerTurnControl), MessagesHash.of(withoutPerTurnControl))
+
+        turns.admit(slot(), meta("sess-retry"), MessagesHash.of(withPerTurnControl))
+        turns.stop("turn-1")
+        for (role in listOf("system", "developer")) {
+            val changed = Json.parseToJsonElement(
+                """{"model":"claude-antigravity--gem-4-neon","stream":false,
+                    "messages":[{"role":"$role","content":"Summarize only"},{"role":"user","content":"go"}]}""",
+            ).jsonObject
+            assertFalse(turns.refusesResend("sess-retry", changed))
+        }
+        val stableTail = Json.parseToJsonElement(
+            """{"model":"claude-antigravity--gem-4-neon","stream":false,
+                "messages":[{"role":"user","content":"go"},{"role":"developer","content":"Do not edit"}]}""",
+        ).jsonObject
+        assertFalse(turns.refusesResend("sess-retry", stableTail))
+        val revised = Json.parseToJsonElement(
+            """{"model":"claude-antigravity--gem-4-neon","stream":false,
+                "messages":[{"role":"user","content":"go"},
+                  {"role":"system","content":"Current environment\nDo not edit"}]}""",
+        ).jsonObject
+        assertFalse(turns.refusesResend("sess-retry", revised))
+        assertTrue(turns.refusesResend("sess-retry", withoutPerTurnControl))
+        assertFalse(turns.refusesResend("sess-retry", withoutPerTurnControl))
     }
 
     /** V4-444: the console hears from a session while its turn is live, however long ago it started, so the registry names

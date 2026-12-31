@@ -16,7 +16,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -25,11 +24,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import java.net.InetSocketAddress
-import java.net.URI
 import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -120,6 +115,7 @@ class DoorAgyConcurrencyTest {
                     val res3 = withTimeout(WAIT_MS) { engine.serve(req3, "gem-4-neon", sink3) }
                     assertEquals(DoorAgyTurnResult.Completed(false, false, 20, 12), res3)
                     assertEquals(listOf("NVDA=$142.50 AMD=$180.00"), sink3.text)
+                    assertTrue("Current environment" in Files.readString(tempDir.resolve("after-tools")))
                 }
             } finally {
                 gate.close()
@@ -164,6 +160,7 @@ class DoorAgyConcurrencyTest {
                     .getValue("content").jsonArray.map { it.jsonObject }
                 val texts = items.mapNotNull { it["text"]?.jsonPrimitive?.content }
                 assertEquals(listOf("second"), texts)
+                assertTrue("switch currency" in Files.readString(tempDir.resolve("after-tools")))
                 assertEquals("SU1BR0U=", items.last().getValue("data").jsonPrimitive.content)
             }
         }
@@ -400,14 +397,19 @@ class DoorAgyConcurrencyTest {
             val script = DoorTestFixtures.writeScript(tempDir, GatedAgy.blockedToolScript(gate.port, pidFile))
             val engine = AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString()))
             val req = DoorTestFixtures.toolRequest(DoorTestFixtures.lookupPriceTools(), "race-1")
-            val active = async(Dispatchers.IO) { engine.serve(req, "gem-4-neon", RecordingSink()) }
-            withTimeout(WAIT_MS) { gate.reached("entered").await() }
+            // Hold the active result until close has actually won. Scheduling a closer alone
+            // does not stop the tool pause from completing first on a busy worker.
+            val arrived = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val active = async(Dispatchers.IO) { engine.serve(req, "gem-4-neon", PausingSink(arrived, release)) }
+            withTimeout(WAIT_MS) { arrived.await() }
 
             val closer = async(Dispatchers.IO) { engine.close() }
             val racer = async(Dispatchers.IO) {
                 engine.serve(DoorTestFixtures.chatRequest("race-2"), "gem-4-neon", RecordingSink())
             }
             withTimeout(WAIT_MS) { closer.await() }
+            release.complete(Unit)
             assertTrue(withTimeout(WAIT_MS) { active.await() } is DoorAgyTurnResult.Failed)
             assertTrue(withTimeout(WAIT_MS) { racer.await() } is DoorAgyTurnResult.Failed)
             assertProcessExited(pidFile)
@@ -476,12 +478,13 @@ class DoorAgyConcurrencyTest {
             assertTrue(bridge.offerToDesktop(mailbox, asked.id))
             bridge.armOpeningContext("Current workspace")
             repeat(2) { bridge.deliverResults(mailbox, ask.copy(trailingToolResults = answer), restart) }
-            assertEquals(emptyList<String>(), restart.pendingUsers())
+            assertEquals(listOf("and report in euros", "check AMD too"), restart.pendingUsers())
             val said = Json.parseToJsonElement(withTimeout(WAIT_MS) { call.await() }).jsonObject
                 .getValue("result").jsonObject.getValue("content").jsonArray
                 .map { it.jsonObject.getValue("text").jsonPrimitive.content }
             assertEquals(listOf("$142.50"), said)
             val steps = invocation(client, bridge).getValue("injectSteps").jsonArray
+            assertEquals(emptyList<String>(), restart.pendingUsers())
             assertTrue(steps.first().jsonObject.getValue("systemMessage").toString().contains("Current workspace"))
             assertEquals(
                 listOf("and report in euros", "check AMD too"),
@@ -491,40 +494,8 @@ class DoorAgyConcurrencyTest {
         }
     }
 
-    private fun invocation(client: HttpClient, bridge: DoorToolBridge): JsonObject {
-        val spec = bridge.acpServerSpec()
-        val url = spec.getValue("url").jsonPrimitive.content.substringBeforeLast('/') + "/" + DOOR_HOOK_SERVER
-        val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
-        val request = HttpRequest.newBuilder(URI.create(url)).header("Authorization", auth)
-            .POST(HttpRequest.BodyPublishers.ofString("{}")).build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        assertEquals(200, response.statusCode())
-        return Json.parseToJsonElement(response.body()).jsonObject
-    }
-
     private fun textResult(id: String, text: String) =
         BridgedToolResult(id, listOf(DoorToolRpc.text(text)), isError = false)
-
-    private fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: String, symbol: String): String {
-        val spec = bridge.acpServerSpec()
-        val url = spec.getValue("url").jsonPrimitive.content
-        val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
-        val body = buildJsonObject {
-            put("jsonrpc", "2.0")
-            put("id", 1)
-            put("method", "tools/call")
-            putJsonObject("params") {
-                put("name", name)
-                putJsonObject("arguments") { put("symbol", symbol) }
-            }
-        }
-        val req = HttpRequest.newBuilder(URI.create(url))
-            .header("Authorization", auth)
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
-            .build()
-        return client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body()
-    }
 
     private class PausingSink(
         private val arrived: CompletableDeferred<Unit>,
@@ -612,6 +583,8 @@ private object GatedAgy {
             p2=${'$'}!
             curl -sS "http://127.0.0.1:$gatePort/signal/call2-sent" > /dev/null
             wait "${'$'}p1" "${'$'}p2"
+            grep -o '"command":"[^"]*"' .agents/hooks.json | cut -d '"' -f4 |
+              while IFS= read -r cmd; do printf '{}' | sh -c "${'$'}cmd"; done > "$dir/after-tools"
             v1=${'$'}(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "${'$'}res1")
             v2=${'$'}(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "${'$'}res2")
             echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-late\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"NVDA=${'$'}v1 AMD=${'$'}v2\"}}}}"

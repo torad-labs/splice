@@ -11,6 +11,7 @@ private const val OPEN_HELPER = "Your message is saved; at the computer, choose 
 private const val OPEN_MAIN = "Your message is saved; send a message in this Project's main chat at the computer."
 private const val LAUNCH_GRACE_MS = 30_000L
 private const val PERMISSION_EVENT = "permission"
+private const val ABORT_EVENT = "abort"
 private const val PERMISSION = "A permission question is open in Claude Desktop; answer it at the computer."
 
 /** One durable enrollment per explicitly selected main. Presence in Desktop or a signed send is not enrollment. */
@@ -37,7 +38,9 @@ public class ProjectCoordinator internal constructor(
     private data class Observed(val binding: ProjectBinding, val owner: ProcessHandle)
 
     private val permission = ConcurrentHashMap<String, Permission>()
-    private val ready = ConcurrentHashMap<String, String>()
+    private data class Ready(val turn: String, val ticket: String)
+
+    private val ready = ConcurrentHashMap<String, Ready>()
 
     internal fun changed() {
         changes.update { it + 1 }
@@ -58,10 +61,11 @@ public class ProjectCoordinator internal constructor(
         val main = request.main
         val existing = rows.firstOrNull { it.main.target == main.target || it.main.session == main.session }
         if (existing != null && existing.main != main) return@edit false
-        if (request.action == "disable") {
-            rows.removeIf { it.main == main }
-        } else if (existing == null) {
-            rows.add(ProjectBinding(main))
+        val enable = request.action == "enable"
+        if (existing == null) {
+            rows.add(ProjectBinding(main, enabled = enable))
+        } else if (existing.enabled != enable) {
+            rows[rows.indexOf(existing)] = existing.switched(enable)
         }
         true
     }
@@ -69,10 +73,13 @@ public class ProjectCoordinator internal constructor(
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
-        if (event.event in setOf("start", "clear", "abort", "finish")) clearPermission(poll, event)
+        inbox.controls.finish(poll, event)
+        if (event.displaced) return null
+        if (event.event in setOf("start", "clear", ABORT_EVENT, "finish")) clearPermission(poll, event)
         return when (event.event) {
             "confirm" -> confirm(poll, event)
-            PERMISSION_EVENT, "ready", "abort" -> {
+            PERMISSION_EVENT, "ready", ABORT_EVENT -> {
+                if (event.event == ABORT_EVENT) hooks.handle(poll, event)
                 observe(poll, event)
                 null
             }
@@ -130,7 +137,7 @@ public class ProjectCoordinator internal constructor(
 
     internal fun accepted(bell: HelperBell): Boolean {
         val target = bell.destination ?: return false
-        val ticket = ready[target.session] ?: return false
+        val ticket = ready[target.session]?.ticket ?: return false
         return inbox.ownsTicket(ticket, target, bell.id)
     }
 
@@ -146,7 +153,7 @@ public class ProjectCoordinator internal constructor(
         } ?: return null
         if (!confirmed) return null
         val session = claimed.destination?.session ?: return null
-        val ticket = ready[session] ?: return null
+        val ticket = ready[session]?.ticket ?: return null
         return inbox.openChoice(ticket, claimed)
     }
 
@@ -161,15 +168,18 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun status(main: ProjectAddress): HelperStatus {
-        val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
+        val binding = book.all().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
         val registered = listOfNotNull(binding.worker?.target, binding.parked?.target)
-        return statusOf(binding).copy(threads = registered)
+        val status = if (binding.enabled) statusOf(binding) else HelperStatus("disabled")
+        return status.copy(threads = registered, explicitlyOff = !binding.enabled)
     }
 
     private fun statusOf(binding: ProjectBinding): HelperStatus {
         val worker = binding.worker
         if (needsComputer(binding.main.session)) return HelperStatus(PERMISSION_EVENT, worker?.target, PERMISSION)
-        if (worker == null) return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        if (worker == null || worker.phase == HelperPhase.PARKED) {
+            return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        }
         return when {
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
             worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, recovery(worker))
@@ -203,7 +213,9 @@ public class ProjectCoordinator internal constructor(
 
     private fun clearPermission(poll: ProjectPoll, event: ProjectHook) {
         val session = event.session
-        if (event.event == "abort" || event.event == "finish") ready.remove(session)
+        if (event.event == ABORT_EVENT || event.event == "finish") {
+            ready.computeIfPresent(session) { _, item -> item.takeUnless { it.turn == event.turn } }
+        }
         val waiting = permission[session] ?: return
         // A new authenticated turn supersedes a lost finish. A late clear cannot release its successor.
         val clears = if (event.event == "start") waiting.turn != event.turn else waiting.turn == event.turn
@@ -219,7 +231,7 @@ public class ProjectCoordinator internal constructor(
         if (event.event == "ready") {
             val ticket = event.token ?: return
             if (inbox.confirmedBy(ticket, event, poll)) {
-                ready[cli] = ticket
+                ready[cli] = Ready(event.turn, ticket)
                 changed()
             }
             return

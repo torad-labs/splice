@@ -20,6 +20,12 @@ internal class SteerInput(private val verifier: SignedSteerVerifier) {
             else -> null
         }
 
+    /** The existing mod echoes the attempt ID verbatim. Only the bridge uses the original public ID. */
+    fun original(id: String, accepted: Map<String, AcceptedSteer>): String? {
+        if (!id.startsWith(NATIVE_STEER_RECEIPT_PREFIX)) return id
+        return accepted.values.singleOrNull { it.ticket == id }?.id
+    }
+
     /** Splice keeps this in place of the text. */
     public fun digest(target: String, normalizedText: String): String {
         val bytes = "$target\u0000$normalizedText".toByteArray(Charsets.UTF_8)

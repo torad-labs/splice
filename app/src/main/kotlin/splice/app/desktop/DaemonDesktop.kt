@@ -70,9 +70,11 @@ import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
 import splice.desktop.setup.DesktopSwitch
+import splice.desktop.steer.ActiveDesktopInput
 import splice.desktop.steer.DesktopProjectOrigin
 import splice.desktop.steer.DesktopSteer
 import splice.desktop.steer.DesktopSteerMod
+import splice.desktop.steer.GatewayTurnOwner
 import splice.desktop.steer.HelperGateway
 import splice.desktop.steer.ProjectOrigin
 import splice.desktop.steer.SignedSteerPaths
@@ -82,6 +84,7 @@ import splice.http.RefusalVoice
 import splice.http.relay.RelaySpeaker
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.provider.antigravity.door.DoorInput
 import splice.share.relay.AuthenticatedRelay
 import splice.share.server.ShareMachine
 import splice.storage.config.MgmtKey
@@ -202,6 +205,7 @@ internal class DaemonDesktop(
         rosters: ModelRosters,
         poolRosters: PoolCatalogRosters,
         projectOrigin: ProjectOrigin = DesktopProjectOrigin(),
+        gatewayOwns: GatewayTurnOwner = GatewayTurnOwner { false },
     ) {
         val machine = ShareMachine(log).name()
         val catalog = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), io)
@@ -248,6 +252,13 @@ internal class DaemonDesktop(
             steerPaths,
             steerClock,
             projectDirectory = statePaths.projectInbox,
+            gatewayOwns = gatewayOwns,
+            gateway = object : ActiveDesktopInput {
+                override fun forSession(session: String): DoorInput? = matches(session).singleOrNull()
+
+                override fun matches(session: String): List<DoorInput> =
+                    desktopOnly().filterIsInstance<ActiveDesktopInput>().flatMap { it.matches(session) }
+            },
         )
         if (controlPort > 0) {
             withContext(io) { DesktopSteerMod(statePaths, steerPaths, log).lay(controlPort) }

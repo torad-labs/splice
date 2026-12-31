@@ -7,6 +7,9 @@ import * as audit from "../log.js";
 const [, , , modulePath, ...ARGV] = process.argv;
 const file = join(process.env.HOME, "screen.json");
 const screen = JSON.parse(readFileSync(file, "utf8"));
+if (screen.noisy && basename(modulePath) === "composer.js") {
+  writeFileSync(2, "(gjs:1): accessibility diagnostic\n".repeat(70_000));
+}
 const save = () => writeFileSync(file, JSON.stringify(screen));
 function unsafe(action) {
   appendFileSync(join(process.env.HOME, "unsafe"), action + "\n");

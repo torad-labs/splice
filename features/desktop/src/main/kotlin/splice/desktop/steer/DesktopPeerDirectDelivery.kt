@@ -324,7 +324,7 @@ public class DesktopPeerDirectDelivery(
         val handoff = task.handoff ?: ProjectSteerHandoff(message.formatted)
         val submission = active.submitPeer(task.peer, message.steerId, handoff.text) { outcome.complete(it) }
         when (submission) {
-            is SteerSubmission.NotActive -> return false
+            is SteerSubmission.NotActive, is SteerSubmission.Ambiguous -> return false
             is SteerSubmission.IdConflict -> {
                 finish(task, DeliveryStatus.REFUSED, "This mail ID already identifies different Desktop content")
                 return true

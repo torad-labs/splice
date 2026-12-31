@@ -312,26 +312,34 @@ function lender(method: "Elsewhere" | "Lend" | "Back", pid: number): boolean | n
   return said.stdout.trim() === "b true";
 }
 
-function remoteKeyboardCheck(pid: number): "active" | "elsewhere" | "locked" | "unavailable" {
-  const said = spawnSync("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "check", String(pid)], { encoding: "utf8" });
-  if (said.error || said.status !== 0) return "unavailable";
-  const line = said.stdout.trim();
+// These probes answer with one line. Drain the pipe even if GJS emits diagnostics before exiting.
+async function keyboardReply(...args: string[]): Promise<string | undefined> {
+  const child = spawn("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), ...args], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let reply: string | undefined;
+  createInterface(child.stdout).on("line", line => { if (line.trim()) reply = line.trim(); });
+  return new Promise(resolve => {
+    child.once("error", () => resolve(undefined));
+    child.once("close", code => resolve(code === 0 ? reply : undefined));
+  });
+}
+
+async function remoteKeyboardCheck(pid: number): Promise<"active" | "elsewhere" | "locked" | "unavailable"> {
+  const line = await keyboardReply("check", String(pid));
   return line === "active" || line === "elsewhere" || line === "locked" ? line : "unavailable";
 }
 
-function remoteActiveWindowPid(): number | "locked" | undefined {
-  const said = spawnSync("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "active"], { encoding: "utf8" });
-  if (said.error || said.status !== 0) return undefined;
-  const line = said.stdout.trim();
+async function remoteActiveWindowPid(): Promise<number | "locked" | undefined> {
+  const line = await keyboardReply("active");
   if (line === "locked") return "locked";
   const pid = Number(line);
   return Number.isSafeInteger(pid) && pid >= 0 ? pid : undefined;
 }
 
-function restoreRemoteKeyboard(origPid: number, claudePid: number): number {
-  const said = spawnSync("gjs", ["-m", join(import.meta.dir, "remote-keyboard.js"), "restore", String(origPid), String(claudePid)], { encoding: "utf8" });
-  if (said.error || said.status !== 0) return 0;
-  const match = said.stdout.trim().match(/^returned\s+(\d+)$/);
+async function restoreRemoteKeyboard(origPid: number, claudePid: number): Promise<number> {
+  const line = await keyboardReply("restore", String(origPid), String(claudePid));
+  const match = line?.match(/^returned\s+(\d+)$/);
   return match ? Number(match[1]) : 0;
 }
 
@@ -637,32 +645,30 @@ async function main() {
   const windowMode = options.includes("--now") ? "now" : "own";
   let pause: string = windowMode;
   let idleSince = 0;
-  /** Runs one step in the window, and says how it ended. */
-  const ui = (step: string, over?: string, page = shared.at) => {
-    const result = spawnSync("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-      input: JSON.stringify({ ...shared, at: page, text, over, restoreDraft: step === "back" && !!editing }), encoding: "utf8",
-      stdio: ["pipe", step === "ready" || step === "look" ? "pipe" : "inherit", "pipe"],
-    });
-    if (result.error) throw result.error;
-    if (step === "look") editing = result.stdout ? JSON.parse(result.stdout).editing : undefined;
-    else for (const line of (result.stdout ?? "").split("\n").filter(Boolean)) says(JSON.parse(line).reason);
-    // The accessibility library writes notes of its own there.
-    const said = result.stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
-    if (said) console.error(said);
-    const ended = ENDINGS.get(String(result.status));
-    if (!ended) throw Error("Desktop could not complete the " + step + " step.");
-    return ended;
-  };
-  const uiAsync = (step: string, words: string, over?: string, signal?: AbortSignal): Promise<ReturnType<typeof ui>> => {
+  // AT-SPI can emit megabytes of warnings on a single step. Read both pipes to EOF without
+  // collecting them in spawnSync's fixed buffer or replaying an action that already ran.
+  type Ending = NonNullable<ReturnType<typeof ENDINGS.get>>;
+  const ui = (step: string, over?: string, page = shared.at, words = text, signal?: AbortSignal): Promise<Ending> => {
     if (signal?.aborted) return Promise.resolve("interrupted");
     return new Promise((resolve, reject) => {
-      const pasting = step === "paste-piece";
+      const capture = step === "paste-piece" || step === "ready" || step === "look";
       const child = spawn("gjs", ["-m", join(import.meta.dir, "composer.js"), String(pid), chat.id, step, id, String(idleSince), pause], {
-        stdio: ["pipe", pasting ? "pipe" : "inherit", "pipe"],
+        stdio: ["pipe", capture ? "pipe" : "inherit", "pipe"],
       });
-      let progress = "";
-      child.stdout?.on("data", chunk => { progress += chunk; });
-      let stderr = "";
+      let failure: unknown;
+      child.stdin!.on("error", error => { failure ??= error; });
+      let pasted = false;
+      if (step === "look") editing = undefined;
+      if (child.stdout) createInterface(child.stdout).on("line", line => {
+        if (!line.trim()) return;
+        if (step === "paste-piece") { pasted ||= line.trim() === "paste"; return; }
+        try {
+          const message = JSON.parse(line);
+          if (step === "look") editing = message.editing;
+          else says(message.reason);
+        } catch (error) { failure ??= error; }
+      });
+      let diagnostic: string | undefined;
       let aborted = false;
       const onAbort = () => {
         aborted = true;
@@ -673,24 +679,25 @@ async function main() {
         }
       };
       signal?.addEventListener("abort", onAbort, { once: true });
-      child.stderr!.setEncoding("utf8");
-      child.stderr!.on("data", (chunk: string) => { stderr += chunk; });
-      child.once("error", err => { signal?.removeEventListener("abort", onAbort); reject(err); });
+      createInterface(child.stderr!).on("line", line => {
+        if (line.trim() && !line.startsWith("(gjs:")) diagnostic = line;
+      });
+      child.once("error", error => { failure ??= error; });
       child.once("close", code => {
         signal?.removeEventListener("abort", onAbort);
-        if (aborted || code === 75) return resolve(progress.trim() === "paste" ? "pending" : "interrupted");
-        const said = stderr.split("\n").filter(line => line.trim() && !/^\(gjs:|^\s*$/.test(line)).at(-1);
-        if (said) console.error(said);
+        if (aborted || code === 75) return resolve(pasted ? "pending" : "interrupted");
+        if (failure) return reject(failure);
+        if (diagnostic) console.error(diagnostic);
         const ended = ENDINGS.get(String(code));
         if (!ended) return reject(Error("Desktop could not complete the " + step + " step."));
         resolve(ended);
       });
-      child.stdin!.end(JSON.stringify({ ...shared, text: words, over }));
+      child.stdin!.end(JSON.stringify({ ...shared, at: page, text: words, over, restoreDraft: step === "back" && !!editing }));
     });
   };
-  const back = () => {
-    if (ui("back") === "here" && editing) {
-      if (openLink(editing)) ui("restored", undefined, editing);
+  const back = async () => {
+    if (await ui("back") === "here" && editing) {
+      if (openLink(editing)) await ui("restored", undefined, editing);
       else console.error("Desktop isn't answering, so it still shows this chat, not the one that was open before.");
     }
   };
@@ -718,7 +725,7 @@ async function main() {
   // Only the signer can issue the Stop for this exact turn. Release the lock and
   // return it the blocker, with no claim or paste. Never wait for the editor to blur.
   const blockedTurn = () => windowOnly && windowMode === "now" && !prompt && running;
-  const phoneRoute = (): "steer" | "visible" | "window" | "waits" | "gone" | "busy" => {
+  const phoneRoute = async (): Promise<"steer" | "visible" | "window" | "waits" | "gone" | "busy"> => {
     refresh();
     if (!open) return "gone";
     if (open === "behind") {
@@ -744,7 +751,7 @@ async function main() {
     const interrupt = act?.kind === "stop" && windowMode === "now";
     pause = running && !interrupt ? "background" : windowMode;
     if (!running || interrupt) return "window";
-    const ready = ui("ready");
+    const ready = await ui("ready");
     if (ready === "gone") return "gone";
     if (ready === "not shown") says("Waiting for the matching control in the open chat");
     return ready === "done" ? "visible" : "waits";
@@ -805,7 +812,7 @@ async function main() {
     if (!process.env.WAYLAND_DISPLAY) return await steps();
     const extElsewhere = lender("Elsewhere", pid);
     if (extElsewhere !== null) {
-      ui(extElsewhere ? "gap-press" : "rest");
+      await ui(extElsewhere ? "gap-press" : "rest");
       const lent = extElsewhere && lender("Lend", pid) === true;
       try { return await steps(); } catch (error) {
         throw lent ? error : Error("Desktop takes words only while its window has the keyboard. Install the Keyboard lender extension (tools/cowork/README.md).", { cause: error });
@@ -813,14 +820,14 @@ async function main() {
     }
     for (;;) {
       if (ending) throw Error("Ended before Send.");
-      const state = remoteKeyboardCheck(pid);
+      const state = await remoteKeyboardCheck(pid);
       if (state === "locked") {
         says("Screen is locked");
         await Bun.sleep(2000);
         continue;
       }
       if (!canHoldKeys || state !== "elsewhere") {
-        ui(state === "elsewhere" ? (switched ? "gap-after" : "gap") : "rest");
+        await ui(state === "elsewhere" ? (switched ? "gap-after" : "gap") : "rest");
       }
       if (state !== "elsewhere") {
         try { return await steps(); } catch (error) {
@@ -834,7 +841,7 @@ async function main() {
         const grabbed = await startKeyHold();
         if (!grabbed.grabbed) {
           if (grabbed.reason === "held") { await Bun.sleep(50); continue; }
-          ui("gap");
+          await ui("gap");
         } else {
           hold = grabbed;
           ac = new AbortController();
@@ -873,15 +880,15 @@ async function main() {
       if (put !== "ok") return put;
       const before = inBox;
       inBox += piece;
-      let how = await withKeyboard(signal => uiAsync("paste-piece", inBox, before, signal));
+      let how = await withKeyboard(signal => ui("paste-piece", before, shared.at, inBox, signal));
       if (how === "pending") {
         // Verify after returning the keyboard, still under the composer lock. Never
         // assume that an interrupted paste failed, or paste a second copy on top.
-        how = ui("verify-paste", inBox);
+        how = await ui("verify-paste", inBox);
       }
       if (how === "reference") {
         if (!card || inBox !== text) return "pending";
-        const copied = await withKeyboard(signal => uiAsync("copy-reference", text, undefined, signal));
+        const copied = await withKeyboard(signal => ui("copy-reference", undefined, shared.at, text, signal));
         if (copied !== "done" || !await clipboard.matches(card.body + "@" + card.address)) {
           says("Waiting for Desktop's log; the decision reference could not be verified");
           return "pending";
@@ -927,7 +934,7 @@ async function main() {
       if (pending.mode === "lender") {
         lender("Back", pid);
       } else {
-        const returnedAt = restoreRemoteKeyboard(pending.origPid, pid);
+        const returnedAt = await restoreRemoteKeyboard(pending.origPid, pid);
         if (returnedAt > idleSince) idleSince = returnedAt;
       }
     };
@@ -936,7 +943,7 @@ async function main() {
       if (existsSync(record)) break;
       shared.at = at;
       switched = false;
-      const route = phoneRoute();
+      const route = await phoneRoute();
       if (route === "busy") return report({ status: "busy", turn: running });
       if (route === "gone") return report({ status: "gone" });
       if (route === "waits") {
@@ -945,7 +952,7 @@ async function main() {
         continue;
       }
       const press = act && act.kind !== "reply";
-      let place = route === "window" ? ui("look") : "here";
+      let place = route === "window" ? await ui("look") : "here";
       // Desktop keeps the ordinary chat draft separate from this project's thread reply.
       // Never repurpose an open prompt, a working turn or a previous pre-Send claim.
       if (route === "window" && place === "here" && editing === at && thread) {
@@ -962,10 +969,10 @@ async function main() {
       if (process.env.WAYLAND_DISPLAY && place !== "here") {
         const extElsewhere = lender("Elsewhere", pid);
         if (extElsewhere === true) {
-          ui("gap-press");
+          await ui("gap-press");
           if (lender("Lend", pid)) focusRestore = { mode: "lender" };
         } else if (extElsewhere === null) {
-          const state = remoteKeyboardCheck(pid);
+          const state = await remoteKeyboardCheck(pid);
           if (state === "locked") {
             says("Screen is locked");
             release();
@@ -973,7 +980,7 @@ async function main() {
             continue;
           }
           if (state === "elsewhere") {
-            const prior = remoteActiveWindowPid();
+            const prior = await remoteActiveWindowPid();
             if (prior === "locked") {
               says("Screen is locked");
               release();
@@ -982,7 +989,7 @@ async function main() {
             }
             const origPid = typeof prior === "number" && prior !== pid ? prior : 0;
             focusRestore = { mode: "remote", origPid };
-            if (!canHoldKeys) ui(press ? "gap-press" : "gap");
+            if (!canHoldKeys) await ui(press ? "gap-press" : "gap");
           }
         }
       }
@@ -993,7 +1000,7 @@ async function main() {
           const grabbed = await startKeyHold();
           if (grabbed.grabbed) linkHold = grabbed;
           else if (grabbed.reason === "held") { await Bun.sleep(50); continue; }
-          else ui(press ? "gap-press" : "gap");
+          else await ui(press ? "gap-press" : "gap");
         }
         try {
           if (focusRestore?.mode === "remote") {
@@ -1010,7 +1017,7 @@ async function main() {
             focusGuard = undefined;
             if (guardAt > idleSince) idleSince = guardAt;
             if (guardAt === 0) {
-              const returnedAt = restoreRemoteKeyboard(focusRestore.origPid, pid);
+              const returnedAt = await restoreRemoteKeyboard(focusRestore.origPid, pid);
               if (returnedAt > idleSince) idleSince = returnedAt;
             }
           }
@@ -1026,13 +1033,13 @@ async function main() {
         }
       }
       if (route === "window" && !press) {
-        const ready = ui("ready");
+        const ready = await ui("ready");
         refresh();
         if (blockedTurn()) return report({ status: "busy", turn: running });
         if (ready === "gone") return report({ status: "gone" });
         if (ready === "interrupted") { interruptedBy(); continue; }
         if (ready === "waits") {
-          if (switched) back();
+          if (switched) await back();
           switched = false;
           await restoreFocus();
           release();
@@ -1082,7 +1089,7 @@ async function main() {
         continue;
       }
       if (route === "window" && !press) unlinkSync(typing);
-      const ended = ui(press ? "press" : verifiedReference ? "submit-reference" : "submit");
+      const ended = await ui(press ? "press" : verifiedReference ? "submit-reference" : "submit");
       if (ended === "pending") {
         // Return the window and clipboard before awaiting evidence of a possible Enter.
         if (route === "window") break;
@@ -1105,7 +1112,7 @@ async function main() {
     } finally {
       // Each of these is his: one that fails leaves none of the others undone.
       try { await clipboard?.back(); } finally {
-        if (switched && (start !== undefined || editing)) try { back(); } catch (error) { console.error((error as Error).message); }
+        if (switched && (start !== undefined || editing)) try { await back(); } catch (error) { console.error((error as Error).message); }
         try { await restoreFocus(); } finally { release(); }
       }
     }

@@ -23,12 +23,14 @@
 package splice.head.turn
 
 import kotlinx.coroutines.Job
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.head.HeldSaying
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.turn.TurnMeta
 import splice.core.util.ElapsedClock
+import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
 import splice.head.hold.HoldRegistry
@@ -282,14 +284,28 @@ public class LiveTurns(
     }
 }
 
-/** The client's messages as the stop's mark and the re-send's check both read them: SHA-256 of the
- *  request's `messages` exactly as it arrived. The re-send is the same request with stream=false, so
- *  its messages serialize the same; everything else in the body is left out of the comparison. */
+/** Desktop retries may omit a trailing environment marker or just the final system item's
+ *  per-turn output_config. Keep instructions and all other fields in the replay identity. */
 internal object MessagesHash {
-    fun of(request: JsonObject): String? {
+    fun of(request: JsonObject, requestedModel: String? = null): String? {
         val messages = request["messages"] ?: return null
+        val desktop = (requestedModel ?: JsonScalars.str(request, "model"))?.startsWith("claude-antigravity--") == true
+        val hashed = if (desktop && messages is JsonArray) stableMessages(messages) else messages
         val digest = MessageDigest.getInstance("SHA-256")
-        DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(messages, it) }
+        DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(hashed, it) }
         return HexFormat.of().formatHex(digest.digest())
+    }
+
+    private val environmentMarkers = setOf("# Environment", "# Environment updated", "Current environment")
+
+    private fun stableMessages(messages: JsonArray): JsonArray {
+        val tail = messages.lastOrNull() as? JsonObject ?: return messages
+        val role = JsonScalars.str(tail, "role")
+        if (messages.size < 2 || role !in setOf("system", "developer")) return messages
+        val marker = JsonScalars.str(tail, "content") in environmentMarkers &&
+            tail.keys.all { it in setOf("role", "content", "output_config") }
+        if (marker) return JsonArray(messages.dropLast(1))
+        if (role != "system" || "output_config" !in tail) return messages
+        return JsonArray(messages.dropLast(1) + JsonObject(tail - "output_config"))
     }
 }

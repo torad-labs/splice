@@ -79,7 +79,9 @@ internal class HelperChats(private val paths: SignedSteerPaths) {
 
     fun reusable(main: ProjectAddress, worker: HelperThread): Boolean {
         val local = worker.target ?: return false
-        val cli = worker.session ?: return false
+        // Off can race the first greeting, before the helper has reported its CLI identity.
+        val cli = worker.session ?: paths.projectFile(local)?.let { JsonScalars.str(read(it), "cliSessionId") }
+            ?: return false
         return !stopped(worker) && member(main, ProjectAddress(main.space, local, cli)) != null
     }
 

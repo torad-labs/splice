@@ -4,6 +4,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.client.AGENT_HEADER
 import splice.core.client.ClientVersionParser
 import splice.core.client.SESSION_HEADER
 import splice.core.parse.AnthropicParse
@@ -42,10 +43,19 @@ public class DirectToolSurface(
     /** A mode's session and its pooled bridge must agree even without a policy. */
     public val sessionHint: String? = asked
 
+    /** Only the authenticated main Desktop exchange can carry a signed follow-up for this client. */
+    public val desktopInput: Boolean
+        get() = turn.door == DESKTOP_DOOR && other == null && !asked.isNullOrBlank() &&
+            call.request.headers[AGENT_HEADER].isNullOrBlank() && !auxiliary
+
     /** The request as a re-send of it is recognised: its session and its messages. One with no session is never
      *  taken for a re-send. */
     internal val scope: TurnScope
-        get() = TurnScope(sessionId = asked, messagesHash = asked?.let { MessagesHash.of(body) })
+        get() = TurnScope(
+            sessionId = asked,
+            // DoorRelay already replaced the selector in body with the upstream model.
+            messagesHash = asked?.let { MessagesHash.of(body, turn.read.asked) },
+        )
 
     public val auxiliary: Boolean
         get() = !call.request.headers[GATHERS_FOR_HEADER].isNullOrBlank() ||

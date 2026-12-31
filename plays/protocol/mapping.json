@@ -1,0 +1,2281 @@
+{
+  "format": 1,
+  "inputs": {
+    "claude-desktop": "3642a3b280b95573a2b8d211e2a45d18335fa7f4939463222f914afe872f01f0",
+    "acp": "9a09d13ab4cd9bf239d7d8bb5c638c73d3e53747e2c85bd386f247540ad269f3",
+    "agy": "e62c7f9a289ccd3113d90df1568e60996e6f57a0f771b7321abe430f6c1c9cf1"
+  },
+  "scope": {
+    "seatd": "Desktop to seatd-pipe to agy stream-json with hooks. No ACP required. The queue, launcher, task, access and journal owners mediate their own operations.",
+    "gateway": "Claude Code deals with Desktop controls and sends model requests to Splice. Splice translates those messages to agy ACP. Only the negotiated version and capabilities apply.",
+    "externalAcpHarness": "Separate opt-in Splice desktop acp --harness path. No automatic model or provider fallback.",
+    "counterparts": "ACP references and agy tags identify related operations, not instructions to emit every one. Match direction and capability. A host-required row cannot be sent to agy as a raw Claude control.",
+    "unknown": "Never guess another session, treat unknown input as a user prompt, or acknowledge an unperformed action. Preserve unknown data at the boundary with the originating id."
+  },
+  "nativeProject": {
+    "control": "POST /api/desktop/project-control",
+    "helper": "POST /api/desktop/project-helper",
+    "inbox": "POST /api/desktop/project-inbox",
+    "receipt": "GET /api/desktop/project-inbox/{id}",
+    "poll": "GET /hooks/steer/next",
+    "hook": "POST /hooks/steer/project",
+    "stopSignature": ["splice-project-control/v1", "stop", "space", "target", "session", "id", "turn", "0", "", ""],
+    "effect": "Abort only the captured native turn on its owning poll. Gateway claims stay with the provider. A stopped turn does not settle a message.",
+    "helperOff": "Remember an explicit disable even before enrollment. Retain parked thread IDs."
+  },
+  "gatewaySteer": {
+    "submit": "POST /api/desktop/steer",
+    "receipt": "GET /api/desktop/steer/{id}",
+    "gatewaySignature": ["splice-cowork/v2", "target", "session", "id", "text", "priority"],
+    "priority": {
+      "next": "Claim at the prompt boundary on the authenticated session.",
+      "now": "Promote the same ID. Drain the matching terminal reply after cancellation before the next prompt.",
+      "withdraw": "Withdraw the unclaimed delivery. This never stops a native turn."
+    },
+    "acp": ["session/cancel", "session/prompt"],
+    "delivery": ["handed", "entered", "missed", "not_active", "unknown"]
+  },
+  "messages": {
+    "user": {
+      "owner": "session",
+      "acp": ["session/prompt"],
+      "agy": ["user","PreInvocation"],
+      "effect": "One input per session + UUID. Preserve order, whitespace, block type, attachments, role, parent tool, peer origin, priority and compaction boundary. Steer the owner if busy."
+    },
+    "control_request": {"owner":"router","effect":"Dispatch by request.subtype in controls. Preserve request_id in the response. Do not re-run a tool on replay."},
+    "control_response": {"owner":"router","effect":"Resolve only the matching outbound request and direction. Keep typed errors, denials and cancellation."},
+    "control_cancel_request": {
+      "owner": "router",
+      "acp": ["$/cancel_request"],
+      "effect": "Withdraw the matching queued or running app tool request by request_id. Leave the turn and other requests intact."
+    },
+    "update_environment_variables": {"owner":"launcher","effect":"Only the process that accepts this update may change its environment. Never put values into a prompt."},
+    "keep_alive": {"owner":"transport","effect":"Record liveness at the transport. No turn and no receipt."}
+  },
+  "controls": {
+    "add_directory": {
+      "owner": "session",
+      "effect": "Update the allowed workspace or current directory on this owner before following input. Preserve unread input across a required re-open.",
+      "acp": ["session/new","session/resume"],
+      "agy": ["--add-dir","--conversation"],
+      "outcome": "handled",
+      "fields": {"mount_path":"workspace | --add-dir"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "host-required"
+    },
+    "apply_flag_settings": {
+      "owner": "session",
+      "effect": "Apply supported settings in order. Effort uses the selected model and its advertised options.",
+      "acp": ["session/set_config_option"],
+      "agy": ["--effort","--settings"],
+      "receipt": "acknowledge the applied values",
+      "outcome": "handled",
+      "fields": {"settings":"settings.effortLevel → thought_level | --effort"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "handler"
+    },
+    "ask_about_blocked_call": {
+      "owner": "permission",
+      "effect": "Report the re-prompt policy. A denied Claude tool request is never silently authorized.",
+      "acp": ["session/request_permission"],
+      "agy": ["PreToolUse"],
+      "receipt": "when",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "ask_remote_control": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not take part in Remote Control",
+      "outcome": "host-required",
+      "fields": {
+        "elicitation_request_id": "remote-host.elicitation_request_id",
+        "mcp_server_name": "remote-host.mcp_server_name",
+        "message": "remote-host.message",
+        "mode": "remote-host.mode",
+        "requested_schema": "remote-host.requested_schema",
+        "url": "remote-host.url"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ask_remote_control_permission": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not take part in Remote Control",
+      "outcome": "host-required",
+      "fields": {"input":"remote-host.input","title":"remote-host.title"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "background_tasks": {
+      "owner": "task",
+      "effect": "Look up the task by tool use id, including restarted connections.",
+      "acp": [],
+      "agy": ["step_update"],
+      "outcome": "handled",
+      "fields": {"tool_use_id":"owning task and caller id"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "cancel_async_message": {
+      "owner": "queue",
+      "effect": "Cancel the named unread message. Leave an unrelated active turn and other queued UUIDs intact.",
+      "acp": [],
+      "agy": [],
+      "receipt": "queue decision",
+      "outcome": "handled",
+      "fields": {"message_uuid":"session + user UUID","task_id":"owning task and caller id"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "channel_enable": {
+      "owner": "bridge",
+      "effect": "Channel membership belongs to the MCP host. A channel is not a new model conversation.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not receive channel messages from MCP servers",
+      "outcome": "host-required",
+      "fields": {"serverName":"bridge.serverName"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "check_network_request": {
+      "owner": "sandbox-host",
+      "effect": "Route to the sandbox owning the request. Never perform the operation outside that sandbox.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this program has no Desktop network filter. Use the sandbox host's network decision",
+      "outcome": "host-required",
+      "fields": {"method":"sandbox-host.method","url":"sandbox-host.url"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "claim_session": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session cannot be handed to another host",
+      "outcome": "host-required",
+      "fields": {"include_initialize":"remote-host.include_initialize"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "claude_authenticate": {
+      "owner": "claude-account",
+      "effect": "Authentication is tied to the selected provider. Never submit a Claude credential to Gemini.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy signs in to its own account, not to Claude",
+      "outcome": "host-required",
+      "fields": {"consoleProfile":"claude-account.consoleProfile","loginWithClaudeAi":"claude-account.loginWithClaudeAi"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "claude_oauth_callback": {
+      "owner": "claude-account",
+      "effect": "Authentication is tied to the selected provider. Never submit a Claude credential to Gemini.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy signs in to its own account, not to Claude",
+      "outcome": "host-required",
+      "fields": {"authorizationCode":"claude-account.authorizationCode","state":"claude-account.state"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "claude_oauth_wait_for_completion": {
+      "owner": "claude-account",
+      "effect": "Authentication is tied to the selected provider. Never submit a Claude credential to Gemini.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy signs in to its own account, not to Claude",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "decide_held_peer_message": {
+      "owner": "desktop-peer",
+      "effect": "Hold and release through the addressed peer mailbox. Never broadcast to other owners.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not serve Desktop's holding of messages between sessions",
+      "outcome": "host-required",
+      "fields": {"decision":"desktop-peer.decision","hold_id":"desktop-peer.hold_id"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "detach_browser_host": {
+      "owner": "browser-host",
+      "effect": "Browser host registration and selection belong to Claude’s browser connection.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not use Desktop's Browser",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "detach_tool_host": {
+      "owner": "remote-tools",
+      "effect": "Only the registered remote tool host owns these bindings.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session runs no tool host for Desktop",
+      "outcome": "host-required",
+      "fields": {"environment_id":"remote-tools.environment_id","requested_at":"remote-tools.requested_at"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "end_session": {
+      "owner": "launcher",
+      "effect": "Close the owning connection after settling pending receipts.",
+      "acp": ["session/close"],
+      "agy": ["Stop"],
+      "outcome": "local-ack",
+      "boundary": "the session ends when Desktop closes its input",
+      "fields": {"reason":"launcher.reason"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "export_conversation": {
+      "owner": "journal",
+      "effect": "Export the transcript for the current session.",
+      "acp": [],
+      "agy": [],
+      "receipt": "text",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "file_suggestions": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "Desktop asks this of a session on another machine, and reads this one's folders itself",
+      "outcome": "host-required",
+      "fields": {"query":"workspace.query"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "fork_conversation": {
+      "owner": "launcher",
+      "effect": "A fork needs a new owner and distinct id at the selected checkpoint. Replaying the entire parent into an unrelated chat is invalid.",
+      "acp": ["session/new"],
+      "agy": ["--conversation"],
+      "boundary": "a running session does not copy itself; starting one with --resume and --fork-session does",
+      "outcome": "host-required",
+      "fields": {"target_message_uuid":"launcher.target_message_uuid","title":"launcher.title"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "generate_session_title": {
+      "owner": "session",
+      "effect": "Derive a title without advancing the main conversation.",
+      "acp": ["session/new","session/prompt","session/close"],
+      "agy": ["user","result"],
+      "receipt": "title",
+      "outcome": "handled",
+      "fields": {"description":"session.description","persist":"session.persist"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_binary_version": {
+      "owner": "launcher",
+      "effect": "Return the launcher compatibility version. No model call.",
+      "acp": [],
+      "agy": [],
+      "receipt": "version",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_branch_status": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this remote repository control needs its repository host. Inspect the branch in the local workspace",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "get_chrome_browsers": {
+      "owner": "browser-host",
+      "effect": "Browser host registration and selection belong to Claude’s browser connection.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not drive Claude in Chrome",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "get_chrome_dialog": {
+      "owner": "browser-host",
+      "effect": "Report the actual Chrome extension availability on this native endpoint. Does not authorize or attach.",
+      "acp": [],
+      "agy": [],
+      "receipt": "allowed, subscriber, wsl, installed, connected, enabled_by_default, at_startup, urls",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_context_usage": {
+      "owner": "session",
+      "effect": "Count context from the live conversation and its last compaction. Keep cache reads separate from new input.",
+      "acp": ["session/update"],
+      "agy": ["step_update","result"],
+      "receipt": "categories",
+      "outcome": "handled",
+      "fields": {"detail":"session.detail"},
+      "seatd": {"kind":"served","route":"once-initialized","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_hooks_listing": {
+      "owner": "session",
+      "effect": "List the hooks configured on the session.",
+      "acp": [],
+      "agy": ["SessionStart","PreToolUse","PostToolUse","PreInvocation","PostInvocation","Stop"],
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_memory_dialog": {
+      "owner": "journal",
+      "effect": "Read this session’s memory files.",
+      "acp": [],
+      "agy": [],
+      "receipt": "files",
+      "outcome": "handled",
+      "fields": {"outside_files":"journal.outside_files"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_plan": {
+      "owner": "journal",
+      "effect": "Read only the active native session plan. Recheck identity after the read.",
+      "acp": ["session/update"],
+      "agy": [],
+      "receipt": "exists, path and content if present",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"once-initialized","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_sandbox_dialog": {
+      "owner": "sandbox-host",
+      "effect": "Report the absence of the Claude sandbox on a native agy session. Never infer permission to run a command.",
+      "acp": [],
+      "agy": [],
+      "receipt": "supported, enabled, mode, locked, dependencies, policy_origins, restrictions",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_settings": {
+      "owner": "session",
+      "effect": "Report the settings of the selected conversation.",
+      "acp": ["session/update"],
+      "agy": ["init","--settings"],
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_skills_dialog": {
+      "owner": "session",
+      "effect": "Rescan or list skills and commands available to this workspace.",
+      "acp": ["session/update"],
+      "agy": [],
+      "receipt": "skills",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_spend_tags": {
+      "owner": "claude-account",
+      "effect": "These are Claude billing labels. Keep them away from model context.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not tag its usage with Claude Code's spend tags",
+      "outcome": "host-required",
+      "fields": {"keys":"claude-account.keys","owed":"claude-account.owed","search":"claude-account.search"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "get_status": {
+      "owner": "session",
+      "effect": "Render sections from the single active session. Keep the same state as session_state_changed.",
+      "acp": ["session/update"],
+      "agy": ["init","step_update","result"],
+      "receipt": "sections, session_state, session_id when known, model",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_task_output": {
+      "owner": "task",
+      "effect": "Read the named task’s captured output.",
+      "acp": [],
+      "agy": ["step_update"],
+      "receipt": "output",
+      "outcome": "handled",
+      "fields": {"liveReply":"task.liveReply","offset":"task.offset","task_id":"owning task and caller id"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_usage": {
+      "owner": "session",
+      "effect": "Read usage. Do not infer remaining subscription time from token totals.",
+      "acp": ["session/update"],
+      "agy": ["result"],
+      "receipt": "usage",
+      "outcome": "handled",
+      "fields": {"skip_behaviors":"session.skip_behaviors","skip_rate_limits":"session.skip_rate_limits"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "get_workspace_diff": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "Desktop asks this of a session on another machine, and reads this one's folders itself",
+      "outcome": "host-required",
+      "fields": {"uncommitted_hunks":"workspace.uncommitted_hunks"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "host_sleep_notice": {
+      "owner": "session",
+      "effect": "Reconcile the conversation on wake without replaying input.",
+      "acp": [],
+      "agy": [],
+      "outcome": "handled",
+      "fields": {"state":"wake reconciliation"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "initialize": {
+      "owner": "session",
+      "effect": "Negotiate capabilities first. Bind the Desktop session to its single native owner. Deliver the system prompt only to the matching conversation, then register Desktop connectors.",
+      "acp": ["initialize","session/new","session/resume"],
+      "agy": ["init","--conversation","--settings","SessionStart","PreInvocation"],
+      "receipt": "capabilities, commands, models, account, output_style",
+      "outcome": "handled",
+      "fields": {
+        "additionalDirectories": "workspace | --add-dir",
+        "agentProgressSummaries": "session.agentProgressSummaries",
+        "agentSdkVersion": "session.agentSdkVersion",
+        "agents": "session.agents",
+        "appendSubagentSystemPrompt": "session.appendSubagentSystemPrompt",
+        "appendSystemPrompt": "system context, separate from user input",
+        "askWhenAutoModeCannotCheck": "session.askWhenAutoModeCannotCheck",
+        "attachServeRequest": "session.attachServeRequest",
+        "codeRunningMcpTools": "session.codeRunningMcpTools",
+        "disallowedTools": "session.disallowedTools",
+        "excludeDynamicSections": "session.excludeDynamicSections",
+        "forwardNestedSubagentToolCalls": "session.forwardNestedSubagentToolCalls",
+        "forwardSubagentText": "session.forwardSubagentText",
+        "hooks": "Desktop callback ids",
+        "jsonSchema": "session.jsonSchema",
+        "keepsBypassHeld": "session.keepsBypassHeld",
+        "managedSettings": "session.managedSettings",
+        "mcpServers": "session MCP registration",
+        "offersBypassSwitchBack": "session.offersBypassSwitchBack",
+        "perTaskStopAffordance": "session.perTaskStopAffordance",
+        "planModeInstructions": "session.planModeInstructions",
+        "plugins": "session.plugins",
+        "promptSuggestions": "session.promptSuggestions",
+        "rapidFollowupPreempt": "session.rapidFollowupPreempt",
+        "sdkMcpServerConfigs": "session MCP registration",
+        "sdkMcpServerManifests": "session MCP registration",
+        "sdkMcpServerManifestsOrigin": "session MCP registration",
+        "sdkMcpServers": "session MCP registration",
+        "settings": "session.settings",
+        "skills": "session.skills",
+        "supportedDialogKinds": "session.supportedDialogKinds",
+        "systemPrompt": "system context, separate from user input",
+        "systemPromptSnapshot": "system context, separate from user input",
+        "title": "session.title",
+        "toolAliases": "session.toolAliases",
+        "webSearchIsolationExemptMcpServers": "session.webSearchIsolationExemptMcpServers",
+        "workspaceTrust": "session.workspaceTrust"
+      },
+      "seatd": {"kind":"served","route":"in-queue","shouldKeepOrder":false},
+      "externalAcpHarness": "handler"
+    },
+    "interrupt": {
+      "owner": "queue",
+      "effect": "send_now promotes the addressed message. Bare Stop cancels active work. Apply any UUID scope before stopping. cancel_queued selects whether other unread messages survive.",
+      "acp": ["session/cancel"],
+      "agy": ["PreInvocation","result"],
+      "receipt": "send_now or still_queued and cancelled, according to request variant",
+      "outcome": "handled",
+      "fields": {
+        "cancel_loop_wakeups": "cancellation scope",
+        "cancel_queued": "cancellation scope",
+        "for_user_message_uuids": "session + user UUID",
+        "message_uuid": "session + user UUID",
+        "send_now": "queue promotion",
+        "spare_background_tasks": "cancellation scope"
+      },
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "handler"
+    },
+    "launch_fork": {
+      "owner": "launcher",
+      "effect": "A fork needs a new owner and distinct id at the selected checkpoint. Replaying the entire parent into an unrelated chat is invalid.",
+      "acp": ["session/new"],
+      "agy": ["--conversation"],
+      "boundary": "use Desktop's new session from this message to fork into a separate owner",
+      "outcome": "host-required",
+      "fields": {"job":"launcher.job","tools":"launcher.tools"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "list_directory": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "Desktop asks this of a session on another machine, and reads this one's folders itself",
+      "outcome": "host-required",
+      "fields": {"path":"workspace.path"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "list_permission_rules": {
+      "owner": "session",
+      "effect": "Read the rules currently in effect for this session. Permission requests are a separate channel.",
+      "acp": [],
+      "agy": ["PreToolUse"],
+      "outcome": "handled",
+      "fields": {"liveReply":"session.liveReply"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_app_servers": {
+      "owner": "bridge",
+      "effect": "Report servers known to this session and tools actually listed on their route. A stale global catalog cannot authorize an app.",
+      "acp": [],
+      "agy": ["init"],
+      "receipt": "mcpServers",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"once-initialized","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_authenticate": {
+      "owner": "connector-auth",
+      "effect": "The connector owning this authorization flow manages credentials. Do not use agent authentication as an MCP callback.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy signs in to its own MCP servers",
+      "outcome": "host-required",
+      "fields": {"redirectUri":"connector-auth.redirectUri","redirectUriOnly":"connector-auth.redirectUriOnly","serverName":"connector-auth.serverName"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_call": {
+      "owner": "bridge",
+      "effect": "Run one listed tool on its bound server through the session permission path. Never replay a tool call to obtain display data.",
+      "acp": ["session/request_permission"],
+      "agy": ["PreToolUse"],
+      "receipt": "content, structuredContent and _meta with staging status",
+      "outcome": "handled",
+      "fields": {
+        "arguments": "tools/call input on the selected MCP route",
+        "check_permissions": "bridge.check_permissions",
+        "expires_at": "bridge.expires_at",
+        "input_files": "bridge.input_files",
+        "output_files": "bridge.output_files",
+        "result_not_for_model": "display result, no new prompt",
+        "soft_error_result": "bridge.soft_error_result",
+        "timeout_ms": "bridge.timeout_ms",
+        "tool": "tools/call input on the selected MCP route"
+      },
+      "seatd": {"kind":"served","route":"once-initialized","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_clear_auth": {
+      "owner": "connector-auth",
+      "effect": "The connector owning this authorization flow manages credentials. Do not use agent authentication as an MCP callback.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy signs in to its own MCP servers",
+      "outcome": "host-required",
+      "fields": {"serverName":"connector-auth.serverName"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_message": {
+      "owner": "bridge",
+      "effect": "Route a server frame under its request id only. Inbound requests are distinct from replies to outbound mcp_message.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy is given only the replies to calls it made, not what Desktop's servers start",
+      "outcome": "host-required",
+      "fields": {"message":"bridge.message","server_name":"bridge.server_name"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_oauth_callback_url": {
+      "owner": "connector-auth",
+      "effect": "The connector owning this authorization flow manages credentials. Do not use agent authentication as an MCP callback.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy signs in to its own MCP servers",
+      "outcome": "host-required",
+      "fields": {"callbackUrl":"connector-auth.callbackUrl","serverName":"connector-auth.serverName"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_read_resource": {
+      "owner": "bridge",
+      "effect": "Read only a resource URI declared on this session’s live tool listing. Correlate the original RPC id. No tool rerun.",
+      "acp": [],
+      "agy": [],
+      "receipt": "contents with the same URI",
+      "outcome": "handled",
+      "fields": {"serverName":"session MCP route","uri":"resources/read URI on the selected MCP route"},
+      "seatd": {"kind":"served","route":"once-initialized","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_reconnect": {
+      "owner": "bridge",
+      "effect": "Apply the session server set or its delta, retaining server identity. Reject stale completion from an old route.",
+      "acp": ["session/new","session/resume"],
+      "agy": ["--settings"],
+      "receipt": "server-specific outcome",
+      "outcome": "handled",
+      "fields": {"serverName":"session MCP route"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "host-required"
+    },
+    "mcp_set_servers": {
+      "owner": "bridge",
+      "effect": "Apply the session server set or its delta, retaining server identity. Reject stale completion from an old route.",
+      "acp": ["session/new","session/resume"],
+      "agy": ["--settings"],
+      "receipt": "server-specific outcome",
+      "outcome": "handled",
+      "fields": {"connect_in_background":"bridge.connect_in_background","servers":"session MCP registration"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "handler"
+    },
+    "mcp_status": {
+      "owner": "bridge",
+      "effect": "Report servers known to this session and tools actually listed on their route. A stale global catalog cannot authorize an app.",
+      "acp": [],
+      "agy": ["init"],
+      "receipt": "mcpServers",
+      "outcome": "handled",
+      "fields": {"liveReply":"bridge.liveReply","with_config_errors":"bridge.with_config_errors"},
+      "seatd": {"kind":"served","route":"once-initialized","shouldKeepOrder":false},
+      "externalAcpHarness": "handler"
+    },
+    "mcp_toggle": {
+      "owner": "bridge",
+      "effect": "Apply the session server set or its delta, retaining server identity. Reject stale completion from an old route.",
+      "acp": ["session/new","session/resume"],
+      "agy": ["--settings"],
+      "receipt": "server-specific outcome",
+      "outcome": "handled",
+      "fields": {"enabled":"bridge.enabled","serverName":"session MCP route"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "host-required"
+    },
+    "message_rated": {
+      "owner": "telemetry",
+      "effect": "Acknowledge a host notice. No feedback text is sent to the model.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "telemetry",
+      "fields": {"cleared":"telemetry.cleared","messageUuid":"telemetry.messageUuid","sentiment":"telemetry.sentiment","surface":"telemetry.surface"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "notify_remote_control": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not take part in Remote Control",
+      "outcome": "host-required",
+      "fields": {"content":"remote-host.content"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "offer_browser_host": {
+      "owner": "browser-host",
+      "effect": "Browser host registration and selection belong to Claude’s browser connection.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not use Desktop's Browser",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "prefetch_attachments": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not prefetch attachments for Desktop",
+      "outcome": "host-required",
+      "fields": {"files":"workspace.files","issued_at":"workspace.issued_at","only_these":"workspace.only_these"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "prompt_draft_activity": {
+      "owner": "desktop-composer",
+      "effect": "Draft and suggestion controls are local and do not advance the model conversation.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "agy has no prompt suggestions to pause for a draft",
+      "fields": {"no_model_request":"desktop-composer.no_model_request"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "push_branch": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "the session has no remote branch host. Use Git in the workspace to push the chosen branch",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "read_file": {
+      "owner": "workspace",
+      "effect": "Use the owning workspace and its access checks. A local workspace operation must not be sent to the model as a prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not check whether a file may be uploaded; Desktop reads its files itself",
+      "outcome": "host-required",
+      "fields": {
+        "anchor": "workspace.anchor",
+        "encoding": "workspace.encoding",
+        "for_upload": "workspace.for_upload",
+        "max_bytes": "workspace.max_bytes",
+        "offset": "workspace.offset",
+        "path": "workspace.path"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "reload_output_styles": {
+      "owner": "claude-runtime",
+      "effect": "This requires Claude Code’s own runtime or plugin manager. Keep that boundary visible.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not apply Claude Code's output styles",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "reload_plugins": {
+      "owner": "claude-runtime",
+      "effect": "This requires Claude Code’s own runtime or plugin manager. Keep that boundary visible.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not load Claude Code's plugins",
+      "outcome": "host-required",
+      "fields": {"add_plugins":"claude-runtime.add_plugins","hold_on_cache_impact":"claude-runtime.hold_on_cache_impact","refuse_if_busy":"claude-runtime.refuse_if_busy"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "reload_skills": {
+      "owner": "session",
+      "effect": "Rescan or list skills and commands available to this workspace.",
+      "acp": ["session/update"],
+      "agy": [],
+      "receipt": "skills",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "handler"
+    },
+    "remote_control": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not take part in Remote Control",
+      "outcome": "host-required",
+      "fields": {
+        "enabled": "remote-host.enabled",
+        "keep_session_on_exit": "remote-host.keep_session_on_exit",
+        "name": "remote-host.name",
+        "reattach_session_id": "remote-host.reattach_session_id",
+        "start_branch": "remote-host.start_branch",
+        "title_generated": "remote-host.title_generated",
+        "work_secret": "remote-host.work_secret"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "remote_tools_announce": {
+      "owner": "remote-tools",
+      "effect": "Only the registered remote tool host owns these bindings.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session runs no tool host for Desktop",
+      "outcome": "host-required",
+      "fields": {
+        "host": "remote-tools.host",
+        "instance_id": "remote-tools.instance_id",
+        "passthrough": "remote-tools.passthrough",
+        "plumbing": "remote-tools.plumbing",
+        "tools": "remote-tools.tools",
+        "worker_epoch": "remote-tools.worker_epoch"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "rename_session": {
+      "owner": "journal",
+      "effect": "Write the Desktop session title. Native title changes need an advertised method.",
+      "acp": ["session/set_title"],
+      "agy": [],
+      "receipt": "success after the title is stored",
+      "outcome": "handled",
+      "fields": {"session_id":"journal.session_id","source":"journal.source","title":"journal.title","title_generated":"journal.title_generated"},
+      "seatd": {"kind":"served","route":"in-queue","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "report_under_notice": {
+      "owner": "telemetry",
+      "effect": "Acknowledge a host notice. No feedback text is sent to the model.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "telemetry",
+      "fields": {"report":"telemetry.report","surface":"telemetry.surface"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "rewind_conversation": {
+      "owner": "journal",
+      "effect": "Start from the requested checkpoint under one owner. A resume by itself still includes subsequent turns.",
+      "acp": ["session/new"],
+      "agy": [],
+      "boundary": "a running agy keeps what it was told; starting the session again at that message rewinds it",
+      "outcome": "host-required",
+      "fields": {
+        "allow_cancelled_target": "journal.allow_cancelled_target",
+        "allow_target_behind_compaction": "journal.allow_target_behind_compaction",
+        "expires_after_ms": "journal.expires_after_ms",
+        "expires_at": "journal.expires_at",
+        "held_user_message_uuids": "journal.held_user_message_uuids",
+        "if_unanswered": "journal.if_unanswered",
+        "interrupt_if_running": "journal.interrupt_if_running",
+        "last_seen_user_message_uuid": "journal.last_seen_user_message_uuid",
+        "merged_ahead_uuids": "journal.merged_ahead_uuids",
+        "refuse_if_open_elsewhere": "journal.refuse_if_open_elsewhere",
+        "refuse_if_usage_limited": "journal.refuse_if_usage_limited",
+        "replaces_restart": "journal.replaces_restart",
+        "restore_if_safeguards_refused": "journal.restore_if_safeguards_refused",
+        "restore_if_stopped": "journal.restore_if_stopped",
+        "restore_if_usage_limited": "journal.restore_if_usage_limited",
+        "target_message_uuid": "journal.target_message_uuid"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "rewind_files": {
+      "owner": "journal",
+      "effect": "Only recorded file revisions can be restored. Report whether a restore is available.",
+      "acp": [],
+      "agy": [],
+      "receipt": "canRewind",
+      "outcome": "capability-readback",
+      "fields": {"dry_run":"journal.dry_run","user_message_id":"journal.user_message_id"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required",
+      "boundary": "No file checkpoints on this backend. Reply canRewind=false. A file restore has not occurred."
+    },
+    "sandbox_host_command": {
+      "owner": "sandbox-host",
+      "effect": "Route to the sandbox owning the request. Never perform the operation outside that sandbox.",
+      "acp": [],
+      "agy": [],
+      "boundary": "a sandboxed command requires the host that owns its sandbox",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "seed_read_state": {
+      "owner": "claude-runtime",
+      "effect": "Seeds Claude’s read-before-edit snapshot. No new model turn.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "agy keeps no read-before-edit record to seed",
+      "fields": {"mtime":"claude-runtime.mtime","path":"claude-runtime.path"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "select_chrome_browser": {
+      "owner": "browser-host",
+      "effect": "Browser host registration and selection belong to Claude’s browser connection.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not drive Claude in Chrome",
+      "outcome": "host-required",
+      "fields": {"device_id":"browser-host.device_id"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "send_task_message": {
+      "owner": "task",
+      "effect": "Address only the named agent or task. Never redirect to the root conversation.",
+      "acp": [],
+      "agy": ["PreInvocation"],
+      "boundary": "agy's background tasks take no messages",
+      "outcome": "host-required",
+      "fields": {
+        "after_stop": "task.after_stop",
+        "content": "task.content",
+        "earlier_tools_named": "task.earlier_tools_named",
+        "inline_pastes": "task.inline_pastes",
+        "message": "task.message",
+        "side_chat": "task.side_chat",
+        "staged_files_note": "task.staged_files_note",
+        "task_id": "task.task_id",
+        "uuid": "task.uuid"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_account_disabled_plugins": {
+      "owner": "claude-runtime",
+      "effect": "This requires Claude Code’s own runtime or plugin manager. Keep that boundary visible.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not load Claude Code's plugins",
+      "outcome": "host-required",
+      "fields": {"plugins":"claude-runtime.plugins"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_chrome_browser_hints": {
+      "owner": "browser-host",
+      "effect": "Browser host registration and selection belong to Claude’s browser connection.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "agy does not drive Claude in Chrome",
+      "fields": {"hostPlatform":"browser-host.hostPlatform","localDeviceIds":"browser-host.localDeviceIds","preferredDeviceId":"browser-host.preferredDeviceId"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_cwd": {
+      "owner": "session",
+      "effect": "Update the allowed workspace or current directory on this owner before following input. Preserve unread input across a required re-open.",
+      "acp": ["session/new","session/resume"],
+      "agy": ["--add-dir","--conversation"],
+      "outcome": "handled",
+      "fields": {"by":"session.by","path":"session.path","trust_accepted":"session.trust_accepted","trusted_directory":"session.trusted_directory"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "host-required"
+    },
+    "set_hook_idle": {
+      "owner": "desktop-hooks",
+      "effect": "Changes the Desktop hook matcher state, distinct from a model invocation.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session calls no hooks of Desktop's own",
+      "outcome": "host-required",
+      "fields": {"agent_id":"desktop-hooks.agent_id","event":"desktop-hooks.event","idle":"desktop-hooks.idle","matcher":"desktop-hooks.matcher"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_host_prompt_open": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not take part in Remote Control",
+      "outcome": "host-required",
+      "fields": {"open":"remote-host.open"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_max_thinking_tokens": {
+      "owner": "session",
+      "effect": "Use the model’s thought level when a supported equivalent exists. Exact token ceilings have no Gemini equivalent.",
+      "acp": ["session/set_config_option"],
+      "agy": ["--effort"],
+      "boundary": "agy sets thinking by level, not by a token budget; set the effort instead",
+      "outcome": "host-required",
+      "fields": {"max_thinking_tokens":"session.max_thinking_tokens","thinking_display":"session.thinking_display"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_mcp_permission_mode_override": {
+      "owner": "bridge",
+      "effect": "Per-server rules must remain scoped to that server. A global permission change is not equivalent.",
+      "acp": [],
+      "agy": ["PreToolUse"],
+      "boundary": "the session's permission mode is one for all its MCP servers",
+      "outcome": "host-required",
+      "fields": {"mode":"bridge.mode","serverName":"bridge.serverName"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_message_waiting": {
+      "owner": "queue",
+      "effect": "Update the waiting indicator and reconcile pending work. No extra user input.",
+      "acp": [],
+      "agy": [],
+      "outcome": "handled",
+      "fields": {"messages":"queue.messages","waiting":"queue.waiting"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "set_model": {
+      "owner": "session",
+      "effect": "Apply the selected model on the owner. A different provider hands off after the old owner drains, with compacted history, tool results, interruptions and peer reports.",
+      "acp": ["session/set_config_option"],
+      "agy": ["--model","--conversation"],
+      "receipt": "read back model or preserve the last applied model on failure",
+      "outcome": "handled",
+      "fields": {"model":"session/set_config_option model | --model"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "handler"
+    },
+    "set_peer_delivery": {
+      "owner": "desktop-peer",
+      "effect": "Hold and release through the addressed peer mailbox. Never broadcast to other owners.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session does not serve Desktop's holding of messages between sessions",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_permission_mode": {
+      "owner": "session",
+      "effect": "Translate the mode through the session policy. Keep host rules and pending decisions in force.",
+      "acp": ["session/set_mode","session/set_config_option"],
+      "agy": ["--mode","PreToolUse"],
+      "receipt": "effective permission mode",
+      "outcome": "handled",
+      "fields": {"answers_bypass_switch_back":"session.answers_bypass_switch_back","mode":"session/set_mode | --mode"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":true},
+      "externalAcpHarness": "handler"
+    },
+    "set_prompt_suggestions_paused": {
+      "owner": "desktop-composer",
+      "effect": "Draft and suggestion controls are local and do not advance the model conversation.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "agy makes no prompt suggestions",
+      "fields": {"paused":"desktop-composer.paused"},
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_spend_tags": {
+      "owner": "claude-account",
+      "effect": "These are Claude billing labels. Keep them away from model context.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy does not tag its usage with Claude Code's spend tags",
+      "outcome": "host-required",
+      "fields": {"spend_tags":"claude-account.spend_tags"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "set_task_model": {
+      "owner": "task",
+      "effect": "Route only to a child that accepts a model setting. Parent and child settings are independent.",
+      "acp": ["session/set_config_option"],
+      "agy": ["--model"],
+      "boundary": "the agent owns its running subtask. Choose a model for a separate session or change the parent session",
+      "outcome": "host-required",
+      "fields": {"effort":"task.effort","model":"task.model","side_chat":"task.side_chat","task_id":"task.task_id"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "side_question": {
+      "owner": "session",
+      "effect": "Answer on an isolated side context. Do not append the question to the current user turn.",
+      "acp": ["session/new","session/prompt","session/close"],
+      "agy": ["user","result"],
+      "receipt": "response",
+      "outcome": "handled",
+      "fields": {
+        "by": "session.by",
+        "history": "content in original order with unchanged user text",
+        "images": "content in original order with unchanged user text",
+        "message_uuid": "session + user UUID",
+        "question": "content in original order with unchanged user text"
+      },
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "start_shell_task": {
+      "owner": "task",
+      "effect": "A shell request requires a matching host with execution authority. An ACP client terminal operation runs in the opposite direction.",
+      "acp": ["terminal/create"],
+      "agy": [],
+      "boundary": "this session does not start shell tasks for Desktop",
+      "outcome": "host-required",
+      "fields": {"args":"task.args","command":"task.command","cwd":"task.cwd","description":"task.description","env":"task.env","timeout_ms":"task.timeout_ms"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "stop_task": {
+      "owner": "task",
+      "effect": "Stop only the named task via the task owner. An ACP session cancellation cancels a whole turn and is not a task stop.",
+      "acp": [],
+      "agy": ["step_update"],
+      "receipt": "task outcome",
+      "outcome": "handled",
+      "fields": {"low_memory_bytes":"task.low_memory_bytes","low_memory_count":"task.low_memory_count","quiet":"task.quiet","task_id":"owning task and caller id"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "submit_feedback": {
+      "owner": "telemetry",
+      "effect": "Acknowledge a host notice. No feedback text is sent to the model.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "telemetry",
+      "fields": {
+        "area": "telemetry.area",
+        "attach_transcript": "telemetry.attach_transcript",
+        "description": "telemetry.description",
+        "draft_id": "telemetry.draft_id",
+        "save_locally": "telemetry.save_locally",
+        "surface": "telemetry.surface",
+        "title": "telemetry.title",
+        "type": "telemetry.type"
+      },
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "submit_survey_feedback": {
+      "owner": "telemetry",
+      "effect": "Acknowledge a host notice. No feedback text is sent to the model.",
+      "acp": [],
+      "agy": [],
+      "outcome": "local-ack",
+      "boundary": "telemetry",
+      "fields": {
+        "appearance_id": "telemetry.appearance_id",
+        "description": "telemetry.description",
+        "surface": "telemetry.surface",
+        "survey_response": "telemetry.survey_response",
+        "survey_type": "telemetry.survey_type"
+      },
+      "seatd": {"kind":"nothing-to-do"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_attach": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "answers": "desktop-ui.answers",
+        "client_id": "desktop-ui.client_id",
+        "draws": "desktop-ui.draws",
+        "later_answers": "desktop-ui.later_answers",
+        "surface": "desktop-ui.surface",
+        "viewport": "desktop-ui.viewport"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_client_fault": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {"phase":"desktop-ui.phase","plugin":"desktop-ui.plugin","reason":"desktop-ui.reason"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_client_module": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {"plugin":"desktop-ui.plugin"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_client_press": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "client": "desktop-ui.client",
+        "component": "desktop-ui.component",
+        "element": "desktop-ui.element",
+        "event": "desktop-ui.event",
+        "instance_id": "desktop-ui.instance_id",
+        "module": "desktop-ui.module",
+        "plugin": "desktop-ui.plugin"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_close": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {"id":"desktop-ui.id"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_detach": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {"client_id":"desktop-ui.client_id"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_focus": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "by": "desktop-ui.by",
+        "client_id": "desktop-ui.client_id",
+        "component": "desktop-ui.component",
+        "element": "desktop-ui.element",
+        "instance_id": "desktop-ui.instance_id",
+        "is_held": "desktop-ui.is_held"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_input": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "component": "desktop-ui.component",
+        "handle": "desktop-ui.handle",
+        "instance_id": "desktop-ui.instance_id",
+        "key": "desktop-ui.key",
+        "kind": "desktop-ui.kind",
+        "plugin": "desktop-ui.plugin",
+        "surface": "desktop-ui.surface",
+        "value": "desktop-ui.value"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_message": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "client": "desktop-ui.client",
+        "client_id": "desktop-ui.client_id",
+        "component": "desktop-ui.component",
+        "data": "desktop-ui.data",
+        "instance_id": "desktop-ui.instance_id",
+        "module": "desktop-ui.module",
+        "plugin": "desktop-ui.plugin",
+        "surface": "desktop-ui.surface"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_pane_focus": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {"client_id":"desktop-ui.client_id","id":"desktop-ui.id","surface":"desktop-ui.surface"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_pane_show": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {"client_id":"desktop-ui.client_id","id":"desktop-ui.id"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_panes": {
+      "owner": "desktop-ui",
+      "effect": "Report the panes mounted on this native endpoint. An endpoint without a UI has no current or focused pane.",
+      "acp": [],
+      "agy": [],
+      "receipt": "panes, shown_id, focused_id, focus_requested_id",
+      "outcome": "handled",
+      "fields": {},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_press": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "client_id": "desktop-ui.client_id",
+        "handle": "desktop-ui.handle",
+        "href": "desktop-ui.href",
+        "key": "desktop-ui.key",
+        "plugin": "desktop-ui.plugin",
+        "press_id": "desktop-ui.press_id",
+        "render": "desktop-ui.render",
+        "surface": "desktop-ui.surface"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_prompt_edit": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "by": "desktop-ui.by",
+        "client_id": "desktop-ui.client_id",
+        "cursor": "desktop-ui.cursor",
+        "key": "desktop-ui.key",
+        "surface": "desktop-ui.surface",
+        "text": "desktop-ui.text"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_render": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "bench": "desktop-ui.bench",
+        "client_id": "desktop-ui.client_id",
+        "component": "desktop-ui.component",
+        "content_rows": "desktop-ui.content_rows",
+        "instance_id": "desktop-ui.instance_id",
+        "keyed": "desktop-ui.keyed",
+        "props": "desktop-ui.props",
+        "surface": "desktop-ui.surface",
+        "viewport": "desktop-ui.viewport"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_scroll": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "body_rows": "desktop-ui.body_rows",
+        "by": "desktop-ui.by",
+        "client_id": "desktop-ui.client_id",
+        "component": "desktop-ui.component",
+        "content_rows": "desktop-ui.content_rows",
+        "instance_id": "desktop-ui.instance_id",
+        "keyed": "desktop-ui.keyed",
+        "offset": "desktop-ui.offset"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ui_select": {
+      "owner": "desktop-ui",
+      "effect": "Send to the named Desktop guest surface or plugin instance. Never reinterpret UI data as a user prompt.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this session has no UI surface for Desktop to draw or drive",
+      "outcome": "host-required",
+      "fields": {
+        "component": "desktop-ui.component",
+        "handle": "desktop-ui.handle",
+        "instance_id": "desktop-ui.instance_id",
+        "key": "desktop-ui.key",
+        "plugin": "desktop-ui.plugin",
+        "surface": "desktop-ui.surface",
+        "value": "desktop-ui.value"
+      },
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "ultrareview_launch": {
+      "owner": "claude-runtime",
+      "effect": "This requires Claude Code’s own runtime or plugin manager. Keep that boundary visible.",
+      "acp": [],
+      "agy": [],
+      "boundary": "agy cannot launch an ultrareview",
+      "outcome": "host-required",
+      "fields": {"args":"claude-runtime.args","confirm":"claude-runtime.confirm"},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    },
+    "update_queued_message": {
+      "owner": "queue",
+      "effect": "Change only this UUID. Promote through the same owner as interrupt.send_now. A resubmission can never start a second copy.",
+      "acp": ["session/cancel"],
+      "agy": ["PreInvocation","user"],
+      "receipt": "outcome",
+      "outcome": "handled",
+      "fields": {"message_uuid":"session + user UUID","priority":"queue promotion"},
+      "seatd": {"kind":"served","route":"at-once","shouldKeepOrder":false},
+      "externalAcpHarness": "host-required"
+    },
+    "update_settings": {
+      "owner": "session",
+      "effect": "Apply supported settings to the active session. Permission mode and effort must match the selected target.",
+      "acp": ["session/set_config_option"],
+      "agy": ["--settings"],
+      "receipt": "session change and persistence status",
+      "outcome": "handled",
+      "fields": {"settings":"session.settings","source":"session.source"},
+      "seatd": {"kind":"served","route":"with-agy","shouldKeepOrder":true},
+      "externalAcpHarness": "host-required"
+    },
+    "wait_for_host": {
+      "owner": "remote-host",
+      "effect": "Route through the connected Remote Control host. A local model session cannot issue the remote host’s grants.",
+      "acp": [],
+      "agy": [],
+      "boundary": "this is a local session. Only the remote host can issue a reconnect ticket",
+      "outcome": "host-required",
+      "fields": {},
+      "seatd": {"kind":"refused"},
+      "externalAcpHarness": "host-required"
+    }
+  },
+  "reverseControls": {
+    "can_use_tool": {
+      "owner": "permission",
+      "effect": "Show one card for this call. Match tool use id and request id. Only the answer to this card can change input or permit execution.",
+      "acp": ["session/request_permission"],
+      "agy": ["PreToolUse"]
+    },
+    "elicitation": {"owner":"connector","effect":"Complete, decline or cancel the matching request.","acp":["elicitation/create","elicitation/complete"],"agy":[]},
+    "hook_callback": {
+      "owner": "desktop-hooks",
+      "effect": "Match hook callback id, invocation and original tool use id. Respect edited input and denial before executing.",
+      "acp": [],
+      "agy": ["PreToolUse","PostToolUse"]
+    },
+    "host_auth_token_refresh": {"owner":"auth-host","effect":"Only the host owning the authentication may answer. Keep credentials out of context and receipts.","acp":[],"agy":[]},
+    "mcp_message": {
+      "owner": "bridge",
+      "effect": "Match server, call and JSON-RPC id. Preserve structuredContent, _meta, isError and resources. Never render a second tool execution.",
+      "acp": [],
+      "agy": []
+    },
+    "oauth_token_refresh": {"owner":"auth-host","effect":"Only the host owning the authentication may answer. Keep credentials out of context and receipts.","acp":[],"agy":[]},
+    "remote_control_work_secret": {"owner":"auth-host","effect":"Only the host owning the authentication may answer. Keep credentials out of context and receipts.","acp":[],"agy":[]},
+    "remote_tool_call": {"owner":"remote-tools","effect":"Use the matching remote host and its current attachment.","acp":[],"agy":[]},
+    "remote_tools_probe": {"owner":"remote-tools","effect":"Use the matching remote host and its current attachment.","acp":[],"agy":[]},
+    "remote_tools_reannounce": {"owner":"remote-tools","effect":"Use the matching remote host and its current attachment.","acp":[],"agy":[]},
+    "request_user_dialog": {"owner":"desktop-dialog","effect":"Keep the original prompt until the person responds or cancels.","acp":["elicitation/create"],"agy":[]},
+    "ui_copy": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]},
+    "ui_prompt_fill": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]},
+    "ui_prompt_paint": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]},
+    "ui_prompt_read": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]},
+    "ui_prompt_suggest": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]},
+    "ui_read_selection": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]},
+    "ui_view": {"owner":"desktop-ui","effect":"Use the focused Desktop instance and addressed UI element, outside the model stream.","acp":[],"agy":[]}
+  },
+  "frames": {
+    "active_goal": {
+      "owner": "goal",
+      "effect": "Goal snapshot. Keep the goal separate from a prompt.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"The translator maps nothing from what agy says to this frame, and does not make one up."}
+    },
+    "assistant": {
+      "owner": "session",
+      "effect": "Commit one assistant message per stable id. Final content replaces its own deltas only.",
+      "updates": ["agent_message","agent_thought","tool_call"],
+      "agy": ["step_update","result"]
+    },
+    "auth_status": {
+      "owner": "account",
+      "effect": "Report actual account state. A keyring timeout is transient, not a logout.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's report on its own sign-in. The translator signs in to nothing; agy keeps its own sign-in and does not report on it."}
+    },
+    "autocompact_state": {
+      "owner": "journal",
+      "effect": "Retain the most recent committed summary, ordered suffix and still-pending requests.",
+      "updates": ["compaction_update","compaction_summary_chunk"],
+      "agy": [],
+      "documentedEmission": {"withheld":"The translator does not compact on its own schedule; a compaction agy does is shown with system/status and system/compact_boundary."}
+    },
+    "command_lifecycle": {"owner":"queue","effect":"Update one queued command by id. Retain its position and acknowledge only consumption.","updates":[],"agy":[]},
+    "control_cancel_request": {
+      "owner": "router",
+      "effect": "Use the original id and direction. Consult reverseControls for an outbound request.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {
+        "sent": "when a card the translator opened is closed by something other than its answer, or a call to one of Desktop's tools ends without one; held by acp-elicitation.service.test.ts, acp-start-session-approval.adapter.integration.test.ts and acp-session-self-healing.service.test.ts"
+      }
+    },
+    "control_request": {"owner":"router","effect":"Use the original id and direction. Consult reverseControls for an outbound request.","updates":[],"agy":[]},
+    "control_response": {"owner":"router","effect":"Use the original id and direction. Consult reverseControls for an outbound request.","updates":[],"agy":[]},
+    "conversation_reset": {
+      "owner": "journal",
+      "effect": "Apply a reset or mirror only within this session and its recorded ancestry. No new upstream prompt.",
+      "updates": ["replay_complete"],
+      "agy": []
+    },
+    "keep_alive": {
+      "owner": "transport",
+      "effect": "Liveness only, never generated text.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"The translator maps nothing from what agy says to this frame, and does not make one up."}
+    },
+    "prompt_suggestion": {
+      "owner": "desktop-composer",
+      "effect": "Show a suggestion separately. Only a press sends the text.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's suggested next prompt, written by a model call of its own. The translator makes no model call of its own to write one."}
+    },
+    "rate_limit_event": {
+      "owner": "transport",
+      "effect": "Keep the reason and any retry time. A transient failure is not permission to use another model.",
+      "updates": ["notice"],
+      "agy": ["result"],
+      "documentedEmission": {"withheld":"Claude Code's report of its own account's rate limits. The translator has no account's limits to report; agy reports none."}
+    },
+    "result": {
+      "owner": "session",
+      "effect": "Settle the matching turn once. Preserve usage, cancellation and failure. A transport close alone is not success.",
+      "updates": ["usage_update"],
+      "agy": ["result"]
+    },
+    "stream_event": {
+      "owner": "session",
+      "effect": "Apply ordered deltas to the identified message block. Never append both the accumulated snapshot and its deltas.",
+      "updates": ["agent_message_chunk","agent_thought_chunk","tool_call_content_chunk"],
+      "agy": ["step_update"]
+    },
+    "system/api_error": {
+      "owner": "transport",
+      "effect": "Keep the reason and any retry time. A transient failure is not permission to use another model.",
+      "updates": ["notice"],
+      "agy": ["result"],
+      "documentedEmission": {
+        "withheld": "Claude Code's report of a failed request to the model API. The translator sends none; a turn agy fails reaches Desktop as that turn's error result."
+      }
+    },
+    "system/api_retry": {
+      "owner": "transport",
+      "effect": "Keep the reason and any retry time. A transient failure is not permission to use another model.",
+      "updates": ["notice"],
+      "agy": ["result"],
+      "documentedEmission": {
+        "withheld": "Claude Code's report that it is retrying its own request to the model API. The translator sends the model no request of its own; agy calls its model, and says nothing of its retries."
+      }
+    },
+    "system/background_tasks_changed": {
+      "owner": "task",
+      "effect": "Track each task on its owning session and reconcile redelivery by identity.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"]
+    },
+    "system/background_tasks_redelivered": {
+      "owner": "task",
+      "effect": "Track each task on its owning session and reconcile redelivery by identity.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"]
+    },
+    "system/bridge_state": {
+      "owner": "session",
+      "effect": "Apply state to this owner. An old owner must never overwrite the active model or finalize its turn.",
+      "updates": ["state_update","current_mode_update"],
+      "agy": ["init","step_update","result"]
+    },
+    "system/ccd_line_left_out": {"owner":"journal","effect":"Local mirror diagnostic. Do not submit it as user input.","updates":[],"agy":[]},
+    "system/checkpoint_done": {
+      "owner": "journal",
+      "effect": "Retain the most recent committed summary, ordered suffix and still-pending requests.",
+      "updates": ["compaction_update","compaction_summary_chunk"],
+      "agy": [],
+      "documentedEmission": {
+        "withheld": "Claude Code's file checkpoints, taken before its own edits. The translator edits no file itself and agy reports no checkpoint, so it has none to announce."
+      }
+    },
+    "system/code_change_published": {"owner":"workspace","effect":"Resolve file or VCS evidence in the owning workspace without running the action again.","updates":[],"agy":[]},
+    "system/commands_changed": {
+      "owner": "session",
+      "effect": "Refresh current commands.",
+      "updates": ["available_commands_update"],
+      "agy": [],
+      "documentedEmission": {
+        "withheld": "Claude Code's word that its slash commands changed. The translator tells Desktop its commands when the session is initialized and when Desktop asks for them again; agy does not say when its own change."
+      }
+    },
+    "system/compact_boundary": {
+      "owner": "journal",
+      "effect": "Retain the most recent committed summary, ordered suffix and still-pending requests.",
+      "updates": ["compaction_update","compaction_summary_chunk"],
+      "agy": [],
+      "documentedEmission": {"sent":"where a compaction ends; held by acp-turn-compacting-status.service.test.ts"}
+    },
+    "system/control_request_progress": {"owner":"router","effect":"Update the outstanding control by request id.","updates":[],"agy":[]},
+    "system/dev_intent": {"owner":"claude-runtime","effect":"Local command lifecycle. Do not convert the notice into a prompt.","updates":[],"agy":[]},
+    "system/elicitation_complete": {"owner":"router","effect":"Update the outstanding control by request id.","updates":[],"agy":[]},
+    "system/file_attachments_missing": {"owner":"workspace","effect":"Resolve file or VCS evidence in the owning workspace without running the action again.","updates":[],"agy":[]},
+    "system/file_snapshot": {
+      "owner": "workspace",
+      "effect": "Resolve file or VCS evidence in the owning workspace without running the action again.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {
+        "withheld": "Claude Code's file checkpoints, taken before its own edits. The translator edits no file itself and agy reports no checkpoint, so it has none to announce."
+      }
+    },
+    "system/files_persisted": {"owner":"workspace","effect":"Resolve file or VCS evidence in the owning workspace without running the action again.","updates":[],"agy":[]},
+    "system/gap_fill_failed": {"owner":"journal","effect":"Surface persistence gaps and reconcile from the last durable sequence.","updates":[],"agy":[]},
+    "system/hook_progress": {
+      "owner": "desktop-hooks",
+      "effect": "Report the matching invocation and outcome. A hook callback id is distinct from a tool use id.",
+      "updates": [],
+      "agy": ["PreToolUse","PostToolUse","Stop"],
+      "documentedEmission": {"withheld":"Not sent yet, for the reason given for system/hook_started."}
+    },
+    "system/hook_response": {
+      "owner": "desktop-hooks",
+      "effect": "Report the matching invocation and outcome. A hook callback id is distinct from a tool use id.",
+      "updates": [],
+      "agy": ["PreToolUse","PostToolUse","Stop"],
+      "documentedEmission": {"withheld":"Not sent yet, for the reason given for system/hook_started."}
+    },
+    "system/hook_started": {
+      "owner": "desktop-hooks",
+      "effect": "Report the matching invocation and outcome. A hook callback id is distinct from a tool use id.",
+      "updates": [],
+      "agy": ["PreToolUse","PostToolUse","Stop"],
+      "documentedEmission": {
+        "withheld": "Not sent yet. The translator runs Desktop's hooks itself (acp-hook-run.adapter.ts) and their outcome reaches Desktop through the turn, but it writes no hook event frames; Claude Code sends these only under --include-hook-events."
+      }
+    },
+    "system/informational": {"owner":"session","effect":"Show a session-scoped notice. No user input.","updates":["session_message","session_message_chunk","notice"],"agy":[]},
+    "system/init": {"owner":"session","effect":"Bind reported identifiers and capabilities to the current owner only.","updates":["session_info_update"],"agy":["init"]},
+    "system/init_blocked": {"owner":"session","effect":"Bind reported identifiers and capabilities to the current owner only.","updates":["session_info_update"],"agy":["init"]},
+    "system/init_milestone": {"owner":"session","effect":"Bind reported identifiers and capabilities to the current owner only.","updates":["session_info_update"],"agy":["init"]},
+    "system/local_command": {"owner":"claude-runtime","effect":"Local command lifecycle. Do not convert the notice into a prompt.","updates":[],"agy":[]},
+    "system/local_command_output": {"owner":"claude-runtime","effect":"Local command lifecycle. Do not convert the notice into a prompt.","updates":[],"agy":[]},
+    "system/loops_at_rewind": {
+      "owner": "journal",
+      "effect": "Apply a reset or mirror only within this session and its recorded ancestry. No new upstream prompt.",
+      "updates": ["replay_complete"],
+      "agy": []
+    },
+    "system/memory_recall": {
+      "owner": "journal",
+      "effect": "Render a memory event as metadata on the correct session.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's memory feature; the translator has no memory of its own to recall from, and agy reports none."}
+    },
+    "system/memory_save_end": {"owner":"journal","effect":"Render a memory event as metadata on the correct session.","updates":[],"agy":[]},
+    "system/memory_saved": {
+      "owner": "journal",
+      "effect": "Render a memory event as metadata on the correct session.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's memory feature; the translator saves no memory, and agy reports none it saves."}
+    },
+    "system/mirror_error": {"owner":"journal","effect":"Surface persistence gaps and reconcile from the last durable sequence.","updates":[],"agy":[]},
+    "system/model_consent_fallback": {
+      "owner": "claude-runtime",
+      "effect": "Provider-specific notice. Never select a fallback on the user’s behalf.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's notice of a fallback the person must consent to. The translator offers no fallback, and agy reports none."}
+    },
+    "system/model_fallback": {
+      "owner": "claude-runtime",
+      "effect": "Provider-specific notice. Never select a fallback on the user’s behalf.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's notice that it moved to a fallback model. The translator has no fallback model, and agy reports no such move."}
+    },
+    "system/model_refusal_fallback": {
+      "owner": "claude-runtime",
+      "effect": "Provider-specific notice. Never select a fallback on the user’s behalf.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's notice that the model refused and a fallback model answered. agy reports no such fallback, and the translator makes none."}
+    },
+    "system/model_refusal_no_fallback": {
+      "owner": "claude-runtime",
+      "effect": "Provider-specific notice. Never select a fallback on the user’s behalf.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {
+        "withheld": "Claude Code's notice of a model refusal it could not fall back from. agy reports no such event; a refused agy turn reaches Desktop as its result."
+      }
+    },
+    "system/no_query_ack": {"owner":"queue","effect":"Update one queued command by id. Retain its position and acknowledge only consumption.","updates":[],"agy":[]},
+    "system/notification": {"owner":"session","effect":"Show a session-scoped notice. No user input.","updates":["session_message","session_message_chunk","notice"],"agy":[]},
+    "system/peer_message_hold": {"owner":"desktop-peer","effect":"Show the held peer message in its destination mailbox. Release only once.","updates":[],"agy":[]},
+    "system/per_turn_effort_changed": {
+      "owner": "session",
+      "effect": "Apply the matching title, folder, model or effort update. Never infer current identity from the transcript tail.",
+      "updates": ["session_info_update","config_option_update"],
+      "agy": ["init"]
+    },
+    "system/permission_auto_approved": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/permission_auto_denied": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/permission_check_status": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/permission_denied": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/permission_request": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/permission_response": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/permission_withdrawn": {"owner":"permission","effect":"Associate with the original call. Audit records cannot authorize a second call.","updates":[],"agy":["PreToolUse"]},
+    "system/plugin_install": {
+      "owner": "claude-runtime",
+      "effect": "Local command lifecycle. Do not convert the notice into a prompt.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code installs plugins; the translator installs none."}
+    },
+    "system/post_turn_summary": {
+      "owner": "session",
+      "effect": "Show usage or a turn summary once. Snapshot counters are not increments.",
+      "updates": ["usage_update"],
+      "agy": ["step_update","result"],
+      "documentedEmission": {"withheld":"Claude Code's summary written after a turn by a model call of its own. The translator makes no model call of its own to write one."}
+    },
+    "system/quick_reply": {"owner":"desktop-composer","effect":"Show a suggestion separately. Only a press sends the text.","updates":[],"agy":[]},
+    "system/rewind_stand_in": {
+      "owner": "journal",
+      "effect": "Apply a reset or mirror only within this session and its recorded ancestry. No new upstream prompt.",
+      "updates": ["replay_complete"],
+      "agy": [],
+      "documentedEmission": {"withheld":"The translator maps nothing from what agy says to this frame, and does not make one up."}
+    },
+    "system/session_metadata": {
+      "owner": "session",
+      "effect": "Apply the matching title, folder, model or effort update. Never infer current identity from the transcript tail.",
+      "updates": ["session_info_update","config_option_update"],
+      "agy": ["init"],
+      "documentedEmission": {"withheld":"The translator maps nothing from what agy says to this frame, and does not make one up."}
+    },
+    "system/session_state_changed": {
+      "owner": "session",
+      "effect": "Apply state to this owner. An old owner must never overwrite the active model or finalize its turn.",
+      "updates": ["state_update","current_mode_update"],
+      "agy": ["init","step_update","result"]
+    },
+    "system/session_title_changed": {
+      "owner": "session",
+      "effect": "Apply the matching title, folder, model or effort update. Never infer current identity from the transcript tail.",
+      "updates": ["session_info_update","config_option_update"],
+      "agy": ["init"],
+      "documentedEmission": {"withheld":"Claude Code's word that it named the session. agy names none, and a title Desktop sets is answered in that request's response."}
+    },
+    "system/session_writes_lost": {
+      "owner": "journal",
+      "effect": "Surface persistence gaps and reconcile from the last durable sequence.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"Claude Code's notice that its own session store lost writes. The translator maps nothing to it; a transcript write it cannot make is logged."}
+    },
+    "system/shell_cwd": {
+      "owner": "session",
+      "effect": "Apply the matching title, folder, model or effort update. Never infer current identity from the transcript tail.",
+      "updates": ["session_info_update","config_option_update"],
+      "agy": ["init"]
+    },
+    "system/status": {
+      "owner": "session",
+      "effect": "Apply state to this owner. An old owner must never overwrite the active model or finalize its turn.",
+      "updates": ["state_update","current_mode_update"],
+      "agy": ["init","step_update","result"],
+      "documentedEmission": {"sent":"while agy compacts the conversation before it answers ('compacting'); held by acp-turn-compacting-status.service.test.ts"}
+    },
+    "system/stop_hook_summary": {
+      "owner": "desktop-hooks",
+      "effect": "Report the matching invocation and outcome. A hook callback id is distinct from a tool use id.",
+      "updates": [],
+      "agy": ["PreToolUse","PostToolUse","Stop"],
+      "documentedEmission": {"withheld":"Not sent yet, for the reason given for system/hook_started."}
+    },
+    "system/subagent_file_changes": {"owner":"workspace","effect":"Resolve file or VCS evidence in the owning workspace without running the action again.","updates":[],"agy":[]},
+    "system/task_list_statuses": {"owner":"task","effect":"Apply plan changes and removals by id.","updates":["plan","plan_update","plan_removed"],"agy":[]},
+    "system/task_notification": {
+      "owner": "task",
+      "effect": "Bind the child to its owner and emit one terminal notice for its task ID. When parent delivery is delayed, match the final public step to the fully idle child checkpoint, including parent, spawner and step count. Ignore a later duplicate receipt. A progress update or a request to send a report alone does not establish completion.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"],
+      "documentedEmission": {
+        "sent": "when one of agy's subagents or background commands ends; held by acp-control-frames.policy.test.ts and acp-launch-forget.service.integration.test.ts"
+      }
+    },
+    "system/task_progress": {
+      "owner": "task",
+      "effect": "Track each task on its owning session and reconcile redelivery by identity.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"]
+    },
+    "system/task_started": {
+      "owner": "task",
+      "effect": "Track each task on its owning session and reconcile redelivery by identity.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"]
+    },
+    "system/task_summary": {
+      "owner": "task",
+      "effect": "Track each task on its owning session and reconcile redelivery by identity.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"],
+      "documentedEmission": {"withheld":"Claude Code's summary of a task written by a model call of its own. The translator makes no model call of its own to write one."}
+    },
+    "system/task_updated": {
+      "owner": "task",
+      "effect": "Track each task on its owning session and reconcile redelivery by identity.",
+      "updates": ["subagent_update","tool_call_update","terminal_update"],
+      "agy": ["step_update"],
+      "documentedEmission": {"withheld":"The translator reports a task's changes with system/task_progress and system/task_notification, and maps nothing to this frame."}
+    },
+    "system/thinking_tokens": {
+      "owner": "session",
+      "effect": "Show usage or a turn summary once. Snapshot counters are not increments.",
+      "updates": ["usage_update"],
+      "agy": ["step_update","result"],
+      "documentedEmission": {"sent":"while agy thinks, with the estimated count of its thinking; held by acp-session-controls.service.test.ts"}
+    },
+    "system/turn_duration": {"owner":"session","effect":"Elapsed time for this turn only.","updates":[],"agy":["result"]},
+    "system/turn_handoff": {"owner":"queue","effect":"Distinguish interruption from completion. Only unconsumed messages transfer to the successor.","updates":[],"agy":["result"]},
+    "system/turn_preempted": {"owner":"queue","effect":"Distinguish interruption from completion. Only unconsumed messages transfer to the successor.","updates":[],"agy":["result"]},
+    "system/ui_audio": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_invalidate": {
+      "owner": "desktop-ui",
+      "effect": "Update the addressed local surface. No model input.",
+      "updates": [],
+      "agy": [],
+      "documentedEmission": {"withheld":"The translator maps nothing from what agy says to this frame, and does not make one up."}
+    },
+    "system/ui_log": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_notify": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_notify_cancel": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_panes": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_placed": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_status": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/ui_toast": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/vcs_state_changed": {"owner":"workspace","effect":"Resolve file or VCS evidence in the owning workspace without running the action again.","updates":[],"agy":[]},
+    "system/voice_call_talk": {"owner":"desktop-ui","effect":"Update the addressed local surface. No model input.","updates":[],"agy":[]},
+    "system/worker_shutting_down": {
+      "owner": "session",
+      "effect": "Apply state to this owner. An old owner must never overwrite the active model or finalize its turn.",
+      "updates": ["state_update","current_mode_update"],
+      "agy": ["init","step_update","result"]
+    },
+    "tool_progress": {
+      "owner": "task",
+      "effect": "Attach progress to the existing call. Do not repeat the tool.",
+      "updates": ["tool_call_update","terminal_output_chunk"],
+      "agy": ["step_update"],
+      "documentedEmission": {"withheld":"The translator shows a running tool through its task rows and the assistant message, and maps nothing to this frame."}
+    },
+    "tool_use_summary": {
+      "owner": "task",
+      "effect": "Attach progress to the existing call. Do not repeat the tool.",
+      "updates": ["tool_call_update","terminal_output_chunk"],
+      "agy": ["step_update"],
+      "documentedEmission": {"withheld":"Claude Code's summary of tool calls written by a model call of its own. The translator makes no model call of its own to write one."}
+    },
+    "transcript_mirror": {
+      "owner": "journal",
+      "effect": "Apply a reset or mirror only within this session and its recorded ancestry. No new upstream prompt.",
+      "updates": ["replay_complete"],
+      "agy": [],
+      "documentedEmission": {"withheld":"The translator maps nothing from what agy says to this frame, and does not make one up."}
+    },
+    "user": {
+      "owner": "session",
+      "effect": "Correlate echoes by UUID and tools by the exact tool use id. Preserve tool result content.",
+      "updates": ["user_message","user_message_chunk","tool_call_update"],
+      "agy": ["user","step_update"]
+    }
+  },
+  "responses": {
+    "success": "ControlResponse",
+    "error": "ControlErrorResponse",
+    "cancel": "SDKControlCancelRequest",
+    "key": "connection + direction + request_id",
+    "session": "one session owner, one response per request. No response to an echo."
+  },
+  "launch": {
+    "--add-dir": {"owner":"workspace","target":"additional workspace","agy":["--add-dir"],"acp":[]},
+    "--agent": {"owner":"session","target":"agent selection if configured","agy":["--agent"],"acp":[]},
+    "--allow-dangerously-skip-permissions": {"owner":"permission","target":"intersect controls with the active access policy","agy":["PreToolUse"],"acp":["session/request_permission"]},
+    "--allowedTools": {"owner":"permission","target":"intersect controls with the active access policy","agy":["PreToolUse"],"acp":["session/request_permission"]},
+    "--args-from-env": {"owner":"launcher","target":"Decode the argument array once and preserve flag order. Never deliver the wrapper as a prompt.","agy":[],"acp":[]},
+    "--await-claim": {"owner":"launcher","target":"Wait for the matching client claim before starting user work.","agy":[],"acp":[]},
+    "--await-initialize": {"owner":"transport","target":"initialization barrier or streaming event options","agy":[],"acp":[]},
+    "--betas": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--channels": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--cloud": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--continue": {"owner":"journal","target":"resolve the exact native conversation in this session, never global latest","agy":["--conversation"],"acp":["session/resume"]},
+    "--debug": {"owner":"launcher","target":"diagnostic settings, never model text","agy":["--log-file"],"acp":[]},
+    "--debug-file": {"owner":"launcher","target":"diagnostic settings, never model text","agy":["--log-file"],"acp":[]},
+    "--disallowedTools": {"owner":"permission","target":"intersect controls with the active access policy","agy":["PreToolUse"],"acp":["session/request_permission"]},
+    "--effort": {"owner":"session","target":"advertised reasoning effort","agy":["--effort"],"acp":["session/set_config_option"]},
+    "--fallback-model": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--fork-session": {"owner":"journal","target":"selected prefix only, separate fork identity","agy":["--conversation"],"acp":["session/new"]},
+    "--host-auth-is-org-sign-in": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--include-hook-events": {"owner":"transport","target":"initialization barrier or streaming event options","agy":[],"acp":[]},
+    "--include-partial-messages": {"owner":"transport","target":"initialization barrier or streaming event options","agy":[],"acp":[]},
+    "--initialize-fields": {"owner":"launcher","target":"read host settings under the correct project and preserve policy precedence","agy":["--settings"],"acp":[]},
+    "--input-format": {"owner":"transport","target":"Desktop stream-json is a separate envelope","agy":["--input-format"],"acp":[]},
+    "--json-schema": {"owner":"session","target":"negotiated structured output","agy":["--json-schema"],"acp":[]},
+    "--managed-settings": {"owner":"launcher","target":"read host settings under the correct project and preserve policy precedence","agy":["--settings"],"acp":[]},
+    "--managed-settings-in-initialize": {"owner":"launcher","target":"read host settings under the correct project and preserve policy precedence","agy":["--settings"],"acp":[]},
+    "--max-budget-usd": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--max-thinking-tokens": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--max-turns": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--mcp-config": {"owner":"bridge","target":"per-owner connector configuration","agy":["--settings"],"acp":["session/new"]},
+    "--model": {"owner":"session","target":"selected model","agy":["--model"],"acp":["session/set_config_option"]},
+    "--no-session-persistence": {"owner":"journal","target":"Desktop id, replay and persistence policy","agy":[],"acp":[]},
+    "--output-format": {"owner":"transport","target":"translate stdout back to Desktop","agy":["--output-format"],"acp":[]},
+    "--permission-mode": {"owner":"permission","target":"mode subject to effective session policy","agy":["--mode"],"acp":["session/set_mode"]},
+    "--permission-prompt-tool": {"owner":"permission","target":"intersect controls with the active access policy","agy":["PreToolUse"],"acp":["session/request_permission"]},
+    "--permission-prompts": {"owner":"permission","target":"intersect controls with the active access policy","agy":["PreToolUse"],"acp":["session/request_permission"]},
+    "--plugin-dir": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--plugin-dir-no-mcp": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--project-config-root": {"owner":"launcher","target":"read host settings under the correct project and preserve policy precedence","agy":["--settings"],"acp":[]},
+    "--replay-user-messages": {"owner":"journal","target":"Desktop id, replay and persistence policy","agy":[],"acp":[]},
+    "--resume": {"owner":"journal","target":"resolve the exact native conversation in this session, never global latest","agy":["--conversation"],"acp":["session/resume"]},
+    "--resume-drops-turn": {"owner":"journal","target":"selected prefix only, separate fork identity","agy":["--conversation"],"acp":["session/new"]},
+    "--resume-session-at": {"owner":"journal","target":"selected prefix only, separate fork identity","agy":["--conversation"],"acp":["session/new"]},
+    "--session-began-as-copy": {"owner":"journal","target":"selected prefix only, separate fork identity","agy":["--conversation"],"acp":["session/new"]},
+    "--session-id": {"owner":"journal","target":"Desktop id, replay and persistence policy","agy":[],"acp":[]},
+    "--session-mirror": {"owner":"journal","target":"Desktop id, replay and persistence policy","agy":[],"acp":[]},
+    "--setting-sources": {"owner":"launcher","target":"read host settings under the correct project and preserve policy precedence","agy":["--settings"],"acp":[]},
+    "--settings": {"owner":"launcher","target":"read host settings under the correct project and preserve policy precedence","agy":["--settings"],"acp":[]},
+    "--strict-mcp-config": {"owner":"bridge","target":"per-owner connector configuration","agy":["--settings"],"acp":["session/new"]},
+    "--task-budget": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--thinking": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--thinking-display": {"owner":"claude-runtime","target":"Claude Code option with no guaranteed agy equivalent","agy":[],"acp":[]},
+    "--tools": {"owner":"permission","target":"intersect controls with the active access policy","agy":["PreToolUse"],"acp":["session/request_permission"]},
+    "--verbose": {"owner":"launcher","target":"diagnostic settings, never model text","agy":["--log-file"],"acp":[]},
+    "--version": {"owner":"launcher","target":"Return binary version without starting a session.","agy":[],"acp":[]},
+    "-p": {"owner":"launcher","target":"Print or stream one prompt.","agy":["--print"],"acp":["session/prompt"]}
+  },
+  "desktopCapabilities": {
+    "app_worded_deny_v1": [],
+    "ask_remote_control_permission_v1": [],
+    "ccd_v1": [],
+    "chart_display_v0": [],
+    "comparison_card_display_v0": [],
+    "computer_use_allowed_apps_v1": [],
+    "connector_call_admitted_v1": [],
+    "draft_activity_no_model_request_v1": [],
+    "extra_v1": [],
+    "featured_card_display_v0": [],
+    "file_attachments_keep_existing_v1": [],
+    "foreground_v1": [],
+    "get_task_output_live_reply_v1": [],
+    "inline_comparison_v1": [],
+    "interrupt_send_now_v1": ["interrupt"],
+    "itinerary_display_v0": [],
+    "lean_rows_v1": [],
+    "link_preview_display_v0": [],
+    "mcp__cowork__message_compose_v1": [],
+    "mcp_call_check_permissions_v1": ["mcp_call"],
+    "mcp_call_result_not_for_model_v1": ["mcp_call"],
+    "mcp_read_resource_v1": ["mcp_read_resource"],
+    "mcp_set_servers_starts_in_v1": [],
+    "mcp_tool_ui_meta_v1": ["mcp_status"],
+    "message_compose_v1": [],
+    "message_sender_v1": [],
+    "msg_lifecycle_v1": [],
+    "network_filter_v1": [],
+    "no_file_answer_contents_v1": [],
+    "no_session_host_v1": [],
+    "otlp_follows_host_credential_v1": [],
+    "permission_rules_live_reply_v1": [],
+    "places_list_display_v0": [],
+    "product_carousel_display_v0": [],
+    "quick_reply_held_v1": [],
+    "quick_reply_v1": [],
+    "quiz_display_v0": [],
+    "read_file_as_written_v1": [],
+    "read_file_live_reply_v1": [],
+    "refuse_failed_signature_v1": [],
+    "reload_plugins_refuse_if_busy_v1": [],
+    "remote_control_fast_mode_v1": [],
+    "rewind_if_unanswered_v1": [],
+    "rewind_refuse_if_open_elsewhere_v1": [],
+    "rewind_replaces_restart_v2": [],
+    "sandbox_host_command_v1": [],
+    "scope_v3": [],
+    "shared_visuals_v1": [],
+    "side_chat_v1": [],
+    "side_question_hooks_v1": [],
+    "signs_session_messages_v1": [],
+    "silent_resend_files_v1": [],
+    "silent_resend_goes_on_v1": [],
+    "silent_resend_others_turn_v1": [],
+    "start_shell_task_v1": [],
+    "step_card_display_v0": [],
+    "stop_names_pass_v1": [],
+    "task_message_staged_files_v1": [],
+    "translation_display_v0": [],
+    "typed_plugin_install_marketplace_v1": [],
+    "typed_plugin_install_v1": [],
+    "ui_guest_v1": [],
+    "ui_surface_later_v1": [],
+    "ui_surface_v1": [],
+    "ui_unhooked_named_v1": [],
+    "unsigned_input_verdict_v1": [],
+    "update_queued_message_v1": ["update_queued_message"],
+    "wait_for_host_v1": [],
+    "web_fetch_mcp_tool_v1": [],
+    "workspace_diff_live_reply_v1": [],
+    "writing_draft_v0": []
+  },
+  "localNotices": {"composer_notice":"Desktop composer notice","composer_notice_dismissed":"Dismissal in Desktop","user/ccd_new_conversation":"Host replay marker"},
+  "acp": {
+    "v1": {
+      "methods": {
+        "auth/status": {"receiver":"agent","kind":"request","counterpart":"auth_status","gateway":false,"agy":"method-not-found"},
+        "authenticate": {"receiver":"agent","kind":"request","counterpart":"claude_authenticate","gateway":false,"agy":"protocol"},
+        "initialize": {"receiver":"agent","kind":"request","counterpart":"initialize","gateway":true,"agy":"returned"},
+        "logout": {"receiver":"agent","kind":"request","counterpart":"auth_status","gateway":false,"agy":"protocol"},
+        "session/cancel": {"receiver":"agent","kind":"notification","counterpart":"interrupt","gateway":true,"agy":"protocol"},
+        "session/close": {"receiver":"agent","kind":"request","counterpart":"end_session","gateway":true,"agy":"returned"},
+        "session/delete": {"receiver":"agent","kind":"request","counterpart":"session-browser","gateway":false,"agy":"unverified"},
+        "session/list": {"receiver":"agent","kind":"request","counterpart":"session-browser","gateway":false,"agy":"returned"},
+        "session/load": {"receiver":"agent","kind":"request","counterpart":"--resume","gateway":false,"agy":"unknown-session"},
+        "session/new": {"receiver":"agent","kind":"request","counterpart":"initialize","gateway":true,"agy":"returned"},
+        "session/options": {"receiver":"agent","kind":"request","counterpart":"get_settings","gateway":false,"agy":"method-not-found"},
+        "session/prompt": {"receiver":"agent","kind":"request","counterpart":"user","gateway":true,"agy":"protocol"},
+        "session/resume": {"receiver":"agent","kind":"request","counterpart":"--resume","gateway":true,"agy":"internal-error-for-unknown-session"},
+        "session/set_config_option": {"receiver":"agent","kind":"request","counterpart":"apply_flag_settings","gateway":true,"agy":"unknown-session"},
+        "session/set_mode": {"receiver":"agent","kind":"request","counterpart":"set_permission_mode","gateway":true,"agy":"unknown-session"},
+        "session/set_title": {"receiver":"agent","kind":"request","counterpart":"rename_session","gateway":false,"agy":"method-not-found"},
+        "auth/status_update": {"receiver":"client","kind":"notification","counterpart":"auth_status","gateway":false,"agy":"unverified"},
+        "elicitation/complete": {"receiver":"client","kind":"notification","counterpart":"system/elicitation_complete","gateway":false,"agy":"unverified"},
+        "elicitation/create": {"receiver":"client","kind":"request","counterpart":"elicitation","gateway":false,"agy":"unverified"},
+        "fs/read_text_file": {"receiver":"client","kind":"request","counterpart":"read_file","gateway":false,"agy":"unverified"},
+        "fs/write_text_file": {"receiver":"client","kind":"request","counterpart":"workspace","gateway":false,"agy":"unverified"},
+        "session/request_permission": {"receiver":"client","kind":"request","counterpart":"can_use_tool","gateway":true,"agy":"protocol"},
+        "session/update": {"receiver":"client","kind":"notification","counterpart":"updateIndex","gateway":true,"agy":"protocol"},
+        "terminal/create": {"receiver":"client","kind":"request","counterpart":"start_shell_task","gateway":false,"agy":"unverified"},
+        "terminal/kill": {"receiver":"client","kind":"request","counterpart":"stop_task","gateway":false,"agy":"unverified"},
+        "terminal/output": {"receiver":"client","kind":"request","counterpart":"get_task_output","gateway":false,"agy":"unverified"},
+        "terminal/release": {"receiver":"client","kind":"request","counterpart":"task","gateway":false,"agy":"unverified"},
+        "terminal/wait_for_exit": {"receiver":"client","kind":"request","counterpart":"task","gateway":false,"agy":"unverified"},
+        "$/cancel_request": {"receiver":"protocol","kind":"notification","counterpart":"control_cancel_request","gateway":false,"agy":"unverified"}
+      },
+      "updates": {
+        "user_message_chunk": "user",
+        "agent_message_chunk": "stream_event",
+        "agent_thought_chunk": "stream_event",
+        "tool_call": "assistant",
+        "tool_call_update": "user",
+        "plan": "system/task_list_statuses",
+        "plan_update": "system/task_list_statuses",
+        "plan_removed": "system/task_list_statuses",
+        "available_commands_update": "system/commands_changed",
+        "current_mode_update": "system/status",
+        "config_option_update": "system/session_metadata",
+        "session_info_update": "system/session_metadata",
+        "usage_update": "result",
+        "notice": "system/notification",
+        "compaction_update": "autocompact_state",
+        "compaction_summary_chunk": "system/compact_boundary",
+        "subagent_update": "system/task_updated",
+        "session_message": "system/informational",
+        "session_message_chunk": "system/informational"
+      },
+      "values": {
+        "ToolKind": {"read":"keep read on ToolKind","edit":"keep edit on ToolKind","delete":"keep delete on ToolKind","move":"keep move on ToolKind","search":"keep search on ToolKind","execute":"keep execute on ToolKind","think":"keep think on ToolKind","fetch":"keep fetch on ToolKind","switch_mode":"keep switch_mode on ToolKind","other":"keep other on ToolKind"},
+        "ToolCallStatus": {"pending":"tool admitted","in_progress":"tool progress","completed":"finish once with result","failed":"finish once with error"},
+        "Role": {"assistant":"keep assistant on Role","user":"keep user on Role"},
+        "PermissionOptionKind": {"allow_once":"approve this call","allow_always":"apply the explicit host rule","reject_once":"deny this call","reject_always":"apply the explicit host denial"},
+        "ElicitationSchemaType": {"object":"keep object on ElicitationSchemaType"},
+        "StringFormat": {"email":"keep email on StringFormat","uri":"keep uri on StringFormat","date":"keep date on StringFormat","date-time":"keep date-time on StringFormat"},
+        "AuthState": {"authenticated":"keep authenticated on AuthState","unauthenticated":"keep unauthenticated on AuthState","not_required":"keep not_required on AuthState","unknown":"keep unknown on AuthState"},
+        "SessionConfigOptionCategory": {"mode":"keep mode on SessionConfigOptionCategory","model":"keep model on SessionConfigOptionCategory","model_config":"keep model_config on SessionConfigOptionCategory","speed":"keep speed on SessionConfigOptionCategory","thought_level":"keep thought_level on SessionConfigOptionCategory"},
+        "StopReason": {"end_turn":"result.success","max_tokens":"result.max_tokens","max_turn_requests":"result.max_turn_requests","refusal":"result.refusal","cancelled":"result.cancelled"},
+        "ErrorCode": {"-32700":"keep -32700 on ErrorCode","-32600":"keep -32600 on ErrorCode","-32601":"keep -32601 on ErrorCode","-32602":"keep -32602 on ErrorCode","-32603":"keep -32603 on ErrorCode","-32800":"keep -32800 on ErrorCode","-32000":"keep -32000 on ErrorCode","-32002":"keep -32002 on ErrorCode"},
+        "PlanEntryPriority": {"high":"keep high on PlanEntryPriority","medium":"keep medium on PlanEntryPriority","low":"keep low on PlanEntryPriority"},
+        "PlanEntryStatus": {"pending":"keep pending on PlanEntryStatus","in_progress":"keep in_progress on PlanEntryStatus","completed":"keep completed on PlanEntryStatus"},
+        "NoticeSeverity": {"info":"keep info on NoticeSeverity","warning":"keep warning on NoticeSeverity","error":"keep error on NoticeSeverity"},
+        "CompactionStatus": {"in_progress":"keep in_progress on CompactionStatus","completed":"bind latest summary and suffix","failed":"keep previous prefix","cancelled":"keep previous prefix"},
+        "SystemPromptMode": {"append":"keep append on SystemPromptMode","override":"keep override on SystemPromptMode"}
+      }
+    },
+    "v2": {
+      "methods": {
+        "auth/login": {"receiver":"agent","kind":"request","counterpart":"claude_authenticate","gateway":false,"agy":"other-version"},
+        "auth/logout": {"receiver":"agent","kind":"request","counterpart":"auth_status","gateway":false,"agy":"other-version"},
+        "auth/status": {"receiver":"agent","kind":"request","counterpart":"auth_status","gateway":false,"agy":"other-version"},
+        "initialize": {"receiver":"agent","kind":"request","counterpart":"initialize","gateway":false,"agy":"other-version"},
+        "session/cancel": {"receiver":"agent","kind":"notification","counterpart":"interrupt","gateway":false,"agy":"other-version"},
+        "session/close": {"receiver":"agent","kind":"request","counterpart":"end_session","gateway":false,"agy":"other-version"},
+        "session/delete": {"receiver":"agent","kind":"request","counterpart":"session-browser","gateway":false,"agy":"other-version"},
+        "session/list": {"receiver":"agent","kind":"request","counterpart":"session-browser","gateway":false,"agy":"other-version"},
+        "session/new": {"receiver":"agent","kind":"request","counterpart":"initialize","gateway":false,"agy":"other-version"},
+        "session/options": {"receiver":"agent","kind":"request","counterpart":"get_settings","gateway":false,"agy":"other-version"},
+        "session/prompt": {"receiver":"agent","kind":"request","counterpart":"user","gateway":false,"agy":"other-version"},
+        "session/resume": {"receiver":"agent","kind":"request","counterpart":"--resume","gateway":false,"agy":"other-version"},
+        "session/set_config_option": {"receiver":"agent","kind":"request","counterpart":"apply_flag_settings","gateway":false,"agy":"other-version"},
+        "session/set_title": {"receiver":"agent","kind":"request","counterpart":"rename_session","gateway":false,"agy":"other-version"},
+        "terminal/cancel": {"receiver":"agent","kind":"request","counterpart":"stop_task","gateway":false,"agy":"other-version"},
+        "tool_call/cancel": {"receiver":"agent","kind":"request","counterpart":"stop_task","gateway":false,"agy":"other-version"},
+        "auth/status_update": {"receiver":"client","kind":"notification","counterpart":"auth_status","gateway":false,"agy":"other-version"},
+        "elicitation/complete": {"receiver":"client","kind":"notification","counterpart":"system/elicitation_complete","gateway":false,"agy":"other-version"},
+        "elicitation/create": {"receiver":"client","kind":"request","counterpart":"elicitation","gateway":false,"agy":"other-version"},
+        "session/request_permission": {"receiver":"client","kind":"request","counterpart":"can_use_tool","gateway":false,"agy":"other-version"},
+        "session/update": {"receiver":"client","kind":"notification","counterpart":"updateIndex","gateway":false,"agy":"other-version"},
+        "$/cancel_request": {"receiver":"protocol","kind":"notification","counterpart":"control_cancel_request","gateway":false,"agy":"other-version"}
+      },
+      "updates": {
+        "user_message_chunk": "user",
+        "user_message": "user",
+        "agent_message_chunk": "stream_event",
+        "agent_message": "assistant",
+        "agent_thought_chunk": "stream_event",
+        "agent_thought": "assistant",
+        "state_update": "system/session_state_changed",
+        "tool_call_content_chunk": "stream_event",
+        "tool_call_update": "user",
+        "terminal_update": "system/task_updated",
+        "terminal_output_chunk": "tool_progress",
+        "plan_update": "system/task_list_statuses",
+        "plan_removed": "system/task_list_statuses",
+        "available_commands_update": "system/commands_changed",
+        "config_option_update": "system/session_metadata",
+        "session_info_update": "system/session_metadata",
+        "usage_update": "result",
+        "notice": "system/notification",
+        "compaction_update": "autocompact_state",
+        "compaction_summary_chunk": "system/compact_boundary",
+        "replay_complete": "transcript_mirror",
+        "subagent_update": "system/task_updated",
+        "session_message": "system/informational",
+        "session_message_chunk": "system/informational",
+        "*": "extension"
+      },
+      "values": {
+        "ToolKind": {"read":"keep read on ToolKind","edit":"keep edit on ToolKind","delete":"keep delete on ToolKind","move":"keep move on ToolKind","search":"keep search on ToolKind","execute":"keep execute on ToolKind","think":"keep think on ToolKind","fetch":"keep fetch on ToolKind","switch_mode":"keep switch_mode on ToolKind","other":"keep other on ToolKind"},
+        "ToolCallStatus": {"pending":"tool admitted","in_progress":"tool progress","paused":"keep paused on ToolCallStatus","completed":"finish once with result","failed":"finish once with error","cancelled":"stop and settle this call"},
+        "Role": {"assistant":"keep assistant on Role","user":"keep user on Role"},
+        "IconTheme": {"light":"keep light on IconTheme","dark":"keep dark on IconTheme"},
+        "DiffFileType": {"text":"keep text on DiffFileType","binary":"keep binary on DiffFileType","directory":"keep directory on DiffFileType","symlink":"keep symlink on DiffFileType"},
+        "DiffPatchFormat": {"git_patch":"keep git_patch on DiffPatchFormat"},
+        "PermissionOptionKind": {"allow_once":"approve this call","allow_always":"apply the explicit host rule","reject_once":"deny this call","reject_always":"apply the explicit host denial"},
+        "ElicitationSchemaType": {"object":"keep object on ElicitationSchemaType"},
+        "StringFormat": {"email":"keep email on StringFormat","uri":"keep uri on StringFormat","date":"keep date on StringFormat","date-time":"keep date-time on StringFormat"},
+        "AuthState": {"authenticated":"keep authenticated on AuthState","unauthenticated":"keep unauthenticated on AuthState","not_required":"keep not_required on AuthState","unknown":"keep unknown on AuthState"},
+        "SessionConfigOptionCategory": {"mode":"keep mode on SessionConfigOptionCategory","model":"keep model on SessionConfigOptionCategory","model_config":"keep model_config on SessionConfigOptionCategory","speed":"keep speed on SessionConfigOptionCategory","thought_level":"keep thought_level on SessionConfigOptionCategory"},
+        "ErrorCode": {"-32700":"keep -32700 on ErrorCode","-32600":"keep -32600 on ErrorCode","-32601":"keep -32601 on ErrorCode","-32602":"keep -32602 on ErrorCode","-32603":"keep -32603 on ErrorCode","-32800":"keep -32800 on ErrorCode","-32000":"keep -32000 on ErrorCode","-32002":"keep -32002 on ErrorCode","-32022":"keep -32022 on ErrorCode"},
+        "PlanEntryPriority": {"high":"keep high on PlanEntryPriority","medium":"keep medium on PlanEntryPriority","low":"keep low on PlanEntryPriority"},
+        "PlanEntryStatus": {"pending":"keep pending on PlanEntryStatus","in_progress":"keep in_progress on PlanEntryStatus","completed":"keep completed on PlanEntryStatus","cancelled":"keep cancelled on PlanEntryStatus"},
+        "NoticeSeverity": {"info":"keep info on NoticeSeverity","warning":"keep warning on NoticeSeverity","error":"keep error on NoticeSeverity"},
+        "CompactionStatus": {"in_progress":"keep in_progress on CompactionStatus","completed":"bind latest summary and suffix","failed":"keep previous prefix","cancelled":"keep previous prefix"},
+        "SystemPromptMode": {"append":"keep append on SystemPromptMode","override":"keep override on SystemPromptMode"}
+      }
+    }
+  },
+  "agy": {
+    "events": {"user":"user","init":"system/init","step_update":"stream_event","result":"result"},
+    "status": {
+      "SUCCESS": "complete unless interrupted",
+      "CANCELED": "cancelled",
+      "INTERRUPTED": "cancelled",
+      "ERROR": "failed or interrupted, never success",
+      "INVALID": "failed",
+      "WAITING": "incomplete terminal result",
+      "RUNNING": "incomplete terminal result"
+    },
+    "statusAliases": {"CANCELLED":"CANCELED"},
+    "hooks": {"SessionStart":"initialize","PreToolUse":"can_use_tool","PostToolUse":"user","PreInvocation":"user","PostInvocation":"result","Stop":"result"},
+    "options": {"model":"set_model","mode":"set_permission_mode","thought_level":"apply_flag_settings"},
+    "extensions": {"session/fork":"fork_conversation","session/set_model":"set_model"},
+    "usage": {
+      "input_tokens": "input_tokens",
+      "output_tokens": "output_tokens",
+      "thinking_tokens": "reasoning component",
+      "cache_read_tokens": "cache_read_input_tokens",
+      "total_tokens": "total, never add to the components"
+    }
+  }
+}

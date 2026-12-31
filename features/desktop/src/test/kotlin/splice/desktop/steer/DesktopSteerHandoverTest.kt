@@ -57,7 +57,9 @@ internal object SteerClaimWriter {
             check(message == DeliveredSteer(FIRST, "correct $FIRST", asUser = false))
             println("claim=delivered")
         } else {
-            check(result == SteerSubmission.Duplicate(FIRST, TARGET, SteerDelivery.HANDED)) { "unexpected claim: $result" }
+            check(result == SteerSubmission.Duplicate(FIRST, TARGET, SteerDelivery.HANDED)) {
+                "unexpected claim: $result"
+            }
             check(message == null)
             println("claim=duplicate")
         }
@@ -110,7 +112,11 @@ class DesktopSteerHandoverTest {
         val gate = directory.resolve("start.lock")
         val writers = mutableListOf<Process>()
         try {
-            val readers = FileChannel.open(gate, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
+            val readers = FileChannel.open(
+                gate,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            ).use { channel ->
                 channel.lock().use {
                     repeat(2) {
                         writers += ProcessBuilder(

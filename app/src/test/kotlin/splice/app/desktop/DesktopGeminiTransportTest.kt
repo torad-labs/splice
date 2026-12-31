@@ -80,9 +80,9 @@ import splice.provider.antigravity.door.doorLimitWaits
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE

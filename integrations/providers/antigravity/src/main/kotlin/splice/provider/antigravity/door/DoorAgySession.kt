@@ -270,18 +270,13 @@ internal class DoorAgySession(
         }
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
-        if (reusable(settled)) {
+        if (settled is DoorAgyTurnResult.Completed && !settled.hasToolUse && !settled.incomplete) {
             journal.settled()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
             val documented = ask.tools.takeIf { sameTools(ask) }
             resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id, documented)
         }
         return settled
-    }
-
-    private fun reusable(outcome: DoorAgyTurnResult): Boolean {
-        if (outcome !is DoorAgyTurnResult.Completed) return false
-        return !outcome.hasToolUse && !outcome.incomplete
     }
 
     private fun finishCancelled(ask: DoorAgyAsk, driver: PromptDriver?, mailbox: PromptMailbox?) {

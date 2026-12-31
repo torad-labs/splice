@@ -19,9 +19,13 @@ class ChildRetryIdentityTest {
         withScriptedHeads(tmp) {
             val interrupted = reply { body("<html><body>Sign in to continue.</body></html>") }
             provider.script(
-                interrupted, interrupted, interrupted,
+                interrupted,
+                interrupted,
+                interrupted,
                 reply { anthropicAnswer("Child finished") },
-                interrupted, interrupted, interrupted,
+                interrupted,
+                interrupted,
+                interrupted,
             )
             val client = anthropic().client
             val parent = ClientRequest(session = "shared-retry", text = "Check the build.")

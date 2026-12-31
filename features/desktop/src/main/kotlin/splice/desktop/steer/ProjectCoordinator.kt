@@ -58,10 +58,11 @@ public class ProjectCoordinator internal constructor(
         val main = request.main
         val existing = rows.firstOrNull { it.main.target == main.target || it.main.session == main.session }
         if (existing != null && existing.main != main) return@edit false
-        if (request.action == "disable") {
-            rows.removeIf { it.main == main }
-        } else if (existing == null) {
-            rows.add(ProjectBinding(main))
+        val enable = request.action == "enable"
+        if (existing == null) {
+            rows.add(ProjectBinding(main, enabled = enable))
+        } else if (existing.enabled != enable) {
+            rows[rows.indexOf(existing)] = existing.switched(enable)
         }
         true
     }
@@ -69,10 +70,12 @@ public class ProjectCoordinator internal constructor(
     /** Never accept an instruction or target from the mod. It reports facts or asks for a reserved operation. */
     public fun hook(poll: ProjectPoll, event: ProjectHook): HelperDispatch? {
         if (event.session.isBlank() || event.turn.isBlank()) return null
+        inbox.controls.finish(poll, event)
         if (event.event in setOf("start", "clear", "abort", "finish")) clearPermission(poll, event)
         return when (event.event) {
             "confirm" -> confirm(poll, event)
             PERMISSION_EVENT, "ready", "abort" -> {
+                if (event.event == "abort") hooks.handle(poll, event)
                 observe(poll, event)
                 null
             }
@@ -161,15 +164,18 @@ public class ProjectCoordinator internal constructor(
     }
 
     private fun status(main: ProjectAddress): HelperStatus {
-        val binding = book.read().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
+        val binding = book.all().singleOrNull { it.main == main } ?: return HelperStatus("disabled")
         val registered = listOfNotNull(binding.worker?.target, binding.parked?.target)
-        return statusOf(binding).copy(threads = registered)
+        val status = if (binding.enabled) statusOf(binding) else HelperStatus("disabled")
+        return status.copy(threads = registered, explicitlyOff = !binding.enabled)
     }
 
     private fun statusOf(binding: ProjectBinding): HelperStatus {
         val worker = binding.worker
         if (needsComputer(binding.main.session)) return HelperStatus(PERMISSION_EVENT, worker?.target, PERMISSION)
-        if (worker == null) return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        if (worker == null || worker.phase == HelperPhase.PARKED) {
+            return HelperStatus("enrolled", reason = "Waiting for the next Project main turn.")
+        }
         return when {
             worker.phase == HelperPhase.STOPPED -> HelperStatus("stopped", worker.target, "The helper was stopped.")
             worker.phase == HelperPhase.FAILED -> HelperStatus("failed", worker.target, recovery(worker))

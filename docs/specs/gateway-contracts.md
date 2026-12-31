@@ -180,11 +180,25 @@ routes the old aggregate served; the full set is whatever the mounts under
   or `signing_key_changed`. The original binding never changes silently. Only after confirmed cancellation
   can the bridge sign a fresh ID for a different CLI. This is separate from active-only
   `/api/desktop/steer` and from peer messages.
+- **Native Stop for a Project or Cowork chat.** The bridge uses the management key for
+  `POST /api/desktop/project-control` with `{"action":"status","chat":{"space":"…","target":"local_…","session":"…"}}`.
+  Use the current Project ID (empty string only for ordinary Cowork), full Desktop ID and exact CLI UUID.
+  Only an owned, interruptible native poll supplies a `turn`. Its absence is not proof of an idle chat.
+  To interrupt, send `{action:"stop",chat,id,turn,signature}` to the same URL. Sign UTF-8 JSON of
+  `["splice-project-control/v1","stop",chat.space,chat.target,chat.session,id,turn,"0","",""]`
+  with the bridge's pinned Ed25519 key, standard base64. Never substitute a newer turn or a window action.
+  Multiple presses while stopping share one native abort and deadline. Replay the original signed fields
+  for each ID to recover its own receipt across later turns and restarts. Status shows the latest press.
+  Reusing an accepted ID for another turn or chat returns `conflict`. `stopping` is pending. Read `stop` on status:
+  only `stopped` with the matching ID and turn confirms native abort. `already_over`, `not_listening`,
+  `failed` and `unknown` are not confirmation. A lost confirmation becomes unknown after 30 seconds;
+  a late matching abort still settles it. Reconcile the message receipt separately: Stop is not a miss.
 - **Native Project helper.** `POST /api/desktop/project-helper` requires the management key. Send
   `{"action":"status","main":{"space":"…","target":"local_…","session":"…"}}` with `status`, `enable` or
   `disable`. No helper starts on install, discovery, status or signed send. Enabling a current main reserves
-  its next native turn to start **Phone messages (automatic)**. Disabling forgets the binding, never archives
-  Desktop history. Hide registered `threads` IDs, not titles, from the phone's work and conversation lists.
+  its next native turn to start **Phone messages (automatic)**. Disabling preserves `status: "disabled"` with
+  `explicitlyOff: true` even before enrollment. An absent record also reports disabled but omits that flag.
+  Neither state authorizes automatic enrollment. Off parks the helper without archiving Desktop history. Hide registered `threads` IDs, not titles, from the phone's work and conversation lists.
   At most two helper IDs alternate after Desktop automatically continues an interrupted turn; only one waits.
   A working helper consumes a native slot. A deliberate Stop leaves it stopped.
   Desktop owns the turn and sends its own end notice. The registered main can rearm only its own helper and

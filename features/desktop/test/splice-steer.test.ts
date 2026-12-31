@@ -77,6 +77,118 @@ test("a request that a finished turn was still preparing does not take the next 
   }
 });
 
+test("a late Stop cannot cut the next turn", async () => {
+  const hooks = new Map<string, Hook>();
+  register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
+  const waiting = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<string>();
+  const stopped: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === "/next" && searchParams.get("controls") === "1") {
+        if (searchParams.get("turn") === "one") {
+          waiting.resolve();
+          return first.promise;
+        }
+        return second.promise;
+      }
+      if (pathname === "/project") {
+        const body = await request.json() as { turn: string; event: string };
+        if (body.event === "abort") ended.resolve(body.turn);
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  const engine = {
+    session: { info: async () => ({ transcriptPath: "/chats/child.jsonl" }) },
+    fs: { read: async () => "authorization: Bearer test" },
+    clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, run: () => void) => queueMicrotask(run) },
+    tool: { list: async () => [] },
+    http: {
+      fetch: async (url: string, init: RequestInit) => {
+        const res = await fetch(url.replace("@mailbox@", server.url.origin), init);
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      },
+    },
+    turn: {
+      abort: async ({ turnId }: { turnId: string }) => {
+        stopped.push(turnId);
+        await run("turn.complete", { turnId, isAborted: true });
+      },
+    },
+  };
+  const run = (event: string, input: unknown): Promise<unknown> => hooks.get(event)!(engine, input, async e => e);
+  try {
+    await run("turn.start", { turnId: "one", text: "" });
+    await waiting.promise;
+    await run("turn.complete", { turnId: "one" });
+    await run("turn.start", { turnId: "two", text: "" });
+    first.resolve(Response.json({ stopTurn: "one" }));
+    second.resolve(Response.json({ stopTurn: "two" }));
+    expect(await ended.promise).toBe("two");
+    expect(stopped).toEqual(["two"]);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("if the CLI rejects Stop the mod reports that turn, then continues taking mail", async () => {
+  const hooks = new Map<string, Hook>();
+  register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);
+  const idle = Promise.withResolvers<Response>();
+  const refusal = Promise.withResolvers<unknown>();
+  const delivered = Promise.withResolvers<unknown>();
+  const inbox = [
+    Response.json({ stopTurn: "busy" }),
+    Response.json({ id: "signed", text: "still here", asUser: true }),
+  ];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === "/next") return inbox.shift() ?? idle.promise;
+      if (path === "/project") {
+        const report = await request.json() as { event: string };
+        if (report.event === "stop_failed") refusal.resolve(report);
+      }
+      if (path === "/idle") idle.resolve(new Response(null, { status: 204 }));
+      return new Response(null, { status: 204 });
+    },
+  });
+  const engine = {
+    session: { info: async () => ({ transcriptPath: "/chats/main.jsonl" }) },
+    fs: { read: async () => "authorization: Bearer test" },
+    clock: { sleep: (ms: number) => Bun.sleep(ms), after: (_ms: number, run: () => void) => queueMicrotask(run) },
+    tool: { list: async () => [] },
+    turn: { abort: async () => { throw new Error("not the current turn"); } },
+    prompt: { submit: async (message: unknown) => delivered.resolve(message) },
+    http: {
+      fetch: async (url: string, init: RequestInit) => {
+        const res = await fetch(url.replace("@mailbox@", server.url.origin), init);
+        return { ok: res.ok, status: res.status, text: await res.text() };
+      },
+    },
+  };
+  const run = (event: string, next: () => Promise<unknown> = async () => undefined) =>
+    hooks.get(event)!(engine, { turnId: "busy", text: "" }, next);
+  try {
+    await run("turn.start");
+    expect(await refusal.promise).toEqual({ session: "main", turn: "busy", event: "stop_failed" });
+    await run("tool.call", () => delivered.promise);
+    expect(await delivered.promise).toEqual({ text: "still here", asUser: true, wait: false });
+    await run("turn.complete");
+  } finally {
+    idle.resolve(new Response(null, { status: 204 }));
+    server.stop(true);
+  }
+});
+
 test.each(["chosen", "desk", "late"])("a %s decision uses its own signed ticket and native tool", async scenario => {
   const hooks = new Map<string, Hook>();
   register(((event: string, hook: Hook) => hooks.set(event, hook)) as unknown as On);

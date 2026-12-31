@@ -28,6 +28,8 @@ public class ProjectPoll(
     private val call: ApplicationCall,
     private val origin: ProjectOrigin,
 ) {
+    internal val controls = call.request.queryParameters["controls"] == "1"
+
     internal fun owner(file: Path, session: String): ProcessHandle? = origin.owner(call, file, session)
 
     internal fun owns(file: Path, session: String): Boolean = owner(file, session) != null

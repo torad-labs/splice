@@ -491,3 +491,36 @@ for (const page of ["target", "other"]) {
     rig.untouched();
   });
 }
+
+for (const fault of [409, 503]) {
+  linux(`a signed send keeps the same owner and words across HTTP ${fault} without a window copy`, async () => {
+    const rig = phone();
+    rig.log(start("first"));
+    rig.view({ page: "target", editable: true });
+    writeFileSync(join(rig.root, "mgmt-key"), "local-fixture");
+    const attempts: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(req) {
+        if (req.method === "GET") return Response.json({ id, target, delivery: "entered" });
+        attempts.push(await req.text());
+        if (attempts.length === 1) {
+          const reason = fault === 409 ? { status: "ambiguous", id, target, gateway: true } : { error: "starting" };
+          return Response.json(reason, { status: fault });
+        }
+        return Response.json({ id, target, delivery: "handed" });
+      },
+    });
+    clean.push(() => server.stop(true));
+    const next = rig.run(undefined, server.port);
+    expect(await next()).toMatchObject({ id, status: "waiting" });
+    expect(await next()).toMatchObject({ id, status: "waiting", reason: expect.stringContaining("Splice has") });
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toBe(attempts[0]);
+    expect(JSON.parse(attempts[0]!)).toMatchObject({ id, target, text: words });
+    rig.log(message, start("reply"));
+    expect(await next()).toMatchObject({ id, status: "delivered", uuid: "reply" });
+    expect(rig.shown().inserted).toBeUndefined();
+    rig.untouched();
+  });
+}

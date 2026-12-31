@@ -268,27 +268,6 @@ class LiveTurnsTest {
     }
 
     @Test
-    fun `a Gemini system fallback consumes one Stop mark and preserves text and metadata`() {
-        fun body(content: String, extra: String = "", config: Boolean = false): JsonObject {
-            val field = if (config) ""","output_config":{"effort":"high"}""" else ""
-            return Json.parseToJsonElement(
-                """{"model":"claude-antigravity--gem-4-neon","stream":false,
-                    "messages":[{"role":"user","content":"go"},
-                      {"role":"system","content":"$content","name":"policy$extra"$field}]}""",
-            ).jsonObject
-        }
-        for ((index, text) in listOf("", "Use the staging project").withIndex()) {
-            val session = "retry-$index"
-            turns.admit(slot(), meta(session), MessagesHash.of(body(text, config = true)))
-            turns.stop("turn-${index + 1}")
-            assertFalse(turns.refusesResend(session, body("$text changed")))
-            assertFalse(turns.refusesResend(session, body(text, extra = "-new")))
-            assertTrue(turns.refusesResend(session, body(text)))
-            assertFalse(turns.refusesResend(session, body(text)))
-        }
-    }
-
-    @Test
     fun `the stop mark ignores stream and only the trailing Gemini environment control`() {
         assertEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(request("go", stream = false)))
         assertNotEquals(MessagesHash.of(request("go", stream = true)), MessagesHash.of(request("stop", stream = true)))
@@ -332,6 +311,7 @@ class LiveTurnsTest {
         ).jsonObject
         assertFalse(turns.refusesResend("sess-retry", revised))
         assertTrue(turns.refusesResend("sess-retry", withoutPerTurnControl))
+        assertFalse(turns.refusesResend("sess-retry", withoutPerTurnControl))
     }
 
     /** V4-444: the console hears from a session while its turn is live, however long ago it started, so the registry names

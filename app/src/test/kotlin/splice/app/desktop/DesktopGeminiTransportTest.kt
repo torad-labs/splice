@@ -259,6 +259,7 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
             assertEquals("Reading.", first.rest())
             val next = desktop.sendMessages(callback(first.calls.single()), tools = tools)
             assertEquals("BIRCH", reading.await())
+            agy.invokeBefore(1)
             agy.says(4, 0, "Unexpected replay")
             agy.givesUp(3, 1, BROKEN)
             assertEquals("", next.until(1))

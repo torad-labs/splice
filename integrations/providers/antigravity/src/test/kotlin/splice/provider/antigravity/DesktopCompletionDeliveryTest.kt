@@ -1,12 +1,12 @@
 package splice.provider.antigravity
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.provider.antigravity.JsonFields.array
 import splice.provider.antigravity.JsonFields.obj
 import splice.provider.antigravity.JsonFields.str
 import java.nio.file.Path
@@ -90,8 +90,9 @@ internal class DesktopCompletionDeliveryTest {
         assertEquals("Auditor", starts.single().str("description"))
         val notices = seen.filter { it.str("subtype") == "task_notification" }
         assertEquals(listOf("fresh audit"), notices.map { it.str("summary") })
-        val results = seen.filter { it.str("type") == "user" }.flatMap { it.obj("message").array("content") }
-            .map { it.jsonObject }.filter { it.str("type") == "tool_result" }
+        val results = seen.filter { it.str("type") == "user" }.flatMap {
+            (it.obj("message")["content"] as? JsonArray).orEmpty()
+        }.map { it.jsonObject }.filter { it.str("type") == "tool_result" }
         assertEquals(listOf("read", "a"), results.map { it.str("tool_use_id") })
         assertEquals(listOf("file ok", "fresh audit"), results.map { it.str("content") })
     }

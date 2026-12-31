@@ -8,7 +8,10 @@ import java.util.UUID
 public class DoorInput internal constructor(internal val session: String) {
     private val lock = Any()
     private var open = true
-    private var pending: Delivery? = null
+    // Already accepted by the journal. Keep each unread claim until the single reader takes
+    // it or the owner ends. An occupied reader is never proof that another message missed.
+    private val pending = linkedMapOf<String, Delivery>()
+    private var urgent: String? = null
     private var submitted: Delivery? = null
     private var wake = CompletableDeferred<Unit>()
 
@@ -24,44 +27,48 @@ public class DoorInput internal constructor(internal val session: String) {
         turn: String,
         receipt: DoorInputReceipt,
     ): DoorInputEffect? = synchronized(lock) {
-        if (!open || pending != null) return null
-        if (submitted?.id == id) return null
-        pending = Delivery(id, text, receipt)
-        priority(now, turn)
+        if (!open || id in pending || submitted?.id == id) return null
+        pending[id] = Delivery(id, text, receipt)
+        priority(id, now, turn)
     }
 
     /** A repeated press can upgrade only a pending message. It cannot interrupt its own answer. */
     public fun hurry(id: String, turn: String): DoorInputEffect? = synchronized(lock) {
         when (id) {
-            pending?.id -> priority(true, turn)
+            in pending -> priority(id, true, turn)
             submitted?.id -> DoorInputEffect.CLAIMED
             else -> null
         }
     }
 
-    private fun priority(now: Boolean, turn: String): DoorInputEffect {
-        if (now && generation == turn) wake.complete(Unit)
-        return if (wake.isCompleted) DoorInputEffect.NOW else DoorInputEffect.NEXT
+    private fun priority(id: String, now: Boolean, turn: String): DoorInputEffect {
+        // One interruption belongs to one generation. A late press cannot retarget its successor.
+        if (now && generation == turn && urgent == null) {
+            urgent = id
+            wake.complete(Unit)
+        }
+        return if (urgent == id) DoorInputEffect.NOW else DoorInputEffect.NEXT
     }
 
     /** The caller may withdraw only input the sole ACP reader hasn't claimed yet. */
     public fun withdraw(id: String): Boolean {
         val message = synchronized(lock) {
-            pending?.takeIf { it.id == id && !wake.isCompleted }?.also { pending = null }
+            if (urgent == id) null else pending.remove(id)
         } ?: return false
         message.receipt(DoorInputResult.MISSED)
         return true
     }
 
     public fun owns(id: String): Boolean = synchronized(lock) {
-        pending?.id == id || submitted?.id == id
+        id in pending || submitted?.id == id
     }
 
     internal fun interrupt(): CompletableDeferred<Unit> = synchronized(lock) { wake }
 
     internal fun claim(): String? = synchronized(lock) {
-        val message = pending ?: return null
-        pending = null
+        val id = urgent ?: pending.keys.firstOrNull() ?: return null
+        val message = pending.remove(id) ?: return null
+        urgent = null
         submitted = message
         generation = UUID.randomUUID().toString()
         wake = CompletableDeferred()
@@ -76,12 +83,13 @@ public class DoorInput internal constructor(internal val session: String) {
     internal fun close() {
         val unread = synchronized(lock) {
             open = false
-            pending.also { pending = null }
+            urgent = null
+            pending.values.toList().also { pending.clear() }
         }
         try {
             settle(DoorInputResult.UNKNOWN)
         } finally {
-            unread?.receipt?.invoke(DoorInputResult.MISSED)
+            unread.forEach { it.receipt(DoorInputResult.MISSED) }
         }
     }
 

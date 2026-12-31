@@ -8,6 +8,7 @@ import java.util.UUID
 public class DoorInput internal constructor(internal val session: String) {
     private val lock = Any()
     private var open = true
+
     // Already accepted by the journal. Keep each unread claim until the single reader takes
     // it or the owner ends. An occupied reader is never proof that another message missed.
     private val pending = linkedMapOf<String, Delivery>()
@@ -27,7 +28,8 @@ public class DoorInput internal constructor(internal val session: String) {
         turn: String,
         receipt: DoorInputReceipt,
     ): DoorInputEffect? = synchronized(lock) {
-        if (!open || id in pending || submitted?.id == id) return null
+        if (!open) return null
+        if (id in pending || submitted?.id == id) return null
         pending[id] = Delivery(id, text, receipt)
         priority(id, now, turn)
     }
@@ -43,11 +45,13 @@ public class DoorInput internal constructor(internal val session: String) {
 
     private fun priority(id: String, now: Boolean, turn: String): DoorInputEffect {
         // One interruption belongs to one generation. A late press cannot retarget its successor.
-        if (now && generation == turn && urgent == null) {
+        if (urgent != null) return if (urgent == id) DoorInputEffect.NOW else DoorInputEffect.NEXT
+        if (now && generation == turn) {
             urgent = id
             wake.complete(Unit)
+            return DoorInputEffect.NOW
         }
-        return if (urgent == id) DoorInputEffect.NOW else DoorInputEffect.NEXT
+        return DoorInputEffect.NEXT
     }
 
     /** The caller may withdraw only input the sole ACP reader hasn't claimed yet. */

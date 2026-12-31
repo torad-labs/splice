@@ -82,6 +82,7 @@ import splice.storage.config.StatePaths
 import splice.storage.speed.SessionSpeeds
 import java.net.HttpURLConnection
 import java.net.URI
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -1108,6 +1109,28 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             }
         }
     }
+
+    @Test
+    fun `a failed receipt write on close cannot strand the other unread correction`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val reply = desktop.send(listOf("Original"))
+                assertEquals(listOf("Original"), agy.given(0))
+                val owner = desktop.gemini().filterIsInstance<ActiveDesktopInput>().single()
+                    .matches("desktop-chat").single()
+                val failed = tempDir.resolve("first-receipt")
+                owner.offer("write-failure", "First", false, turn()) { result ->
+                    Files.writeString(failed, result.name)
+                    throw IOException("First receipt write failed")
+                }
+                agy.cancelReply("EOF")
+                send("now")
+                reply.rest()
+                assertEquals("MISSED", Files.readString(failed))
+                receipt("missed")
+                assertEquals(1, agy.cancellations())
+            }
+        }
 
     @Test
     fun `replaying a second legacy force after a tool pause cannot interrupt the first correction`() =

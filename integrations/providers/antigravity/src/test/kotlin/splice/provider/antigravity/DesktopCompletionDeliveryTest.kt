@@ -75,7 +75,8 @@ internal class DesktopCompletionDeliveryTest {
         val turn = listOf(
             update("a", "completed", "stale audit"),
             """upd '{"sessionUpdate":"tool_call_update","toolCallId":"read","kind":"read","status":"in_progress"}'""",
-            """upd '{"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed","rawOutput":"file ok"}'""",
+            """upd '{"sessionUpdate":"tool_call_update","toolCallId":"read","status":"completed",""" +
+                """"rawOutput":"file ok"}'""",
             start("a"),
             update("a", "completed", "fresh audit"),
             finish,

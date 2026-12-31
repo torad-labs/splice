@@ -128,7 +128,8 @@ internal class AgyTurn(
             // A terminal update can only close an existing call. Replayed completions after
             // turn end cannot synthesize a start or claim an ID from the next prompt.
             val update = JsonScalars.str(call, "sessionUpdate") == "tool_call_update"
-            if (update && (id in outlived || ending(call) != null)) return afterTurn(call)
+            val needsStart = id in outlived || ending(call) != null
+            if (update && needsStart) return afterTurn(call)
             started(id, call)
         }
         val status = ending(call) ?: return

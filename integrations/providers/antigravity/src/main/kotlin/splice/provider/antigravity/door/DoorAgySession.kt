@@ -270,7 +270,7 @@ internal class DoorAgySession(
         }
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
-        if (settled is DoorAgyTurnResult.Completed && !settled.hasToolUse && !settled.incomplete) {
+        if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
             val documented = ask.tools.takeIf { sameTools(ask) }

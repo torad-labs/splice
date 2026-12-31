@@ -319,7 +319,7 @@ internal object MessagesHash {
         val text = JsonScalars.str(block, "text") ?: return block
         val remaining = notes.withoutAttribution(text)
         if (remaining == text) return block
-        if (remaining.isEmpty() && block.keys.all { it == "type" || it == "text" }) return null
+        if (remaining.isEmpty() && block.keys == setOf("type", "text")) return null
         return JsonObject(block + ("text" to JsonPrimitive(remaining)))
     }
 

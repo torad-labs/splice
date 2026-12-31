@@ -80,8 +80,10 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         published = false
     }
 
+    private fun pending(entry: JsonObject): Boolean = "name" in entry && RESULT_KEY !in entry
+
     fun uncertainty(): String? {
-        val calls = records.values.filter { "name" in it && RESULT_KEY !in it }
+        val calls = records.values.filter(::pending)
         if (calls.isEmpty()) return null
         val names = calls.joinToString { "${JsonScalars.str(it, "name")} (${JsonScalars.str(it, "id")})" }
         return "[Splice] The outcome of $names is unknown. I’m keeping the request and guarding against a repeat.\n"
@@ -210,7 +212,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     /** A cancelled prompt can leave a local effect outstanding. Keep its receipt and marker
      * for the next matching transcript, just as on a cold restart. */
     fun acknowledged() {
-        if (published && records.values.any { "name" in it && RESULT_KEY !in it }) return
+        if (published && records.values.any(::pending)) return
         settled()
         path?.let { Files.deleteIfExists(it) }
         path = null

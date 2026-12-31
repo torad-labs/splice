@@ -21,7 +21,6 @@ public class ClientNotes {
     /** Only a complete Claude Code billing line is metadata. Keep any instructions after it. */
     public fun withoutAttribution(text: String): String = text.replaceFirst(ATTRIBUTION, "")
 
-
     /** [text] without the notes Claude Code marks with its own tags: what the person typed, or nothing. */
     public fun without(text: String): String = TAGGED.replace(text, "").trim()
 

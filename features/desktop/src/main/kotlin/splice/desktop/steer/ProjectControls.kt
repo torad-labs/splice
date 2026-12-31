@@ -106,7 +106,8 @@ internal class ProjectControls(
         if (request.action == "stop" && !verified(request)) return ProjectResult.Unsigned
         val chat = request.chat
         val file = file(chat) ?: return ProjectResult.Absent
-        val turn = poll?.takeIf { it.controls && !gatewayOwns(chat.session) && it.owns(file, chat.session) }?.turn
+        val turn = poll?.takeIf { it.controls && !gatewayOwns(chat.session) }
+            ?.takeIf { it.owns(file, chat.session) }?.turn
         if (request.action == "status") {
             val matching = current(chat.session)?.takeIf { it.command.chat == chat }
             return ProjectControlStatus("status", turn, matching?.report(clock()))

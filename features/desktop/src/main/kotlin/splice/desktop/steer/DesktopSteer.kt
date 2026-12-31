@@ -6,8 +6,6 @@ import kotlinx.serialization.Serializable
 import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
-import splice.provider.antigravity.door.DoorInput
-import splice.provider.antigravity.door.DoorInputResult
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -27,6 +25,9 @@ public enum class SteerDelivery(public val wire: String) {
     MISSED("missed"),
     NOT_ACTIVE("not_active"),
     UNKNOWN("unknown"),
+    ;
+
+    internal fun terminal(): Boolean = this == ENTERED || this == MISSED || this == UNKNOWN
 }
 
 @Serializable
@@ -147,7 +148,7 @@ public class DesktopSteer(
         signature: String,
         intent: SteerIntent? = null,
     ): SteerSubmission {
-        val rejected = if (intent?.priority == "withdraw") {
+        val rejected = if (intent?.withdraw == true) {
             input.refused(target, id, text)
         } else {
             input.refusedSigned(target, id, text, signature)
@@ -166,46 +167,18 @@ public class DesktopSteer(
     private fun submitActive(target: String, id: String, text: String, intent: SteerIntent): SteerSubmission? {
         val digest = input.digest(target, text)
         val known = checkExisting(id, target, digest)
-        if (known != null && (known !is SteerSubmission.Duplicate || !known.gateway ||
-                known.delivery != SteerDelivery.HANDED)) return known
-        if (paths?.boundSession(target) != intent.session) return known ?: SteerSubmission.NotActive(id, target)
-        val port = gateway?.forSession(intent.session)
-        if (port == null) {
-            return if (intent.priority == "withdraw") known ?: SteerSubmission.NotActive(id, target) else known
-        }
+        if (known != null && !GatewaySteer.pendingGateway(known)) return known
+        val message = GatewayMessage(target, id, text, intent)
+        if (paths?.boundSession(target) != intent.session) return known ?: message.inactive
+        val port = gateway?.forSession(intent.session) ?: return message.withoutPort(known)
         return synchronized(lock) {
-            // The first claim must be visible to the ACP reader before a concurrent upgrade can return.
-            handToGateway(target, id, text, intent, digest, port)
+            // Publish the claim before a concurrent promotion can return.
+            val previous = knownLocked(id, target, digest, clock())
+            if (previous != null) return@synchronized message.update(port, previous)
+            if (intent.withdraw) return@synchronized message.inactive
+            val claimed = recordHanded(id, target, digest, message.aliases, intent.session)
+            message.offer(port, claimed) { complete(id, it, intent.session) }
         }
-    }
-
-    private fun handToGateway(
-        target: String,
-        id: String,
-        text: String,
-        intent: SteerIntent,
-        digest: String,
-        port: DoorInput,
-    ): SteerSubmission {
-        val known = knownLocked(id, target, digest, clock())
-        if (known == null && intent.priority == "withdraw") return SteerSubmission.NotActive(id, target)
-        val claimed = known ?: recordHanded(id, target, digest, setOf(target, intent.session), intent.session)
-        if (claimed is SteerSubmission.Duplicate && claimed.gateway && claimed.delivery == SteerDelivery.HANDED) {
-            if (intent.priority == "now") port.hurry(id)
-            if (intent.priority == "withdraw" && port.withdraw(id)) return claimed.copy(delivery = SteerDelivery.MISSED)
-        }
-        if (claimed !is SteerSubmission.Handed) return claimed
-        val offered = port.offer(id, text, intent.priority == "now") { result ->
-            val delivery = when (result) {
-                DoorInputResult.ENTERED -> SteerDelivery.ENTERED
-                DoorInputResult.MISSED -> SteerDelivery.MISSED
-                DoorInputResult.UNKNOWN -> SteerDelivery.UNKNOWN
-            }
-            complete(id, delivery, intent.session)
-        }
-        if (offered) return claimed
-        complete(id, SteerDelivery.MISSED, intent.session)
-        return SteerSubmission.Duplicate(id, target, SteerDelivery.MISSED, gateway = true)
     }
 
     /** Hands an authenticated peer message to a live mod waiter with `asUser = false`, or returns `NotActive`.
@@ -231,11 +204,7 @@ public class DesktopSteer(
     ): SteerSubmission {
         val normalizedText = if (intent == null) text.trim() else text
         val digest = input.digest(target, normalizedText)
-        val aliases = if (intent == null) {
-            paths?.resolveAliases(target) ?: setOf(target)
-        } else {
-            setOf(target, intent.session)
-        }
+        val aliases = GatewaySteer.deliveryAliases(paths, target, intent)
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 
@@ -301,7 +270,7 @@ public class DesktopSteer(
 
     /** A later positive receipt settles an uncertain handoff. Nothing can undo a confirmed start. */
     public fun recordReceipt(id: String, delivery: SteerDelivery): Boolean {
-        if (id.isBlank() || !isTerminalReceipt(delivery)) return false
+        if (id.isBlank() || !delivery.terminal()) return false
         if (id.startsWith(PROJECT_TICKET)) return projects?.record(id, delivery) == true
         return complete(id, delivery, null)
     }
@@ -322,9 +291,6 @@ public class DesktopSteer(
         callback?.invoke(delivery)
         return ok
     }
-
-    private fun isTerminalReceipt(delivery: SteerDelivery): Boolean =
-        delivery == SteerDelivery.ENTERED || delivery == SteerDelivery.MISSED || delivery == SteerDelivery.UNKNOWN
 
     /** Immediately removes any held long-poll waiter for [sessionId] when its main turn completes. */
     public fun markIdle(sessionId: String, turn: String? = null) {
@@ -474,8 +440,7 @@ public class DesktopSteer(
         val parsed = SteerDelivery.entries.firstOrNull { it.wire == entry.delivery } ?: SteerDelivery.UNKNOWN
         if (parsed != SteerDelivery.HANDED) return parsed
         if (entry.owner != null) {
-            val alive = gateway?.forSession(entry.owner)?.owns(entry.id) == true
-            return if (alive || nowMs - entry.updatedAtMs < pollSilenceUnknownMs) parsed else SteerDelivery.UNKNOWN
+            return GatewaySteer.delivery(gateway, entry, nowMs - entry.updatedAtMs < pollSilenceUnknownMs)
         }
         val keys = if (entry.aliases.isNotEmpty()) entry.aliases else listOf(entry.target)
         if (keys.any { it in waiters }) return SteerDelivery.HANDED
@@ -488,7 +453,7 @@ public class DesktopSteer(
         val kept = entries.filterValues { it.updatedAtMs >= cutoff }
         receiptCallbacks.keys.retainAll(kept.keys)
         val next = SteerStateFile(version = STEER_STATE_VERSION, accepted = kept)
-        save(next)
+        SecureFile.writeAtomic0600(stateFile, prettyJson.encodeToString(SteerStateFile.serializer(), next) + "\n")
         return next
     }
 
@@ -503,12 +468,5 @@ public class DesktopSteer(
             HandledFailures.record("desktop.steer.load_parse", failure)
             SteerStateFile()
         }
-    }
-
-    private fun save(next: SteerStateFile) {
-        SecureFile.writeAtomic0600(
-            stateFile,
-            prettyJson.encodeToString(SteerStateFile.serializer(), next) + "\n",
-        )
     }
 }

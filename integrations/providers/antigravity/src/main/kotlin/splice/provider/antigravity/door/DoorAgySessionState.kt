@@ -8,7 +8,7 @@ import splice.provider.antigravity.AcpConnection
 import splice.provider.antigravity.AgyScratch
 import splice.provider.antigravity.AgySession
 
-internal class ActivePrompt(
+internal data class ActivePrompt(
     val id: Long,
     val mailbox: PromptMailbox,
 ) {

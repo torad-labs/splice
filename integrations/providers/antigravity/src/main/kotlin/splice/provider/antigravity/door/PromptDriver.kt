@@ -20,7 +20,34 @@ import splice.provider.antigravity.AgySession
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-internal data class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal, val throttle: DoorThrottle)
+internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal, val throttle: DoorThrottle) {
+    suspend fun receiveNextToolCall(mailbox: PromptMailbox): BridgedToolCall? =
+        withTimeoutOrNull(PARALLEL_TOOL_BATCH_MS) {
+            mailbox.calls.receiveCatching().getOrNull()
+        }
+
+    fun entered(input: DoorInput?) {
+        if (!pages.unread()) input?.settle(DoorInputResult.ENTERED)
+    }
+
+    fun drained(reply: JsonObject, crossing: Boolean, input: DoorInput?): Boolean {
+        val result = AcpDispatch().result(reply)
+        if (result.failure != null) return false
+        if (result.stopReason == "cancelled") return true
+        if (!crossing) return false
+        val terminal = DoorPromptReply.read(reply, 0, OUTPUT_UNREPORTED)
+        if (terminal !is DoorAgyTurnResult.Completed) return false
+        entered(input)
+        return true
+    }
+
+    suspend fun pause(sink: DoorAgySink): DoorAgyTurnResult? {
+        val wait = if (sink.live) throttle.pause() else null
+        if (wait == null) return DoorAgyTurnResult.Failed(STILL_LIMITED_MSG, limited = true)
+        sink.onNotice("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
+        return null
+    }
+}
 
 /** Drives one active ACP prompt until it finishes or pauses on bridged MCP tool calls. */
 internal class PromptDriver(
@@ -88,7 +115,7 @@ internal class PromptDriver(
             DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
         }
         LoopStep.SendNow -> interruptPrompt()
-        LoopStep.Retry -> if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
+        LoopStep.Retry -> retryPrompt()
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
         is LoopStep.AcpMessage -> handleAcpMessage(step.message)
         LoopStep.BridgeClosed -> DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
@@ -99,7 +126,7 @@ internal class PromptDriver(
     private suspend fun forward(call: BridgedToolCall): Boolean {
         if (!bridge.isCallPending(mailbox, call.id)) return false
         flushBanner()
-        if (!tools.pages.unread()) input?.settle(DoorInputResult.ENTERED)
+        tools.entered(input)
         val page = tools.pages.answer(call)
         if (page != null || tools.pages.unread()) {
             val reply = page ?: DoorToolAnswer("Read the remaining message pages first.", true)
@@ -146,10 +173,10 @@ internal class PromptDriver(
         }
 
     private suspend fun pauseForTools(): DoorAgyTurnResult {
-        var next = receiveNextToolCall()
+        var next = tools.receiveNextToolCall(mailbox)
         while (next != null) {
             forward(next)
-            next = receiveNextToolCall()
+            next = tools.receiveNextToolCall(mailbox)
         }
         return if (state.isClosed()) {
             DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
@@ -162,11 +189,6 @@ internal class PromptDriver(
             )
         }
     }
-
-    private suspend fun receiveNextToolCall(): BridgedToolCall? =
-        withTimeoutOrNull(PARALLEL_TOOL_BATCH_MS) {
-            mailbox.calls.receiveCatching().getOrNull()
-        }
 
     private suspend fun cancelOnDisconnect() {
         withContext(NonCancellable) {
@@ -232,14 +254,7 @@ internal class PromptDriver(
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message)) {
                 is AcpIncoming.Answer -> if (incoming.id == active.id) {
-                    val result = acp.result(incoming.message)
-                    if (result.failure != null) return false
-                    if (result.stopReason == "cancelled") return true
-                    if (!crossing) return false
-                    val terminal = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
-                    if (terminal !is DoorAgyTurnResult.Completed) return false
-                    if (!tools.pages.unread()) input?.settle(DoorInputResult.ENTERED)
-                    return true
+                    return tools.drained(incoming.message, crossing, input)
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
@@ -279,8 +294,13 @@ internal class PromptDriver(
 
     private suspend fun handleAcpMessage(msg: JsonObject): DoorAgyTurnResult? {
         val incoming = acp.classify(msg)
-        if (incoming is AcpIncoming.Answer) return promptReply(incoming)
-        handleSideEffect(incoming)
+        when (incoming) {
+            is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
+            is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
+            is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
+            is AcpIncoming.Answer -> return promptReply(incoming)
+            AcpIncoming.Ignore -> Unit
+        }
         return null
     }
 
@@ -288,56 +308,54 @@ internal class PromptDriver(
     private suspend fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? {
         if (incoming.id != active.id || tools.throttle.waiting) return null
         val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
-        if (result is DoorAgyTurnResult.Completed && !tools.pages.unread()) {
-            input?.settle(DoorInputResult.ENTERED)
+        if (result is DoorAgyTurnResult.Completed) tools.entered(input)
+        if (result is DoorAgyTurnResult.Failed && result.signedOut) {
+            flushBanner()
+            return result
         }
-        val signedOut = result is DoorAgyTurnResult.Failed && result.signedOut
-        // MCP work and previous attempts can leave a 429 in the same log. Only a failed reply
-        // or agy's exact terminal banner can corroborate it. Never resend a successful generation.
+        // A log entry alone can belong to earlier MCP work.
         val failed = result is DoorAgyTurnResult.Failed || pendingBanner
-        if (failed && !signedOut && tools.throttle.limited(incoming.message)) {
+        if (failed && tools.throttle.limited(incoming.message)) {
             firstOutputDue = null
             pendingBanner = false
-            // A collected reply cannot say it is waiting, so only a live one waits.
-            val wait = if (sink.live) tools.throttle.pause() else null
-            if (wait == null) return DoorAgyTurnResult.Failed(STILL_LIMITED_MSG, limited = true)
-            sink.onNotice("[Splice] Gemini is limiting requests. Continuing in $wait. You can still steer or stop.")
-            return null
+            return tools.pause(sink)
         }
         flushBanner()
-        if (signedOut) return result
         tools.throttle.recovered()
-        // Withdrawal and the sole reader compete for one claim. If withdrawal won, finish
-        // this terminal frame here instead of waiting for a second answer to the old prompt.
-        if (input != null && result is DoorAgyTurnResult.Completed && !tools.pages.unread()) {
-            input.claim()?.let { return replacePrompt(input, it) }
-        }
         return resumeOrFinish(result)
     }
 
-    private fun resumeOrFinish(result: DoorAgyTurnResult): DoorAgyTurnResult? {
-        if (result is DoorAgyTurnResult.Completed && tools.pages.unread()) {
-            if (tools.pages.direct) return continueParts()
-            if (goOn("Read the remaining message pages before answering.")) return null
-            return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
+    private suspend fun resumeOrFinish(result: DoorAgyTurnResult): DoorAgyTurnResult? {
+        if (result !is DoorAgyTurnResult.Completed) {
+            return if (DoorPromptReply.isBroken(result) && goOn()) null else result
         }
-        if (result is DoorAgyTurnResult.Completed && !result.incomplete && internalWork &&
-            said.substring(responseStart).isBlank()
-        ) {
-            // agy can send end_turn after a native tool or a thought, without sending an answer.
-            // Ask for text once, on this very session. Never issue the command again.
-            if (!requestedAnswer && goOn(ANSWER_ONLY)) {
-                requestedAnswer = true
-                return null
-            }
-            return DoorAgyTurnResult.Failed("Gemini finished internal work without returning an answer")
-        }
-        return if (DoorPromptReply.isBroken(result) && goOn()) null else result
+        if (tools.pages.unread()) return continueParts()
+        // If withdrawal won the claim, finish this terminal frame instead of waiting for another.
+        if (input != null) input.claim()?.let { return replacePrompt(input, it) }
+        return afterInternalWork(result)
     }
+
+    private fun afterInternalWork(result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {
+        if (result.incomplete || !internalWork) return result
+        if (said.substring(responseStart).isNotBlank()) return result
+        // A native tool or thought ended without text. Ask for an answer once, never rerun the command.
+        if (!requestedAnswer && goOn(ANSWER_ONLY)) {
+            requestedAnswer = true
+            return null
+        }
+        return DoorAgyTurnResult.Failed("Gemini finished internal work without returning an answer")
+    }
+
+    private fun retryPrompt(): DoorAgyTurnResult? =
+        if (continueTurn(GO_ON)) null else DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
 
     /** max_tokens on an intermediate acknowledgment still means agy accepted that part. Only the
      * final answer can be truncated to the caller. Send every remaining part, including its images. */
     private fun continueParts(): DoorAgyTurnResult? {
+        if (!tools.pages.direct) {
+            if (goOn("Read the remaining message pages before answering.")) return null
+            return DoorAgyTurnResult.Failed("Gemini did not finish reading the message")
+        }
         tools.throttle.begin()
         val next = agy.prompt(tools.pages.nextPart()) ?: return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         active = ActivePrompt(next, mailbox)
@@ -357,15 +375,6 @@ internal class PromptDriver(
         val next = agy.prompt(JsonPrimitive(instruction)) ?: return false
         active = ActivePrompt(next, mailbox)
         return state.publishPrompt(active)
-    }
-
-    private suspend fun handleSideEffect(incoming: AcpIncoming) {
-        when (incoming) {
-            is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
-            is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
-            is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
-            is AcpIncoming.Answer, AcpIncoming.Ignore -> Unit
-        }
     }
 
     // agy emits its own 429 banner as assistant text just before the failing terminal frame.
@@ -397,7 +406,7 @@ internal class PromptDriver(
             "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let {
                 firstOutputDue = null
                 internalWork = true
-                if (!tools.pages.unread()) input?.settle(DoorInputResult.ENTERED)
+                tools.entered(input)
                 sink.onThinking(it)
             }
             "agent_message_chunk" -> acceptText(acp.contentText(update))

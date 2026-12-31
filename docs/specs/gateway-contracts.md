@@ -180,6 +180,14 @@ routes the old aggregate served; the full set is whatever the mounts under
   or `signing_key_changed`. The original binding never changes silently. Only after confirmed cancellation
   can the bridge sign a fresh ID for a different CLI. This is separate from active-only
   `/api/desktop/steer` and from peer messages.
+- **Steering a live gateway exchange.** Send `POST /api/desktop/steer` with `target`, `session`, `id`,
+  `text`, `priority`, `signature` and `gatewaySignature`. Sign the exact UTF-8 JSON arrays
+  `["splice-cowork/v1",target,id,text]` and `["splice-cowork/v2",target,session,id,text,priority]`
+  with the pinned Ed25519 key and encode both signatures in standard base64. Preserve whitespace.
+  `next` waits for the prompt boundary. `now` promotes that ID and can interrupt the blocking prompt.
+  `withdraw` cancels only input still pending before the provider claims it. Read `GET /api/desktop/steer/{id}`.
+  A `gateway: true` claim stays with the provider. Only `entered` confirms delivery. Reconcile pending
+  or uncertain writes by ID without submitting to another route.
 - **Native Stop for a Project or Cowork chat.** The bridge uses the management key for
   `POST /api/desktop/project-control` with `{"action":"status","chat":{"space":"…","target":"local_…","session":"…"}}`.
   Use the current Project ID (empty string only for ordinary Cowork), full Desktop ID and exact CLI UUID.

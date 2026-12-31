@@ -12,6 +12,17 @@
     "counterparts": "ACP references and agy tags identify related operations, not instructions to emit every one. Match direction and capability. A host-required row cannot be sent to agy as a raw Claude control.",
     "unknown": "Never guess another session, treat unknown input as a user prompt, or acknowledge an unperformed action. Preserve unknown data at the boundary with the originating id."
   },
+  "nativeProject": {
+    "control": "POST /api/desktop/project-control",
+    "helper": "POST /api/desktop/project-helper",
+    "inbox": "POST /api/desktop/project-inbox",
+    "receipt": "GET /api/desktop/project-inbox/{id}",
+    "poll": "GET /hooks/steer/next",
+    "hook": "POST /hooks/steer/project",
+    "stopSignature": ["splice-project-control/v1", "stop", "space", "target", "session", "id", "turn", "0", "", ""],
+    "effect": "Abort only the captured native turn on its owning poll. Gateway claims stay with the provider. A stopped turn does not settle a message.",
+    "helperOff": "Remember an explicit disable even before enrollment. Retain parked thread IDs."
+  },
   "gatewaySteer": {
     "submit": "POST /api/desktop/steer",
     "receipt": "GET /api/desktop/steer/{id}",

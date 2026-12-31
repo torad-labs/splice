@@ -228,7 +228,12 @@ const recorded = Bun.file("fixtures/desktop-cli-protocol/desktop-requests.json")
 if (await harness.exists()) {
   const steer = map.gatewaySteer;
   const routesFile = await Bun.file("app/src/main/kotlin/splice/app/control/DesktopRoutes.kt").text();
-  for (const route of [steer.submit, steer.receipt]) {
+  const native = map.nativeProject;
+  requireThat(
+    JSON.stringify(native.stopSignature) === '["splice-project-control/v1","stop","space","target","session","id","turn","0","",""]',
+    "Changed native Stop signature",
+  );
+  for (const route of [steer.submit, steer.receipt, native.control, native.helper, native.inbox, native.receipt, native.poll, native.hook]) {
     const [verb, path] = route.split(" ");
     requireThat(routesFile.includes('route.' + verb?.toLowerCase() + '("' + path + '")'), "Lost " + route);
   }

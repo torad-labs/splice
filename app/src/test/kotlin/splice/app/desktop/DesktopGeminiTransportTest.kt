@@ -1044,6 +1044,32 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
 
     @Test
+    fun `force selects the second correction and withdrawal still targets only the first`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val reply = desktop.send(listOf("Original"))
+                assertEquals(listOf("Original"), agy.given(0))
+                val original = turn()
+                send("next")
+                val urgent = "second-correction"
+                val words = "Use this instead"
+                post(payload("next", original, urgent, words))
+                receipt("handed", urgent)
+                val promote = payload("now", original, urgent, words)
+                post(promote)
+                assertEquals(listOf(words), agy.given(1))
+                post(promote)
+                post(payload("withdraw", original))
+                receipt("missed")
+                agy.says(1, 0, "Just the second")
+                agy.ends(1, 1)
+                assertEquals("Just the second", reply.rest())
+                receipt("entered", urgent)
+                agy.assertSingleOwner(2)
+            }
+        }
+
+    @Test
     fun `a delayed first force keeps its words but cannot cancel a later prompt`() = chat { desktop, agy ->
         PausePhone(tempDir, desktop.gemini).exercise {
             val first = desktop.send(listOf("First"))

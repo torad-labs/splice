@@ -8,6 +8,8 @@ internal class NativeRecipient(
     private val target: String,
     val session: String,
 ) {
+    val ticket = NativeReceipt.issue()
+
     fun owns(poll: ProjectPoll?): Boolean {
         val file = paths?.boundFile(target, session) ?: return false
         return poll?.owns(file, session) == true

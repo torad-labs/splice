@@ -212,13 +212,13 @@ public class DesktopSteer(
         val precheck = checkExisting(id, target, digest)
         if (precheck != null) return precheck
 
-        val recipient = intent?.let { NativeRecipient(paths, target, it.session) }
+        val recipient = intent?.recipient(paths, target)
         val waiter = takeWaiterOrWait(aliases, recipient)
         var handed: DeliveredSteer? = null
         try {
             if (intent != null) submitActive(target, id, text, intent)?.let { return it }
             if (waiter == null) return SteerSubmission.NotActive(id, target)
-            val ticket = recipient?.let { NativeReceipt.issue() }
+            val ticket = recipient?.ticket
             val recorded = recordHanded(id, target, digest, aliases, ticket = ticket)
             if (recorded is SteerSubmission.Handed) {
                 if (onReceipt != null) {

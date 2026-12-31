@@ -887,7 +887,7 @@ internal class DesktopGeminiDoorContinuityTest : GeminiTransportFixture() {
     }
 }
 
-internal abstract class GeminiTransportFixture {
+internal abstract class GeminiTransportFixture protected constructor() {
     @TempDir
     lateinit var tempDir: Path
     private var launch = 0

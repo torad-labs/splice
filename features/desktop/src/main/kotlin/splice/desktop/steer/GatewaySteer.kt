@@ -19,6 +19,8 @@ public data class SteerIntent(
 ) {
     internal val withdraw: Boolean get() = priority == "withdraw"
 
+    internal fun recipient(paths: SignedSteerPaths?, target: String) = NativeRecipient(paths, target, session)
+
     internal fun valid(verifier: SignedSteerVerifier, target: String, id: String, text: String): Boolean =
         session.isNotBlank() && priority in setOf("next", "now", "withdraw") &&
             verifier.verifyFields(listOf("splice-cowork/v2", target, session, id, text, priority), signature)

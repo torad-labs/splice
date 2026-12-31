@@ -187,7 +187,12 @@ routes the old aggregate served; the full set is whatever the mounts under
   `next` waits for the prompt boundary. `now` promotes that ID and can interrupt the blocking prompt.
   `withdraw` cancels only input still pending before the provider claims it. Read `GET /api/desktop/steer/{id}`.
   A `gateway: true` claim stays with the provider. Only `entered` confirms delivery. Reconcile pending
-  or uncertain writes by ID without submitting to another route.
+  or uncertain writes by ID without submitting to another route. Multiple active owners return HTTP 409
+  with `status: "ambiguous"` and `gateway: true`. No message is claimed. Keep the signed input pending
+  until ownership resolves. No native poll may receive that input or a Stop during ambiguity.
+  With no gateway owner, the signed v2 fallback requires the exact CLI session and a poll from the registered
+  process in the target chat. Its opaque `native:` receipt ID is specific to this handoff. Echo it unchanged
+  on the receipt hook. Continue to use the original public ID for status and retries.
 - **Native Stop for a Project or Cowork chat.** The bridge uses the management key for
   `POST /api/desktop/project-control` with `{"action":"status","chat":{"space":"…","target":"local_…","session":"…"}}`.
   Use the current Project ID (empty string only for ordinary Cowork), full Desktop ID and exact CLI UUID.

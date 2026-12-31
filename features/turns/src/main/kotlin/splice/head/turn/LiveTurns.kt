@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.client.ClientNotes
 import splice.core.head.HeldSaying
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
@@ -289,6 +290,8 @@ public class LiveTurns(
 /** Desktop retries may omit a trailing environment marker or just the final system item's
  *  per-turn output_config. Keep instructions and all other fields in the replay identity. */
 internal object MessagesHash {
+    private val notes = ClientNotes()
+
     fun of(request: JsonObject, requestedModel: String? = null): String? {
         val messages = request["messages"] ?: return null
         val desktop = (requestedModel ?: JsonScalars.str(request, "model"))?.startsWith("claude-antigravity--") == true
@@ -300,8 +303,24 @@ internal object MessagesHash {
      *  Neither transport nor top-level output_config changes the prompt. Reuse the large transcript digest. */
     fun forResend(request: JsonObject, messagesHash: String?): String? {
         if (messagesHash == null) return null
-        val system = request["system"] ?: return messagesHash
+        val system = stableSystem(request["system"]) ?: return messagesHash
         return digest(JsonArray(listOf(JsonPrimitive(messagesHash), system)))
+    }
+
+    private fun stableSystem(system: JsonElement?): JsonElement? = when {
+        system is JsonArray -> JsonArray(system.mapNotNull(::stableBlock)).takeIf { it.isNotEmpty() }
+        system is JsonPrimitive && system.isString ->
+            notes.withoutAttribution(system.content).takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) }
+        else -> system
+    }
+
+    private fun stableBlock(block: JsonElement): JsonElement? {
+        if (block !is JsonObject || JsonScalars.str(block, "type") != "text") return block
+        val text = JsonScalars.str(block, "text") ?: return block
+        val remaining = notes.withoutAttribution(text)
+        if (remaining == text) return block
+        if (remaining.isEmpty() && block.keys.all { it == "type" || it == "text" }) return null
+        return JsonObject(block + ("text" to JsonPrimitive(remaining)))
     }
 
     private fun digest(hashed: JsonElement): String {

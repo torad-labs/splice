@@ -75,12 +75,27 @@ internal class PromptUsage {
         private set
 
     fun finish(result: DoorAgyTurnResult.Completed) {
+        finish(
+            result.inputTokens.takeIf { result.measuredInput },
+            result.outputTokens.takeIf { result.measuredOutput },
+            result.cachedReadTokens,
+            result.cachedWriteTokens,
+        )
+    }
+
+    /** Cancellation can have terminal counters even when it does not yield a completed answer. */
+    fun finishDrain(usage: JsonObject?) {
+        val end = decoder.read(usage ?: return)
+        finish(end.input, end.output, end.read, end.write)
+    }
+
+    private fun finish(input: Long?, output: Long?, read: Long?, write: Long?) {
         val before = observed
         observed = PromptCounts(
-            result.inputTokens.takeIf { result.measuredInput } ?: before?.input,
-            result.outputTokens.takeIf { result.measuredOutput } ?: before?.output,
-            result.cachedReadTokens ?: before?.read,
-            result.cachedWriteTokens ?: before?.write,
+            input ?: before?.input,
+            output ?: before?.output,
+            read ?: before?.read,
+            write ?: before?.write,
             null,
         )
     }

@@ -155,7 +155,7 @@ internal class DoorAgySession(
         journal.finish(ask.trailingToolResults)
         val replayed = journal.replay(ask)
         pages.bind(replayed.transcript)
-        val wire = opener.prepareWire(replayed, fresh)
+        val wire = opener.prepareWire(if (fresh) replayed.withHistoryImages() else replayed, fresh)
         if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire)
         val prepared = pages.prepare(wire, fresh, opener.canPage())
         if (pages.indexed) resume.usedRecords()
@@ -280,6 +280,7 @@ internal class DoorAgySession(
     }
 
     private fun finishCancelled(ask: DoorAgyAsk, driver: PromptDriver?, mailbox: PromptMailbox?) {
+        if (driver != null) state.report(driver.active)
         if (driver?.cancelled == true && !pages.unread()) {
             state.cancelled(ask, driver.answer, driver.interruptedAt)
         } else {
@@ -315,6 +316,7 @@ internal class DoorAgySession(
         }
         // Expiry may win after dispatch. Never turn a missed callback into another prompt.
         val delivered = bridge.deliverResults(paused.mailbox, ask, journal) {
+            journal.offered(ask.tools)
             opener.offer(ask.tools)
             opener.updateContext(ask)
         }

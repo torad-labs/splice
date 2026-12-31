@@ -12,6 +12,7 @@ internal data class ActivePrompt(
     val id: Long,
     val mailbox: PromptMailbox,
     val attempts: PromptAttempts = PromptAttempts(),
+    val effectStart: Map<String, Int> = emptyMap(),
 ) {
     val usage = PromptUsage()
 }

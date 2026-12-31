@@ -43,9 +43,10 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
         if (!pages.unread()) input?.settle(DoorInputResult.ENTERED)
     }
 
-    fun drained(reply: JsonObject, crossing: Boolean, input: DoorInput?): Boolean {
+    fun drained(reply: JsonObject, crossing: Boolean, input: DoorInput?, usage: PromptUsage): Boolean {
         val result = AcpDispatch().result(reply)
         if (result.failure != null) return false
+        usage.finishDrain(result.usage)
         if (result.stopReason == "cancelled") return true
         if (!crossing) return false
         val terminal = DoorPromptReply.read(reply, 0, OUTPUT_UNREPORTED)
@@ -100,7 +101,12 @@ internal class PromptDriver(
                 said.append(notice)
                 sink.onText(notice)
             }
-            return stepLoop()
+            val result = stepLoop()
+            // EOF and a closed bridge can end the last attempt without an ACP reply.
+            if (result is DoorAgyTurnResult.Failed && !active.attempts.canRecover) {
+                return result.copy(recoverySpent = true)
+            }
+            return result
         } catch (cancelled: CancellationException) {
             cancelOnDisconnect()
             throw cancelled
@@ -251,7 +257,7 @@ internal class PromptDriver(
             return DoorAgyTurnResult.Failed(PROMPT_REJECTED_MSG)
         }
         state.report(active)
-        active = ActivePrompt(id, fresh, PromptAttempts(correction = true))
+        active = ActivePrompt(id, fresh, PromptAttempts(correction = true), tools.journal.checkpoint())
         if (!state.publishPrompt(active)) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
         internalWork = false
@@ -270,11 +276,14 @@ internal class PromptDriver(
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message, agy.id)) {
                 is AcpIncoming.Answer -> if (incoming.id == active.id) {
-                    return tools.drained(incoming.message, crossing, input)
+                    return tools.drained(incoming.message, crossing, input, active.usage)
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
-                is AcpIncoming.Update, AcpIncoming.Ignore -> Unit
+                is AcpIncoming.Update -> if (acp.sessionUpdate(incoming.update) == "usage_update") {
+                    active.usage.observe(incoming.update, acp.usageUsed(incoming.update))
+                }
+                AcpIncoming.Ignore -> Unit
             }
         }
         return false
@@ -353,9 +362,6 @@ internal class PromptDriver(
 
     private suspend fun resumeOrFinish(result: DoorAgyTurnResult): DoorAgyTurnResult? {
         if (result !is DoorAgyTurnResult.Completed) {
-            if (result is DoorAgyTurnResult.Failed && !active.attempts.canRecover) {
-                return result.copy(recoverySpent = true)
-            }
             return if (DoorPromptReply.isBroken(result) && goOn()) null else result
         }
         if (tools.pages.unread()) return continueParts()
@@ -401,7 +407,7 @@ internal class PromptDriver(
         if (recovery && !active.attempts.canRecover) return false
         tools.throttle.begin()
         val next = agy.prompt(content) ?: return false
-        if (recovery) tools.journal.rewindForRecovery()
+        if (recovery) tools.journal.rewindForRecovery(active.effectStart)
         active.attempts.advance(active.usage.observed, reason)
         active = active.copy(id = next)
         return state.publishPrompt(active)

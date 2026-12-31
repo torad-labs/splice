@@ -25,16 +25,21 @@ does Splice schedule a continuation in the same chat and show the delay. Steerin
 available throughout. The notices stay out of the answer and the model's history. Splice suppresses agy's
 standalone quota warning only when a matching terminal rate limit confirms it was a diagnostic.
 
-A turn gets three continuations, after 30 seconds, 2 minutes and 8 minutes. Each wait is shorter than the
-900 seconds after which Claude Code gives up on a quiet reply and sends the turn again. If Google still
-limits the fourth prompt, the turn ends saying antigravity reached its limit, as a failure Claude Code
-does not send again. The person's next message starts over. A request that asks for its reply whole
-cannot show a notice, so it ends that way at the first terminal rate limit, and its prompt is cancelled
-when its connection closes.
+One user prompt gets up to three automatic recoveries in total. A broken generation and a terminal
+rate limit both spend that allowance. Rate-limit waits are 30 seconds, 2 minutes and 8 minutes.
+A Desktop tool callback keeps the current allowance. Delivering another page of new input spends
+no retry. A new correction gets its own allowance. When recovery runs out, Splice reports the
+failure without inviting Claude Code to start another cycle. The person can still send again.
+A request for a whole reply cannot show progress and ends at the first terminal rate limit.
 
-Any other door failure that Claude Code answers by sending the turn again reaches a new agy session
-with the whole chat replayed. If the same request of the same session fails that way again within an
-hour, the turn ends as a failure Claude Code does not send again.
+For failures that allow Claude Code to resend, the ledger remembers the conversation and request
+for up to an hour. Streaming and whole replies use the same identity. A successful retry retires
+only the failure it observed. A second failure can end automatic retries without blocking a new send.
+
+The gateway usage line counts ACP prompt submissions, rate-limit retries, model continuations,
+input pages and submissions without measured input. It sums the latest observed counters once per
+submission. Input includes cache reads. These counters cannot see Google's internal retries or
+translate a turn into a subscription percentage.
 
 After compaction, DoorConversation separates speakers from environment entries once. User blocks
 and tool results supply the input. An assistant prefix requests continuation. Only these speakers

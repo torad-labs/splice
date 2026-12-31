@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal data class ReceiptKey(val scope: String, val id: String, val prefix: List<String>)
 
 /** A steer after a lost callback starts a different turn. Locate the unacknowledged receipts by
- * conversation and tool surface, but only inherit them on the same branch of the same transcript.
+ * conversation, but only inherit them on the same branch of the same transcript.
  * Persistent owners publish just the original turn digest and prefix, never a caller-provided path.
  * Engines without persistent storage keep the outstanding entries for the life of the engine. */
 internal class DoorReceiptRecovery(root: Path? = null) {
@@ -30,7 +30,13 @@ internal class DoorReceiptRecovery(root: Path? = null) {
         val records: Map<String, JsonObject>,
     )
 
-    fun key(ask: DoorAgyAsk): ReceiptKey = forTools(ask, DoorToolSurface(ask.tools).contracts())
+    // Tool declarations can change between dispatch and callback. The individual receipt
+    // determines whether its output is compatible, never whether its intent is visible.
+    fun key(ask: DoorAgyAsk): ReceiptKey = ReceiptKey(
+        digests.of(listOf("effects-v2", ask.conversationKey)),
+        digests.of(listOf("effects-v2", ask.conversationKey, ask.turnRoot)),
+        ask.transcript.said,
+    )
 
     private fun forTools(ask: DoorAgyAsk, definitions: List<AnthropicToolDef>): ReceiptKey {
         val tools = definitions.map { it.toString() }
@@ -41,15 +47,19 @@ internal class DoorReceiptRecovery(root: Path? = null) {
 
     fun file(key: ReceiptKey): Path? = directory?.resolve("${key.id}.json")
 
-    /** Old digests included descriptions. Only migrate a matching receipt or a pending ancestor
-     * on this branch. Never infer a tool contract from a name and arguments alone. */
-    fun legacy(ask: DoorAgyAsk, current: ReceiptKey): ReceiptKey? {
+    /** Older journals keyed the whole declared surface, with or without documentation.
+     * Only accept a matching digest. A prefix alone cannot prove conversation ownership. */
+    fun legacy(ask: DoorAgyAsk): ReceiptKey? {
         if (directory == null) return null
-        val key = forTools(ask, ask.tools)
-        if (key == current) return null
-        if (Files.exists(checkNotNull(file(key)))) return key
-        val prior = readMarker(key.scope) ?: return null
-        return key.copy(id = checkedTurn(key, prior)).takeIf { key.prefix.take(prior.prefix.size) == prior.prefix }
+        val keys = listOf(forTools(ask, DoorToolSurface(ask.tools).contracts()), forTools(ask, ask.tools)).distinct()
+        keys.firstOrNull { Files.exists(checkNotNull(file(it))) }?.let { return it }
+        for (key in keys) {
+            val prior = readMarker(key.scope) ?: continue
+            if (key.prefix.take(prior.prefix.size) == prior.prefix) {
+                return key.copy(id = checkedTurn(key, prior))
+            }
+        }
+        return null
     }
 
     private fun checkedTurn(key: ReceiptKey, earlier: Outstanding): String {

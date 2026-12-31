@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.client.ClientNotes
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.util.UUID
@@ -26,16 +27,28 @@ internal data class DoorAgyAsk(
 ) {
     val turnRoot: String get() = transcript.turnRoot
 
+    /** Opening history is text on the hook. Carry its user images as ACP blocks alongside
+     * the new input. The active history excludes both the archive and the current user message. */
+    fun withHistoryImages(): DoorAgyAsk {
+        val reader = DoorToolResults()
+        val images = transcript.earlier.filter { JsonScalars.str(it, ASK_ROLE) == ASK_USER }
+            .flatMap { reader.images(it[ASK_CONTENT]) }
+        if (images.isEmpty()) return this
+        val input = when (val content = latestUserContent) {
+            is JsonArray -> content
+            is JsonObject -> listOf(content)
+            is JsonPrimitive -> listOf(DoorToolRpc.text(content.content))
+        }
+        return copy(latestUserContent = JsonArray(images + input))
+    }
+
     /** A repeated callback cannot answer an already settled call. */
     fun pendingResults(ids: Set<String>): List<BridgedToolResult> =
         trailingToolResults.distinctBy { it.toolUseId }.filter { it.toolUseId in ids }
 }
 
 internal object DoorAgyRequestParser {
-    private val attribution = Regex(
-        """^x-anthropic-billing-header: cc_version=[^;\s]+; cc_entrypoint=[^;\s]+;""" +
-            """(?: [a-z_]+=[^;\s]+;)*[ \t]*(?:\r?\n|$)""",
-    )
+    private val clientNotes = ClientNotes()
     private val digests = DoorDigests()
     private val annotations = DoorNotes()
     private val toolResults = DoorToolResults()
@@ -80,7 +93,7 @@ internal object DoorAgyRequestParser {
     }
 
     // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
-    private fun instructions(text: String): String = text.trim().replaceFirst(attribution, "").trim()
+    private fun instructions(text: String): String = clientNotes.withoutAttribution(text.trim()).trim()
 
     private fun parseSystemPrompt(raw: JsonElement?): String? = when (raw) {
         is JsonPrimitive -> JsonScalars.str(raw)?.let(::instructions)?.takeIf { it.isNotEmpty() }

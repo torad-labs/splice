@@ -149,13 +149,16 @@ internal class DoorPickerRowsTest {
         )
         val routing = DoorRouting()
         val first = ask("work--team-large")
-        assertEquals("work", routing.of(lineup, first, null, named = true)?.provider?.key)
+        val initial = checkNotNull(routing.of(lineup, first, null, named = true))
+        assertEquals("work", initial.provider.key)
+        routing.remember(null, first, initial)
         val discovered = DoorCatalog(lineup.catalogued(tmp)).discovery().getValue("data").jsonArray
         val opus = discovered.map { it.jsonObject.getValue("id").jsonPrimitive.content }
             .single { it == "claude-opus-5-5" }
         val selected = ask(opus)
         val routed = checkNotNull(routing.of(lineup, selected, null, named = true))
         assertEquals("claude", routed.provider.key)
+        routing.remember(null, selected, routed)
         assertEquals("claude-opus-5-5", routed.upstream)
         assertEquals(
             """{"model":"claude-opus-5-5","output_config":{"effort":"high"}}""",
@@ -173,7 +176,10 @@ internal class DoorPickerRowsTest {
         val asked = mapOf("claude-opus-5-5" to "m-big", "claude-sonnet-5-5" to "m-mid", "claude-haiku-4-5" to "m-small")
         // Held: the session named the provider's selector first.
         val held = DoorRouting()
-        assertEquals("realinfer", held.of(lineup, ask("realinfer--m-big"), null, named = true)?.provider?.key)
+        val opening = ask("realinfer--m-big")
+        val initial = checkNotNull(held.of(lineup, opening, null, named = true))
+        assertEquals("realinfer", initial.provider.key)
+        held.remember(null, opening, initial)
         for ((claude, upstream) in asked) {
             val routed = held.of(lineup, ask(claude), null, named = true)
             assertEquals("realinfer" to upstream, routed?.let { it.provider.key to it.upstream }, claude)

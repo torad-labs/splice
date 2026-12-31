@@ -7,6 +7,8 @@ package splice.provider.antigravity.door
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
@@ -120,6 +122,7 @@ internal class DoorToolBridge(
     }
 
     val contextReady: Boolean get() = registry.contextReady
+    val pendingContext: Deferred<Unit>? get() = registry.pendingContext
 
     fun installHook(folder: Path) {
         systemHook.install(folder, port, tokenHex)
@@ -265,6 +268,7 @@ internal class DoorToolBridge(
 private class PromptRegistry(private val hook: DoorSystemHook) {
     private val stateLock = Any()
     private var activePrompt: PromptMailbox? = null
+    private var confirmation: CompletableDeferred<Unit>? = null
     private var waitingForHook: DoorToolJournal? = null
     private val pending = HashMap<String, PendingCall>()
     private var closed = false
@@ -275,11 +279,20 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
 
     val contextReady: Boolean get() = synchronized(stateLock) { hook.complete }
 
+    // Subscribe under the same lock as the last ACK so it cannot race past the reader.
+    val pendingContext: Deferred<Unit>?
+        get() = synchronized(stateLock) {
+            if (hook.complete) null else confirmation ?: CompletableDeferred<Unit>().also { confirmation = it }
+        }
+
     fun invocation(query: String?): String? = synchronized(stateLock) {
         val body = hook.handle(query)
         if (hook.complete) {
             waitingForHook?.markMessagesSupplied()
             waitingForHook = null
+            val ready = confirmation
+            confirmation = null
+            ready?.complete(Unit)
         }
         body
     }
@@ -392,6 +405,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             closed = true
             activePrompt?.closeChannel()
             waitingForHook = null
+            confirmation = null
             hook.clear()
             activePrompt = null
             val entries = pending.entries.map { it.key to it.value.future }
@@ -406,6 +420,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         if (activePrompt === mailbox) {
             activePrompt = null
             waitingForHook = null
+            confirmation = null
             hook.clear()
         }
         mailbox.closeChannel()

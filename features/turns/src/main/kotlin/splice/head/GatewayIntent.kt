@@ -5,6 +5,7 @@ import io.ktor.http.HttpHeaders
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.AGENT_HEADER
+import splice.core.client.AgentConversationKey
 import splice.core.client.ClientVersionParser
 import splice.core.client.PARENT_AGENT_HEADER
 import splice.core.client.SESSION_HEADER
@@ -24,8 +25,20 @@ public class GatewayIntent(headers: Headers, body: JsonObject, public val counti
     public val session: String? = claims.singleOrNull()?.takeUnless { ambiguous }
     public val child: Boolean = headers.contains(AGENT_HEADER) || headers.contains(PARENT_AGENT_HEADER)
     public val review: Boolean = AutoModeReviewMarker.matchesRequest(body)
-    public val main: Boolean = !counting && !ambiguous && !child && !review && !ModelProbe().matches(body) &&
-        headers[GATHERS_FOR_HEADER].isNullOrBlank() && !AskedSilence().of(body) && !sideQuestion(headers, body)
+    internal val conversation: Boolean = !counting && !ambiguous && !review && !ModelProbe().matches(body) &&
+        headers[GATHERS_FOR_HEADER].isNullOrBlank() && !AskedSilence().suggestion(body) && !sideQuestion(headers, body)
+    public val main: Boolean = conversation && !child
+
+    // A child can pause for tools, but may never join the parent's mailbox or resend ledger.
+    internal val conversationId: String? = when {
+        !conversation -> null
+        !child -> session
+        else -> {
+            val agent = headers[AGENT_HEADER]?.takeIf(String::isNotBlank)
+            val owner = agent ?: "parent:" + headers[PARENT_AGENT_HEADER].orEmpty()
+            AgentConversationKey.of(session.orEmpty(), owner)
+        }
+    }
 
     // A normal Claude Code conversation can also have every tool disabled.
     private fun sideQuestion(headers: Headers, body: JsonObject): Boolean {

@@ -26,7 +26,7 @@ public class DirectToolSurface(
     private val active = asked?.let { resolver?.resolve(it) }
 
     /** A mode's session and its pooled bridge must agree even without a policy. */
-    public val sessionHint: String? = asked
+    public val sessionHint: String? = intent.conversationId
 
     /** Only the authenticated main Desktop exchange can carry a signed follow-up for this client. */
     public val desktopInput: Boolean
@@ -36,12 +36,12 @@ public class DirectToolSurface(
      *  taken for a re-send. */
     internal val scope: TurnScope
         get() = TurnScope(
-            sessionId = asked,
+            sessionId = sessionHint,
             // DoorRelay already replaced the selector in body with the upstream model.
-            messagesHash = asked?.let { MessagesHash.of(body, turn.read.asked) },
+            messagesHash = sessionHint?.let { MessagesHash.of(body, turn.read.asked) },
         )
 
-    public val auxiliary: Boolean get() = !intent.main
+    public val auxiliary: Boolean get() = !intent.conversation
 
     public suspend fun prepare(model: String, modes: DirectModes?): DirectOffer {
         if (conflict) return DirectOffer.Refused("Conflicting sessions for a tool-surface policy")

@@ -226,6 +226,23 @@ internal class DesktopGeminiTransportTest : GeminiTransportFixture() {
         }
 
     @Test
+    fun `four failed generations never ask the client for another automatic cycle and a deliberate retry works`() =
+        chat { desktop, agy ->
+            val request = listOf("Send the report")
+            val first = desktop.send(request, stream = false)
+            for (turn in 0..3) agy.givesUp(turn, 0, BROKEN)
+            assertEquals("", first.rest())
+            assertTrue(BROKEN in first.failure, first.failure)
+            assertFalse(first.status >= 500 || first.status == 429, "Claude Code will submit the whole turn again")
+            agy.archiveFirstPrompt()
+            agy.says(0, 0, "Recovered")
+            val retry = desktop.send(request)
+            agy.ends(0, 1)
+            assertEquals("Recovered", retry.rest())
+            assertEquals(listOf("message_stop"), retry.terminals)
+        }
+
+    @Test
     fun `a rate limit cannot start another retry cycle after three model continuations`() {
         chat(tempDir, waits = listOf(20.milliseconds)) { desktop, agy ->
             val reply = desktop.send(listOf("Which build is live?"))

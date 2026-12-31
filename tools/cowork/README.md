@@ -161,6 +161,28 @@ once when a route is available. It does not authorize replacing a draft or
 answering a different chat or request. `phone-at-rest` in `splice-cowork features`
 identifies the split between working and resting delivery.
 
+### Forward a signed priority
+
+Check for `signed-steer` in `splice-cowork features`. In addition to the original
+`text` and `signature`, supply the signed `session`, `priority`, `gatewaySignature`
+and, for v3, the original `gatewayTurn` on stdin. Use the
+[gateway signature format](../../docs/specs/gateway-contracts.md) and the full
+local chat ID. Use v3 for a new integration. It identifies the exact turn that
+may be interrupted. A v2 signature identifies only the session.
+
+The command forwards one signed operation per invocation, even during a tool
+pause. To promote an existing `next`, keep the message ID, text, target and
+session. Sign `now` for the turn shown at the press. On a lost response,
+retry that exact envelope. `--now` alone carries no gateway authority.
+The response reports `delivery` and any `gateway` and `effect` fields.
+A handoff or interruption does not prove entry. Read the receipt by ID.
+A confirmed miss or inactive route permits a separate signed window request.
+The command never turns an uncertain gateway operation into a window paste.
+
+For legacy native sends, a bridge restart resumes a handed attempt by
+checking its receipt. A failed status read repeats only the read.
+An open question keeps a rejected send pending until the question clears.
+
 ## Signed Torad Code replies
 
 Only the signed-in bridge should sign, after authenticating the owner.

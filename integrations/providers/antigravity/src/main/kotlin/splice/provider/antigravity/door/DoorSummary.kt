@@ -14,7 +14,8 @@ internal object DoorSummary {
     private const val CLOSE = "\n</available_skills>"
 
     fun matches(turn: DoorTurnScope, ask: DoorAgyAsk): Boolean {
-        if (!turn.compaction || !turn.desktopInput || turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
+        if (!turn.compaction || !turn.desktopInput) return false
+        if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
         val text = JsonScalars.str(ask.latestUserContent) ?: return false
         return text.startsWith(START) && text.endsWith(END)
     }
@@ -27,14 +28,19 @@ internal object DoorSummary {
         val blocks = request["system"] as? JsonArray ?: return ask
         val block = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, ASK_TEXT)?.trim() }
             .singleOrNull { it.startsWith("<skills>") && MENU in it } ?: return ask
+        val reduced = withoutMenu(block) ?: return ask
+        return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix.replaceFirst(block, reduced)))
+    }
+
+    private fun withoutMenu(block: String): String? {
         val start = block.indexOf(MENU)
         val end = block.indexOf(CLOSE)
-        if (end <= start || block.lastIndexOf(MENU) != start || block.lastIndexOf(CLOSE) != end) return ask
-        if (!block.substring(0, start).endsWith("</skills_instructions>\n")) return ask
+        if (end < start + MENU.length) return null
+        if (block.lastIndexOf(MENU) != start || block.lastIndexOf(CLOSE) != end) return null
+        if (!block.substring(0, start).endsWith("</skills_instructions>\n")) return null
         val entries = block.substring(start + MENU.length, end)
-        if (!entries.startsWith("<skill>\n") || !entries.endsWith("\n</skill>")) return ask
-        val reduced = block.removeRange(start, end + CLOSE.length)
-        return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix.replaceFirst(block, reduced)))
+        if (!entries.startsWith("<skill>\n") || !entries.endsWith("\n</skill>")) return null
+        return block.removeRange(start, end + CLOSE.length)
     }
 }
 

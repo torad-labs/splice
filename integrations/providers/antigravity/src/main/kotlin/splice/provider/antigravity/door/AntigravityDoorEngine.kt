@@ -181,8 +181,10 @@ public class AntigravityDoorEngine(
                 DoorSummary.matches(turn, ask) -> {
                     val summary = ask.copy(tools = emptyList())
                     val owner = reserveSummary(turn, ask, summary)
-                    if (owner == null) serveAuxiliary(DoorSummary.cold(request, summary), respond)
-                    else drive(owner, summary, respond)
+                    when (owner) {
+                        null -> serveAuxiliary(DoorSummary.cold(request, summary), respond)
+                        else -> drive(owner, summary, respond)
+                    }
                 }
                 turn.compaction || turn.auxiliary -> serveAuxiliary(ask, respond)
                 else -> serveReserved(ask, respond)
@@ -195,11 +197,10 @@ public class AntigravityDoorEngine(
     private fun reserveSummary(turn: DoorTurnScope, ask: DoorAgyAsk, summary: DoorAgyAsk): PooledSession? =
         synchronized(poolLock) {
             val entry = sessions[ask.conversationKey] ?: return null
-            if (closed || !entry.idle || entry.isDisposable()) return null
-            if (!entry.session.canSummarize(turn.sessionHint, ask)) return null
+            if (!entry.idle || entry.isDisposable()) return null
+            if (!entry.session.reserveSummary(turn.sessionHint, ask, summary)) return null
             entry.inFlight = 1
             entry.retired = true
-            entry.session.reserveSummary(summary)
             entry
         }
 

@@ -62,16 +62,15 @@ internal class DoorAgySession(
         steer = CompletableDeferred()
     }
 
-    fun canSummarize(client: String?, ask: DoorAgyAsk): Boolean {
+    fun reserveSummary(client: String?, ask: DoorAgyAsk, summary: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
-        return snapshot.session != null && !snapshot.ended && snapshot.activePrompt == null &&
-            completed?.matches(client, ask) == true && ask.transcript.continues(snapshot.heard)
-    }
-
-    fun reserveSummary(ask: DoorAgyAsk) {
-        reserved(ask)
+        if (snapshot.session == null || snapshot.activePrompt != null) return false
+        if (snapshot.ended || completed?.matches(client, ask) != true) return false
+        if (!ask.transcript.continues(snapshot.heard)) return false
+        reserved(summary)
         summarizing = true
         journal = DoorToolJournal(null)
+        return true
     }
 
     fun responseFinished() = state.responseFinished()

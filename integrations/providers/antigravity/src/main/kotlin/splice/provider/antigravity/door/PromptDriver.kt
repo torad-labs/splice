@@ -109,9 +109,17 @@ internal class PromptDriver(
     suspend fun untilCallback(returning: CompletableDeferred<Unit>) {
         val port = input ?: return
         while (!state.isClosed() && !returning.isCompleted) {
-            if (paused.failed) return
             if (paused.held) {
-                if (!port.awaitForce(returning)) return
+                val forced = withTimeoutOrNull(CALLBACK_RETENTION) {
+                    if (paused.failed) {
+                        returning.await()
+                        false
+                    } else {
+                        port.awaitForce(returning)
+                    }
+                }
+                if (forced == null) state.markDead()
+                if (forced != true) return
                 paused.supersede()
             } else {
                 nextStep(returning)?.let { paused.accept(it) }
@@ -125,7 +133,14 @@ internal class PromptDriver(
             set(value) {
                 field = value
                 when (value) {
-                    is DoorAgyTurnResult.Completed -> state.pausedCorrection("completed")
+                    is DoorAgyTurnResult.Completed -> {
+                        val pause = sink as? DesktopToolPause
+                        if (pause != null && input != null && value.finalAnswer) {
+                            val calls = bridge.outstanding(pause.original.mailbox).toSet()
+                            tools.journal.answered(input.session, calls, pause.output.answer())
+                        }
+                        state.pausedCorrection("completed")
+                    }
                     is DoorAgyTurnResult.Failed -> {
                         input?.settle(DoorInputResult.UNKNOWN)
                         if (value.quotaReset == null) input?.close()
@@ -169,7 +184,11 @@ internal class PromptDriver(
 
         suspend fun result(): DoorAgyTurnResult? = when (val ended = terminal) {
             is DoorAgyTurnResult.Completed -> resumeOrFinish(ended)
-            is DoorAgyTurnResult.Failed, null -> ended
+            is DoorAgyTurnResult.Failed -> {
+                if (ended.quotaReset != null && input?.interrupt()?.isCompleted == true) supersede()
+                terminal
+            }
+            null -> null
         }
     }
 
@@ -334,6 +353,7 @@ internal class PromptDriver(
     }
 
     private suspend fun replacePrompt(port: DoorInput, content: JsonElement): DoorAgyTurnResult? {
+        tools.journal.forgetAnswer()
         val fresh = bridge.openPrompt()
         if (fresh == null) {
             port.settle(DoorInputResult.MISSED)
@@ -569,3 +589,6 @@ private const val STILL_LIMITED_MSG = "Gemini is still limiting requests"
 
 // why: give a cancelled ACP prompt two seconds to yield its terminal record before retiring an unresponsive owner.
 private const val CANCEL_ACK_MS = 2_000L
+
+// why: a detached Desktop callback may never arrive. Completed text is in the private tool journal.
+private val CALLBACK_RETENTION = 600.seconds

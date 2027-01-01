@@ -75,7 +75,35 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         published = true
     }
 
+    /** Only a completed answer can outlive its reader. Bind it to the authenticated
+     * client and the exact Desktop calls, even if the pending marker follows a new turn. */
+    fun answered(client: String, ids: Set<String>, text: String) {
+        if (ids.isEmpty() || text.isEmpty()) return
+        records[ANSWER] = buildJsonObject {
+            put("owner", digests.of(listOf(client)))
+            put("calls", JsonArray(ids.map { JsonPrimitive(it) }))
+            put("text", text)
+        }
+        save()
+    }
+
+    fun recovered(ask: DoorAgyAsk): String? {
+        val saved = records[ANSWER] ?: return null
+        val client = ask.clientSession ?: return null
+        if (JsonScalars.str(saved, "owner") != digests.of(listOf(client))) return null
+        val calls = (saved["calls"] as? JsonArray)?.map { JsonScalars.str(it) } ?: return null
+        val returned = ask.trailingToolResults
+        if (returned.isEmpty() || returned.any { it.toolUseId !in calls }) return null
+        if (records.values.any { pending(it) && JsonScalars.str(it, "id") in calls }) return ""
+        return JsonScalars.str(saved, "text")
+    }
+
+    fun forgetAnswer() {
+        if (records.remove(ANSWER) != null) save()
+    }
+
     fun settled() {
+        forgetAnswer()
         if (published) current?.let(recovery::settled)
         published = false
     }
@@ -229,3 +257,5 @@ private const val STEER = "Additional user messages received while the tool was 
 
 private const val CONTRACT = "contract"
 private const val RESULT_KEY = "result"
+
+private const val ANSWER = "paused-answer"

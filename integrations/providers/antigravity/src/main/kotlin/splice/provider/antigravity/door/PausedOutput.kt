@@ -49,14 +49,25 @@ internal class PausedOutput : AutoCloseable {
         memory.reset()
     }
 
+    private inline fun visit(consume: (Kind, String) -> Unit) {
+        val source = file?.let { Channels.newInputStream(it.position(0)) }
+            ?: ByteArrayInputStream(memory.toByteArray())
+        val input = DataInputStream(source)
+        repeat(count) {
+            val kind = Kind.entries[input.readUnsignedByte()]
+            val bytes = ByteArray(input.readInt()).also(input::readFully)
+            consume(kind, bytes.decodeToString())
+        }
+    }
+
+    @Synchronized
+    fun answer(): String = buildString {
+        if (!closed) visit { kind, text -> if (kind == Kind.TEXT) append(text) }
+    }
+
     suspend fun replay(sink: DoorAgySink, said: StringBuilder) {
         use {
-            val source = file?.let { Channels.newInputStream(it.position(0)) }
-                ?: ByteArrayInputStream(memory.toByteArray())
-            val input = DataInputStream(source)
-            repeat(count) {
-                val kind = Kind.entries[input.readUnsignedByte()]
-                val text = ByteArray(input.readInt()).also(input::readFully).decodeToString()
+            visit { kind, text ->
                 when (kind) {
                     Kind.TEXT -> {
                         said.append(text)

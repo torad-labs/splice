@@ -36,6 +36,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** One Anthropic custom tool definition exposed to agy as an MCP tool. */
@@ -119,6 +120,7 @@ internal class DoorToolBridge(
             isDaemon = true
         }
     }
+    private val exchanges = AtomicInteger()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext(MCP_WIRE_PREFIX, ::handle)
         executor = this@DoorToolBridge.executor
@@ -193,11 +195,13 @@ internal class DoorToolBridge(
 
     override fun close() {
         if (!registry.close()) return
-        server.stop(0)
+        // Resolving a tool future wakes the HTTP writer. Let it finish before closing its socket.
+        server.stop(if (exchanges.get() == 0) 0 else DRAIN_SECONDS)
         executor.shutdownNow()
     }
 
     private fun handle(exchange: HttpExchange) {
+        exchanges.incrementAndGet()
         try {
             val serverName = wire.validate(exchange) ?: return
             if (serverName == DOOR_HOOK_SERVER) {
@@ -216,6 +220,7 @@ internal class DoorToolBridge(
             }
         } finally {
             exchange.close()
+            exchanges.decrementAndGet()
         }
     }
 
@@ -540,3 +545,6 @@ private const val TOOL_ID_CHARS = 24
 
 // why: bounds how long a paused loopback MCP tool call waits for Desktop Chat to return a tool_result.
 private const val TOOL_WAIT_SECONDS = 300L
+
+// why: a loopback writer can finish an acknowledged tool result without blocking shutdown indefinitely.
+private const val DRAIN_SECONDS = 1

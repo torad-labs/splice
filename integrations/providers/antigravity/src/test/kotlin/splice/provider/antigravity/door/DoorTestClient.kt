@@ -30,7 +30,10 @@ internal fun invocation(client: HttpClient, bridge: DoorToolBridge, part: Int = 
     return Json.parseToJsonElement(response.body()).jsonObject
 }
 
-internal fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: String, symbol: String): String {
+internal fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: String, symbol: String): String =
+    postToolCall(client, bridge, name, buildJsonObject { put("symbol", symbol) })
+
+internal fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: String, arguments: JsonObject): String {
     val spec = bridge.acpServerSpec()
     val url = spec.getValue("url").jsonPrimitive.content
     val auth = spec.getValue("headers").jsonArray.first().jsonObject.getValue("value").jsonPrimitive.content
@@ -40,7 +43,7 @@ internal fun postToolCall(client: HttpClient, bridge: DoorToolBridge, name: Stri
         put("method", "tools/call")
         putJsonObject("params") {
             put("name", name)
-            putJsonObject("arguments") { put("symbol", symbol) }
+            put("arguments", arguments)
         }
     }
     val req = HttpRequest.newBuilder(URI.create(url))

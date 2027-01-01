@@ -82,7 +82,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     private fun summaryOnly(blocks: List<String>) = chat { desktop, agy ->
         val request = desktop.sendMessages(messages(blocks), tools = tools)
         assertEquals(blocks, agy.given(0))
-        val catalog = agy.catalog().keys
+        val catalog = geminiCatalog(agy.opening()).keys
         agy.says(0, 0, "<summary>Still awaiting a report</summary>")
         agy.ends(0, 1)
         assertEquals("<summary>Still awaiting a report</summary>", request.rest())
@@ -96,12 +96,13 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             val history = messages(listOf(notice))
             val response = desktop.sendMessages(history, tools = tools)
             agy.given(0)
+            assertTrue(read in geminiCatalog(agy.opening()))
             val pending = async(Dispatchers.IO) { agy.callTool(read, arguments) }
             assertEquals("", response.rest())
             val call = response.readCall()
             val request = desktop.sendMessages(callback(history, call, compact), tools = tools)
             val given = agy.given(1).joinToString()
-            val catalog = agy.catalog().keys
+            val catalog = geminiCatalog(agy.opening()).keys
             agy.says(1, 0, "<summary>CEDAR</summary>")
             agy.ends(1, 1)
             assertEquals("<summary>CEDAR</summary>", request.rest())
@@ -125,6 +126,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             listOf("CEDAR", "BIRCH").forEachIndexed { index, code ->
                 val response = desktop.sendMessages(history, tools = tools)
                 agy.given(index)
+                assertTrue(read in geminiCatalog(agy.opening()))
                 val pending = async(Dispatchers.IO) { agy.callTool(read, arguments, index + 1) }
                 assertEquals("", response.rest())
                 val text = outcome.replace("CEDAR", code)
@@ -180,6 +182,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             var history = messages(listOf(notice))
             var response = desktop.sendMessages(history, tools = tools)
             agy.given(0)
+            assertTrue(read in geminiCatalog(agy.opening()))
             results.forEachIndexed { index, (name, args, text) ->
                 val offered = CompletableDeferred<Unit>()
                 val pending = async(Dispatchers.IO) {
@@ -228,6 +231,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             val history = messages(texts)
             val response = desktop.sendMessages(history, tools = tools)
             assertTrue(agy.given(0).joinToString().contains(texts.last()))
+            assertTrue(read in geminiCatalog(agy.opening()))
             val pending = async(Dispatchers.IO) { agy.callTool(read, args) }
             assertEquals("", response.rest())
             val call = response.readCall()

@@ -28,7 +28,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -1631,19 +1630,6 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 }
             }
         }
-    }
-
-    protected fun Agy.catalog(): Map<String, JsonElement> {
-        val spec = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
-        val auth = spec.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
-        val http = URI(spec.getValue("url").jsonPrimitive.content).toURL().openConnection() as HttpURLConnection
-        http.doOutput = true
-        http.setRequestProperty("Authorization", auth)
-        http.setRequestProperty("Content-Type", "application/json")
-        http.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".encodeToByteArray()) }
-        val result = Json.parseToJsonElement(http.inputStream.bufferedReader().use { it.readText() })
-        val entries = result.jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
-        return entries.associateBy { it.jsonObject.getValue("name").jsonPrimitive.content }
     }
 
     protected fun chat(talk: (Desktop, Agy) -> Unit) = chat(tempDir, talk = talk)

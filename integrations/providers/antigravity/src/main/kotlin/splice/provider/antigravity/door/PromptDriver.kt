@@ -136,7 +136,7 @@ internal class PromptDriver(
                     is DoorAgyTurnResult.Completed -> {
                         val pause = (sink as? DesktopToolPause)?.takeIf { value.finalAnswer }
                         if (pause != null && input != null) {
-                            val calls = bridge.outstanding(pause.original.mailbox).toSet()
+                            val calls = pause.original.mailbox.exposed
                             tools.journal.answered(input.session, calls, pause.output.answer())
                         }
                         state.pausedCorrection("completed")
@@ -353,7 +353,6 @@ internal class PromptDriver(
     }
 
     private suspend fun replacePrompt(port: DoorInput, content: JsonElement): DoorAgyTurnResult? {
-        tools.journal.forgetAnswer()
         val fresh = bridge.openPrompt()
         if (fresh == null) {
             port.settle(DoorInputResult.MISSED)

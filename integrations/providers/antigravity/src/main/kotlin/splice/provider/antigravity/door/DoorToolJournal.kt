@@ -95,12 +95,17 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         val returned = ask.trailingToolResults
         if (owner != digests.of(listOf(client)) || returned.isEmpty()) return null
         if (returned.any { it.toolUseId !in calls }) return null
+        finish(returned)
+        return delivery(ask, calls, checkNotNull(JsonScalars.str(saved, "text")))
+    }
+
+    private fun delivery(ask: DoorAgyAsk, calls: List<String>, text: String): RecoveredAnswer {
         val waiting = records.values.any { pending(it) && JsonScalars.str(it, "id") in calls }
         if (waiting && ask.besideResults.isNotEmpty()) {
             queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
         }
         val more = ask.besideResults.isNotEmpty() || pendingContent() != null
-        return RecoveredAnswer(checkNotNull(JsonScalars.str(saved, "text")), waiting, more)
+        return RecoveredAnswer(text, waiting, more)
     }
 
     inner class RecoveredAnswer(val text: String, private val waiting: Boolean, more: Boolean) {
@@ -118,7 +123,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         }
     }
 
-    fun forgetAnswer() {
+    private fun forgetAnswer() {
         if (records.remove(ANSWER) != null) save()
     }
 

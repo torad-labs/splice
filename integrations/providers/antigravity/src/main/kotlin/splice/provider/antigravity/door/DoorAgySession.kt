@@ -148,6 +148,8 @@ internal class DoorAgySession(
         if (snapshot.dead) return DoorAgyDispatch.Ready { DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) }
         val paused = toolPause?.original ?: snapshot.activePrompt
         if (paused != null) return dispatchPaused(ask, paused)
+        val recovered = opener.callback(ask, journal)
+        if (recovered != null && !recovered.needsPrompt) return recovered.deliver(state)
         val opened = opener.ensureOpen(ask)
         if (opened is DoorStep.Failed) {
             // A streaming response can render its error after the failed entry has been retired.
@@ -155,20 +157,12 @@ internal class DoorAgySession(
             return DoorAgyDispatch.Ready { result }
         }
         val fresh = state.snapshot().heard.isEmpty()
-        if (!fresh) journal.acknowledged()
-        journal.open(ask)
-        journal.finish(ask.trailingToolResults)
-        val recovered = journal.recovered(ask)
-        if (recovered != null && !recovered.needsPrompt) return recovered.deliver(state)
-        val replayed = journal.replay(ask)
-        pages.bind(replayed.transcript)
-        val wire = opener.prepareWire(if (fresh) replayed.withHistoryImages() else replayed, fresh)
-        val prepared = if (DoorPromptSize().overflow(wire, fresh) == null) {
-            wire
-        } else {
-            pages.prepare(wire, fresh, opener.canPage()).also { if (pages.indexed) resume.usedRecords() }
+        if (recovered == null) {
+            if (!fresh) journal.acknowledged()
+            journal.open(ask)
+            journal.finish(ask.trailingToolResults)
         }
-        return ready(prepared, prefix = recovered?.text)
+        return ready(opener.prepare(journal.replay(ask), fresh), prefix = recovered?.text)
     }
 
     private fun dispatchPaused(ask: DoorAgyAsk, paused: ActivePrompt): DoorAgyDispatch = when {
@@ -442,7 +436,25 @@ private class DoorSessionOpener(
 
     fun canPage(): Boolean = state.snapshot().mcpApplied
 
-    fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
+    /** Fence the old reader before consulting its checkpoint. A completed answer
+     * does not depend on a new process or a functioning provider login. */
+    suspend fun callback(ask: DoorAgyAsk, journal: DoorToolJournal): DoorToolJournal.RecoveredAnswer? {
+        if (ask.trailingToolResults.isEmpty() || state.snapshot().session != null) return null
+        child.owner.acquire(ask.conversationKey)
+        journal.open(ask)
+        return journal.recovered(ask)
+    }
+
+    fun prepare(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
+        pages.bind(ask.transcript)
+        val wire = prepareWire(if (fresh) ask.withHistoryImages() else ask, fresh)
+        if (DoorPromptSize().overflow(wire, fresh) == null) return wire
+        val prepared = pages.prepare(wire, fresh, canPage())
+        if (pages.indexed) resume.usedRecords()
+        return prepared
+    }
+
+    private fun prepareWire(ask: DoorAgyAsk, fresh: Boolean): DoorAgyAsk {
         if (!fresh) {
             updateContext(ask)
             return ask

@@ -82,6 +82,9 @@ internal class PromptMailbox {
     var detached = false
     val answered = mutableSetOf<String>()
     val desktop = mutableSetOf<String>()
+
+    // Only the ACP reader exposes calls. After interruption this batch is immutable.
+    val exposed = mutableSetOf<String>()
     val callbacks = mutableSetOf<String>()
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel
@@ -386,7 +389,9 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     fun offerToDesktop(mailbox: PromptMailbox, id: String): Boolean = synchronized(stateLock) {
-        pending[id]?.owner === mailbox && mailbox.desktop.add(id)
+        if (pending[id]?.owner !== mailbox) return@synchronized false
+        mailbox.exposed.add(id)
+        mailbox.desktop.add(id)
     }
 
     fun outstanding(mailbox: PromptMailbox): List<String> = synchronized(stateLock) {

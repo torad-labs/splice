@@ -1,8 +1,10 @@
 package splice.provider.antigravity.door
 
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -44,11 +46,11 @@ internal class DoorReportOverlapTest {
                     postToolCall(client, bridge, "mcp__session_info__send_message", target)
                 }
                 try {
-                    val send = mailbox.calls.receive()
+                    val send = receive(mailbox, assigning)
                     val reading = async(Dispatchers.IO) {
                         postToolCall(client, bridge, "mcp__session_info__read_transcript", target)
                     }
-                    val read = requireNotNull(journal.report?.latest(mailbox.calls.receive()))
+                    val read = requireNotNull(journal.report?.latest(receive(mailbox, reading)))
                     val results = overlap(journal, request, send, read)
                     bridge.supplyResults(mailbox, results)
                     assertTrue("Sent" in assigning.await())
@@ -58,6 +60,11 @@ internal class DoorReportOverlapTest {
                 }
             }
         }
+    }
+
+    private suspend fun receive(mailbox: PromptMailbox, reply: Deferred<String>): BridgedToolCall = select {
+        mailbox.calls.onReceive { it }
+        reply.onAwait { error("MCP returned before dispatch: $it") }
     }
 
     private fun overlap(

@@ -84,7 +84,8 @@ public class KeyApi(
             )
             person == null -> invalidOwner
             !deviceShape.matches(device) -> refused(
-                "device must be 1 to $DEVICE_LABEL_MAX lowercase letters, digits or hyphens, starting with a letter or digit",
+                "device must be 1 to $DEVICE_LABEL_MAX lowercase letters, digits or hyphens, " +
+                    "starting with a letter or digit",
             )
             expires != null && lifetime == null -> refused("expires must be a duration such as 12h, 30d or 8w")
             ServiceGrantReader.read(body) != GrantRequest.Valid(null) -> refused("a device key is not a service key")

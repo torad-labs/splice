@@ -58,6 +58,7 @@ internal object DoorAgyRequestParser {
     private val toolResults = DoorToolResults()
     private val handoff = DoorOpeningHandoff()
     private val reader = DoorConversationReader()
+    private val summary = DoorSummary()
 
     fun parse(
         request: JsonObject,
@@ -91,7 +92,7 @@ internal object DoorAgyRequestParser {
             conversationKey = deriveConversationKey(messages, turn.sessionHint, notesByTurn),
             trailingToolResults = results,
             besideResults = if (results.isEmpty()) emptyList() else extractBeside(content),
-            textOnlySummary = DoorSummary.matches(turn, conversation),
+            textOnlySummary = summary.matches(turn, conversation),
             latestUserContent = freshPromptContent(content, messages),
             clientSession = turn.sessionHint?.takeIf { turn.desktopInput && !turn.compaction && !turn.auxiliary },
         )

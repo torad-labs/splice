@@ -13,7 +13,7 @@ private const val DOOR_MENU_CLOSE = "\n</available_skills>"
 
 /** Only the explicit Desktop summarizer can finish an idle conversation. The ordinary
  * compaction classifier also recognizes quotes, other templates and system instructions. */
-internal object DoorSummary {
+internal class DoorSummary {
     fun matches(turn: DoorTurnScope, conversation: DoorConversation): Boolean {
         if (!turn.compaction || !turn.desktopInput) return false
         if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
@@ -21,6 +21,7 @@ internal object DoorSummary {
         val blocks = input as? JsonArray ?: return instruction(JsonScalars.strIfString(input))
         if (!instruction(text(blocks.lastOrNull() as? JsonObject))) return false
         val prefix = blocks.dropLast(1)
+        if (prefix.isEmpty()) return true
         return notice(prefix) || results(prefix, conversation)
     }
 
@@ -33,13 +34,12 @@ internal object DoorSummary {
     // Desktop adds one LF when joining a pending completion notice to its own summary request.
     private fun notice(prefix: List<JsonElement>): Boolean {
         val first = text(prefix.singleOrNull() as? JsonObject)
-        return first.endsWith('\n') && ThreadNotice.targets(first.dropLast(1)).isNotEmpty()
+        return first.endsWith('\n') && ThreadNotice().targets(first.dropLast(1)).isNotEmpty()
     }
 
     /** Match structured responses only against the immediately preceding assistant call(s).
      * A quoted tool result, human correction or arbitrary text must keep its normal tools. */
     private fun results(prefix: List<JsonElement>, conversation: DoorConversation): Boolean {
-        if (prefix.isEmpty()) return false
         val previous = conversation.dialogue.dropLast(1).lastOrNull() ?: return false
         if (JsonScalars.str(previous, ASK_ROLE) != ASK_ASSISTANT) return false
         val ids = (previous[ASK_CONTENT] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()

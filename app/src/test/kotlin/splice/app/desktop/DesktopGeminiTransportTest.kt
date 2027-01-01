@@ -2837,7 +2837,8 @@ internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
             assertEquals("", reply.rest())
             assertEquals(listOf("error"), reply.terminals)
             assertTrue("38m25s" in reply.failure, reply.failure)
-            agy.assertSingleOwner(1)
+            assertEquals(1, Files.readAllLines(agy.program.resolveSibling("owners")).size)
+            assertEquals(0, agy.cancellations())
         }
 
     @ParameterizedTest

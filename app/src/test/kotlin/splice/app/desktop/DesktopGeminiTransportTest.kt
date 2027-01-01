@@ -1332,6 +1332,34 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
     }
 
+    @Test
+    fun `after a quota notice another deliberate force can enter before Desktop returns`() {
+        val failed = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction failed" in it) failed.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                agy.says(1, 0, SPENT)
+                agy.ends(1, 1)
+                assertTrue(failed.await(20, TimeUnit.SECONDS))
+                receipt("unknown")
+                post(payload("now", turn(), "new-request", "Try once more"))
+                assertEquals(listOf("Try once more"), agy.given(2))
+                agy.says(2, 0, "Ready")
+                agy.ends(2, 1)
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals("Ready", reply.rest())
+                assertEquals("done", read.await())
+                receipt("entered", "new-request")
+                agy.assertSingleOwner()
+            }
+        }
+    }
+
     private fun results(calls: List<JsonObject>, answered: JsonObject, words: String? = null) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }

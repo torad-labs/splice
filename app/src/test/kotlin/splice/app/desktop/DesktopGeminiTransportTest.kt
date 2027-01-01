@@ -1866,7 +1866,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
         fun opening(): JsonObject = Json.parseToJsonElement(Files.readString(dir.resolve("opening"))).jsonObject
 
-        fun readMarker(name: String, id: Int) = scope.async { callTool(name, "{}", id) }
+        fun readMarker(name: String, id: Int, arguments: String = "{}") = scope.async { callTool(name, arguments, id) }
 
         fun beforeConfirmation(turn: Int = 0, line: Int = 0) {
             // A method refusal proves the ACP reader made progress with the force already pending.

@@ -351,7 +351,7 @@ internal class PromptDriver(
             banner.exhausted(result)?.let { return it }
             tools.entered(input)
         }
-        if (result is DoorAgyTurnResult.Failed && result.signedOut) {
+        if ((result as? DoorAgyTurnResult.Failed)?.signedOut == true) {
             flushBanner()
             return result
         }

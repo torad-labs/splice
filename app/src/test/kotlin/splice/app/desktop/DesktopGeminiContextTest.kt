@@ -148,11 +148,49 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             val damaged = blocks.map { it.replace("</available_skills>", "") }
             val reply = desktop.send(prior + summary, blocks = damaged, tools = tools)
             val hook = agy.hook(0)
+            assertEquals(setOf("splice_read_message"), agy.catalog().keys)
             assertTrue("KEEP PROJECT" in hook && "SKILL MENU" in hook && "KEEP MEMORY" in hook)
             agy.says(0, 0, "Continued")
             agy.ends(0, 1)
             assertEquals("Continued", reply.rest())
         }
+
+    @Test
+    fun `a correction supersedes a streamed summary without inviting Desktop to resubmit it`() = interrupt(true)
+
+    @Test
+    fun `a correction supersedes a collected summary without inviting Desktop to resubmit it`() = interrupt(false)
+
+    private fun interrupt(stream: Boolean) = chat { desktop, agy ->
+        agy.traceSessions()
+        val first = desktop.send(listOf("Original"))
+        assertEquals(listOf("Original"), agy.given(0))
+        agy.says(0, 0, "Acknowledged")
+        agy.ends(0, 1)
+        assertEquals("Acknowledged", first.rest())
+        val history = listOf("Original", "Acknowledged")
+        val prompt = this.summary
+        val summary = desktop.send(history + prompt, stream = stream)
+        assertEquals(listOf(prompt), agy.given(1))
+        assertEquals(setOf("splice_read_message"), agy.catalog().keys)
+        val correction = desktop.send(history + "Check the other file")
+        assertEquals(listOf("Check the other file"), agy.given(2))
+        agy.says(2, 0, "Corrected")
+        agy.ends(2, 1)
+        assertEquals("Corrected", correction.rest())
+        if (stream) assertTrue("summary" in summary.notice())
+        assertEquals("", summary.rest())
+        assertEquals(3, agy.owners().size)
+        assertEquals(1, agy.cancellations())
+        assertFalse("message_stop" in summary.terminals)
+        if (stream) {
+            assertEquals(listOf("error"), summary.terminals)
+        } else {
+            assertEquals(400, summary.status)
+        }
+        assertEquals("invalid_request_error", summary.kind)
+        assertTrue("summary" in summary.failure)
+    }
 
     private fun Agy.catalog(): Map<String, JsonElement> {
         val spec = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject

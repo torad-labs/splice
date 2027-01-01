@@ -11,8 +11,8 @@ private val QUOTA_SPENT = Regex("""^\W*Individual quota reached\.""")
 // why: a reply that only discusses the quota is longer than agy's own two sentences about it.
 private const val MAX_QUOTA_CHARS = 400
 
-private const val AGY_QUOTA_RESET_PREFIX = "Individual quota reached. Please upgrade your subscription to increase your limits. " +
-    "Resets in "
+private const val AGY_QUOTA_RESET_PREFIX = "Individual quota reached. Please upgrade your " +
+    "subscription to increase your limits. Resets in "
 
 /** agy says that the plan's quota is spent as an ordinary message that ends the turn, not as an error. */
 internal class AgyLimit {

@@ -41,6 +41,7 @@ internal class DoorAgySession(
     receipts: DoorReceiptRecovery = DoorReceiptRecovery(resumeDir),
     started: AgentStarted = AgentStarted {},
     limitWaits: List<Duration> = doorLimitWaits,
+    private val onSummary: SummaryReceipt? = null,
 ) : AutoCloseable {
     private val mutex = Mutex()
     private var journal = DoorToolJournal(resumeDir, receipts)
@@ -127,6 +128,23 @@ internal class DoorAgySession(
         get() = toolPause != null ||
             state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
 
+    /** The compactor saw the whole outstanding batch, not just one parallel result.
+     * A correction can own the reader even with no HTTP response in flight. */
+    val pausedReadIds: Set<String>?
+        get() = toolPause?.let { bridge.readBatch(it.original.mailbox) }
+
+    fun sealReport(ids: Set<String>): Boolean {
+        if (!mutex.tryLock()) return false
+        try {
+            val pause = toolPause ?: return false
+            if (pause.reader() != null || journal.pendingContent() != null) return false
+            if (pausedReadIds != ids) return false
+            return input?.sealPaused() == true
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     private fun abandoned(mailbox: PromptMailbox) {
         // Retire off the MCP handler thread. Closing the server also stops that handler's executor.
         if (state.abandoned(mailbox) || toolPause?.original?.mailbox === mailbox) scope.launch(io) { close() }
@@ -172,7 +190,7 @@ internal class DoorAgySession(
         val opened = opener.ensureOpen(ask)
         if (opened is DoorStep.Failed) {
             // A streaming response can render its error after the failed entry has been retired.
-            val result = failureResult(opened.failure)
+            val result = state.failureResult(opened.failure)
             return DoorAgyDispatch.Ready { result }
         }
         val fresh = state.snapshot().heard.isEmpty()
@@ -258,7 +276,7 @@ internal class DoorAgySession(
             lastUsedMs = clock()
             val activeSession = when (val opened = opener.ensureOpen(ask)) {
                 is DoorStep.Ready -> opened.value
-                is DoorStep.Failed -> return failureResult(opened.failure)
+                is DoorStep.Failed -> return state.failureResult(opened.failure)
             }
             val onOpened = MailboxObserver { openedMailbox = it }
             val prompt = when (val prepared = preparePrompt(activeSession, ask, paused, onOpened)) {
@@ -266,7 +284,7 @@ internal class DoorAgySession(
                 is DoorStep.Failed -> {
                     // Refusing a stale callback must leave the live prompt and other calls intact.
                     settled = true
-                    return failureResult(prepared.failure)
+                    return state.failureResult(prepared.failure)
                 }
             }
             openedMailbox = prompt.mailbox
@@ -331,6 +349,7 @@ internal class DoorAgySession(
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
+            if (!settled.interrupted) onSummary?.invoke(driver.answer)
             if (summaryClient != null) return settled
             completed = ask.summaryOwner()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
@@ -360,9 +379,6 @@ internal class DoorAgySession(
             owner.retire()
         }
     }
-
-    private fun failureResult(failure: DoorAgyTurnResult.Failed): DoorAgyTurnResult =
-        if (state.isClosed()) DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) else failure
 
     private suspend fun preparePrompt(
         activeSession: AgySession,

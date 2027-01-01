@@ -110,7 +110,7 @@ public class AntigravityDoorEngine(
             val keys = sessions.filterValues { it.inFlight == 0 }.keys.toList()
             keys.mapNotNull { sessions.remove(it)?.session }
         }
-        closeAll(idle)
+        idle.forEach(DoorAgySession::close)
         return synchronized(poolLock) { turns }
     }
 
@@ -190,7 +190,7 @@ public class AntigravityDoorEngine(
                     )
                     val owner = reserveSummary(turn, ask, summary)
                     when (owner) {
-                        null -> serveAuxiliary(summaries.cold(request, summary), respond)
+                        null -> serveAuxiliary(summaries.cold(request, summary), respond, reportBinding(turn, ask))
                         else -> drive(owner, summary, respond)
                     }
                 }
@@ -213,17 +213,55 @@ public class AntigravityDoorEngine(
             entry
         }
 
-    /** Titles, reviews and isolated compaction have no claim on the chat's mailbox, workspace or resume record. */
-    private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
+    /** A compactor can copy the tool reply without returning it to the waiting reader.
+     * Keep the callback valid until the same client actually uses the new opening. */
+    private fun reportBinding(turn: DoorTurnScope, ask: DoorAgyAsk): SummaryReceipt? {
+        val client = turn.sessionHint ?: return null
+        val ids = ask.trailingToolResults.map { it.toolUseId }.toSet()
+        if (ids.isEmpty() || ids.size != ask.trailingToolResults.size) return null
+        val binding = synchronized(poolLock) {
+            sessions[ask.conversationKey]?.bindReport(client, ids)
+        } ?: return null
+        // A callback or a new reservation clears the binding. The compactor cannot
+        // attach this answer to a replacement process even if it finishes late.
+        return SummaryReceipt { answer ->
+            val digest = summaries.generated(answer) ?: return@SummaryReceipt
+            synchronized(poolLock) { binding.digests.add(digest) }
+        }
+    }
+
+    private fun retireAdopted(ask: DoorAgyAsk) {
+        val client = ask.clientSession ?: return
+        val digest = ask.adoptedSummary ?: return
+        val closing = mutableListOf<DoorAgySession>()
+        synchronized(poolLock) {
+            val match = sessions.entries.singleOrNull {
+                it.value.report?.matches(client, digest) == true
+            } ?: return
+            val entry = match.value
+            if (match.key == ask.conversationKey || entry.inFlight != 0) return
+            val binding = entry.report ?: return
+            if (entry.session.sealReport(binding.ids)) retireLocked(match.key, entry, closing)
+        }
+        closing.forEach(DoorAgySession::close)
+    }
+
+    private suspend fun <T> serveAuxiliary(
+        ask: DoorAgyAsk,
+        respond: DoorAgyResponder<T>,
+        onSummary: SummaryReceipt? = null,
+    ): T {
         if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
         return DoorAgySession(
             agy, scope, io, log, ask.tools, clock, keyring = keyring, started = started, limitWaits = limitWaits,
+            onSummary = onSummary,
         ).use {
             respond(it.dispatch(ask))
         }
     }
 
     private suspend fun <T> serveReserved(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
+        retireAdopted(ask)
         val entry = when (val acquired = acquire(ask)) {
             is AcquireResult.Acquired -> acquired.entry
             AcquireResult.Closed -> return respond(failed("antigravity door engine is closed"))
@@ -258,7 +296,7 @@ public class AntigravityDoorEngine(
             entries.forEach { it.retired = true }
             entries.map { it.session }
         }
-        closeAll(toClose)
+        toClose.forEach(DoorAgySession::close)
         toWake.forEach { it.complete(Unit) }
     }
 
@@ -292,10 +330,13 @@ public class AntigravityDoorEngine(
         val toClose = mutableListOf<DoorAgySession>()
         val step = synchronized(poolLock) {
             reserveLocked(ask, candidate, toClose).also {
-                if (it is AcquireStep.Acquired) it.entry.session.reserved(ask)
+                if (it is AcquireStep.Acquired) {
+                    it.entry.report = null
+                    it.entry.session.reserved(ask)
+                }
             }
         }
-        closeAll(toClose)
+        toClose.forEach(DoorAgySession::close)
         return step
     }
 
@@ -385,8 +426,6 @@ public class AntigravityDoorEngine(
         return true
     }
 
-    private fun mustRelease(entry: PooledSession): Boolean = retiring || entry.isDisposable()
-
     private fun release(key: String, entry: PooledSession) {
         var toWake: List<CompletableDeferred<Unit>> = emptyList()
         val toClose = synchronized(poolLock) {
@@ -395,7 +434,7 @@ public class AntigravityDoorEngine(
                 toWake = waiters.toList()
                 waiters.clear()
             }
-            if (mustRelease(entry)) {
+            if (retiring || entry.isDisposable()) {
                 if (sessions[key] === entry) sessions.remove(key)
                 entry.retired = true
                 if (entry.inFlight == 0) entry.session else null
@@ -407,18 +446,27 @@ public class AntigravityDoorEngine(
         toWake.forEach { it.complete(Unit) }
     }
 
-    private fun closeAll(toClose: List<DoorAgySession>) {
-        toClose.forEach { it.close() }
+    private class ReportBinding(private val client: String, val ids: Set<String>) {
+        // Overlapping compactors can return different valid summaries of this batch.
+        val digests = mutableSetOf<String>()
+
+        fun matches(owner: String, body: String): Boolean = client == owner && body in digests
     }
 
     private class PooledSession(val session: DoorAgySession) {
         // Guarded by poolLock.
+        var report: ReportBinding? = null
         var inFlight: Int = 0
         var retired: Boolean = false
 
         /** Whether [ask] goes on from where this session stands, which is known only between its turns: ask it of a
          *  session with none in flight. */
         fun continues(ask: DoorAgyAsk): Boolean = !session.needsFreshSession(ask)
+
+        fun bindReport(client: String, ids: Set<String>): ReportBinding? {
+            if (session.input?.session != client || session.pausedReadIds != ids) return null
+            return report?.takeIf { it.ids == ids } ?: ReportBinding(client, ids).also { report = it }
+        }
 
         fun isDisposable(): Boolean = retired || session.dead
 

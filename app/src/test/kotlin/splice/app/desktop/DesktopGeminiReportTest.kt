@@ -119,6 +119,70 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     }
 
     @Test
+    fun `adopting the summary releases the previous reader before the new prompt`() =
+        resumeReport("CEDAR")
+
+    @Test
+    fun `adoption with the retained tool exchange releases the same previous reader`() =
+        resumeReport("CEDAR", retain = true)
+
+    @Test
+    fun `a different summary in the same Desktop session preserves the real callback`() =
+        resumeReport("BIRCH")
+
+    @Test
+    fun `a second compaction without a usable summary cannot erase the first handoff`() =
+        resumeReport("CEDAR", retry = true)
+
+    private fun resumeReport(code: String, retain: Boolean = false, retry: Boolean = false) = chat { desktop, agy ->
+        agy.traceSessions()
+        val history = messages(listOf(notice))
+        val response = desktop.sendMessages(history, tools = tools)
+        agy.given(0)
+        assertTrue(read in geminiCatalog(agy.opening()))
+        val owner = ProcessHandle.of(agy.owners().single().toLong()).orElseThrow()
+        val pending = agy.readMarker(read, 1, arguments)
+        assertEquals("", response.rest())
+        val call = response.readCall()
+        val request = desktop.sendMessages(callback(history, call, compact), tools = tools)
+        assertTrue(outcome in agy.given(1).joinToString())
+        agy.says(1, 0, "<summary>Ledger returned CEDAR</summary>")
+        agy.ends(1, 1)
+        assertEquals("<summary>Ledger returned CEDAR</summary>", request.rest())
+        assertTrue(owner.isAlive)
+        val opening = "This session is being continued from a previous conversation that ran out of context. " +
+            "The summary below covers the earlier portion of the conversation.\n\n" +
+            "<system-reminder>\n<tools-used-before-summary>$read</tools-used-before-summary>\n" +
+            "</system-reminder>\nSummary:\nLedger returned $code\n\n" +
+            "If you need specific details from before compaction (like exact code snippets, error messages, " +
+            "or content you generated), read the full transcript at: /project/session.jsonl"
+        if (retry) {
+            val again = desktop.sendMessages(callback(history, call, compact), tools = tools)
+            assertTrue(outcome in agy.given(2).joinToString())
+            agy.says(2, 0, "No usable summary")
+            agy.ends(2, 1)
+            assertEquals("No usable summary", again.rest())
+        }
+        val turn = if (retry) 3 else 2
+        val fresh = messages(listOf(opening))
+        val next = desktop.sendMessages(if (retain) callback(fresh, call) else fresh, tools = tools)
+        agy.given(turn)
+        val stillWaiting = owner.isAlive
+        agy.says(turn, 0, "Report: $code")
+        agy.ends(turn, 1)
+        assertEquals("Report: $code", next.rest())
+        assertEquals(code != "CEDAR", stillWaiting, "original agy still waiting for its callback")
+        if (code != "CEDAR") {
+            val answer = desktop.sendMessages(callback(history, call), tools = tools)
+            assertEquals(outcome, runBlocking { pending.await() })
+            agy.invokeBefore(0)
+            agy.says(0, 0, "Latest is CEDAR")
+            agy.ends(0, 1)
+            assertEquals("Latest is CEDAR", answer.rest())
+        }
+    }
+
+    @Test
     fun `a new completion from the same thread must read its new answer`() = chat { desktop, agy ->
         runBlocking {
             var history = messages(listOf(notice))

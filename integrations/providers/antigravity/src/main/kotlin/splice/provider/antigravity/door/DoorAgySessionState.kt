@@ -93,6 +93,9 @@ internal class DoorAgySessionState(
         finished?.close()
     }
 
+    fun failureResult(failure: DoorAgyTurnResult.Failed): DoorAgyTurnResult =
+        if (isClosed()) DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) else failure
+
     fun isClosed(): Boolean = synchronized(lock) { closed }
 
     fun snapshot(): SessionSnapshot = synchronized(lock) {

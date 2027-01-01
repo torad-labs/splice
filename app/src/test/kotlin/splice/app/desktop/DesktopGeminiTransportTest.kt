@@ -1405,7 +1405,10 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             }
         }
         chat { desktop, agy ->
+            // A wrong second prompt must fail immediately, even while HTTP keepalives continue.
+            agy.says(0, 0, "Unexpected duplicate prompt")
             val reply = desktop.sendMessages(callback, tools = tools)
+            assertEquals("Saved answer", reply.until("Saved answer".length))
             assertEquals("Saved answer", reply.rest())
             assertTrue(reply.calls.isEmpty())
             assertEquals(listOf("message_stop"), reply.terminals)

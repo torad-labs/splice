@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -17,6 +18,31 @@ import splice.upstream.codemode.NativeCodeModeOptions
 import kotlin.coroutines.CoroutineContext
 
 class NativeObservationCancellationTest {
+    @Test
+    fun `a shorter reader can yield a cancelled long wait and keep the script's next explicit yield`() =
+        nativeProcessTest {
+            val io = Dispatchers.IO
+            NativeCodeModeRuntime(ioDispatcher = io).use { runtime ->
+                val cell = runtime.startNativeSession(
+                    "short-reader",
+                    "text(await tools.Read({})); yield_control(); text('after-yield');",
+                    setOf("Read"),
+                    emptyMap(),
+                    NativeCodeModeOptions(),
+                )
+                val release = cell.pauseAtRead("")
+                val reader = async(io, start = CoroutineStart.UNDISPATCHED) { cell.observe(OBSERVER_WAIT_MS) }
+                reader.cancelAndJoin()
+                // The Read is still blocked. The old wait would outlast the entire test.
+                val short = cell.observe(1L) as CodeModeStep.Yielded
+                assertEquals(cell.cellId, short.cellId)
+                assertEquals("", short.output)
+                val explicit = cell.advance(listOf(release)) as CodeModeStep.Yielded
+                assertEquals("resume", explicit.output)
+                assertEquals("after-yield", (cell.advance() as CodeModeStep.Completed).output)
+            }
+        }
+
     @Test
     fun `cancelling a reader after the native host answered keeps the only copy of the result`() = nativeProcessTest {
         val io = WaitReplyGate()

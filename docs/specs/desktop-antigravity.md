@@ -22,8 +22,12 @@ setup steps. Neither a missing executable nor a native launcher setting changes 
 In Desktop Chat, if Google rate limits a generation, Splice shows one signed progress notice while agy
 retries. A retry in progress never starts another prompt. Only after agy reports a terminal rate limit
 does Splice schedule a continuation in the same chat and show the delay. Steering and Stop remain
-available throughout. The notices stay out of the answer and the model's history. Splice suppresses agy's
-standalone quota warning only when a matching terminal rate limit confirms it was a diagnostic.
+available throughout. The notices stay out of the answer and the model's history. Splice holds a possible rate-limit
+banner until the terminal frame. An individual quota warning with a reset duration can itself be the
+entire reply, even with a clean ACP stop. In that case Desktop gets a limit with the reset time. Splice
+does not retry it or use it to confirm a phone correction. A deliberate resend still goes through.
+For a streaming request, a signed notice precedes the error so Desktop does not silently submit
+the same turn twice more as whole requests. An answer quoting the warning keeps the quoted text.
 
 One user prompt gets up to three automatic recoveries in total. A broken generation and a terminal
 rate limit both spend that allowance. Rate-limit waits are 30 seconds, 2 minutes and 8 minutes.

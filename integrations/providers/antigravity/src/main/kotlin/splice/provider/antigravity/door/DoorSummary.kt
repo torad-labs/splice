@@ -4,11 +4,11 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
-private const val START = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
-private const val END = " a <summary> block. " +
+private const val DOOR_SUMMARY_START = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
+private const val DOOR_SUMMARY_END = " a <summary> block. " +
     "Tool calls will be rejected and you will fail the task."
-private const val MENU = "\n<available_skills>\n"
-private const val CLOSE = "\n</available_skills>"
+private const val DOOR_MENU_OPEN = "\n<available_skills>\n"
+private const val DOOR_MENU_CLOSE = "\n</available_skills>"
 
 /** Only the explicit Desktop summarizer can finish an idle conversation. The ordinary
  * compaction classifier also recognizes quotes, other templates and system instructions. */
@@ -17,7 +17,7 @@ internal class DoorSummary {
         if (!turn.compaction || !turn.desktopInput) return false
         if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
         val text = JsonScalars.str(ask.latestUserContent) ?: return false
-        return text.startsWith(START) && text.endsWith(END)
+        return text.startsWith(DOOR_SUMMARY_START) && text.endsWith(DOOR_SUMMARY_END)
     }
 
     /** A cold summarizer cannot execute skills. Keep every instruction around the generated
@@ -27,20 +27,20 @@ internal class DoorSummary {
         val prefix = transcript.systemOnlyPrefix ?: return ask
         val blocks = request["system"] as? JsonArray ?: return ask
         val block = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, ASK_TEXT)?.trim() }
-            .singleOrNull { it.startsWith("<skills>") && MENU in it } ?: return ask
+            .singleOrNull { it.startsWith("<skills>") && DOOR_MENU_OPEN in it } ?: return ask
         val reduced = withoutMenu(block) ?: return ask
         return ask.copy(transcript = transcript.copy(systemOnlyPrefix = prefix.replaceFirst(block, reduced)))
     }
 
     private fun withoutMenu(block: String): String? {
-        val start = block.indexOf(MENU)
-        val end = block.indexOf(CLOSE)
-        if (end < start + MENU.length) return null
-        if (block.lastIndexOf(MENU) != start || block.lastIndexOf(CLOSE) != end) return null
+        val start = block.indexOf(DOOR_MENU_OPEN)
+        val end = block.indexOf(DOOR_MENU_CLOSE)
+        if (end < start + DOOR_MENU_OPEN.length) return null
+        if (block.lastIndexOf(DOOR_MENU_OPEN) != start || block.lastIndexOf(DOOR_MENU_CLOSE) != end) return null
         if (!block.substring(0, start).endsWith("</skills_instructions>\n")) return null
-        val entries = block.substring(start + MENU.length, end)
+        val entries = block.substring(start + DOOR_MENU_OPEN.length, end)
         if (!entries.startsWith("<skill>\n") || !entries.endsWith("\n</skill>")) return null
-        return block.removeRange(start, end + CLOSE.length)
+        return block.removeRange(start, end + DOOR_MENU_CLOSE.length)
     }
 }
 

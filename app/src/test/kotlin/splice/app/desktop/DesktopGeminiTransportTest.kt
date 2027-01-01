@@ -1244,6 +1244,33 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
     }
 
+    @Test
+    fun `another correction after an answer can enter before the same Desktop read returns`() =
+        chat { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                agy.says(1, 0, "First")
+                agy.beforeConfirmation(1, 1)
+                agy.ends(1, 2)
+                agy.awaitTerminalRead()
+                receipt("entered")
+                post(payload("now", turn(), "second", "Second question"))
+                assertEquals(listOf("Second question"), agy.given(2))
+                agy.says(2, 0, "Second")
+                agy.ends(2, 1)
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals("First\n\nSecond", reply.rest())
+                assertEquals("done", read.await())
+                receipt("entered", "second")
+                agy.assertSingleOwner()
+            }
+        }
+
     private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }
@@ -1651,6 +1678,10 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             assertEquals(turn + 1, Files.readAllLines(dir.resolve("owners")).size)
         }
 
+        fun awaitTerminalRead() {
+            awaitFile("terminal-read")
+        }
+
         fun archiveFirstPrompt() {
             Files.move(dir.resolve("prompt.0"), dir.resolve("old-prompt"))
         }
@@ -1905,6 +1936,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                     if [[ -f "@DIR@/invoke.${'$'}at" ]]; then invoke_hook; fi
                     [[ -s "@DIR@/line.${'$'}turn.${'$'}at" ]] || exit 0
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
+                    if grep -q '"stopReason":"end_turn"' "@DIR@/line.${'$'}turn.${'$'}at"; then : > "@DIR@/terminal-read"; fi
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done
                   turn=${'$'}((turn + 1)) ;;

@@ -79,7 +79,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
      * client and the exact Desktop calls, even if the pending marker follows a new turn. */
     fun answered(client: String, ids: Set<String>, text: String) {
         if (ids.isEmpty() || text.isEmpty()) return
-        records[ANSWER] = buildJsonObject {
+        records[PAUSED_ANSWER_RECORD] = buildJsonObject {
             put("owner", digests.of(listOf(client)))
             put("calls", JsonArray(ids.map { JsonPrimitive(it) }))
             put("text", text)
@@ -93,7 +93,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     )
 
     fun recovered(ask: DoorAgyAsk): RecoveredAnswer? {
-        val saved = records[ANSWER] ?: return null
+        val saved = records[PAUSED_ANSWER_RECORD] ?: return null
         val client = ask.clientSession ?: return RecoveredAnswer()
         val owner = JsonScalars.str(saved, "owner")
         val calls = (saved["calls"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
@@ -139,7 +139,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 
     fun settled() {
-        if (records.remove(ANSWER) != null) save()
+        if (records.remove(PAUSED_ANSWER_RECORD) != null) save()
         if (published) current?.let(recovery::settled)
         published = false
     }
@@ -294,4 +294,4 @@ private const val STEER = "Additional user messages received while the tool was 
 private const val CONTRACT = "contract"
 private const val RESULT_KEY = "result"
 
-private const val ANSWER = "paused-answer"
+private const val PAUSED_ANSWER_RECORD = "paused-answer"

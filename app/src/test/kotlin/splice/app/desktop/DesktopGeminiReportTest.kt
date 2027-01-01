@@ -130,7 +130,11 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     fun `a different summary in the same Desktop session preserves the real callback`() =
         resumeReport("BIRCH")
 
-    private fun resumeReport(code: String, retain: Boolean = false) = chat { desktop, agy ->
+    @Test
+    fun `a second compaction without a usable summary cannot erase the first handoff`() =
+        resumeReport("CEDAR", retry = true)
+
+    private fun resumeReport(code: String, retain: Boolean = false, retry: Boolean = false) = chat { desktop, agy ->
         agy.traceSessions()
         val history = messages(listOf(notice))
         val response = desktop.sendMessages(history, tools = tools)
@@ -152,12 +156,20 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             "</system-reminder>\nSummary:\nLedger returned $code\n\n" +
             "If you need specific details from before compaction (like exact code snippets, error messages, " +
             "or content you generated), read the full transcript at: /project/session.jsonl"
+        if (retry) {
+            val again = desktop.sendMessages(callback(history, call, compact), tools = tools)
+            assertTrue(outcome in agy.given(2).joinToString())
+            agy.says(2, 0, "No usable summary")
+            agy.ends(2, 1)
+            assertEquals("No usable summary", again.rest())
+        }
+        val turn = if (retry) 3 else 2
         val fresh = messages(listOf(opening))
         val next = desktop.sendMessages(if (retain) callback(fresh, call) else fresh, tools = tools)
-        agy.given(2)
+        agy.given(turn)
         val stillWaiting = owner.isAlive
-        agy.says(2, 0, "Report: $code")
-        agy.ends(2, 1)
+        agy.says(turn, 0, "Report: $code")
+        agy.ends(turn, 1)
         assertEquals("Report: $code", next.rest())
         assertEquals(code != "CEDAR", stillWaiting, "original agy still waiting for its callback")
         if (code != "CEDAR") {

@@ -57,16 +57,18 @@ internal class ProviderSentences(private val spoken: Spoken, private val holds: 
     }
 
     /** A limit names its window where the provider named one, and its reset where it stated one. */
-    private fun limited(cause: FailureCause.Provider.Limited, head: String, ongoing: Boolean): Said {
-        val window = spoken.window(cause.window)
-        val reached = if (window == null) "$head is at its usage limit" else "$head reached $window"
+    private fun exhausted(cause: FailureCause.Provider.Limited, reached: String): Said {
         if (cause.spent && cause.lift is Lift.At) {
             return Said("$reached until ${spoken.at(cause.lift.at)}", cause.said, next = Next.Resend(SEND_AFTER))
         }
-        if (cause.isExhausted) {
-            val what = if (cause.lift is Lift.Unstated) "$reached and did not say when it resets" else reached
-            return Said(what, cause.said)
-        }
+        val what = if (cause.lift is Lift.Unstated) "$reached and did not say when it resets" else reached
+        return Said(what, cause.said)
+    }
+
+    private fun limited(cause: FailureCause.Provider.Limited, head: String, ongoing: Boolean): Said {
+        val window = spoken.window(cause.window)
+        val reached = if (window == null) "$head is at its usage limit" else "$head reached $window"
+        if (cause.isExhausted) return exhausted(cause, reached)
         if (ongoing) return Said(if (window == null) "$head is limiting requests for a moment" else reached)
         return when (val lift = cause.lift) {
             is Lift.At -> {

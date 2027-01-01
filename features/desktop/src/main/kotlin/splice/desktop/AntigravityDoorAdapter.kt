@@ -124,21 +124,21 @@ public class AntigravityDoorAdapter(
         )
     }
 
+    private fun limit(res: DoorAgyTurnResult.Failed): FailureCause.Provider.Limited {
+        val reset = res.quotaReset ?: return FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.OTHER)
+        val at = Instant.now().plusMillis(reset.inWholeMilliseconds)
+        return FailureCause.Provider.Limited(
+            Lift.At(at, firm = true, source = LiftSource.BODY),
+            LimitWindow.OTHER,
+            ProviderWordsFilter.of(res.message.substringAfterLast(". ")),
+            spent = true,
+        )
+    }
+
     private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
         res.invalidRequest -> FailureCause.Provider.Rejected(false, ProviderWordsFilter.of(res.message))
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
-        res.quotaReset != null -> FailureCause.Provider.Limited(
-            Lift.At(
-                Instant.now().plusMillis(requireNotNull(res.quotaReset).inWholeMilliseconds),
-                firm = true,
-                source = LiftSource.BODY,
-            ),
-            LimitWindow.OTHER,
-            ProviderWordsFilter.of(res.message),
-            spent = true,
-        )
-        // Google named no window and no reset. The same request meets the same limit, so it is not sent again.
-        res.limited -> FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.OTHER)
+        res.limited -> limit(res)
         res.message.startsWith(AGY_NO_MODEL_PREFIX) ->
             FailureCause.Provider.ModelMissing(res.message.removePrefix(AGY_NO_MODEL_PREFIX).trim())
         res.message == "A response attempt was blocked by content safety filters" ->

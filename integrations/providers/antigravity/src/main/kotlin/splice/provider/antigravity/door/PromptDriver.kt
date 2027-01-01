@@ -16,7 +16,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonWire
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
-import splice.provider.antigravity.AgyLimit
 import splice.provider.antigravity.AgySession
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -44,7 +43,13 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
         if (!pages.unread()) input?.settle(DoorInputResult.ENTERED)
     }
 
-    fun drained(reply: JsonObject, crossing: Boolean, input: DoorInput?, usage: PromptUsage): Boolean {
+    fun drained(
+        reply: JsonObject,
+        crossing: Boolean,
+        input: DoorInput?,
+        usage: PromptUsage,
+        banner: PromptBanner,
+    ): Boolean {
         val result = AcpDispatch().result(reply)
         if (result.failure != null) return false
         usage.finishDrain(result.usage)
@@ -52,7 +57,7 @@ internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJour
         if (!crossing) return false
         val terminal = DoorPromptReply.read(reply, 0, OUTPUT_UNREPORTED)
         if (terminal !is DoorAgyTurnResult.Completed) return false
-        entered(input)
+        if (banner.exhausted(terminal) == null) entered(input)
         return true
     }
 
@@ -85,9 +90,7 @@ internal class PromptDriver(
         private set
     private val inputTokens: Long get() = active.usage.context
     private val said = StringBuilder()
-    private var pendingBanner = false
-    private val limit = AgyLimit()
-    private var candidate = ""
+    private var banner = PromptBanner()
     private var internalWork = false
     private var requestedAnswer = false
     private var responseStart = 0
@@ -264,8 +267,7 @@ internal class PromptDriver(
         if (!state.publishPrompt(active)) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
         firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
         internalWork = false
-        pendingBanner = false
-        candidate = ""
+        banner = PromptBanner()
         requestedAnswer = false
         if (said.isNotEmpty()) {
             said.append("\n\n")
@@ -280,7 +282,7 @@ internal class PromptDriver(
         for (message in agy.incoming) {
             when (val incoming = acp.classify(message, agy.id)) {
                 is AcpIncoming.Answer -> if (incoming.id == active.id) {
-                    return tools.drained(incoming.message, crossing, input, active.usage)
+                    return tools.drained(incoming.message, crossing, input, active.usage, banner)
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
@@ -346,11 +348,7 @@ internal class PromptDriver(
         val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
         if (result is DoorAgyTurnResult.Completed) {
             active.usage.finish(result)
-            if (!result.incomplete) {
-                limit.reset(candidate)?.let { reset ->
-                    return DoorAgyTurnResult.Failed(candidate.trim(), limited = true, quotaReset = reset)
-                }
-            }
+            banner.exhausted(result)?.let { return it }
             tools.entered(input)
         }
         if (result is DoorAgyTurnResult.Failed && result.signedOut) {
@@ -358,10 +356,10 @@ internal class PromptDriver(
             return result
         }
         // A log entry alone can belong to earlier MCP work.
-        val failed = result is DoorAgyTurnResult.Failed || pendingBanner
+        val failed = result is DoorAgyTurnResult.Failed || banner.transient
         if (failed && tools.throttle.limited(incoming.message)) {
             firstOutputDue = null
-            pendingBanner = false
+            banner = PromptBanner()
             return tools.pause(sink, active.attempts)
         }
         flushBanner()
@@ -418,38 +416,13 @@ internal class PromptDriver(
         val next = agy.prompt(content) ?: return false
         if (recovery) tools.journal.rewindForRecovery(active.effectStart)
         active.attempts.advance(active.usage.observed, reason)
+        banner = PromptBanner()
         active = active.copy(id = next)
         return state.publishPrompt(active)
     }
 
-    // agy emits its own 429 banner as assistant text just before the failing terminal frame.
-    // Hold only that exact chunk. A literal quotation followed by normal output must survive.
-    private suspend fun flushBanner() {
-        if (pendingBanner) {
-            pendingBanner = false
-            said.append(LIMIT_BANNER)
-            sink.onText(LIMIT_BANNER)
-        }
-        if (candidate.isNotEmpty()) {
-            val held = candidate
-            candidate = ""
-            publish(held)
-        }
-    }
-
-    private suspend fun acceptText(text: String) {
-        if (text.isEmpty()) return
-        if (said.length == responseStart && !pendingBanner && limit.possible(candidate + text)) {
-            candidate += text
-            return
-        }
-        flushBanner()
-        if (tools.pages.unread()) return
-        if (text == LIMIT_BANNER) pendingBanner = true else publish(text)
-    }
-
-    private suspend fun publish(text: String) {
-        if (tools.pages.unread()) return
+    private suspend fun flushBanner(text: String = banner.drain()) {
+        if (tools.pages.unread() || text.isEmpty()) return
         firstOutputDue = null
         input?.settle(DoorInputResult.ENTERED)
         said.append(text)
@@ -466,7 +439,7 @@ internal class PromptDriver(
                 tools.entered(input)
                 sink.onThinking(it)
             }
-            "agent_message_chunk" -> acceptText(acp.contentText(update))
+            "agent_message_chunk" -> flushBanner(banner.read(acp.contentText(update)))
             "usage_update" -> active.usage.observe(update, acp.usageUsed(update))
         }
     }
@@ -490,7 +463,6 @@ internal class PromptDriver(
 
 // why: one status during a slow first generation, without replaying the input or setting a generation deadline.
 private val FIRST_OUTPUT_WAIT = 15.seconds
-private const val LIMIT_BANNER = "\n⚠ RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).\n"
 
 /** Default when a peer supplies neither generation counts nor terminal output. */
 private const val OUTPUT_UNREPORTED = 0L

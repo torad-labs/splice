@@ -168,7 +168,7 @@ internal class DoorAgySession(
     private fun dispatchPaused(ask: DoorAgyAsk, paused: ActivePrompt): DoorAgyDispatch = when {
         ask.trailingToolResults.isEmpty() && queueable(ask) -> queueBesideTool(ask)
         sameRecipient(ask) && bridge.matchesAll(paused.mailbox, ask.trailingToolResults) -> ready(ask, paused)
-        else -> DoorAgyDispatch.Ready { staleResult() }
+        else -> DoorAgyDispatch.Ready { journal.staleResult() }
     }
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
@@ -340,11 +340,6 @@ internal class DoorAgySession(
         }
     }
 
-    private fun staleResult() = DoorAgyTurnResult.Failed(
-        "This tool result no longer matches the pending call. Return the result for the current tool.",
-        invalidRequest = true,
-    )
-
     private fun failureResult(failure: DoorAgyTurnResult.Failed): DoorAgyTurnResult =
         if (state.isClosed()) DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) else failure
 
@@ -364,7 +359,7 @@ internal class DoorAgySession(
             opener.offer(ask.tools)
             opener.updateContext(ask, defer = paused.mailbox.detached)
         }
-        return if (delivered) DoorStep.Ready(paused) else DoorStep.Failed(staleResult())
+        return if (delivered) DoorStep.Ready(paused) else DoorStep.Failed(journal.staleResult())
     }
 
     private suspend fun startNewPrompt(

@@ -299,7 +299,14 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
 
     fun armContext(system: String?, history: String?, defer: Boolean) {
         synchronized(stateLock) {
-            if (defer) hook.defer(system, history) else hook.stage(system, history)
+            if (defer) {
+                hook.defer(system, history)
+            } else {
+                // A callback may have arrived after the running prompt read its hook.
+                // Apply its instructions before any newer update for this invocation.
+                hook.releaseDeferred()
+                hook.stage(system, history)
+            }
         }
     }
 

@@ -87,14 +87,19 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         save()
     }
 
+    fun staleResult() = DoorAgyTurnResult.Failed(
+        "This tool result no longer matches the pending call. Return the result for the current tool.",
+        invalidRequest = true,
+    )
+
     fun recovered(ask: DoorAgyAsk): RecoveredAnswer? {
         val saved = records[ANSWER] ?: return null
-        val client = ask.clientSession ?: return null
+        val client = ask.clientSession ?: return RecoveredAnswer()
         val owner = JsonScalars.str(saved, "owner")
         val calls = (saved["calls"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
         val returned = ask.trailingToolResults
-        if (owner != digests.of(listOf(client)) || returned.isEmpty()) return null
-        if (returned.any { it.toolUseId !in calls }) return null
+        if (owner != digests.of(listOf(client))) return RecoveredAnswer()
+        if (returned.any { it.toolUseId !in calls }) return RecoveredAnswer()
         finish(returned)
         return delivery(ask, calls, checkNotNull(JsonScalars.str(saved, "text")))
     }
@@ -108,10 +113,20 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         return RecoveredAnswer(text, waiting, more)
     }
 
-    inner class RecoveredAnswer(val text: String, private val waiting: Boolean, more: Boolean) {
+    /** No matching client or tool means a stale callback. Only an absent
+     * checkpoint permits starting a fresh provider for a cold tool result. */
+    inner class RecoveredAnswer(
+        val text: String? = null,
+        private val waiting: Boolean = false,
+        more: Boolean = false,
+    ) {
         val needsPrompt = !waiting && more
 
         fun deliver(state: DoorAgySessionState) = DoorAgyDispatch.Ready { sink ->
+            if (text == null) {
+                state.markDead()
+                return@Ready staleResult()
+            }
             if (waiting) {
                 sink.onText("[Splice] Received the result. Still waiting for the remaining Desktop tools.")
             } else {
@@ -123,12 +138,8 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         }
     }
 
-    private fun forgetAnswer() {
-        if (records.remove(ANSWER) != null) save()
-    }
-
     fun settled() {
-        forgetAnswer()
+        if (records.remove(ANSWER) != null) save()
         if (published) current?.let(recovery::settled)
         published = false
     }

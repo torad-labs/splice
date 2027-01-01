@@ -6,6 +6,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { freePort as unusedPort } from "../../../../tools/lib/testing/ports.ts";
 
 export const ROOT = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dir, encoding: "utf8" }).stdout.trim();
 const JAR = join(ROOT, "app/build/libs/app-all.jar");
@@ -22,18 +23,23 @@ export function jar(): string {
   return JAR;
 }
 
-// A port handed out once is never handed out again in this process: the OS gives the same ephemeral port back as soon
-// as the listener that held it closes, and a box's head port and its daemon's control port are both drawn here.
-const HANDED_OUT = new Set<number>();
-
+// The shared allocator avoids the kernel's ephemeral pool. Parallel Bun workers have separate
+// allocation sets, so claim the number across workers too. Linux drops the abstract socket at
+// worker exit, even on a crash. It never occupies the TCP socket Java needs, including on restart.
 export async function freePort(): Promise<number> {
   for (;;) {
-    const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-    const p = s.port;
-    s.stop(true);
-    if (HANDED_OUT.has(p)) continue;
-    HANDED_OUT.add(p);
-    return p;
+    const port = await unusedPort();
+    if (process.platform !== "linux") return port;
+    try {
+      const claim = Bun.listen({
+        unix: `\0splice-campaign-port-${port}`,
+        socket: { open(socket) { socket.end(); }, data() {} },
+      });
+      claim.unref();
+      return port;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    }
   }
 }
 

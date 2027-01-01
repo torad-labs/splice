@@ -1211,6 +1211,39 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             }
         }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Send now enters Gemini before the blocked Desktop read returns and its answer returns once`(
+        exhausted: Boolean,
+    ) = chat { desktop, agy ->
+        PausePhone(tempDir, desktop.gemini).exercise {
+            val original = desktop.send(listOf("Read both markers"), tools = tools)
+            assertEquals(listOf("Read both markers"), agy.given(0))
+            val read = agy.readMarker(names.first(), 1)
+            assertEquals("", original.rest())
+            val call = original.calls.single()
+            val target = turn()
+            post(payload("next", target))
+            receipt("handed")
+            val force = payload("now", target)
+            post(force)
+            post(force)
+            // No Desktop tool_result exists yet. Waiting for it here was the live deadlock.
+            assertEquals(listOf(text), agy.given(1))
+            agy.says(1, 0, if (exhausted) SPENT else "Corrected")
+            agy.beforeConfirmation(1, 1)
+            receipt(if (exhausted) "handed" else "entered")
+            agy.ends(1, 2)
+            val reply = desktop.sendMessages(results(original.calls, call), tools = tools)
+            assertEquals(if (exhausted) "" else "Corrected", reply.rest())
+            if (exhausted) assertTrue("38m25s" in reply.failure, reply.failure)
+            assertTrue(reply.calls.isEmpty())
+            assertEquals("done", read.await())
+            receipt(if (exhausted) "unknown" else "entered")
+            agy.assertSingleOwner(2)
+        }
+    }
+
     private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }

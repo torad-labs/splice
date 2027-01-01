@@ -177,11 +177,33 @@ public class AntigravityDoorEngine(
                 },
             )
         return holdResponse {
-            if (turn.compaction || turn.auxiliary) serveAuxiliary(ask, respond) else serveReserved(ask, respond)
+            when {
+                DoorSummary.matches(turn, ask) -> {
+                    val summary = ask.copy(tools = emptyList())
+                    val owner = reserveSummary(turn, ask, summary)
+                    if (owner == null) serveAuxiliary(DoorSummary.cold(request, summary), respond)
+                    else drive(owner, summary, respond)
+                }
+                turn.compaction || turn.auxiliary -> serveAuxiliary(ask, respond)
+                else -> serveReserved(ask, respond)
+            }
         }
     }
 
-    /** Titles, reviews and compaction have no claim on the chat's mailbox, workspace or resume record. */
+    /** Reserve and retire in one operation. Never wait for a busy chat or send a second
+     * copy on failure. Release closes the pre-boundary owner even on cancellation. */
+    private fun reserveSummary(turn: DoorTurnScope, ask: DoorAgyAsk, summary: DoorAgyAsk): PooledSession? =
+        synchronized(poolLock) {
+            val entry = sessions[ask.conversationKey] ?: return null
+            if (closed || !entry.idle || entry.isDisposable()) return null
+            if (!entry.session.canSummarize(turn.sessionHint, ask)) return null
+            entry.inFlight = 1
+            entry.retired = true
+            entry.session.reserveSummary(summary)
+            entry
+        }
+
+    /** Titles, reviews and isolated compaction have no claim on the chat's mailbox, workspace or resume record. */
     private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
         return DoorAgySession(
@@ -196,6 +218,10 @@ public class AntigravityDoorEngine(
             is AcquireResult.Acquired -> acquired.entry
             AcquireResult.Closed -> return respond(failed("antigravity door engine is closed"))
         }
+        return drive(entry, ask, respond)
+    }
+
+    private suspend fun <T> drive(entry: PooledSession, ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         return try {
             respond(entry.session.dispatch(ask))
         } finally {

@@ -318,6 +318,10 @@ heuristics (the v13/v24 misfire class). The shadow classifier logs
 `{has_marker, tool_count, sys_len}` on every request; the marker canary test
 pins the sentence. On drift: update `compactMarkers` + fixture together.
 
+The agy Desktop adapter projects the explicitly text-only summary at dispatch.
+The canonical request and ordinary tool contract stay intact. See
+[Desktop compaction](desktop-antigravity.md) for isolation and reuse rules.
+
 A context overflow ends with a non-retryable 400 before streaming, or an error event when a stream
 has already begun. On a later prompt, `prompt is too long` tells Claude Code to compact. On an
 oversized compaction, the same words followed by `N tokens > M` tell it to drop oldest rounds and

@@ -43,7 +43,9 @@ internal class DoorAgySession(
     limitWaits: List<Duration> = doorLimitWaits,
 ) : AutoCloseable {
     private val mutex = Mutex()
-    private val journal = DoorToolJournal(resumeDir, receipts)
+    private var journal = DoorToolJournal(resumeDir, receipts)
+    private var completed: SummaryOwner? = null
+    private var summarizing = false
     private var steer = CompletableDeferred<List<String>>()
     private var running = emptyList<String>()
     private var pausedAt = emptyList<String>()
@@ -54,9 +56,22 @@ internal class DoorAgySession(
 
     /** Reservation and transcript interruption are serialized by the engine pool lock. */
     fun reserved(ask: DoorAgyAsk) {
+        completed = null
         state.reserveInput(ask.clientSession)
         running = ask.transcript.said
         steer = CompletableDeferred()
+    }
+
+    fun canSummarize(client: String?, ask: DoorAgyAsk): Boolean {
+        val snapshot = state.snapshot()
+        return snapshot.session != null && !snapshot.ended && snapshot.activePrompt == null &&
+            completed?.matches(client, ask) == true && ask.transcript.continues(snapshot.heard)
+    }
+
+    fun reserveSummary(ask: DoorAgyAsk) {
+        reserved(ask)
+        summarizing = true
+        journal = DoorToolJournal(null)
     }
 
     fun responseFinished() = state.responseFinished()
@@ -64,6 +79,10 @@ internal class DoorAgySession(
     fun interruptFor(ask: DoorAgyAsk) {
         val prefix = ask.transcript.said.dropLast(1)
         if (running.isEmpty()) return
+        if (summarizing) {
+            steer.complete(prefix)
+            return
+        }
         if (ask.trailingToolResults.isNotEmpty() || ask.transcript.continuation) return
         if (!sameTools(ask)) return
         if (prefix.size in running.size..running.size + 1 && ask.transcript.startsWith(running, opener.notes)) {
@@ -312,6 +331,8 @@ internal class DoorAgySession(
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
+            if (summarizing) return settled
+            completed = SummaryOwner(ask)
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
             val documented = ask.tools.takeIf { sameTools(ask) }
             resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id, documented)

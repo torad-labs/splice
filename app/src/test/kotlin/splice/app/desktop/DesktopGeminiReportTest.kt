@@ -73,9 +73,14 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
         "Tool calls will be rejected and you will fail the task."
 
     @Test
-    fun `a summary beside the notification cannot execute another read`() = chat { desktop, agy ->
-        val request = desktop.sendMessages(messages(listOf("$notice\n", compact)), tools = tools)
-        assertEquals(listOf("$notice\n", compact), agy.given(0))
+    fun `a summary beside the notification cannot execute another read`() = summaryOnly(listOf("$notice\n", compact))
+
+    @Test
+    fun `the standalone block form of a summary cannot execute another read`() = summaryOnly(listOf(compact))
+
+    private fun summaryOnly(blocks: List<String>) = chat { desktop, agy ->
+        val request = desktop.sendMessages(messages(blocks), tools = tools)
+        assertEquals(blocks, agy.given(0))
         val catalog = agy.catalog().keys
         agy.says(0, 0, "<summary>Still awaiting a report</summary>")
         agy.ends(0, 1)

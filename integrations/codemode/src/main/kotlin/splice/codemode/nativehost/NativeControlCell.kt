@@ -62,9 +62,7 @@ internal class NativeControlCell(
 
     private suspend fun yieldRequested(observation: NativeControlObservation) {
         if (observation.claimYield()) {
-            connection.send(
-                NativeRequests.control("operation/yield", observation.operation.id),
-            )
+            connection.requestYield(observation.operation.id)
         }
     }
 

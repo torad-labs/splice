@@ -73,6 +73,10 @@ internal class NativeConnection(
     suspend fun send(frame: JsonObject, operation: NativeOperation? = null): Job? =
         transport.send(frame, operation)
 
+    suspend fun requestYield(id: Long) {
+        send(NativeRequests.control("operation/yield", id))
+    }
+
     fun cancelObservation(operation: Long) = transport.cancelObservation(operation)
 
     fun receive(frame: JsonObject) {

@@ -93,7 +93,7 @@ internal class NativeObservations(
     fun cancelled() {
         val observation = current ?: return
         if (observation.initial) {
-            scope.launch { connection.send(NativeRequests.control("operation/yield", observation.id)) }
+            scope.launch { connection.requestYield(observation.id) }
         } else {
             // Wait consumes the host result exactly once, even before local notification delivery finishes.
             readerDeadline?.cancel()
@@ -108,14 +108,14 @@ internal class NativeObservations(
         readerDeadline = scope.launch {
             val answered = withTimeoutOrNull(millis.toLong()) { observation.response.join() }
             if (answered == null && !observation.response.isCompleted) {
-                connection.send(NativeRequests.control("operation/yield", observation.id))
+                connection.requestYield(observation.id)
             }
         }
     }
 
     suspend fun yieldObservation() {
         dispatching?.let { return it.request() }
-        current?.let { connection.send(NativeRequests.control("operation/yield", it.id)) }
+        current?.let { connection.requestYield(it.id) }
     }
 
     suspend fun abandon() {
@@ -135,7 +135,7 @@ internal class NativeObservationYield(private val connection: NativeConnection) 
             requested = true
             operation
         } ?: return
-        send(id)
+        connection.requestYield(id)
     }
 
     suspend fun bind(id: Long) {
@@ -143,11 +143,7 @@ internal class NativeObservationYield(private val connection: NativeConnection) 
             operation = id
             requested
         }
-        if (pending) send(id)
-    }
-
-    private suspend fun send(id: Long) {
-        connection.send(NativeRequests.control("operation/yield", id))
+        if (pending) connection.requestYield(id)
     }
 }
 

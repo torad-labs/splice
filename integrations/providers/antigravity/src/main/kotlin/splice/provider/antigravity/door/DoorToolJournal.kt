@@ -21,6 +21,8 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     private var path: Path? = null
     private val records = linkedMapOf<String, JsonObject>()
     private var current: ReceiptKey? = null
+    var report: DoorThreadReport? = null
+        private set
     private var published = false
     private var contracts = emptyMap<String, String>()
 
@@ -30,6 +32,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 
     fun open(ask: DoorAgyAsk) {
         offered(ask.tools)
+        report = DoorThreadReport(ask)
         val key = recovery.key(ask)
         current = key
         published = false
@@ -46,6 +49,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
             records.putAll(recovery.restore(key))
             if (records.isNotEmpty()) save() else migrate(ask)
         }
+        if (records.values.any { STEER_MESSAGE in it }) report = null
         // Cold replay already includes earlier user text present in the supplied transcript.
         for ((id, record) in records) {
             val size = JsonScalars.int(record, "length") ?: continue
@@ -156,6 +160,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     /** A correction starts after completed actions, even if an earlier retry rewound the cursor.
      * Each action has consecutive slots because an unresolved slot blocks the next occurrence. */
     fun checkpoint(): Map<String, Int> {
+        report = null
         val start = records.asSequence().filter { RESULT_KEY in it.value }
             .groupingBy { it.key.substringBeforeLast('-') }.eachCount()
         rewindForRecovery(start)
@@ -171,7 +176,11 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     fun begin(call: BridgedToolCall): BridgedToolResult? {
         val args = DoorAgyRequestParser.orderedObject(call.input)
         val action = digests.of(listOf(call.name, JsonWire.string(args)))
-        val ordinal = positions.getOrDefault(action, 0)
+        val next = positions.getOrDefault(action, 0)
+        // Only a completed automatic report may reuse the last slot. All the usual
+        // contract and error checks still apply, including during crash recovery.
+        val previous = records["$action-${next - 1}"]
+        val ordinal = if (report?.reusable(call, previous, records.values) == true) next - 1 else next
         val slot = "$action-$ordinal"
         val contract = contracts[call.name] ?: "undeclared"
         val saved = records[slot]
@@ -224,9 +233,10 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 
     fun queue(ask: DoorAgyAsk) {
+        report = null
         val id = "steer-" + digests.of(ask.transcript.said)
         records[id] = buildJsonObject {
-            put("message", ask.latestUserContent)
+            put(STEER_MESSAGE, ask.latestUserContent)
             put("length", ask.transcript.said.size)
         }
         save()
@@ -273,10 +283,10 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 
     // Suppress repeats on this owner. A cold replacement still needs the unacknowledged messages.
     fun markMessagesSupplied() {
-        records.forEach { (id, entry) -> if ("message" in entry) supplied += id }
+        records.forEach { (id, entry) -> if (STEER_MESSAGE in entry) supplied += id }
     }
 
-    private fun messages() = records.filterKeys { it !in supplied }.values.mapNotNull { it["message"] }
+    private fun messages() = records.filterKeys { it !in supplied }.values.mapNotNull { it[STEER_MESSAGE] }
 
     /** A cancelled prompt can leave a local effect outstanding. Keep its receipt and marker
      * for the next matching transcript, just as on a cold restart. */
@@ -289,9 +299,10 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 }
 
+private const val STEER_MESSAGE = "message"
 private const val STEER = "Additional user messages received while the tool was running:"
 
 private const val CONTRACT = "contract"
-private const val RESULT_KEY = "result"
+internal const val RESULT_KEY = "result"
 
 private const val PAUSED_ANSWER_RECORD = "paused-answer"

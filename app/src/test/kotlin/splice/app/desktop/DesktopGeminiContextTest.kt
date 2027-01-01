@@ -2,6 +2,7 @@ package splice.app.desktop
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
@@ -56,7 +57,7 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             val reply = desktop.send(prior + summary, blocks = blocks, tools = tools)
             assertEquals(listOf(summary), agy.given(0))
             val instructions = agy.hook(0)
-            val catalog = agy.catalog()
+            val catalog = geminiCatalog(agy.opening())
             agy.says(0, 0, "<summary>ALDER CEDAR</summary>")
             agy.ends(0, 1)
             assertEquals("<summary>ALDER CEDAR</summary>", reply.rest())
@@ -78,7 +79,7 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             val hook = agy.hook(0)
             assertTrue("BIRCH" in hook && "FIG" in hook && "SKILL MENU" in hook)
             assertFalse("ARCHIVE" in hook || "ALDER" in hook || "CEDAR" in hook)
-            val catalog = agy.catalog() - "splice_read_message"
+            val catalog = geminiCatalog(agy.opening()) - "splice_read_message"
             assertEquals(tools.size, catalog.size)
             for (tool in tools) {
                 val client = tool.jsonObject
@@ -104,7 +105,7 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             val reply = desktop.send(listOf(question), blocks = blocks, tools = tools)
             assertEquals(listOf(question), agy.given(0))
             assertTrue("SKILL MENU" in agy.hook(0))
-            assertTrue(visual in agy.catalog())
+            assertTrue(visual in geminiCatalog(agy.opening()))
             agy.says(0, 0, "Diagram")
             agy.ends(0, 1)
             assertEquals("Diagram", reply.rest())
@@ -118,7 +119,7 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
                 val reply = desktop.send(said, blocks = blocks, tools = tools)
                 assertEquals(listOf(said.last()), agy.given(at))
                 val instructions = agy.hook(at)
-                val offered = if (at == 1) agy.catalog().keys else null
+                val offered = if (at == 1) geminiCatalog(agy.opening()).keys else null
                 agy.says(at, 0, answer)
                 agy.ends(at, 1)
                 assertEquals(answer, reply.rest())
@@ -148,7 +149,7 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             val damaged = blocks.map { it.replace("</available_skills>", "") }
             val reply = desktop.send(prior + summary, blocks = damaged, tools = tools)
             val hook = agy.hook(0)
-            assertEquals(setOf("splice_read_message"), agy.catalog().keys)
+            assertEquals(setOf("splice_read_message"), geminiCatalog(agy.opening()).keys)
             assertTrue("KEEP PROJECT" in hook && "SKILL MENU" in hook && "KEEP MEMORY" in hook)
             agy.says(0, 0, "Continued")
             agy.ends(0, 1)
@@ -172,7 +173,7 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
         val prompt = this.summary
         val summary = desktop.send(history + prompt, stream = stream)
         assertEquals(listOf(prompt), agy.given(1))
-        assertEquals(setOf("splice_read_message"), agy.catalog().keys)
+        assertEquals(setOf("splice_read_message"), geminiCatalog(agy.opening()).keys)
         val correction = desktop.send(history + "Check the other file")
         assertEquals(listOf("Check the other file"), agy.given(2))
         agy.says(2, 0, "Corrected")
@@ -191,17 +192,17 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
         assertEquals("invalid_request_error", summary.kind)
         assertTrue("summary" in summary.failure)
     }
+}
 
-    private fun Agy.catalog(): Map<String, JsonElement> {
-        val spec = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
-        val auth = spec.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
-        val http = URI(spec.getValue("url").jsonPrimitive.content).toURL().openConnection() as HttpURLConnection
-        http.doOutput = true
-        http.setRequestProperty("Authorization", auth)
-        http.setRequestProperty("Content-Type", "application/json")
-        http.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".encodeToByteArray()) }
-        val result = Json.parseToJsonElement(http.inputStream.bufferedReader().use { it.readText() })
-        val entries = result.jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
-        return entries.associateBy { it.jsonObject.getValue("name").jsonPrimitive.content }
-    }
+internal fun geminiCatalog(opening: JsonObject): Map<String, JsonElement> {
+    val spec = opening.getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
+    val auth = spec.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
+    val http = URI(spec.getValue("url").jsonPrimitive.content).toURL().openConnection() as HttpURLConnection
+    http.doOutput = true
+    http.setRequestProperty("Authorization", auth)
+    http.setRequestProperty("Content-Type", "application/json")
+    http.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".encodeToByteArray()) }
+    val result = Json.parseToJsonElement(http.inputStream.bufferedReader().use { it.readText() })
+    val entries = result.jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
+    return entries.associateBy { it.jsonObject.getValue("name").jsonPrimitive.content }
 }

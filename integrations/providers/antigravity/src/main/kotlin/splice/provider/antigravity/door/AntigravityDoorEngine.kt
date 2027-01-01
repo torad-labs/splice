@@ -180,8 +180,14 @@ public class AntigravityDoorEngine(
             )
         return holdResponse {
             when {
-                summaries.matches(turn, ask) -> {
-                    val summary = ask.copy(tools = emptyList())
+                ask.textOnlySummary -> {
+                    // The flattened prompt retains the result, its source and the instruction.
+                    // A summary copies evidence. Only a real callback can settle the live mailbox.
+                    val summary = ask.copy(
+                        tools = emptyList(),
+                        trailingToolResults = emptyList(),
+                        besideResults = emptyList(),
+                    )
                     val owner = reserveSummary(turn, ask, summary)
                     when (owner) {
                         null -> serveAuxiliary(summaries.cold(request, summary), respond)
@@ -198,6 +204,7 @@ public class AntigravityDoorEngine(
      * copy on failure. Release closes the pre-boundary owner even on cancellation. */
     private fun reserveSummary(turn: DoorTurnScope, ask: DoorAgyAsk, summary: DoorAgyAsk): PooledSession? =
         synchronized(poolLock) {
+            if (ask.trailingToolResults.isNotEmpty()) return null
             val entry = sessions[ask.conversationKey] ?: return null
             if (!entry.idle || entry.isDisposable()) return null
             if (!entry.session.reserveSummary(turn.sessionHint, ask, summary)) return null

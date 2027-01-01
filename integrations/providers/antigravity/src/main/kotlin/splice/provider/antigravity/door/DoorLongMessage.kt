@@ -84,6 +84,17 @@ internal class DoorLongMessage(names: Set<String>) {
     }
 
     /** A follow-up uses the same paging budget as a tool-free turn. Preserve indexed history. */
+    fun followUp(content: JsonArray): JsonElement {
+        val blocks = PromptBlocks(images = true).of(content)
+        val text = blocks.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
+        if (text.length <= DIRECT_CHARS) return content
+        images = content.filter { JsonScalars.str(it as? JsonObject, "type") == "image" }
+        direct = true
+        next = 0
+        pages = DoorPageSlices().split(text, direct = true)
+        return nextPart()
+    }
+
     fun followUp(text: String): JsonElement {
         direct = true
         images = emptyList()

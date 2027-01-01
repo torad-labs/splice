@@ -36,6 +36,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** One Anthropic custom tool definition exposed to agy as an MCP tool. */
@@ -78,8 +79,12 @@ internal class PromptMailbox {
 
     // Guarded by PromptRegistry.stateLock.
     var open: Boolean = true
+    var detached = false
     val answered = mutableSetOf<String>()
     val desktop = mutableSetOf<String>()
+
+    // Only the ACP reader exposes calls. After interruption this batch is immutable.
+    val exposed = mutableSetOf<String>()
     val callbacks = mutableSetOf<String>()
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel
@@ -118,6 +123,7 @@ internal class DoorToolBridge(
             isDaemon = true
         }
     }
+    private val exchanges = AtomicInteger()
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext(MCP_WIRE_PREFIX, ::handle)
         executor = this@DoorToolBridge.executor
@@ -137,8 +143,8 @@ internal class DoorToolBridge(
         systemHook.install(folder, port, tokenHex)
     }
 
-    fun armOpeningContext(system: String?, history: String? = null) {
-        registry.armContext(system, history)
+    fun armOpeningContext(system: String?, history: String? = null, defer: Boolean = false) {
+        registry.armContext(system, history, defer)
     }
 
     /** Exact tool names currently registered on this virtual loopback bridge for the active session. */
@@ -192,11 +198,13 @@ internal class DoorToolBridge(
 
     override fun close() {
         if (!registry.close()) return
-        server.stop(0)
+        // Resolving a tool future wakes the HTTP writer. Let it finish before closing its socket.
+        server.stop(if (exchanges.get() == 0) 0 else DRAIN_SECONDS)
         executor.shutdownNow()
     }
 
     private fun handle(exchange: HttpExchange) {
+        exchanges.incrementAndGet()
         try {
             val serverName = wire.validate(exchange) ?: return
             if (serverName == DOOR_HOOK_SERVER) {
@@ -215,6 +223,7 @@ internal class DoorToolBridge(
             }
         } finally {
             exchange.close()
+            exchanges.decrementAndGet()
         }
     }
 
@@ -288,8 +297,17 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     private val pending = HashMap<String, PendingCall>()
     private var closed = false
 
-    fun armContext(system: String?, history: String?) {
-        synchronized(stateLock) { hook.stage(system, history) }
+    fun armContext(system: String?, history: String?, defer: Boolean) {
+        synchronized(stateLock) {
+            if (defer) {
+                hook.defer(system, history)
+            } else {
+                // A callback may have arrived after the running prompt read its hook.
+                // Apply its instructions before any newer update for this invocation.
+                hook.releaseDeferred()
+                hook.stage(system, history)
+            }
+        }
     }
 
     val contextReady: Boolean get() = synchronized(stateLock) { hook.complete }
@@ -324,7 +342,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             } else {
                 val previous = activePrompt
                 val oldEntries = if (previous != null) drainPromptLocked(previous) else emptyList()
-                hook.configure()
+                hook.beginInvocation()
                 PromptMailbox().also { activePrompt = it } to oldEntries
             }
         }
@@ -337,18 +355,22 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         failFutures(drained, reason)
     }
 
-    // Only unissued context from a completed Desktop tool batch can travel to
-    // a replacement prompt. Opening context and partially read batches need their ACKs.
+    // An exposed tool proves the opening context was acknowledged. Later, unissued
+    // updates may follow a replacement. A partly issued hook still needs its ACK.
     private fun canCarry(): Boolean {
         val mailbox = activePrompt ?: return false
-        return mailbox.callbacks.isNotEmpty() && mailbox.desktop.isEmpty() && hook.untouched
+        val exposed = mailbox.desktop.isNotEmpty() || mailbox.callbacks.isNotEmpty()
+        return exposed && hook.untouched
     }
 
     fun interrupt(mailbox: PromptMailbox): Boolean {
         val drained = synchronized(stateLock) {
             if (activePrompt !== mailbox) return false
             if (!hook.complete && !canCarry()) return false
-            drainPromptLocked(mailbox, carry = !hook.complete)
+            // A force during an HTTP pause supersedes the ACP prompt, not a tool already
+            // running in Desktop. Its original future and callback IDs stay on this mailbox.
+            mailbox.detached = mailbox.desktop.isNotEmpty()
+            drainPromptLocked(mailbox, carry = !hook.complete, keepDesktop = mailbox.detached)
         }
         failFutures(drained, "superseded by the user")
         return true
@@ -374,7 +396,9 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     fun offerToDesktop(mailbox: PromptMailbox, id: String): Boolean = synchronized(stateLock) {
-        pending[id]?.owner === mailbox && mailbox.desktop.add(id)
+        if (pending[id]?.owner !== mailbox) return@synchronized false
+        mailbox.exposed.add(id)
+        mailbox.desktop.add(id)
     }
 
     fun outstanding(mailbox: PromptMailbox): List<String> = synchronized(stateLock) {
@@ -393,7 +417,8 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     private fun accepts(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean {
-        if (activePrompt !== mailbox || !mailbox.open) return false
+        if (!mailbox.detached && activePrompt !== mailbox) return false
+        if (!mailbox.open) return false
         if (mailbox.desktop.isEmpty()) return false
         return results.isNotEmpty() &&
             results.all { it.toolUseId in mailbox.desktop || it.toolUseId in mailbox.answered }
@@ -418,21 +443,29 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             }
             if (results.isEmpty()) return true
             journal.finish(results)
-            // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
-            if (results.size == mailbox.desktop.size) {
-                val users = journal.pendingUsers()
-                hook.stage(users = users)
-                if (users.isNotEmpty()) waitingForHook = journal
-                supplyResults(mailbox, journal.withAttachments(results))
-            } else {
-                supplyResults(mailbox, results)
-            }
+            finishBatch(mailbox, results, journal)
             return true
+        }
+    }
+
+    private fun finishBatch(mailbox: PromptMailbox, results: List<BridgedToolResult>, journal: DoorToolJournal) {
+        if (mailbox.detached) {
+            supplyResults(mailbox, results)
+            if (mailbox.desktop.isEmpty()) mailbox.closeChannel()
+        } else if (results.size == mailbox.desktop.size) {
+            // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
+            val users = journal.pendingUsers()
+            hook.stage(users = users)
+            if (users.isNotEmpty()) waitingForHook = journal
+            supplyResults(mailbox, journal.withAttachments(results))
+        } else {
+            supplyResults(mailbox, results)
         }
     }
 
     /** The futures are private to the blocking MCP handlers. Commit under the same lock as expiry. */
     fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int = synchronized(stateLock) {
+        if (!mailbox.detached && mailbox === activePrompt) hook.releaseDeferred()
         results.count { result ->
             val entry = pending[result.toolUseId]
             if (entry != null && entry.owner === mailbox) {
@@ -449,7 +482,11 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     /** Only calls already exposed to Desktop can strand a paused HTTP turn. A local call, or a
      * newly arrived call that the reader has not forwarded yet, is not an outstanding callback. */
     fun expire(id: String): PromptMailbox? = synchronized(stateLock) {
-        val mailbox = pending.remove(id)?.owner ?: return@synchronized null
+        val mailbox = pending[id]?.owner ?: return@synchronized null
+        // MCP's HTTP wait expired. Desktop still owes this callback and it is
+        // the only stream that can display the replacement's answer.
+        if (mailbox.detached) return@synchronized null
+        pending.remove(id)
         if (!mailbox.desktop.remove(id) || mailbox.desktop.isNotEmpty()) return@synchronized null
         mailbox.closeChannel()
         mailbox
@@ -475,6 +512,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     private fun drainPromptLocked(
         mailbox: PromptMailbox,
         carry: Boolean = false,
+        keepDesktop: Boolean = false,
     ): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
         if (activePrompt === mailbox) {
             activePrompt = null
@@ -482,11 +520,12 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             confirmation = null
             hook.retire(carry)
         }
-        mailbox.closeChannel()
+        if (!keepDesktop) mailbox.closeChannel()
         val drained = mutableListOf<Pair<String, CompletableFuture<BridgedToolResult>>>()
         val iterator = pending.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
+            if (keepDesktop && entry.key in mailbox.desktop) continue
             if (entry.value.owner === mailbox) {
                 drained += entry.key to entry.value.future
                 iterator.remove()
@@ -518,3 +557,6 @@ private const val TOOL_ID_CHARS = 24
 
 // why: bounds how long a paused loopback MCP tool call waits for Desktop Chat to return a tool_result.
 private const val TOOL_WAIT_SECONDS = 300L
+
+// why: a loopback writer can finish an acknowledged tool result without blocking shutdown indefinitely.
+private const val DRAIN_SECONDS = 1

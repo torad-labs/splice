@@ -14,21 +14,17 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.HttpURLConnection
 import java.net.URI
 
 internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
-    @Test
-    fun `force survives changed trailing instructions when agy resumes a tool without another hook`() =
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a force precedes the callback and the next invocation gets its instructions in order`(updated: Boolean) =
         chat { desktop, agy ->
-            val tools = buildJsonArray {
-                addJsonObject {
-                    put("name", "get_marker")
-                    put("description", "Read a marker")
-                    putJsonObject("input_schema") { put("type", "object") }
-                }
-            }
+            val tools = markerTool()
             val opening = buildJsonArray {
                 addJsonObject { put("role", "user"); put("content", "Read the marker once and return it.") }
                 addJsonObject { put("role", "system"); put("content", "Private project.") }
@@ -45,6 +41,8 @@ internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
                 repeat(2) { phone.hand("now") }
                 phone.cannotBeSettledByMod()
 
+                // The next invocation has already read its hook before Desktop supplies new instructions.
+                assertEquals(listOf(phone.text), agy.given(1))
                 val note = "Local project. No remaining tasks."
                 val callback = buildJsonArray {
                     opening.forEach { add(it) }
@@ -67,13 +65,13 @@ internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
                 val reply = desktop.sendMessages(callback, tools = tools)
                 val result = read.await()
                 assertTrue("BIRCH" in result, result)
-                // The original prompt resumes immediately. Only a new session/prompt runs PreInvocation.
+                // The cancelled tool and the already running correction cannot consume the new note.
                 agy.says(1, 0, "Corrected")
                 agy.says(0, 0, "BIRCH")
                 assertEquals("Corrected", reply.until(1), reply.failure)
                 assertEquals(listOf(phone.text), agy.given(1))
                 val received = listOf(result, agy.hook(1)).joinToString("\n")
-                assertEquals(1, Regex.fromLiteral(note).findAll(received).count(), received)
+                assertEquals(0, Regex.fromLiteral(note).findAll(received).count(), received)
                 agy.ends(1, 1)
                 assertEquals("Corrected", reply.rest())
                 assertEquals("", reply.failure)
@@ -82,8 +80,36 @@ internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
                 phone.hand("now")
                 phone.entered()
                 agy.assertSingleOwner(2)
+
+                val newer = "Project reopened. Review the invoice."
+                val next = buildJsonArray {
+                    callback.dropLast(1).forEach { add(it) }
+                    addJsonObject { put("role", "assistant"); put("content", "Corrected") }
+                    addJsonObject { put("role", "user"); put("content", "What is next?") }
+                    if (updated) addJsonObject { put("role", "system"); put("content", newer) }
+                }
+                val nextReply = desktop.sendMessages(next, tools = tools)
+                assertEquals(listOf("What is next?"), agy.given(2))
+                val hook = agy.hook(2)
+                assertEquals(1, Regex.fromLiteral(note).findAll(hook).count(), hook)
+                if (updated) {
+                    assertEquals(1, Regex.fromLiteral(newer).findAll(hook).count(), hook)
+                    assertTrue(hook.indexOf(note) < hook.indexOf(newer), hook)
+                }
+                agy.says(2, 0, "Confirmed")
+                agy.ends(2, 1)
+                assertEquals("Confirmed", nextReply.rest())
+                agy.assertSingleOwner()
             }
         }
+
+    private fun markerTool() = buildJsonArray {
+        addJsonObject {
+            put("name", "get_marker")
+            put("description", "Read a marker")
+            putJsonObject("input_schema") { put("type", "object") }
+        }
+    }
 
     /** A note can be a second MCP content item. Observe all items returned to the original caller. */
     private fun markerResult(agy: Agy): String {

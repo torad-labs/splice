@@ -167,6 +167,48 @@ class DoorAgyConcurrencyTest {
     }
 
     @Test
+    fun `a detached MCP timeout cannot abandon the Desktop result or its replacement`() = runBlocking {
+        val abandoned = CompletableDeferred<PromptMailbox>()
+        DoorToolBridge(waitMs = 1000, abandoned = { abandoned.complete(it) }).use { bridge ->
+            bridge.setTools(listOf(AnthropicToolDef("lookup_price", "Lookup ticker", JsonObject(emptyMap()))))
+            val mailbox = requireNotNull(bridge.openPrompt())
+            val client = HttpClient.newHttpClient()
+            val call = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "NVDA") }
+            val asked = withTimeout(WAIT_MS) { mailbox.calls.receive() }
+            assertTrue(bridge.offerToDesktop(mailbox, asked.id))
+            assertTrue(bridge.interrupt(mailbox))
+            val replacement = requireNotNull(bridge.openPrompt())
+            assertTrue("timed out" in withTimeout(WAIT_MS) { call.await() })
+            assertFalse(abandoned.isCompleted)
+            val late = listOf(textResult(asked.id, "late price"))
+            assertTrue(bridge.matchesAll(mailbox, late))
+            assertFalse(bridge.matchesAll(replacement, late))
+            assertEquals(1, bridge.supplyResults(mailbox, late))
+            assertTrue(bridge.outstanding(mailbox).isEmpty())
+        }
+    }
+
+    @Test
+    fun `an untouched update while Desktop runs a tool can travel with the correction`() = runBlocking {
+        DoorToolBridge().use { bridge ->
+            bridge.setTools(listOf(AnthropicToolDef("lookup_price", "Lookup ticker", JsonObject(emptyMap()))))
+            val mailbox = requireNotNull(bridge.openPrompt())
+            val client = HttpClient.newHttpClient()
+            val call = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "NVDA") }
+            val asked = withTimeout(WAIT_MS) { mailbox.calls.receive() }
+            assertTrue(bridge.offerToDesktop(mailbox, asked.id))
+            bridge.armOpeningContext("Use the revised currency")
+            assertTrue(bridge.pendingContext == null)
+            assertTrue(bridge.interrupt(mailbox))
+            requireNotNull(bridge.openPrompt())
+            assertFalse(bridge.contextReady)
+            assertTrue(bridge.pendingContext != null)
+            bridge.supplyResults(mailbox, listOf(textResult(asked.id, "original price")))
+            assertTrue("original price" in withTimeout(WAIT_MS) { call.await() })
+        }
+    }
+
+    @Test
     fun `an expired client call releases its pause and preserves uncertain work on the next user turn`() = runBlocking {
         val model = "gem-4-neon"
         val tools = DoorTestFixtures.lookupPriceTools()

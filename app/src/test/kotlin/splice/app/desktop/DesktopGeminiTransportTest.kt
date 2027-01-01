@@ -1211,16 +1211,261 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             }
         }
 
-    private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `Send now enters Gemini before the blocked Desktop read returns and its answer returns once`(
+        exhausted: Boolean,
+    ) = chat { desktop, agy ->
+        PausePhone(tempDir, desktop.gemini).exercise {
+            val original = desktop.send(listOf("Read both markers"), tools = tools)
+            assertEquals(listOf("Read both markers"), agy.given(0))
+            val read = agy.readMarker(names.first(), 1)
+            assertEquals("", original.rest())
+            val call = original.calls.single()
+            val target = turn()
+            post(payload("next", target))
+            receipt("handed")
+            val force = payload("now", target)
+            post(force)
+            if (exhausted) post(force)
+            // No Desktop tool_result exists yet. Waiting for it here was the live deadlock.
+            assertEquals(listOf(text), agy.given(1))
+            agy.says(1, 0, if (exhausted) SPENT else "Corrected")
+            agy.beforeConfirmation(1, 1)
+            receipt(if (exhausted) "handed" else "entered")
+            agy.ends(1, 2)
+            val reply = desktop.sendMessages(results(original.calls, call), tools = tools)
+            assertEquals(if (exhausted) "" else "Corrected", reply.rest())
+            if (exhausted) assertTrue("38m25s" in reply.failure, reply.failure)
+            assertTrue(reply.calls.isEmpty())
+            assertEquals("done", read.await())
+            receipt(if (exhausted) "unknown" else "entered")
+            agy.assertSingleOwner(2)
+        }
+    }
+
+    @Test
+    fun `another correction after an answer can enter before the same Desktop read returns`() {
+        val ended = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                agy.says(1, 0, "First")
+                agy.beforeConfirmation(1, 1)
+                agy.ends(1, 2)
+                assertTrue(ended.await(20, TimeUnit.SECONDS))
+                receipt("entered")
+                post(payload("now", turn(), "second", "Second question"))
+                assertEquals(listOf("Second question"), agy.given(2))
+                agy.says(2, 0, "Second")
+                agy.ends(2, 1)
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals("First\n\nSecond", reply.rest())
+                assertEquals("done", read.await())
+                receipt("entered", "second")
+                agy.assertSingleOwner()
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a tool requested during the pause is superseded or reuses the real result exactly once`(
+        supersede: Boolean,
+    ) {
+        val held = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction awaiting tool" in it) held.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                val heldRead = agy.readMarker(if (supersede) names.last() else names.first(), 2)
+                assertTrue(held.await(20, TimeUnit.SECONDS))
+                if (supersede) {
+                    post(payload("now", turn(), "replacement", "No more reads"))
+                    assertEquals(listOf("No more reads"), agy.given(2))
+                    assertEquals("superseded by the user", heldRead.await())
+                }
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals("done", read.await())
+                if (!supersede) assertEquals("done", heldRead.await())
+                val index = if (supersede) 2 else 1
+                agy.says(index, 0, "Done once")
+                agy.ends(index, 1)
+                assertEquals("Done once", reply.rest())
+                assertTrue(reply.calls.isEmpty())
+                receipt("entered")
+                if (supersede) receipt("entered", "replacement")
+                assertEquals(index, agy.cancellations())
+            }
+        }
+    }
+
+    @Test
+    fun `words beside a detached result follow the correction once`() = chat { desktop, agy ->
+        PausePhone(tempDir, desktop.gemini).exercise {
+            val original = desktop.send(listOf("Read both markers"), tools = tools)
+            agy.given(0)
+            val read = agy.readMarker(names.first(), 1)
+            original.rest()
+            post(payload("now", turn()))
+            assertEquals(listOf(text), agy.given(1))
+            agy.says(1, 0, "Corrected")
+            agy.ends(1, 1)
+            val result = results(original.calls, original.calls.single(), "  New words  ")
+            val reply = desktop.sendMessages(result, tools = tools)
+            assertEquals("done", read.await())
+            assertEquals(listOf("  New words  "), agy.given(2))
+            agy.says(2, 0, "Acknowledged")
+            agy.ends(2, 1)
+            assertEquals("Corrected\n\nAcknowledged", reply.rest())
+            receipt("entered")
+            agy.assertSingleOwner()
+        }
+    }
+
+    @Test
+    fun `after a quota notice another deliberate force can enter before Desktop returns`() {
+        val failed = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction failed" in it) failed.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                agy.says(1, 0, SPENT)
+                agy.ends(1, 1)
+                assertTrue(failed.await(20, TimeUnit.SECONDS))
+                receipt("unknown")
+                post(payload("now", turn(), "new-request", "Try once more"))
+                assertEquals(listOf("Try once more"), agy.given(2))
+                agy.says(2, 0, "Ready")
+                agy.ends(2, 1)
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals("Ready", reply.rest())
+                assertEquals("done", read.await())
+                receipt("entered", "new-request")
+                agy.assertSingleOwner()
+            }
+        }
+    }
+
+    @Test
+    fun `a long paused reply reaches Desktop intact across the memory threshold`() {
+        val ended = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                val words = "elm 🍃 maple ".repeat(1000)
+                repeat(12) { agy.says(1, it, "$it $words") }
+                agy.ends(1, 12)
+                assertTrue(ended.await(20, TimeUnit.SECONDS))
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals((0 until 12).joinToString("") { "$it $words" }, reply.rest())
+                assertEquals("done", read.await())
+                receipt("entered")
+                agy.assertSingleOwner(2)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["completed", "partial", "successor", "stale"])
+    fun `a restarted gateway returns the completed correction on the matching callback without another prompt`(
+        phase: String,
+    ) {
+        val ended = java.util.concurrent.CountDownLatch(1)
+        lateinit var callback: JsonArray
+        chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val batch = if (phase == "partial") names else names.take(1)
+                val reads = batch.mapIndexed { index, name -> agy.readMarker(name, index + 1) }
+                original.rest()
+                val calls = original.calls.toMutableList()
+                if (phase == "partial") {
+                    val partial = desktop.sendMessages(results(calls, calls.first()), tools = tools)
+                    partial.rest()
+                    calls.addAll(partial.calls)
+                }
+                assertEquals(batch.size, calls.size)
+                callback = results(calls, calls.last(), repeatBatch = true)
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                agy.says(1, 0, "Saved answer")
+                agy.ends(1, 1)
+                assertTrue(ended.await(20, TimeUnit.SECONDS))
+                receipt("entered")
+                assertTrue(reads.any { it.isActive })
+                if (phase == "successor") {
+                    post(payload("now", turn(), "second", "another correction"))
+                    assertEquals(listOf("another correction"), agy.given(2))
+                }
+            }
+        }
+        chat { desktop, agy ->
+            // AntigravityJoin reads the model roster through session/new before serving.
+            // Separate that opening so any new session/new or session/resume fails this test.
+            val directory = agy.program.parent
+            Files.move(directory.resolve("opening"), directory.resolve("roster-opening"))
+            // A wrong second prompt must fail immediately, even while HTTP keepalives continue.
+            agy.says(0, 0, "Unexpected duplicate prompt")
+            if (phase == "stale") {
+                val calls = callback[1].jsonObject.getValue("content").jsonArray
+                val id = calls.single().jsonObject.getValue("id").jsonPrimitive.content
+                val earlier = Json.parseToJsonElement(callback.toString().replace(id, "toolu_prior")).jsonArray
+                val wrong = desktop.sendMessages(earlier, tools = tools)
+                val shown = wrong.until(1)
+                assertTrue(shown.isBlank(), shown)
+                assertTrue(wrong.failure.isNotBlank())
+                assertTrue(Files.notExists(agy.program.parent.resolve("opening")))
+            }
+            val reply = desktop.sendMessages(callback, tools = tools)
+            assertEquals("Saved answer", reply.until("Saved answer".length))
+            assertEquals("Saved answer", reply.rest())
+            assertTrue(reply.calls.isEmpty())
+            assertEquals(listOf("message_stop"), reply.terminals)
+            assertTrue(Files.notExists(agy.program.parent.resolve("prompt.0")))
+            assertTrue(Files.notExists(agy.program.parent.resolve("opening")))
+        }
+    }
+
+    private fun results(
+        calls: List<JsonObject>,
+        answered: JsonObject,
+        words: String? = null,
+        repeatBatch: Boolean = false,
+    ) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }
         addJsonObject {
             put("role", "user")
             putJsonArray("content") {
-                addJsonObject {
-                    put("type", "tool_result")
-                    put("tool_use_id", answered.getValue("id"))
-                    put("content", "done")
+                for (call in if (repeatBatch) calls else listOf(answered)) {
+                    addJsonObject {
+                        put("type", "tool_result")
+                        put("tool_use_id", call.getValue("id"))
+                        put("content", "done")
+                    }
+                }
+                if (words != null) {
+                    addJsonObject { put("type", "text"); put("text", words) }
                 }
             }
         }
@@ -1329,10 +1574,12 @@ private class PausePhone(private val root: Path, private val providers: ServingP
         }
         rig.steer.awaitWaiting(session, native)
         try {
-            send("now") // Drop the first response at the caller and reconnect by ID.
+            val first = send("now")
+            assertEquals("now", first["effect"]?.jsonPrimitive?.content)
             val retry = send("now")
             assertEquals("true", retry["gateway"].toString())
-            assertEquals("now", retry["effect"]?.jsonPrimitive?.content)
+            // The sole reader may already have claimed it between the two requests.
+            assertTrue(retry["effect"]?.jsonPrimitive?.content in setOf("now", "claimed"))
             assertEquals("handed", retry.getValue("delivery").jsonPrimitive.content)
             receipt("handed")
         } finally {

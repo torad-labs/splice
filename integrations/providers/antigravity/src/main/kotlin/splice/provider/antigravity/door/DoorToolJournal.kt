@@ -75,7 +75,71 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         published = true
     }
 
+    /** Only a completed answer can outlive its reader. Bind it to the authenticated
+     * client and the exact Desktop calls, even if the pending marker follows a new turn. */
+    fun answered(client: String, ids: Set<String>, text: String) {
+        if (ids.isEmpty() || text.isEmpty()) return
+        records[PAUSED_ANSWER_RECORD] = buildJsonObject {
+            put("owner", digests.of(listOf(client)))
+            put("calls", JsonArray(ids.map { JsonPrimitive(it) }))
+            put("text", text)
+        }
+        save()
+    }
+
+    fun staleResult() = DoorAgyTurnResult.Failed(
+        "This tool result no longer matches the pending call. Return the result for the current tool.",
+        invalidRequest = true,
+    )
+
+    fun recovered(ask: DoorAgyAsk): RecoveredAnswer? {
+        val saved = records[PAUSED_ANSWER_RECORD] ?: return null
+        val client = ask.clientSession ?: return RecoveredAnswer()
+        val owner = JsonScalars.str(saved, "owner")
+        val calls = (saved["calls"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
+        val returned = ask.trailingToolResults
+        if (owner != digests.of(listOf(client))) return RecoveredAnswer()
+        if (returned.any { it.toolUseId !in calls }) return RecoveredAnswer()
+        finish(returned)
+        return delivery(ask, calls, checkNotNull(JsonScalars.str(saved, "text")))
+    }
+
+    private fun delivery(ask: DoorAgyAsk, calls: List<String>, text: String): RecoveredAnswer {
+        val waiting = records.values.any { pending(it) && JsonScalars.str(it, "id") in calls }
+        if (waiting && ask.besideResults.isNotEmpty()) {
+            queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
+        }
+        val more = ask.besideResults.isNotEmpty() || pendingContent() != null
+        return RecoveredAnswer(text, waiting, more)
+    }
+
+    /** No matching client or tool means a stale callback. Only an absent
+     * checkpoint permits starting a fresh provider for a cold tool result. */
+    inner class RecoveredAnswer(
+        val text: String? = null,
+        private val waiting: Boolean = false,
+        more: Boolean = false,
+    ) {
+        val needsPrompt = !waiting && more
+
+        fun deliver(state: DoorAgySessionState) = DoorAgyDispatch.Ready { sink ->
+            if (text == null) {
+                state.markDead()
+                return@Ready staleResult()
+            }
+            if (waiting) {
+                sink.onText("[Splice] Received the result. Still waiting for the remaining Desktop tools.")
+            } else {
+                sink.onText(text)
+                settled()
+            }
+            state.markDead()
+            DoorAgyTurnResult.Completed(false, false, 0, 0)
+        }
+    }
+
     fun settled() {
+        if (records.remove(PAUSED_ANSWER_RECORD) != null) save()
         if (published) current?.let(recovery::settled)
         published = false
     }
@@ -176,6 +240,18 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         }
     }.filter(String::isNotBlank)
 
+    /** The old MCP call cannot carry new user input after an interrupt. */
+    fun pendingContent(): JsonArray? {
+        val blocks = messages().flatMap { block ->
+            when (block) {
+                is JsonArray -> block
+                is JsonObject -> listOf(block)
+                is JsonPrimitive -> listOf(DoorToolRpc.text(block.content))
+            }
+        }
+        return if (blocks.isEmpty()) null else JsonArray(blocks)
+    }
+
     fun withAttachments(results: List<BridgedToolResult>): List<BridgedToolResult> {
         val last = results.lastOrNull() ?: return results
         val images = messages().flatMap { DoorToolResults().items(it) }.filter {
@@ -186,20 +262,13 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 
     fun replay(ask: DoorAgyAsk): DoorAgyAsk {
-        val extra = messages()
-        if (extra.isEmpty()) return ask
-        val blocks = listOf(ask.latestUserContent, JsonPrimitive(STEER)) + extra
-        return ask.copy(
-            latestUserContent = JsonArray(
-                blocks.flatMap { block ->
-                    when (block) {
-                        is JsonArray -> block
-                        is JsonObject -> listOf(block)
-                        is JsonPrimitive -> listOf(DoorToolRpc.text(block.content))
-                    }
-                },
-            ),
-        )
+        val extra = pendingContent() ?: return ask
+        val original = when (val content = ask.latestUserContent) {
+            is JsonArray -> content
+            is JsonObject -> listOf(content)
+            is JsonPrimitive -> listOf(DoorToolRpc.text(content.content))
+        }
+        return ask.copy(latestUserContent = JsonArray(original + DoorToolRpc.text(STEER) + extra))
     }
 
     // Suppress repeats on this owner. A cold replacement still needs the unacknowledged messages.
@@ -224,3 +293,5 @@ private const val STEER = "Additional user messages received while the tool was 
 
 private const val CONTRACT = "contract"
 private const val RESULT_KEY = "result"
+
+private const val PAUSED_ANSWER_RECORD = "paused-answer"

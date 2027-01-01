@@ -1824,6 +1824,13 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             assertTrue(program.toFile().setExecutable(true))
         }
 
+        /** Give successive processes distinct file slots in a serial, multi-session exchange. */
+        fun traceSessions() {
+            Files.createFile(dir.resolve("serial"))
+        }
+
+        fun owners(): List<String> = Files.readAllLines(dir.resolve("owners"))
+
         fun holdConfirmation() {
             Files.createFile(dir.resolve("hold-ack"))
         }
@@ -2043,6 +2050,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             #!/usr/bin/env bash
             set -euo pipefail
             turn=0
+            if [[ -f "@DIR@/serial" && -f "@DIR@/owners" ]]; then turn=$(wc -l < "@DIR@/owners"); fi
             for arg in "${'$'}@"; do
               if [[ "${'$'}arg" == --log-file=* ]]; then
                 log="${'$'}{arg#--log-file=}"

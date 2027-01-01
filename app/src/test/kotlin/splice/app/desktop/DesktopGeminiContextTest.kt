@@ -1,6 +1,7 @@
 package splice.app.desktop
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
@@ -20,14 +21,16 @@ import java.net.URI
 internal class DesktopGeminiContextTest : GeminiTransportFixture() {
     private val opening = "This session is being continued from a previous conversation that ran out of context."
     private val prior = listOf(
-        "$opening OLD", "ARCHIVE".repeat(150_000), "$opening ALDER",
+        "$opening OLD",
+        "ARCHIVE".repeat(150_000),
+        "$opening ALDER",
         "Report from the other session: CEDAR",
     )
     private val visual = "mcp__visualize__show_widget"
     private val tools = buildJsonArray {
         repeat(47) { index ->
             addJsonObject {
-                put("name", if (index == 0) visual else "connector_$index")
+                put("name", listOf(visual, "Skill", "ToolSearch").getOrNull(index) ?: "connector_$index")
                 put("description", "TOOL HELP ".repeat(135))
                 putJsonObject("input_schema") { put("type", "object") }
             }
@@ -35,8 +38,9 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
     }
     private val blocks = listOf(
         "<application_details>Desktop</application_details>\n" + "POLICY ".repeat(10_000),
-        "<skills>Use the listed skills</skills>\n<project_instructions>KEEP</project_instructions>\n" +
-            "<skills_instructions>How to load</skills_instructions>\n\n<available_skills>\n" +
+        "<skills>See <available_skills></skills>\n<project_instructions>KEEP PROJECT</project_instructions>\n" +
+            "<skills_instructions>How to load from <available_skills> " +
+            "and check <available_skills></skills_instructions>\n\n<available_skills>\n" +
             "<skill>\n<name>draw</name>\n<description>" + "SKILL MENU ".repeat(560) +
             "</description>\n<invoke_with>Skill tool</invoke_with>\n</skill>\n</available_skills>\n" +
             "## Built-in browser\n" + "Other rules ".repeat(4000) + "KEEP MEMORY",
@@ -56,11 +60,11 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             agy.says(0, 0, "<summary>ALDER CEDAR</summary>")
             agy.ends(0, 1)
             assertEquals("<summary>ALDER CEDAR</summary>", reply.rest())
-            for (marker in listOf("ALDER", "CEDAR", "POLICY", "KEEP", "KEEP MEMORY")) {
+            for (marker in listOf("ALDER", "CEDAR", "POLICY", "KEEP PROJECT", "How to load", "KEEP MEMORY")) {
                 assertTrue(marker in instructions, marker)
             }
             assertFalse("ARCHIVE" in instructions)
-            assertEquals(listOf("splice_read_message"), catalog)
+            assertEquals(setOf("splice_read_message"), catalog.keys)
             assertFalse("SKILL MENU" in instructions)
             assertTrue(instructions.encodeToByteArray().size < 121_000)
         }
@@ -74,8 +78,14 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             val hook = agy.hook(0)
             assertTrue("BIRCH" in hook && "FIG" in hook && "SKILL MENU" in hook)
             assertFalse("ARCHIVE" in hook || "ALDER" in hook || "CEDAR" in hook)
-            assertEquals(48, agy.catalog().size)
-            assertTrue(visual in agy.catalog())
+            val catalog = agy.catalog() - "splice_read_message"
+            assertEquals(tools.size, catalog.size)
+            for (tool in tools) {
+                val client = tool.jsonObject
+                val offered = catalog.getValue(client.getValue("name").jsonPrimitive.content).jsonObject
+                assertEquals(client["description"], offered["description"])
+                assertEquals(client["input_schema"], offered["inputSchema"])
+            }
             agy.says(0, 0, "BIRCH FIG")
             agy.ends(0, 1)
             assertEquals("BIRCH FIG", reply.rest())
@@ -100,7 +110,50 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
             assertEquals("Diagram", reply.rest())
         }
 
-    private fun Agy.catalog(): List<String> {
+    @Test
+    fun `a completed exact prefix serves the last summary then yields to one clean warm owner`() =
+        chat { desktop, agy ->
+            agy.traceSessions()
+            fun exchange(at: Int, said: List<String>, answer: String): String {
+                val reply = desktop.send(said, blocks = blocks, tools = tools)
+                assertEquals(listOf(said.last()), agy.given(at))
+                val instructions = agy.hook(at)
+                if (at == 1) assertEquals(setOf("splice_read_message"), agy.catalog().keys)
+                agy.says(at, 0, answer)
+                agy.ends(at, 1)
+                assertEquals(answer, reply.rest())
+                return instructions
+            }
+            val before = listOf("Old ledger LILAC")
+            val old = before + "EMBER"
+            val after = old + listOf("$opening EMBER", "Continue")
+            assertTrue("SKILL MENU" in exchange(0, before, "EMBER"))
+            val cost = exchange(1, old + summary, "<summary>EMBER</summary>")
+            val fresh = exchange(2, after, "Ready")
+            val warm = exchange(3, after + listOf("Ready", "next"), "Done")
+            assertEquals("{}", cost)
+            assertTrue("EMBER" in fresh && "SKILL MENU" in fresh && "LILAC" !in fresh)
+            assertEquals("{}", warm)
+            val owners = agy.owners()
+            assertEquals(4, owners.size)
+            assertEquals(owners[0], owners[1])
+            assertFalse(owners[1] == owners[2])
+            assertEquals(owners[2], owners[3])
+        }
+
+    @Test
+    fun `unclosed execution catalog cannot consume the rest of the instructions`() =
+        chat { desktop, agy ->
+            val damaged = blocks.map { it.replace("</available_skills>", "") }
+            val reply = desktop.send(prior + summary, blocks = damaged, tools = tools)
+            val hook = agy.hook(0)
+            assertTrue("KEEP PROJECT" in hook && "SKILL MENU" in hook && "KEEP MEMORY" in hook)
+            agy.says(0, 0, "Continued")
+            agy.ends(0, 1)
+            assertEquals("Continued", reply.rest())
+        }
+
+    private fun Agy.catalog(): Map<String, JsonElement> {
         val spec = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
         val auth = spec.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
         val http = URI(spec.getValue("url").jsonPrimitive.content).toURL().openConnection() as HttpURLConnection
@@ -110,6 +163,6 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
         http.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".encodeToByteArray()) }
         val result = Json.parseToJsonElement(http.inputStream.bufferedReader().use { it.readText() })
         val entries = result.jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
-        return entries.map { it.jsonObject.getValue("name").jsonPrimitive.content }
+        return entries.associateBy { it.jsonObject.getValue("name").jsonPrimitive.content }
     }
 }

@@ -22,7 +22,7 @@ class NativeObservationCancellationTest {
     fun `a shorter reader can yield a cancelled long wait and keep the script's next explicit yield`() =
         nativeProcessTest {
             val io = Dispatchers.IO
-            NativeCodeModeRuntime(ioDispatcher = io).use { runtime ->
+            NativeCodeModeRuntime(ioDispatcher = io, spawn = WorkerSpawn(ProcessBuilder::start)).use { runtime ->
                 val cell = runtime.startNativeSession(
                     "short-reader",
                     "text(await tools.Read({})); yield_control(); text('after-yield');",
@@ -37,7 +37,10 @@ class NativeObservationCancellationTest {
                 val short = cell.observe(1L) as CodeModeStep.Yielded
                 assertEquals(cell.cellId, short.cellId)
                 assertEquals("", short.output)
-                val explicit = cell.advance(listOf(release)) as CodeModeStep.Yielded
+                // yield_control answers a live observation. Start it before letting the script run again.
+                val next = async(io, start = CoroutineStart.UNDISPATCHED) { cell.observe(OBSERVER_WAIT_MS) }
+                cell.submitResults(listOf(release))
+                val explicit = next.await() as CodeModeStep.Yielded
                 assertEquals("resume", explicit.output)
                 assertEquals("after-yield", (cell.advance() as CodeModeStep.Completed).output)
             }
@@ -46,7 +49,7 @@ class NativeObservationCancellationTest {
     @Test
     fun `cancelling a reader after the native host answered keeps the only copy of the result`() = nativeProcessTest {
         val io = WaitReplyGate()
-        NativeCodeModeRuntime(ioDispatcher = io).use { runtime ->
+        NativeCodeModeRuntime(ioDispatcher = io, spawn = WorkerSpawn(ProcessBuilder::start)).use { runtime ->
             val notice = CompletableDeferred<NativeCodeModeNotification>()
             val cell = runtime.startNativeSession(
                 "reply-in-flight",

@@ -118,15 +118,16 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
                 val reply = desktop.send(said, blocks = blocks, tools = tools)
                 assertEquals(listOf(said.last()), agy.given(at))
                 val instructions = agy.hook(at)
-                if (at == 1) assertEquals(setOf("splice_read_message"), agy.catalog().keys)
+                val offered = if (at == 1) agy.catalog().keys else null
                 agy.says(at, 0, answer)
                 agy.ends(at, 1)
                 assertEquals(answer, reply.rest())
+                if (at == 1) assertEquals(setOf("splice_read_message"), offered)
                 return instructions
             }
             val before = listOf("Old ledger LILAC")
             val old = before + "EMBER"
-            val after = old + listOf("$opening EMBER", "Continue")
+            val after = old + listOf("$opening EMBER", "Noted", "Continue")
             assertTrue("SKILL MENU" in exchange(0, before, "EMBER"))
             val cost = exchange(1, old + summary, "<summary>EMBER</summary>")
             val fresh = exchange(2, after, "Ready")

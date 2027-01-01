@@ -1309,7 +1309,30 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
     }
 
-    private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
+    @Test
+    fun `words beside a detached result follow the correction once`() = chat { desktop, agy ->
+        PausePhone(tempDir, desktop.gemini).exercise {
+            val original = desktop.send(listOf("Read both markers"), tools = tools)
+            agy.given(0)
+            val read = agy.readMarker(names.first(), 1)
+            original.rest()
+            post(payload("now", turn()))
+            assertEquals(listOf(text), agy.given(1))
+            agy.says(1, 0, "Corrected")
+            agy.ends(1, 1)
+            val result = results(original.calls, original.calls.single(), "  New words  ")
+            val reply = desktop.sendMessages(result, tools = tools)
+            assertEquals("done", read.await())
+            assertEquals(listOf("  New words  "), agy.given(2))
+            agy.says(2, 0, "Acknowledged")
+            agy.ends(2, 1)
+            assertEquals("Corrected\n\nAcknowledged", reply.rest())
+            receipt("entered")
+            agy.assertSingleOwner()
+        }
+    }
+
+    private fun results(calls: List<JsonObject>, answered: JsonObject, words: String? = null) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }
         addJsonObject {
@@ -1319,6 +1342,9 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
                     put("type", "tool_result")
                     put("tool_use_id", answered.getValue("id"))
                     put("content", "done")
+                }
+                if (words != null) {
+                    addJsonObject { put("type", "text"); put("text", words) }
                 }
             }
         }

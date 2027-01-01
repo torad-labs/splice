@@ -69,7 +69,7 @@ internal class NativeCell(
         try {
             observeLocked(yieldTimeMs)
         } catch (cancelled: CancellationException) {
-            // Buffered callbacks remain owned by the cell; only a canceled host wait needs retirement.
+            // Buffered steps already have a home. Otherwise detach only the reader from the live operation.
             if (readySteps.isEmpty()) observations.cancelled()
             throw cancelled
         }

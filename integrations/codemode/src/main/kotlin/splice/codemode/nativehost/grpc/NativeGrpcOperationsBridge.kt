@@ -30,7 +30,7 @@ internal class NativeGrpcOperationsBridge(
         when (val type = JsonScalars.str(frame, "type")) {
             "operation/request" -> operation(frame, operation)
             "delegate/response" -> return delegates.answer(frame)
-            "operation/observe", "operation/cancel", "operation/yield", "operation/abandon" -> {
+            "operation/observe", "operation/yield", "operation/abandon" -> {
                 val id = requireNotNull(JsonScalars.long(frame, "id"))
                 return scope.launch { controls.control(type, id) }
             }

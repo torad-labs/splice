@@ -24,7 +24,6 @@ internal class NativeGrpcControls(
     suspend fun control(type: String, operation: Long) {
         when (type) {
             "operation/observe" -> admission.ready(operation)
-            "operation/cancel" -> waits.cancel(operation)
             "operation/yield" -> yield(operation)
             "operation/abandon" -> {
                 executions.abandon(operation)

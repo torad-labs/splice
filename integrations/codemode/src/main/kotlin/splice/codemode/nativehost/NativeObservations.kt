@@ -2,18 +2,17 @@ package splice.codemode.nativehost
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.nativehost.trace.NativeTraceContext
-import splice.core.util.JsonScalars
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Canceled waits retire before replacement; yielding the initial observation retains its cell and output. */
+/** The cell owns a single outstanding Execute or Wait. A reader can leave without forfeiting its reply. */
 internal class NativeObservations(
     private val connection: NativeConnection,
     private val scope: CoroutineScope,
@@ -29,7 +28,8 @@ internal class NativeObservations(
         requireNotNull(initial.initial),
         initial = true,
     )
-    private var retirement: Deferred<Unit>? = null
+    private var detached = false
+    private var readerDeadline: Job? = null
     private var initialClaimed = false
 
     @Volatile private var dispatching: NativeObservationYield? = null
@@ -41,9 +41,11 @@ internal class NativeObservations(
     }
 
     suspend fun response(yieldTimeMs: BigInteger, preemption: NativeObservationYield? = null): NativeObservation {
-        retirement?.await()
-        retirement = null
         current?.let {
+            if (detached) {
+                detached = false
+                resumeWait(it, yieldTimeMs)
+            }
             if (it.initial && !initialClaimed) {
                 initialClaimed = true
                 // The accepted cell is owned already; observer cancellation cannot abandon its ownership handoff.
@@ -83,27 +85,37 @@ internal class NativeObservations(
     }
 
     fun consumed() {
+        readerDeadline?.cancel()
+        readerDeadline = null
         current = null
     }
 
     fun cancelled() {
         val observation = current ?: return
         if (observation.initial) {
-            scope.launch { connection.send(NativeRequests.control("operation/yield", observation.id)) }
-        } else if (retirement == null) {
-            retirement = scope.async {
-                connection.send(NativeRequests.control("operation/cancel", observation.id))
-                val frame = observation.response.await()
-                val result = frame["result"] as? JsonObject
-                // A completed observation can win the race with cancellation. Retain that output for its caller.
-                if (JsonScalars.str(result, "status") == "error" && current === observation) current = null
+            scope.launch { connection.requestYield(observation.id) }
+        } else {
+            // Wait consumes the host result exactly once, even before local notification delivery finishes.
+            readerDeadline?.cancel()
+            detached = true
+        }
+    }
+
+    // The old Wait may have a longer budget. Ask that operation to yield at the new reader's deadline,
+    // leaving a real completion or a script's own yield_control() free to win.
+    private fun resumeWait(observation: NativeObservation, millis: BigInteger) {
+        if (observation.response.isCompleted || millis.bitLength() >= Long.SIZE_BITS) return
+        readerDeadline = scope.launch {
+            val answered = withTimeoutOrNull(millis.toLong()) { observation.response.join() }
+            if (answered == null && !observation.response.isCompleted) {
+                connection.requestYield(observation.id)
             }
         }
     }
 
     suspend fun yieldObservation() {
         dispatching?.let { return it.request() }
-        current?.let { connection.send(NativeRequests.control("operation/yield", it.id)) }
+        current?.let { connection.requestYield(it.id) }
     }
 
     suspend fun abandon() {
@@ -123,7 +135,7 @@ internal class NativeObservationYield(private val connection: NativeConnection) 
             requested = true
             operation
         } ?: return
-        send(id)
+        connection.requestYield(id)
     }
 
     suspend fun bind(id: Long) {
@@ -131,11 +143,7 @@ internal class NativeObservationYield(private val connection: NativeConnection) 
             operation = id
             requested
         }
-        if (pending) send(id)
-    }
-
-    private suspend fun send(id: Long) {
-        connection.send(NativeRequests.control("operation/yield", id))
+        if (pending) connection.requestYield(id)
     }
 }
 

@@ -29,13 +29,13 @@ import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonRestart
 import splice.head.awaitListening
 import splice.onboarding.AddLogin
 import splice.onboarding.AddPorts
 import splice.onboarding.AddPrompter
 import splice.onboarding.AddVerb
-import splice.onboarding.DaemonUpProbe
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -160,7 +160,7 @@ class OpenRouterStatuslineCostTest {
         val ports = AddPorts(
             login = AddLogin { _, _, _ -> error("the key is in the environment, so no sign-in runs") },
             restart = DaemonRestart { true },
-            daemonUp = DaemonUpProbe { false },
+            daemonStatus = { BoundDaemon.Free },
             prompt = AddPrompter { _, default -> default },
         )
         UserHome.within(tmp) {

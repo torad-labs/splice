@@ -8,6 +8,7 @@ package splice.onboarding
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonRestart
 
 /** Answers a question with the operator's line, or [default] when there is no terminal. */
@@ -18,6 +19,11 @@ public fun interface AddPrompter {
 /** The sign-in for a provider that is not in the topology yet; production runs the login verb's flow. */
 public fun interface AddLogin {
     public suspend operator fun invoke(key: String, provider: ProviderConfig, topology: Topology): Boolean
+}
+
+/** Which daemon, if any, can activate a saved provider on this control port. */
+public fun interface AddDaemonStatus {
+    public operator fun invoke(port: Int): BoundDaemon
 }
 
 /** Whether a daemon answers on the control port. */
@@ -61,10 +67,20 @@ public fun interface AddDoctor {
 public data class AddPorts(
     public val login: AddLogin,
     public val restart: DaemonRestart,
-    public val daemonUp: DaemonUpProbe,
+    public val daemonStatus: AddDaemonStatus,
     public val prompt: AddPrompter,
     public val liveTurn: AddLiveTurn = AddLiveTurn { _, _, _ ->
         AddLiveResult(false, "the live checker is not configured; pick the model in claude to check it")
     },
     public val doctor: AddDoctor = AddDoctor { true },
-)
+) {
+    /** Only a free port proves there is no running daemon to reload. */
+    internal fun activationProblem(daemon: BoundDaemon, port: Int): String? {
+        val reason = when (daemon) {
+            BoundDaemon.Up, BoundDaemon.Free -> return null
+            BoundDaemon.Starting -> "the listener on port $port did not confirm readiness"
+            BoundDaemon.OtherVersion -> "another version of Splice is running on port $port"
+        }
+        return "Provider saved. Activation unconfirmed because $reason. Run splice restart to load it."
+    }
+}

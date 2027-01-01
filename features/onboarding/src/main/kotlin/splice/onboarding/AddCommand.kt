@@ -22,6 +22,7 @@ import splice.core.topology.gateway.GatewaySelectorPrefixes
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonSettings
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
@@ -48,27 +49,30 @@ internal class AddCommand(
     /** custom-provider (cp-install): `splice add provider <file|url>`, a team's published definition. */
     private val definitions = AddProviderCommand(output, errors, ports, bindable)
 
-    suspend fun add(args: List<String>, env: EnvReader): Boolean =
-        if (args.firstOrNull() == PROVIDER_WORD) definitions.add(args.drop(1), env) else profile(args, env)
-
-    /** `splice add <profile>`: a provider from one of splice's own profiles. */
-    private suspend fun profile(args: List<String>, env: EnvReader): Boolean {
-        val parsed = AddArgParser().parse(args) ?: return AddArgParser().usage(output)
-        val candidate = prepare.candidate(parsed, env) ?: return false
-        return added(candidate, env)
+    suspend fun add(args: List<String>, env: EnvReader): Boolean {
+        if (args.firstOrNull() == PROVIDER_WORD) return definitions.add(args.drop(1), env)
+        val fitted = saveProfile(args, env) ?: return false
+        val options = fitted.args.options
+        val live = options.live ||
+            (!options.yes && confirm("Run one short live turn on '${fitted.key}' through splice now?", false))
+        return finish(fitted, env, live)
     }
 
-    private suspend fun added(candidate: AddCandidate, env: EnvReader): Boolean {
+    /** Setup batches these saves before one activation, even when no daemon is ready yet. */
+    suspend fun saveProfile(args: List<String>, env: EnvReader): AddCandidate? {
+        val parser = AddArgParser()
+        val parsed = parser.parse(args)
+        if (parsed == null) {
+            parser.usage(output)
+            return null
+        }
+        val candidate = prepare.candidate(parsed, env) ?: return null
         output.line("$BOLD${candidate.resolved.origin}$RESET$DIM: provider '${candidate.key}'$RESET")
         val authed = authenticate(candidate, env)
         val fitted = if (authed) checks.adoptUndeclaredWindows(candidate, AddProfiles(), env) else candidate
         val ok = authed && verified(fitted, env) && save(fitted, env)
         if (!ok) output.line("${YELLOW}nothing written$RESET: ${fitted.file.path} is unchanged")
-        if (!ok) return false
-        val options = fitted.args.options
-        val live = options.live ||
-            (!options.yes && confirm("Run one short live turn on '${fitted.key}' through splice now?", false))
-        return finish(fitted, env, live)
+        return fitted.takeIf { ok }
     }
 
     private suspend fun authenticate(c: AddCandidate, env: EnvReader): Boolean {
@@ -123,9 +127,15 @@ internal class AddCommand(
      *  footer says what to run instead of a model that would not be served yet. */
     private fun finish(c: AddCandidate, env: EnvReader, live: Boolean): Boolean {
         val port = settings.controlPort(c.topology, env)
+        val daemon = ports.daemonStatus(port)
+        ports.activationProblem(daemon, port)?.let { problem ->
+            output.line(problem)
+            ports.doctor(env)
+            return false
+        }
         val daemonLabel = "daemon".padEnd(ADD_PAD)
         val activated = when {
-            !ports.daemonUp(port) -> true.also {
+            daemon == BoundDaemon.Free -> true.also {
                 output.line("  $daemonLabel not running; it serves '${c.key}' when it starts")
             }
             c.args.options.yes || confirm("Restart the daemon so it serves '${c.key}' now?", default = true) ->

@@ -5,6 +5,7 @@
 // plan's command was deleted with the retire step.
 package splice.setup.wizard
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,7 +29,9 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
 import splice.lifecycle.CapturedStdout
 import splice.lifecycle.seatd.RuntimeFixture
+import splice.onboarding.AddPorts
 import splice.onboarding.AddProfiles
+import splice.onboarding.AddVerb
 import splice.setup.TestHost
 import splice.storage.config.DeprecatedHeads
 import splice.terminal.ConfirmPrompt
@@ -36,6 +39,7 @@ import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
 import splice.terminal.WizardFrame
 import splice.topology.TopologyLoader
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -578,6 +582,48 @@ class SetupCommandTest {
                 assertFalse(ok, "a failed add must not report success")
             }
             assertEquals(listOf("codex", "grok", "kimi"), added)
+        }
+
+        @Test
+        fun `setup saves the verified provider before its single restart`(@TempDir home: Path) {
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/v1") { exchange ->
+                val bytes = """{"data":[{"id":"m"}]}""".toByteArray()
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            server.start()
+            try {
+                val config = Files.writeString(home.resolve("splice.toml"), "")
+                val url = "http://127.0.0.1:${server.address.port}/v1"
+                val vars = mapOf("HOME" to home.toString(), "SPLICE_CONFIG" to config.toString(), "FW_API_KEY" to "k")
+                val env = EnvReader(vars::get)
+                val ports = AddPorts(
+                    login = { _, _, _ -> error("already configured") },
+                    restart = { error("setup owns the restart") },
+                    daemonStatus = { error("setup must save even when the daemon is starting") },
+                    prompt = { _, default -> default },
+                    doctor = { error("setup owns the checkup") },
+                )
+                val verb = AddVerb(TestHost.err, TestHost.err, ports)
+                val activated = mutableListOf<Set<String>>()
+                val heads = SetupHeads(
+                    AddProfiles(),
+                    SetupPrompts(TestHost.err),
+                    ProfileAdd { name ->
+                        val args = listOf("api-key", "--name", name, "--base-url", url, "--model", "m:1000", "--yes")
+                        verb.saveProfile(args, env)
+                    },
+                    DaemonRestart { activated.add(TopologyLoader.read(config).providers.keys) },
+                    env,
+                    TestHost.err,
+                )
+                val plans = runBlocking { heads.addAll(listOf("fw")) }
+                assertEquals(AddedPlans(listOf("fw"), restarted = true), plans)
+                assertEquals(listOf(setOf("fw")), activated)
+            } finally {
+                server.stop(0)
+            }
         }
 
         @Test

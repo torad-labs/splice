@@ -19,6 +19,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.EnvReader
 import splice.core.util.TopologyRefusal
+import splice.daemonclient.BoundDaemon
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -81,7 +82,7 @@ class AddCommandTest {
                 restarted += 1
                 restartOk
             },
-            daemonUp = { daemonUp },
+            daemonStatus = { if (daemonUp) BoundDaemon.Up else BoundDaemon.Free },
             prompt = { question, default -> answers[question]?.removeFirstOrNull()?.ifEmpty { default } ?: default },
             liveTurn = { provider, model, _ ->
                 liveSent += provider to model
@@ -494,7 +495,7 @@ class AddLiveCommandTest {
         val ports = AddPorts(
             login = { _, _, _ -> error("the synthetic credential is already present") },
             restart = { events.add("restarted") },
-            daemonUp = { true },
+            daemonStatus = { BoundDaemon.Up },
             prompt = { question, default -> if (question.startsWith("Run one short live")) "yes" else default },
             liveTurn = { provider, model, _ ->
                 assertTrue(provider in TopologyLoader.parse(Files.readString(config)).providers)

@@ -7,7 +7,6 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonRestart
 import splice.lifecycle.hub.HubUnits
-import splice.onboarding.AddDoctor
 import splice.setup.DaemonUp
 import splice.setup.HostSteps
 import splice.setup.SetupHost
@@ -29,8 +28,7 @@ internal class SetupWiring(private val out: TerminalOutput, private val err: Ter
  *  checkup once too. Until Nov 11, 2026 a setup that added three plans printed the whole report three times. */
 private object WizardSteps : HostSteps {
     override suspend fun add(name: String, arguments: List<String>): Boolean =
-        AddWiring.add(restart = DaemonRestart { true }, doctor = AddDoctor { true })
-            .add(listOf(name) + arguments, EnvReader(System::getenv))
+        AddWiring.add().saveProfile(listOf(name) + arguments, EnvReader(System::getenv))
 
     override fun checkup(env: EnvReader) {
         val _ = AddWiring.checkup()(env)

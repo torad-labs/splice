@@ -4,19 +4,71 @@
 package splice.app.cli
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.AddWiring
+import splice.core.GATEWAY_VERSION
 import splice.core.testing.TestPorts
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 class ProviderDefinitionInstallTest {
+
+    @Test
+    fun `install restarts a live daemon even when its first health probe is not ready`(@TempDir tmp: Path) {
+        val (added, restarts) = installAgainstDaemon(tmp, becomesReady = true)
+        assertTrue(added)
+        assertEquals(1, restarts, "saving the definition alone leaves the old daemon serving")
+    }
+
+    @Test
+    fun `a listener that stays unavailable leaves a saved provider without claiming activation`(@TempDir tmp: Path) {
+        val (added, restarts) = installAgainstDaemon(tmp, becomesReady = false)
+        assertEquals(false, added)
+        assertEquals(0, restarts)
+        assertTrue("team" in TopologyLoader.parse(Files.readString(tmp.resolve("splice.toml"))).providers)
+    }
+
+    private fun installAgainstDaemon(tmp: Path, becomesReady: Boolean): Pair<Boolean, Int> {
+        val probes = AtomicInteger()
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        http.createContext("/health") { exchange ->
+            val ready = probes.incrementAndGet() > 1 && becomesReady
+            val body = if (ready) """{"version":"$GATEWAY_VERSION"}""" else "starting"
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(if (ready) 200 else 503, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        http.start()
+        try {
+            val file = Files.writeString(tmp.resolve("team.toml"), provider("team") + head("team", "team"))
+            val env = mapOf(
+                "HOME" to tmp.toString(),
+                "SPLICE_CONFIG" to tmp.resolve("splice.toml").toString(),
+                "SPLICE_CONTROL_PORT" to http.address.port.toString(),
+            )
+            val restarts = AtomicInteger()
+            val restart = DaemonRestart {
+                assertTrue(probes.get() >= 2, "restart must follow a confirmed health check")
+                restarts.incrementAndGet() == 1
+            }
+            val command = AddWiring.add(restart = restart)
+            val added = runBlocking { command.add(listOf("provider", file.toString()), EnvReader(env::get)) }
+            return added to restarts.get()
+        } finally {
+            http.stop(0)
+        }
+    }
 
     @Test
     fun `a head with no port never gets the port another head of the definition names`(@TempDir tmp: Path) {

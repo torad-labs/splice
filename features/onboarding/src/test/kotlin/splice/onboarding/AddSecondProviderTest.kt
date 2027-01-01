@@ -15,6 +15,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderFamilyRule
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files
@@ -96,7 +97,7 @@ class AddSecondProviderTest {
                 true
             },
             restart = { true },
-            daemonUp = { false },
+            daemonStatus = { BoundDaemon.Free },
             prompt = { _, default -> default },
         )
         val command = AddCommand(terminal, terminal, AddChecks(terminal, http), ports)

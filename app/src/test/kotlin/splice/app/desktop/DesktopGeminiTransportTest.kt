@@ -1420,6 +1420,10 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             }
         }
         chat { desktop, agy ->
+            // AntigravityJoin reads the model roster through session/new before serving.
+            // Separate that opening so any new session/new or session/resume fails this test.
+            val directory = agy.program.parent
+            Files.move(directory.resolve("opening"), directory.resolve("roster-opening"))
             // A wrong second prompt must fail immediately, even while HTTP keepalives continue.
             agy.says(0, 0, "Unexpected duplicate prompt")
             if (phase == "stale") {

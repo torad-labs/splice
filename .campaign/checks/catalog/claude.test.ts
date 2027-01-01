@@ -85,10 +85,12 @@ describe("gw-claude", () => {
     expect(borealis.completions().length).toBe(b0);
 
     const before = borealis.seen.length;
-    expect((await gatewayTurn(g, BOREALIS)).status).toBe(200);
+    const content = `gw-claude-borealis-${crypto.randomUUID()}`;
+    expect((await gatewayTurn(g, BOREALIS, { content })).status).toBe(200);
     const borealisSaw = borealis.seen.slice(before);
-    expect(borealisSaw.length).toBeGreaterThan(0);
-    expect(carries(borealisSaw, BOREALIS_KEY)).toBe(true);
+    const replies = borealisSaw.filter((r) => r.method === "POST" && r.path.endsWith("/chat/completions") &&
+      JSON.stringify(r.body).includes(content));
+    expect(replies.map((r) => r.headers.authorization)).toEqual([`Bearer ${BOREALIS_KEY}`]);
     expect(carries(borealisSaw, ASTRA_LOGIN)).toBe(false);
     expect(carries(borealisSaw, g.key)).toBe(false);
   });
@@ -96,13 +98,18 @@ describe("gw-claude", () => {
   test("a name the gateway does not serve is refused by name, and nothing is sent anywhere", async () => {
     const g = mustGateway(await launchOf(s, "claude"));
     const a0 = backend.turns().length;
-    const b0 = borealis.seen.length;
+    const b0 = borealis.nonProbeRequests().length;
+    // Discovery runs independently of an inference turn. Put a real provider probe inside
+    // the observation window so the test cannot silently depend on an idle gateway.
+    const probe = await fetch(`${borealis.url}/models`);
+    expect(probe.status).toBe(200);
+    await probe.arrayBuffer();
     const t = await gatewayTurn(g, "claude-nowhere--no-such-model");
     expect(t.status).toBeGreaterThanOrEqual(400);
     expect(t.status).toBeLessThan(500);
     expect(t.error?.message ?? "").toContain("claude-nowhere--no-such-model");
     expect(backend.turns().length).toBe(a0);
-    expect(borealis.seen.length).toBe(b0);
+    expect(borealis.nonProbeRequests().length).toBe(b0);
   });
 
   test("a subagent's turn naming a gateway model runs on it, beside a main session on another", async () => {

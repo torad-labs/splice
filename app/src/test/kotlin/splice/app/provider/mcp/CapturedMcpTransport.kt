@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.controlServerFor
+import splice.app.control.startListening
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpHostConfig
 import splice.core.mcp.DirectoryProbe
@@ -51,7 +52,7 @@ internal class CapturedMcpTransport(paths: StatePaths, store: McpToolResultStore
     private lateinit var session: String
 
     suspend fun start() {
-        control.start()
+        control.startListening()
         val initialized = post(
             buildJsonObject {
                 put("jsonrpc", "2.0")

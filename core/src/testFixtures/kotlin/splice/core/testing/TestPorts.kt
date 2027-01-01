@@ -18,7 +18,9 @@
 // tests anywhere on the machine are ever handed the same port, and a port reserved to stay DEAD (a
 // connection-refused probe) stays dead.
 //
-// The band is 20000 up to the ephemeral range's start. A machine whose range was widened down
+// JVMs draw from the lower half of the band below the ephemeral range; tools/lib/testing/ports.ts
+// takes the upper half so that its workers and JVMs never race across different lock mechanisms.
+// The band starts at 20000. A machine whose range was widened down
 // (one build machine runs 10240-65535) leaves too little room there, so its band starts at 4000 instead,
 // still below the range; a development port inside it that is listening fails the bind check.
 //
@@ -93,8 +95,7 @@ object TestPorts {
      *  neither the kernel's bind(0) nor an outbound connection can be given. */
     @Synchronized
     fun reserve(): Int {
-        val ceiling = ceiling()
-        val floor = floor(ceiling)
+        val (floor, ceiling) = jvmBand()
         return reserveFrom(generateSequence { Random.nextInt(floor, ceiling) }.take(ATTEMPTS).iterator())
     }
 
@@ -104,8 +105,8 @@ object TestPorts {
      *  default port) cannot shift the test's arithmetic. A draw that meets a taken port moves on. */
     @Synchronized
     fun reserveRun(count: Int): Int {
-        val ceiling = ceiling()
-        return reserveRunIn(floor(ceiling), ceiling, count)
+        val (floor, ceiling) = jvmBand()
+        return reserveRunIn(floor, ceiling, count)
     }
 
     /** A run of [count] ports from [floor] up to but not including [ceiling]. Split from [reserveRun] so a test can
@@ -223,6 +224,12 @@ object TestPorts {
             "no test ports below the ephemeral range: it starts at $ceiling " +
                 "(net.ipv4.ip_local_port_range), which leaves fewer than $MIN_RANGE ports above $LOW_FLOOR"
         }
+    }
+
+    private fun jvmBand(): Pair<Int, Int> {
+        val limit = ceiling()
+        val first = floor(limit)
+        return first to (first + limit) / 2
     }
 
     /** Where the band below [ceiling] starts: [FLOOR] where that leaves [MIN_RANGE] ports, else [LOW_FLOOR]. */

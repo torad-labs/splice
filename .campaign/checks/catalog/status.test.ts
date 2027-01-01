@@ -38,36 +38,36 @@ afterAll(async () => {
 });
 
 /** The line of `verb`'s output that names `command`'s deprecation. */
-function lineOf(verb: string, command: string): string {
-  const r = s.cli([verb]);
+async function lineOf(verb: "doctor", command: string): Promise<string> {
+  const r = await s.gatewayReport(verb);
   const text = (r.out + r.err).replace(/\x1b\[[0-9;]*m/g, "");
   return text.split("\n").find((l) => l.includes(command) && DEPRECATED.test(l)) ?? "";
 }
 
 describe("gw-status", () => {
-  test("on the gateway, doctor names every head as deprecated, with what to type and how to retire it, and status names none", () => {
+  test("on the gateway, doctor names every head as deprecated, with what to type and how to retire it, and status names none", async () => {
     toDoor(s);
     for (const h of HEADS) {
-      const line = lineOf("doctor", h.command);
+      const line = await lineOf("doctor", h.command);
       expect([h.command, line !== ""]).toEqual([h.command, true]);
       expect([h.command, line.includes(`/model ${h.selector}`)]).toEqual([h.command, true]);
       expect([h.command, line.includes(`splice claude retire ${h.command}`)]).toEqual([h.command, true]);
       expect([h.command, line.includes("splice claude door")]).toEqual([h.command, false]);
     }
     // status shows what the gateway serves instead
-    const r = s.cli(["status"]);
+    const r = await s.gatewayReport("status");
     expect(r.code).toBe(0);
     for (const h of HEADS) expect(r.out + r.err).not.toContain(h.command);
   });
 
 
-  test("a head whose command link is gone and whose folder holds no settings of splice's is not listed", () => {
+  test("a head whose command link is gone and whose folder holds no settings of splice's is not listed", async () => {
     toDoor(s);
     rmSync(join(bin, "claude-borealis"), { force: true });
     expect(existsSync(join(s.home, ".claude-borealis", "settings.json"))).toBe(false);
-    expect(lineOf("doctor", "claude-borealis")).toBe("");
-    expect(lineOf("doctor", "claude-astra")).not.toBe("");
+    expect(await lineOf("doctor", "claude-borealis")).toBe("");
+    expect(await lineOf("doctor", "claude-astra")).not.toBe("");
     rmSync(join(bin, "claude-astra"), { force: true });
-    for (const h of HEADS) expect([h.command, lineOf("doctor", h.command)]).toEqual([h.command, ""]);
+    for (const h of HEADS) expect([h.command, await lineOf("doctor", h.command)]).toEqual([h.command, ""]);
   });
 });

@@ -47,19 +47,19 @@ describe("heads-deprecated", () => {
     expect(astra.completions().length).toBe(before + 1);
   });
 
-  test("while claude is on its head, splice doctor says a head is deprecated and how to move, and status names no head", () => {
+  test("while claude is on its head, splice doctor says a head is deprecated and how to move, and status names no head", async () => {
     expect(lane(s).lane).toBe("head");
-    const doctor = s.cli(["doctor"]);
+    const doctor = await s.gatewayReport("doctor");
     const said = (doctor.out + doctor.err).split("\n").filter((l) => l.includes("claude-astra") && /deprecated/i.test(l));
     expect(said.join("\n")).toContain(MOVE);
-    const status = s.cli(["status"]);
+    const status = await s.gatewayReport("status");
     expect(status.code).toBe(0);
     expect(status.out + status.err).not.toContain("claude-astra");
   }, 240_000);
 
   test("on the door, splice status says to start claude, and its launch carries no such notice", async () => {
     toDoor(s);
-    const r = s.cli(["status"]);
+    const r = await s.gatewayReport("status");
     expect((r.out + r.err).replace(/\x1b\[[0-9;]*m/g, "")).toMatch(/start\s+`claude`, then \/model/);
     expect(r.out + r.err).not.toContain(MOVE);
     expect(await notice("claude")).not.toMatch(/deprecated/i);

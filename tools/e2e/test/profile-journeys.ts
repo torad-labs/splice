@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { waitForReady } from "../../lib/daemon.ts";
+import { alive } from "../../lib/testing/alive.ts";
 import { writeStub } from "../../release/src/lib/sandbox.ts";
 import { RIGS } from "../src/commands/conformance.ts";
 import { runQuiet, type EnvSandbox } from "./env-e2e-harness.ts";
@@ -45,7 +47,7 @@ export async function codexProfile(sb: EnvSandbox, selection: "blank" | "explici
     expect(record.codex.thread).toBe(thread);
     // A saved registration alone can mean the helper is still starting. Exercise a live one.
     const mailbox = join(sb.state, "peers", "codex-" + thread);
-    expect(existsSync(join(mailbox, "helper.json"))).toBe(true);
+    await waitForCodexHelper(mailbox);
     const detach = await runQuiet([...peer, "detach", thread, "--purge"], options);
     const status = detach.text.match(/\(([45]\d{2})\)/)?.[1] ?? "no HTTP status";
     expect(detach.code, `Codex detach (${selection} home): ${status}`).toBe(0);
@@ -155,4 +157,20 @@ export async function desktopProfiles(sb: EnvSandbox): Promise<void> {
   expect(readFileSync(neighbor, "utf8")).toBe(before);
   expect(existsSync(join(base, "unrelated", "Claude-3p"))).toBe(false);
   expect(existsSync(dirname(sb.desktopLibraryDir))).toBe(false);
+}
+
+// Attach can succeed while the helper is starting. PeerHelper publishes this file atomically
+// after binding the inbox and publishing the registry record, in this thread's private mailbox.
+export async function waitForCodexHelper(mailbox: string, sleep?: () => Promise<void>): Promise<void> {
+  const file = join(mailbox, "helper.json");
+  await waitForReady({
+    label: "Codex peer helper",
+    sleep,
+    isReady() {
+      if (!existsSync(file)) return false;
+      const { pid, socket } = JSON.parse(readFileSync(file, "utf8"));
+      return Number.isSafeInteger(pid) && pid > 0 && alive(pid) &&
+        typeof socket === "string" && statSync(socket, { throwIfNoEntry: false })?.isSocket() === true;
+    },
+  });
 }

@@ -56,3 +56,19 @@ rule:
             - pattern: java.net.ServerSocket(0).let { $S -> $$$B }
         - has: {stopBy: end, pattern: $S.localPort}
         - has: {stopBy: end, pattern: $S.close()}
+    # Explicit backlog/address, or closing in an also block, are leases too.
+    - pattern: ServerSocket(0, $$$ARGS).use { it.localPort }
+    - pattern: ServerSocket(0, $$$ARGS).use { $S -> $S.localPort }
+    - pattern: java.net.ServerSocket(0, $$$ARGS).use { it.localPort }
+    - pattern: java.net.ServerSocket(0, $$$ARGS).use { $S -> $S.localPort }
+    - pattern: ServerSocket(0).also { it.close() }
+    - pattern: ServerSocket(0).also { $S -> $S.close() }
+    # Reading the listener after its try/finally ended.
+    - all:
+        - pattern: val $S = ServerSocket(0)
+        - precedes:
+            all:
+              - kind: try_expression
+              - has: {stopBy: end, pattern: $S.close()}
+              - precedes:
+                  has: {stopBy: end, pattern: $S.localPort}

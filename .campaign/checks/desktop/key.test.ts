@@ -72,7 +72,7 @@ describe("desktop-key", () => {
     const before = up.seen.length;
     expect((await doorTurn(d.url, { key: d.key, model: MODEL, session: crypto.randomUUID() })).status).toBe(200);
     const sent = up.seen.slice(before);
-    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.some((request) => request.path.endsWith("/chat/completions"))).toBe(true);
     for (const r of sent) expect(JSON.stringify([r.headers, r.body])).not.toContain(d.key);
   });
 

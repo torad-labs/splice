@@ -119,7 +119,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   }
 
   async function keyLocation() {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     // The harness exports E2E_MOCK_KEY. Use a different name so the head must read the store.
     const name = "H1A_API_KEY";
@@ -295,7 +295,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 1a. Clean piped install against Cloudflare-only R2 (/latest/) ─────────────────────────────
   test("1a. piped install.sh stays non-blocking and installs the verified runtime, verifies R2 SHA-256 without calling gh, directs to splice setup", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
 
     const run = await pipedInstall(sb, suite.r2, 45_000);
 
@@ -323,7 +323,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   }, 60_000);
 
   test("empty install: rerun and setup never confuse a starter with a connection", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     const opts = { cwd: sb.box.work, env: sb.env({ SPLICE_RELEASE_BASE_URL: suite.r2.latestUrl }) };
     const cli = join(sb.box.bin, "splice");
     for (const pass of ["install", "rerun"]) {
@@ -357,7 +357,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 1b. Interactive TTY install.sh installing full seatd bundle ───────────────────────────────
   test("1b. interactive bash install.sh verifies R2 SHA-256 without calling gh and installs full seatd bundle + bin links", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
 
     const run = await runPty(["bash", suite.r2.installerCopy], {
       cwd: sb.box.work,
@@ -375,7 +375,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("a reinstall recognizes a home-relative SPLICE_CONFIG before offering a restart", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     const selected = join(sb.box.home, "chosen.toml");
     const original = "[daemon]\ncontrol_port = 42413\n";
@@ -396,7 +396,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // ── 2. splice desktop on: missing seatd -> prompted -> installed -> Desktop enabled -> managed policy ─
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("2. splice desktop on installs missing seatd from loopback R2, enables Desktop, and merges managed policy via sudo", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     sb.makeManagedDirReadOnly();
@@ -443,9 +443,9 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
   // ── 3. Upgrade path with 0.6.4 multi-head topology ────────────────────────────────────────────
   // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
   test("3. upgrading a 0.6.4 multi-head install preserves splice.toml byte-for-byte, keeps rollback copy, directs to setup --update", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile, { previousVersion: suite.r2.previousVersion });
-    const beforeToml = sb.seedMultiHead064Topology();
+    const beforeToml = await sb.seedMultiHead064Topology();
     // The previous release is another build than the one being installed. A jar still opens with bytes after its end.
     const previousJar = join(sb.box.share, "releases", suite.r2.previousVersion, "splice.jar");
     appendFileSync(previousJar, "the previous release\n");
@@ -474,7 +474,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 4. Managed policy non-destructive merge preserves org keys + creates backup ───────────────
   test("4. splice desktop wrapper --install preserves existing orgPolicyKey, writes backup, sets merge + processWrapper (0644)", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     const original = JSON.stringify({ orgPolicyKey: "keep-me", parentSettingsBehavior: "first-wins" }, null, 2) + "\n";
     writeFileSync(sb.managedFile, original);
@@ -512,7 +512,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 5. Side-by-side Desktop launch without seatd ────────
   test("5. splice launch claude-desktop without seatd opens and names what is off", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     sb.installStubDesktopBinary();
@@ -530,9 +530,9 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 6. Upgrade declining Claude Desktop and seatd leaves terminal heads/config intact ─────────
   test("6. splice setup --update declining seatd exits 0, downloads no seatd, keeps heads/config intact", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
-    const beforeToml = sb.seedMultiHead064Topology();
+    const beforeToml = await sb.seedMultiHead064Topology();
     sb.installStubDesktopBinary();
 
     // Reproduce the existing wrappers without invoking the new installer's runtime step.
@@ -556,7 +556,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 7a. Corrupt seatd SHA-256 on loopback R2 -> clean rejection, recovery menu, retry heals ───
   test("7a. corrupt seatd SHA-256 rejects cleanly with a choice to retry, skip or stop, no partial files, and heals on Retry", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     await sb.startDaemon();
@@ -610,7 +610,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 
   // ── 7b. Org MDM /etc/claude-desktop/managed-settings.json blocks Desktop (including side-by-side) ─
   test("7b. org MDM desktop managed-settings blocks Claude Desktop and offers terminal / blocking path alternatives", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
 
@@ -648,7 +648,7 @@ describe.skipIf(!ownsJourney("H1a"))("Tier 1 Environment E2E Matrix", () => {
 describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
   // ── 8. A recut of the SAME version: the route a person actually has from a published 0.7.0 ────
   test("8. a same-version recut reaches a consented seatd through install.sh only, after verification, and a failure or repeat changes nothing more", () => journey("H1a.recut", "packaged", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     const program = seedPublishedSeatd(sb);
@@ -709,7 +709,7 @@ describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
 
   // ── 8b. Someone who never took seatd is not given it by a recut ───────────────────────────────
   test("8b. re-running install.sh over a same-version install does not fetch seatd for someone who never took it", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     const program = seedPublishedSeatd(sb);
@@ -725,7 +725,7 @@ describe.skipIf(!ownsJourney("H1a.recut"))("Seatd recut and doctor", () => {
 
   // ── 9. A missing or older seatd is a warning ────────────
   test("9. splice doctor warns about missing and older seatd", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     sb.seedMinimalProviderTopology();
     const seatdRow = async () => {

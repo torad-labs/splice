@@ -9,6 +9,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
+import java.net.BindException
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -19,15 +25,52 @@ import java.util.concurrent.TimeUnit
 class TestPortsTest {
     private val used = mutableListOf<Int>()
 
-    /** The first of [count] consecutive ports that have no lock file and that nothing listens on. They lie below every
-     *  band a reservation draws from: lock files stay on a machine, so a build machine runs out of unlocked ports there. */
-    private fun unlockedRun(count: Int): Int = (1_100 until 2_900).shuffled().first { first ->
-        (first until first + count).all { Files.notExists(TestPorts.lockFile(it)) && !TestPorts.listening(it) }
-    }.also { first -> used += first until first + count }
+    // These tests need absent lock files, so the normal reservation cannot own the fixtures.
+    // Claim a whole aligned block with one UDP socket before checking for files. Keep it until
+    // after cleanup, so a concurrent suite cannot create (or delete) another suite's files.
+    private val blocks = mutableListOf<DatagramSocket>()
+
+    private fun unlockedRun(count: Int): Int {
+        val width = 3
+        require(count in 1..width)
+        for (first in (1_100 until 2_900 step width).shuffled()) {
+            val claim = try {
+                DatagramSocket(first, InetAddress.getByName("127.0.0.1"))
+            } catch (taken: BindException) {
+                HandledFailures.record("test_ports.fixture_block_taken", taken, LogSink {})
+                continue
+            }
+            val ports = first until first + count
+            if (ports.all { Files.notExists(TestPorts.lockFile(it)) && !TestPorts.listening(it) }) {
+                blocks += claim
+                used += ports
+                return first
+            }
+            claim.close()
+        }
+        error("No unclaimed test lock block for $count ports")
+    }
 
     @AfterAll
     fun deleteLockFiles() {
-        used.forEach { Files.deleteIfExists(TestPorts.lockFile(it)) }
+        try {
+            used.forEach { Files.deleteIfExists(TestPorts.lockFile(it)) }
+        } finally {
+            blocks.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun `single ports and runs leave the upper half of the band to tool workers`() {
+        val range = Path.of("/proc/sys/net/ipv4/ip_local_port_range")
+        val text = if (Files.exists(range)) Files.newBufferedReader(range).use { it.readLine() } else "32768"
+        val limit = text.trim().split(Regex("\\s+")).first().toInt()
+        val floor = if (limit >= 21_000) 20_000 else 4_000
+        val band = floor until (floor + limit) / 2
+        val first = TestPorts.reserveRun(2)
+        for (port in listOf(first, first + 1, TestPorts.reserve())) {
+            ServerSocket(port).use { assertTrue(it.localPort in band, "reserved $port outside JVM band $band") }
+        }
     }
 
     private fun unlockedPort(): Int = unlockedRun(1)

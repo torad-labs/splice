@@ -1,22 +1,41 @@
-// Loopback ports for a program that has to be told its port before it binds.
-//
-// A port read off a listener on port 0 comes from the range the kernel also gives to every other port-0 listener and
-// every outgoing connection, so it can be taken between its release and the program's own bind: main's CI lost two of
-// ten runs that way on Dec 29, 2026. The kernel gives out nothing below that range. TestPorts.kt does the same in Kotlin.
+// A listener the test owns binds TCP port 0 and stays open. Only callers that must publish a number
+// before a bind (or keep it unbound for a refusal probe) need a reservation.
+import { createSocket, type Socket } from "node:dgram";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
 const RANGE = "/proc/sys/net/ipv4/ip_local_port_range";
-// Linux's default, and below macOS's 49152.
-const DEFAULT_START = 32_768;
-const start = existsSync(RANGE) ? Number(readFileSync(RANGE, "utf8").trim().split(/\s+/)[0]) : DEFAULT_START;
-// A range widened to nearly every port leaves none the kernel can't give.
-const ceiling = start > 5_000 ? start : DEFAULT_START;
-// One build machine's range starts at 10240, which leaves nothing above 20000.
-const floor = ceiling > 21_000 ? 20_000 : 4_000;
+const [low = 32768, high = 60999] = existsSync(RANGE)
+  ? readFileSync(RANGE, "utf8").trim().split(/\s+/).map(Number) : [];
+// TestPorts.kt locks the lower half with JVM file locks. Tools use the upper half. If the
+// kernel leaves no band below its range, use the gap above it (the JVM allocator cannot use that band).
+const base = low >= 21_000 ? 20_000 : 4000;
+const above = low < 5000 && high <= 65532;
+const floor = above ? high + 1 : low >= 5000 ? Math.floor((low + base) / 2) : 4000;
+const ceiling = above ? 65536 : low;
+if (ceiling - floor < 3) {
+  throw new Error(`Kernel port range ${low}-${high} leaves no room for two replay ports and a test listener above 3999`);
+}
 
-/** What this process gave out: several daemons start side by side, and a port stays free until its daemon binds. */
-const given = new Set<number>();
+// The oracle coordinates its two fixed ports separately with a replay lock.
+const oracle = floor <= 29490 && 29491 < ceiling ? 29490 : ceiling - 2;
+export const ORACLE_PORTS = [oracle, oracle + 1] as const;
+const given = new Set<number>(ORACLE_PORTS);
+const held = new Set<Socket>();
+
+// Bind UDP exclusively on the same number across workers, leaving TCP free for Java to bind
+// and rebind. The OS releases the reservation even when the worker crashes.
+function claim(port: number): Promise<Socket | null> {
+  return new Promise((resolve, reject) => {
+    const socket = createSocket("udp4");
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      socket.close();
+      if (error.code === "EADDRINUSE") resolve(null);
+      else reject(error);
+    });
+    socket.bind({ address: "127.0.0.1", port, exclusive: true }, () => resolve(socket.unref()));
+  });
+}
 
 const binds = (port: number): Promise<boolean> => new Promise((done, fail) => {
   const server = createServer();
@@ -24,14 +43,25 @@ const binds = (port: number): Promise<boolean> => new Promise((done, fail) => {
   server.listen({ host: "127.0.0.1", port, exclusive: true }, () => server.close(() => done(true)));
 });
 
-/** A port nothing listens on, never given out twice by this process. */
 export async function freePort(): Promise<number> {
-  for (;;) {
-    const port = floor + Math.floor(Math.random() * (ceiling - floor));
+  const count = ceiling - floor;
+  const first = Math.floor(Math.random() * count);
+  for (let offset = 0; offset < count; offset++) {
+    const port = floor + (first + offset) % count;
     if (given.has(port)) continue;
     given.add(port);
-    if (await binds(port)) return port;
+    const socket = await claim(port);
+    if (!socket) continue;
+    try {
+      if (await binds(port)) {
+        held.add(socket);
+        return port;
+      }
+    } finally {
+      if (!held.has(socket)) socket.close();
+    }
   }
+  throw new Error(`No unclaimed loopback test port outside the kernel range ${low}-${high} (tried ${floor}..${ceiling - 1})`);
 }
 
 export const freePorts = (count: number): Promise<number[]> => Promise.all(Array.from({ length: count }, freePort));

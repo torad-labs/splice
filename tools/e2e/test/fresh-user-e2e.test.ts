@@ -111,7 +111,7 @@ function writeCapturingClaudeStub(sb: EnvSandbox, captureFile: string): string {
 describe("Fresh-user E2E journeys", () => {
   test("H5a. publish, sync, relaunch and undo in the isolated Desktop profile", () =>
     journey("H5a", "packaged", async () => {
-      const sb = newSandbox();
+      const sb = await newSandbox();
       sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
       seedSeatd(sb);
       await desktopProfiles(sb);
@@ -120,7 +120,7 @@ describe("Fresh-user E2E journeys", () => {
   for (const selection of ["blank", "explicit"] as const) {
     test(`H5a. Codex peer attaches under the ${selection} home selection`, () =>
       journey(`H5a.codex-${selection}`, "packaged", async () => {
-        const sb = newSandbox();
+        const sb = await newSandbox();
         sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
         sb.seedMinimalProviderTopology();
         await codexProfile(sb, selection);
@@ -128,7 +128,7 @@ describe("Fresh-user E2E journeys", () => {
   }
 
   test("1. clean install -> claude-splice reaches door with unshadowed launch args/overlay while user files and default claude stay untouched", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     const captureFile = join(sb.box.dir, "claude-capture.json");
     const claudeStubBefore = writeCapturingClaudeStub(sb, captureFile);
 
@@ -288,7 +288,7 @@ describe("Fresh-user E2E journeys", () => {
   }, 120_000);
 
   test("2. H5a: migrate a stale Desktop, change models, undo --replace-default byte-for-byte and refuse managed profiles", async () => {
-    const sb = newSandbox();
+    const sb = await newSandbox();
     sb.installStubDesktopBinary();
     sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
     seedSeatd(sb);
@@ -514,7 +514,7 @@ context_window = 128000
   test.skipIf(process.platform !== "darwin")(
     "3. macOS Applications launcher journey: installs account-neutral bundle in isolated Applications root, migrates ~/Applications, runs under LaunchServices PATH, uninstalls cleanly",
     async () => {
-      const sb = newSandbox();
+      const sb = await newSandbox();
       sb.installStubDesktopBinary();
       sb.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
       sb.seedMinimalProviderTopology();
@@ -588,7 +588,7 @@ context_window = 128000
 
   test("4. deprecated legacy head commands (claudex, claude-grok, claudefw) keep working on both 0.7+ providers-only and 0.6.x [heads.*] configs with deprecation warnings and plain errors", async () => {
     // 4a. 0.7+ providers-only topology (no [heads.*]) with leftover ~/.local/bin/claudex, claude-grok, claudefw symlinks.
-    const sbProvidersOnly = newSandbox();
+    const sbProvidersOnly = await newSandbox();
     const captureProvidersOnly = join(sbProvidersOnly.box.dir, "legacy-providers-only-capture.json");
     writeCapturingClaudeStub(sbProvidersOnly, captureProvidersOnly);
     sbProvidersOnly.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
@@ -682,11 +682,11 @@ context_window = 128000
     await sbProvidersOnly.stopDaemon();
 
     // 4b. 0.6.x-style [heads.*] topology still launches cleanly on the gateway with deprecation notice pointing to claude-splice.
-    const sbWithHeads = newSandbox();
+    const sbWithHeads = await newSandbox();
     const captureWithHeads = join(sbWithHeads.box.dir, "legacy-heads-capture.json");
     writeCapturingClaudeStub(sbWithHeads, captureWithHeads);
     sbWithHeads.seedInstalled(suite.artifacts.jarPath, suite.artifacts.shimFile);
-    sbWithHeads.seedMultiHead064Topology();
+    await sbWithHeads.seedMultiHead064Topology();
 
     const envWithHeads = sbWithHeads.env({ E2E_MOCK_KEY: "test-key-value" });
     const linked = await runQuiet([join(sbWithHeads.box.bin, "splice"), "install", "--all"], {

@@ -226,10 +226,10 @@ export async function liveOverrides(bundle: MatrixSharedBundle) {
       return new Response(null, { status: 404 });
     },
   });
-  const box = createEnvSandbox({ gatewayVersion: bundle.gatewayVersion, versionUrl: upstream.url.origin });
+  const box = await createEnvSandbox({ gatewayVersion: bundle.gatewayVersion, versionUrl: upstream.url.origin });
   const old = box.controlPort;
-  const moved = allocateFreePort();
-  const sibling = allocateFreePort();
+  const moved = await allocateFreePort();
+  const sibling = await allocateFreePort();
   const saved = join(box.state, "config.json");
   const envCap = 4096;
   const liveCap = 2048;

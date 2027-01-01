@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.observation.PerfHistoryRead
-import splice.observability.runtime.PerfWorkPhase
 import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
@@ -39,6 +38,7 @@ class PerfHandoverCloseTest {
         val stuck = CountDownLatch(1)
         val writing = CountDownLatch(1)
         val retiring = TestPerfTelemetry.over(directory)
+        val saved = StatePaths(baseOverride = directory).perfAggregatesDir.resolve("checkpoint.json")
         val tookMs = try {
             assertTrue(
                 AsyncFileIo.submit {
@@ -48,7 +48,7 @@ class PerfHandoverCloseTest {
             )
             assertTrue(writing.await(QUEUED_WAIT_MS, TimeUnit.MILLISECONDS), "the stuck write never began")
             retiring.start()
-            awaitQueuedCheckpoint()
+            awaitQueuedCheckpoint(saved)
             val began = System.nanoTime()
             runBlocking { retiring.close(settleMs = 200) }
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
@@ -57,7 +57,6 @@ class PerfHandoverCloseTest {
         }
         assertTrue(tookMs < 4_000, "the hand-over waited $tookMs ms for the disk")
 
-        val saved = StatePaths(baseOverride = directory).perfAggregatesDir.resolve("checkpoint.json")
         assertTrue(AsyncFileIo.awaitFile(saved), "the queued records were lost")
         val next = TestPerfTelemetry.over(directory)
         next.start()
@@ -74,12 +73,11 @@ class PerfHandoverCloseTest {
         }
     }
 
-    /** The recorder's first periodic checkpoint is queued behind the stuck write once nobody else can start one. */
-    private fun awaitQueuedCheckpoint() {
+    /** The phase is acquired before sampling and is shared across recorders. Only this path's
+     *  queued write proves that closing the recorder now exercises the blocked-disk handover. */
+    private fun awaitQueuedCheckpoint(saved: Path) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(QUEUED_WAIT_MS)
-        while (true) {
-            val free = PerfWorkPhase.tryCheckpoint() ?: return
-            free.close()
+        while (AsyncFileIo.pendingUnder(saved).count == 0) {
             assertTrue(System.nanoTime() < deadline, "the recorder never queued a checkpoint")
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(QUEUED_POLL_MS))
         }

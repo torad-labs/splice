@@ -11,6 +11,7 @@ import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.store.PeerStore
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -36,27 +37,34 @@ class PeerAckRaceTest {
         val state = Files.createDirectories(PeerStateFiles(dir, PEER).dir)
         val newest = """{"v":1,"seq":$last,"at":1,"kind":"message","id":"m"}"""
         Files.writeString(state.resolve("journal.jsonl"), newest + "\n")
-        val daemons = (0 until processes).map { n ->
-            val first = n * mailboxes + 1
-            ProcessBuilder(
-                ProcessHandle.current().info().command().orElse("java"),
-                "-cp",
-                System.getProperty("java.class.path"),
-                AckingDaemon::class.java.name,
-                dir.toString(),
-                "$first",
-                "$mailboxes",
-                "$racers",
-            ).redirectErrorStream(true).start()
-        }
+        val daemons = mutableListOf<Process>()
         try {
+            repeat(processes) { n ->
+                val first = n * mailboxes + 1
+                daemons += ProcessBuilder(
+                    ProcessHandle.current().info().command().orElse("java"),
+                    "-cp",
+                    System.getProperty("java.class.path"),
+                    AckingDaemon::class.java.name,
+                    dir.toString(),
+                    "$first",
+                    "$mailboxes",
+                    "$racers",
+                ).redirectErrorStream(true).start()
+            }
+            // A read on the test thread could block forever before waitFor, even after a child
+            // acknowledged readiness. Drain both pipes concurrently, under the same exit budget.
             val answers = daemons.map { it.inputStream.bufferedReader() }
-            answers.forEach { assertEquals("ready", it.readLine()) }
+            val ready = answers.map { CompletableFuture.supplyAsync { it.readLine() } }
+            ready.forEach { assertEquals("ready", it.get(EXIT_S, TimeUnit.SECONDS)) }
             daemons.forEach { it.outputStream.close() }
-            assertEquals(List(processes) { "" }, answers.map { it.readText().trim() })
+            val output = answers.map { CompletableFuture.supplyAsync { it.use { reader -> reader.readText().trim() } } }
             daemons.forEach { assertTrue(it.waitFor(EXIT_S, TimeUnit.SECONDS), "a daemon did not exit") }
+            assertEquals(List(processes) { "" }, output.map { it.get(EXIT_S, TimeUnit.SECONDS) })
+            daemons.forEach { assertEquals(0, it.exitValue()) }
         } finally {
-            daemons.forEach { it.destroyForcibly() }
+            daemons.forEach { if (it.isAlive) it.destroyForcibly() }
+            daemons.forEach { assertTrue(it.waitFor(EXIT_S, TimeUnit.SECONDS), "a daemon survived cleanup") }
         }
         assertEquals("$last", Files.readString(state.resolve("read.cursor")))
     }

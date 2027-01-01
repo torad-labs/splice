@@ -7,8 +7,8 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.core.testing.TestPorts
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 
 class DaemonHealthTest {
@@ -47,8 +47,8 @@ class DaemonHealthTest {
 
     @Test
     fun `a port nothing holds is Free`() {
-        val freed = ServerSocket(0).also { it.close() }
-        assertEquals(BoundDaemon.Free, health.waitForBoundDaemon(freed.localPort, "0.4.0", polls = 3, intervalMs = 5))
+        val freed = TestPorts.reserve()
+        assertEquals(BoundDaemon.Free, health.waitForBoundDaemon(freed, "0.4.0", polls = 3, intervalMs = 5))
     }
 
     @Test

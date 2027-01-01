@@ -25,6 +25,16 @@ valid:
   - 'private val controlPort = TestPorts.reserve()'
   - '"SPLICE_CONTROL_PORT" to TestPorts.reserve().toString()'
 invalid:
+  - 'val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }'
+  - 'val freed = ServerSocket(0).also { it.close() }'
+  - |
+    val listener = ServerSocket(0)
+    try {
+        check(listener.localPort)
+    } finally {
+        listener.close()
+    }
+    check(listener.localPort)
   # the lease in its shortest spelling
   - 'val port = ServerSocket(0).use { it.localPort }'
   # a named parameter and the fully qualified class do not change the shape

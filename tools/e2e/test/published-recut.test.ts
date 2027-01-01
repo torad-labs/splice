@@ -124,7 +124,7 @@ async function recut(original: Bundle, candidate: Bundle) {
       // Read at each env() call, so the pin follows the build being installed.
       const sandboxArgs: { gatewayVersion: string; versionUrl: string; seatdPinFile?: string } = { gatewayVersion: markers.gateway, versionUrl };
       if (original.rehearsal) sandboxArgs.seatdPinFile = original.rehearsal.pin;
-      const sb = createEnvSandbox(sandboxArgs);
+      const sb = await createEnvSandbox(sandboxArgs);
       const { bin, share, work } = sb.box;
       const env = () => sb.env({ SPLICE_CONFIG: sb.configFile, E2E_MOCK_KEY: "fixture", SPLICE_JAR: "", SPLICE_SHIM: "", GH_TOKEN: "", GITHUB_TOKEN: "",
         GH_CONFIG_DIR: join(sb.box.home, ".config/gh"), SPLICE_RELEASE_BASE_URL: versionUrl });
@@ -327,7 +327,7 @@ test.skipIf(!procEvidence)("a serving daemon is told by its process: the version
   copyFileSync(base, installed);
   const daemon = (port: number) => Bun.spawn([process.execPath, join(import.meta.dir, "../fixtures/recut-daemon.ts"), "--jar", installed, "--port", String(port), "--state", state],
     { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
-  const port = allocateFreePort();
+  const port = await allocateFreePort();
   const first = daemon(port);
   try {
     const serving = await awaitServing(port, state);
@@ -476,7 +476,7 @@ test.skipIf(!procEvidence)("a launch that cannot be observed leaves no process b
 });
 
 test("sandbox stop ends a detached launch without trusting the control listener", async () => {
-  const sb = createEnvSandbox({ gatewayVersion: "0.7.0", versionUrl: "http://127.0.0.1:1/v0.7.0" });
+  const sb = await createEnvSandbox({ gatewayVersion: "0.7.0", versionUrl: "http://127.0.0.1:1/v0.7.0" });
   const forgotten: Array<ReturnType<typeof Bun.spawn>> = [];
   const impostors: Array<ReturnType<typeof Bun.serve>> = [];
   try {

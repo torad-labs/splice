@@ -36,6 +36,7 @@ export interface Behaviour {
 }
 
 export interface Seen {
+  method: string;
   path: string;
   headers: Record<string, string>;
   body: Record<string, unknown> | null;
@@ -91,6 +92,11 @@ export class Upstream {
     return [`from-${this.name}`, ...Array.from({ length: this.behaviour.words - 1 }, (_, i) => `w${i + 1}`)].join(" ");
   }
 
+  /** Only GET probes may race a turn. Count every other request, including a POST to the wrong endpoint. */
+  nonProbeRequests(): Seen[] {
+    return this.seen.filter(({ method, path }) => method !== "GET" || !/^\/(?:v1\/)?(?:health|models)$/.test(path));
+  }
+
   completions(): Seen[] {
     return this.seen.filter((s) => s.path.endsWith("/chat/completions"));
   }
@@ -114,7 +120,7 @@ export class Upstream {
     } catch {
       body = null;
     }
-    this.seen.push({ path, headers: Object.fromEntries(req.headers), body, at: Date.now() });
+    this.seen.push({ method: req.method, path, headers: Object.fromEntries(req.headers), body, at: Date.now() });
     if (path === "/health" || path === "/v1/health") {
       return this.behaviour.healthy
         ? Response.json({ status: "ok" })

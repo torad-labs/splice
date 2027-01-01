@@ -250,7 +250,7 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   // they were three minutes of the worker that ended last on main.
   const e2eCli = join(repoRoot, "tools", "e2e", "index.ts");
   const signingIn = existsSync(e2eCli) ? acceptJourneys(repoRoot, distDir, jar, ":accountJourneys") : undefined;
-  const version = rehearseInstalls(repoRoot, distDir, expected, jarVersion, stagedShim, manifest.assets, rehearsalPin);
+  const version = await rehearseInstalls(repoRoot, distDir, expected, jarVersion, stagedShim, manifest.assets, rehearsalPin);
   const signIn = await signingIn;
   if (signIn === null) return fail("release accept: the sign-in check failed");
   if (version instanceof Error) return fail(version.message);
@@ -277,24 +277,24 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
 
 /** install.sh against the staged bundle: every channel it installs from, and every bundle it must refuse. Returns the
  *  installed command's version line. */
-function rehearseInstalls(
+async function rehearseInstalls(
   repoRoot: string, distDir: string, expected: string, jarVersion: string, stagedShim: ShimMarkers,
   assets: readonly string[], rehearsalPin?: SeatdPin,
-): string | Error {
+): Promise<string | Error> {
   // The jar install.sh takes since Nov 12, 2026: this platform's own where the bundle lists one, splice.jar where it
   // does not. The sums are asked for first, since they say which jars the release has.
   const ownJar = platformJar();
   const jarAsset = ownJar !== null && assets.includes(ownJar) ? ownJar : "splice.jar";
-  const version = rehearseChannels(repoRoot, distDir, expected, jarVersion, jarAsset, assets, rehearsalPin);
+  const version = await rehearseChannels(repoRoot, distDir, expected, jarVersion, jarAsset, assets, rehearsalPin);
   if (version instanceof Error) return version;
   return rehearseRefusals(distDir, jarAsset, stagedShim) ?? version;
 }
 
 /** The bundle installed from a file, over every download channel, and over a working install of another machine's jar. */
-function rehearseChannels(
+async function rehearseChannels(
   repoRoot: string, distDir: string, expected: string, jarVersion: string, jarAsset: string,
   assets: readonly string[], rehearsalPin?: SeatdPin,
-): string | Error {
+): Promise<string | Error> {
   // ── install.sh, against these exact bytes ────────────────────────────────────────────────────
   using first = makeSandbox();
   const localEnv = {
@@ -430,7 +430,7 @@ function rehearseChannels(
   }
 
   // ── a jar made for another machine ───────────────────────────────────────────────────────────
-  const otherMachine = otherMachineJarProblem(distDir, assets, runtimeDir);
+  const otherMachine = await otherMachineJarProblem(distDir, assets, runtimeDir);
   return otherMachine ? new Error(otherMachine) : version;
 }
 

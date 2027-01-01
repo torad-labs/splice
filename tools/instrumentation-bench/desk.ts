@@ -6,6 +6,7 @@ import { hash, loopback, type Manifest } from './manifest';
 import { verifyArtifact, assertProcessArtifact, assertProcessIdentity, waitForOwnedHealth, type DeskIdentity } from './identity';
 import { installHistory } from './history';
 import { boundedBody } from './control';
+import { freePort } from '../lib/testing/ports';
 import { recordHandledError } from '../gate/src/lib/handled-error';
 export interface JavaRuntime { executable: string; sha256: string; version: string }
 type DeskProcess = Pick<ReturnType<typeof Bun.spawn>, 'exitCode' | 'signalCode' | 'exited' | 'kill' | 'unref'>;
@@ -54,7 +55,7 @@ async function javaVersion(java: Pick<JavaRuntime, 'executable' | 'sha256'>, fla
     return version;
   } finally { clearTimeout(timer); await stopProcess(proc); }
 }
-async function port() { const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() }); const p = s.port; await s.stop(true); if (p === undefined) throw new Error('isolated_port_unavailable'); return p; }
+
 export async function startDesk(m: Manifest, upstream: string, directory: string, exporterEndpoint: string | null = null, javaSelection: Manifest['java'] = m.java) {
   if (m.target.kind === 'direct') return { target: `${upstream}/${m.protocol === 'anthropic' ? 'v1/messages' : 'v1/responses'}`, pid: null, bootId: 'unknown', jvm: 'not-applicable', java: null as JavaRuntime | null, processBuild: 'scripted-upstream-v1', configHash: hash(JSON.stringify({ protocol: m.protocol, collection: m.collection })), mgmtKey: '', pollBase: upstream, controlBase: upstream, state: directory, history: null, identity: null as DeskIdentity | null, assertIdentity: async () => {}, stop: async () => {} };
   const selectedJava = await selectJava(javaSelection);
@@ -68,7 +69,7 @@ export async function startDesk(m: Manifest, upstream: string, directory: string
   }
   if ((await readdir(emptyPath)).length !== 0) throw new Error('desk_empty_path_required');
   const history = m.retained_history ? await installHistory(m.retained_history, state) : null;
-  const headPort = await port(); let controlPort = await port(); while (controlPort === headPort) controlPort = await port();
+  const headPort = await freePort(), controlPort = await freePort();
   const responses = m.upstream?.protocol === 'responses';
   loopback(`http://127.0.0.1:${headPort}`); loopback(`http://127.0.0.1:${controlPort}`);
   const candidateConfig = m.role === 'candidate' ? `[defaults]\nperf_collection_enabled = "${m.collection.mode === 'local'}"\n[telemetry.operator]\nprometheus_enabled = false\notlp_endpoint = ${JSON.stringify(exporterEndpoint ?? '')}\notlp_protocol = "http/protobuf"\notlp_headers = '{}'\notlp_signals = "${m.collection.exports ? 'metrics,traces,logs' : ''}"\n` : '';

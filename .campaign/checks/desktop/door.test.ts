@@ -49,12 +49,12 @@ async function ran(up: Upstream, model: string, session: string): Promise<unknow
 /** A model the door does not serve: refused in Anthropic's error shape, naming `splice desktop`, with nothing sent
  *  to any provider. */
 async function refused(model: string): Promise<void> {
-  const before = [astra, borealis, corvus].map((u) => u.seen.length);
+  const before = [astra, borealis, corvus].map((u) => u.nonProbeRequests().length);
   const t = await doorTurn(d.url, { key: d.key, model, session: crypto.randomUUID() });
   expect(t.status).toBe(400);
   expect(t.error?.type).toBe("invalid_request_error");
   expect(t.error?.message).toContain("splice desktop");
-  expect([astra, borealis, corvus].map((u) => u.seen.length)).toEqual(before);
+  expect([astra, borealis, corvus].map((u) => u.nonProbeRequests().length)).toEqual(before);
 }
 
 describe("desktop-door", () => {

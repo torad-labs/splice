@@ -11,7 +11,7 @@ export interface EnvSuite {
   r2: LoopbackR2;
   artifacts: ReturnType<typeof packagedArtifacts>;
   /** A sandbox that is cleaned up after the test, over a server with nothing asked of it yet. */
-  newSandbox(): EnvSandbox;
+  newSandbox(): Promise<EnvSandbox>;
 }
 
 /** `curl ... | bash`, the way the README installs and re-installs: nothing can be asked, every file is verified. */
@@ -27,8 +27,8 @@ export function envSuite(scratchPrefix: string): EnvSuite {
   let scratchRoot = "";
   const sandboxes: EnvSandbox[] = [];
   const suite: EnvSuite = {
-    newSandbox() {
-      const sb = createEnvSandbox(suite.r2);
+    async newSandbox() {
+      const sb = await createEnvSandbox(suite.r2);
       sandboxes.push(sb);
       suite.r2.corruptSeatd = false;
       suite.r2.resetRequests();

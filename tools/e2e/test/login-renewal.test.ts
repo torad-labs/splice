@@ -230,7 +230,7 @@ interface Running {
 async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon: Running) => Promise<void>): Promise<void> {
   const jar = journeyJar(join(layout().buildRoot, "app/build/libs/app-all.jar"));
   await withDaemonHome("splice-renewal-", async ({ home, start }) => {
-    const control = allocateFreePort();
+    const control = await allocateFreePort();
     const claude = join(home, "state/claude-accounts/claude/two");
     const fileOf = (provider: Provider): string => provider.name === "claude" ? join(claude, ".credentials.json") : join(home, "logins", `${provider.name}.json`);
     mkdirSync(join(home, "logins"));
@@ -245,7 +245,7 @@ async function withDaemon(all: readonly Provider[], endsAt: number, use: (daemon
       config.push(
         `[providers.${name}]`, `dialect = "${dialect}"`, `base_url = "${url}"`, kind === "client" ? `auth = { kind = "client" }` : `auth = { kind = "${kind}", file = "${fileOf(provider)}" }`,
         `[[providers.${name}.models]]`, `id = "${name}-model"`, "context_window = 200000",
-        `[heads.${name}]`, `provider = "${name}"`, `port = ${allocateFreePort()}`, `pinned_model = "${name}-model"`, `discovery_prefix = "claude-${name}--"`,
+        `[heads.${name}]`, `provider = "${name}"`, `port = ${await allocateFreePort()}`, `pinned_model = "${name}-model"`, `discovery_prefix = "claude-${name}--"`,
       );
     }
     writeFileSync(join(home, "splice.toml"), `${config.join("\n")}\n`);

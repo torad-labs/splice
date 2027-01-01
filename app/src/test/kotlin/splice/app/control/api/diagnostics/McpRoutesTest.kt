@@ -36,6 +36,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
+import splice.app.control.startListening
 import splice.client.mcp.GlobalMcpServersReader
 import splice.client.mcp.McpAccessKey
 import splice.client.mcp.PluginInlineReader
@@ -115,7 +116,7 @@ class McpRoutesTest {
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
         // routed and bound before it returns: Ktor's default SEQUENTIAL startup (V4-139)
-        runBlocking { control.start() }
+        runBlocking { control.startListening() }
     }
 
     @AfterAll

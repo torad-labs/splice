@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
 import splice.core.auth.CredentialVerdict
 import splice.core.terminal.TerminalOutput
+import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -157,12 +158,10 @@ class DaemonClientTest {
     // so the cold-start gate reads the port itself. A bound-but-not-serving listener must read bound.
     @Test
     fun `controlPortBound reports a bound port as bound and a freed port as free`() {
-        val server = ServerSocket(0)
-        try {
+        val port = TestPorts.reserve()
+        ServerSocket(port).use { server ->
             assertTrue(DaemonHealth().controlPortBound(server.localPort), "an accepting listener is bound")
-        } finally {
-            server.close()
         }
-        assertFalse(DaemonHealth().controlPortBound(server.localPort), "a closed port refuses — free")
+        assertFalse(DaemonHealth().controlPortBound(port), "a closed port refuses — free")
     }
 }

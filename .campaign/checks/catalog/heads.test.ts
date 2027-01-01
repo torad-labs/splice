@@ -85,7 +85,7 @@ describe("gw-heads", () => {
     const before = borealis.seen.length;
     expect((await gatewayTurn(g, BOREALIS)).status).toBe(200);
     const saw = borealis.seen.slice(before);
-    expect(saw.length).toBeGreaterThan(0);
+    expect(saw.some((request) => request.path.endsWith("/chat/completions"))).toBe(true);
     expect(carries(saw, "synthetic-astra")).toBe(false);
     const marker = `gw-heads-own-${crypto.randomUUID()}`;
     expect((await gatewayTurn(g, ASTRA, { content: marker })).status).toBe(200);

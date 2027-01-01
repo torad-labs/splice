@@ -48,7 +48,7 @@ export class Machines {
   }
 
   async dispose(): Promise<void> {
-    for (const x of this.started) x.stop();
+    await Promise.all(this.started.map((x) => x.stop()));
     await this.here?.dispose();
     await this.there?.dispose();
     await this.shared?.s.dispose();

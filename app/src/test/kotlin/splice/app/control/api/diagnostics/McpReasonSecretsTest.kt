@@ -19,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.controlServerFor
+import splice.app.control.startListening
 import splice.client.mcp.McpAccessKey
 import splice.control.mcp.McpHost
 import splice.core.mcp.DirectoryProbe
@@ -61,7 +62,7 @@ class McpReasonSecretsTest {
         return HttpClient(CIO).use { client ->
             try {
                 runBlocking {
-                    control.start()
+                    control.startListening()
                     val reply = client.get("http://127.0.0.1:${control.listeningPort}/api/mcp") {
                         header("Authorization", "Bearer ${mgmt.get()}")
                     }

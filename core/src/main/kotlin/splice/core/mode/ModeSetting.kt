@@ -9,17 +9,25 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.capability.CapabilityTable
 import splice.core.capability.CapabilityToml
+import splice.core.capability.MAX_RESULT_BYTES_KEY
+import splice.core.capability.MAX_ROUNDS_KEY
+import splice.core.capability.TIMEOUT_S_KEY
+import splice.core.capability.ToolLimitRanges
+import splice.core.capability.ToolLimits
 import splice.core.server.serverRoots
 import splice.core.topology.TopologyFinding
 
 /** One mode's switches in splice.toml: [on] for every provider (null when unset), and [heads], provider key -> on.
  *  On a team server, [serverRoutes] lets key holders reach the mode under `/server/mod/<name>/...` and
- *  [serverAdminOnly] keeps those routes to the server's admins; each is null when unset, which is false. */
+ *  [serverAdminOnly] keeps those routes to the server's admins; each is null when unset, which is false. [limits] is
+ *  `timeout_s`, `max_result_bytes` and `max_rounds`, which bound the mode's tools (docs/specs/harness.md, decision
+ *  14); each unset one is every tool's default. */
 public data class ModeSetting(
     val on: Boolean? = null,
     val heads: Map<String, Boolean> = emptyMap(),
     val serverRoutes: Boolean? = null,
     val serverAdminOnly: Boolean? = null,
+    val limits: ToolLimits = ToolLimits(),
 )
 
 /** The modes splice carries, as boot is handed them: their names, and the catalog's findings for broken ones. */
@@ -62,6 +70,7 @@ private class ModeTableCheck(
     private val findings: MutableList<TopologyFinding>,
 ) {
     private val path = "$MODE_TABLES.${table.name}"
+    private val ranges = ToolLimitRanges()
 
     private fun fault(key: String?, message: String) {
         val at = key?.let { table.lines[it] } ?: table.line
@@ -84,7 +93,23 @@ private class ModeTableCheck(
                     "as its own path or a served command",
             )
         }
-        return ModeSetting(switch(MODE_ON), heads(), routes, switch(MODE_SERVER_ADMIN_ONLY))
+        return ModeSetting(switch(MODE_ON), heads(), routes, switch(MODE_SERVER_ADMIN_ONLY), limits())
+    }
+
+    /** The limits the table sets on the mode's tools; one it does not set, or sets wrongly, is the default. */
+    private fun limits(): ToolLimits {
+        val unset = ToolLimits()
+        return ToolLimits(
+            whole(TIMEOUT_S_KEY, "seconds", ranges.timeouts) ?: unset.timeoutS,
+            whole(MAX_RESULT_BYTES_KEY, "bytes", ranges.resultBytes) ?: unset.maxResultBytes,
+            whole(MAX_ROUNDS_KEY, "rounds", ranges.rounds),
+        )
+    }
+
+    /** The whole number at [key] within [range], counted in [unit]; unset is null, and anything else a finding. */
+    private fun whole(key: String, unit: String, range: LongRange): Int? {
+        val value = table.keys[key] ?: return null
+        return ranges.whole(value, range) ?: null.also { fault(key, ranges.mustBe(unit, range)) }
     }
 
     /** The boolean at [key], or null when it is unset or (with its finding) not true or false. */
@@ -129,5 +154,13 @@ internal const val MODE_SERVER_ROUTES: String = "server_routes"
 
 internal const val MODE_SERVER_ADMIN_ONLY: String = "server_admin_only"
 
-private val KEYS = setOf(MODE_ON, MODE_HEADS, MODE_SERVER_ROUTES, MODE_SERVER_ADMIN_ONLY)
+private val KEYS = setOf(
+    MODE_ON,
+    MODE_HEADS,
+    MODE_SERVER_ROUTES,
+    MODE_SERVER_ADMIN_ONLY,
+    TIMEOUT_S_KEY,
+    MAX_RESULT_BYTES_KEY,
+    MAX_ROUNDS_KEY,
+)
 private const val NOT_A_KEY = "is not a key a mode's table takes"

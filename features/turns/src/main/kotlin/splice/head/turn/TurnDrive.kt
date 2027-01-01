@@ -16,6 +16,8 @@ import splice.core.turn.noRequestUsage
 import splice.head.perf.PerfHeld
 import splice.head.perf.SourceRowHold
 import splice.head.pipeline.TurnPipeline
+import splice.head.round.HarnessOverProvider
+import splice.head.round.ProvidedRounds
 import splice.head.round.RoundUsage
 import splice.head.round.RunnerSignals
 import splice.head.round.ToolSurfaceRounds
@@ -27,6 +29,7 @@ import splice.head.usage.QuotaTracker
 import splice.head.wire.ClientChannel
 import splice.head.wire.TurnTerminal
 import splice.head.wire.TurnTrace
+import splice.upstream.BuiltTurn
 import splice.upstream.RoundInterceptor
 import splice.upstream.ToolSearchPolicy
 import splice.upstream.TurnRetry
@@ -69,6 +72,9 @@ internal data class TurnDrive(
         @Volatile var held = PerfHeld()
 
         @Volatile var rounds: RoundInterceptor? = null
+
+        /** The provider's own wrapper for the request the turn sends now. */
+        val provided = ProvidedRounds(inputs.built.roundInterceptor)
 
         @Volatile var speed: TurnSpeed? = null
 
@@ -116,15 +122,24 @@ internal data class TurnDrive(
 
     private val progress = Progress(inputs)
 
-    /** The turn sends [body] in place of the built request, from its first round on. */
-    internal fun place(body: JsonObject) {
-        progress.body = body
+    /** The turn sends [turn]'s request in place of the built one, from its first round on, through the wrapper the
+     *  provider made for that request. */
+    internal fun place(turn: BuiltTurn) {
+        progress.body = turn.requestBody
+        progress.provided.current = turn.roundInterceptor
+    }
+
+    /** The request the harness sends next was built as [turn]: its rounds pass through the wrapper the provider made
+     *  for it. */
+    internal fun sendingNext(turn: BuiltTurn) {
+        progress.provided.current = turn.roundInterceptor
     }
 
     /** The turn's rounds pass through [rounds], which answers the model's calls of a capability (docs/specs/harness.md,
-     *  decision 12): set once, before the first round, on a head whose provider wraps none of its own rounds. */
+     *  decision 12): set once, before the first round. Where the provider wraps its own rounds too (Codex code mode),
+     *  the harness's run outside them. */
     internal fun answering(rounds: RoundInterceptor) {
-        progress.rounds = rounds
+        progress.rounds = HarnessOverProvider(rounds, progress.provided)
     }
 
     /** What the turn's capabilities did, for its perf row (docs/specs/harness.md, decision 10). */
@@ -156,7 +171,7 @@ internal data class TurnDrive(
     val toolSearch: ToolSearchPolicy? get() = inputs.built.toolSearch
 
     /** Optional gateway-local wrapper around each posted round. */
-    val roundInterceptor: RoundInterceptor? get() = inputs.built.roundInterceptor ?: progress.rounds
+    val roundInterceptor: RoundInterceptor? get() = progress.rounds ?: progress.provided.current
 
     /** Current login. Only a pre-accept native refusal can replace it within this turn. */
     val account: AccountSelection? get() = progress.selection.account

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.harness.agent.DirectModeTools
+import splice.harness.agent.ToolBounds
 import splice.harness.hook.HookRuns
 import splice.harness.threads.AgentAnswers
 import splice.harness.threads.AgentBeside
@@ -44,7 +45,8 @@ public class HeadHarness(
         val io = ProcessDispatchers().io()
         val http = HttpWorker(client, io, inputs.keys)
         val mcp = McpWorker(inputs.mcpServers, client, io)
-        return DirectModeTools(head, inputs.tools, HookRuns(head, inputs.hooks, http, mcp, scope, log))
+        val hooks = HookRuns(head, inputs.hooks, http, mcp, scope, log)
+        return DirectModeTools(head, inputs.tools, hooks, ToolBounds(head, scope, log))
     }
 
     /** The harness of head [head] over [inputs], logging to [log] and timing its holds by [clock]. */

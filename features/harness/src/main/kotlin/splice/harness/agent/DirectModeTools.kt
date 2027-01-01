@@ -14,6 +14,7 @@ internal class DirectModeTools(
     private val head: String,
     private val port: AgentToolPort,
     private val hooks: HookRuns,
+    private val bounds: ToolBounds,
 ) : DirectModes {
     private val wire = AgentWire()
     private val system = AgentSystem()
@@ -46,12 +47,13 @@ internal class DirectModeTools(
             is HookRuns.ToolBefore.Refused -> return DirectAnswer(before.reason, true)
             is HookRuns.ToolBefore.Go -> before.input
         }
-        val raw = tool.answer(effective)
+        val raw = bounds.answer(tool, effective)
         val after = hooks.phaseTwo.afterToolCall(tool.session, tool.name, effective, raw.text, raw.error)
         return when (after) {
-            is HookRuns.ToolAfter.Refused -> DirectAnswer(after.reason, true)
+            is HookRuns.ToolAfter.Refused -> DirectAnswer(bounds.cut(tool, after.reason), true)
             is HookRuns.ToolAfter.Go -> {
-                val text = policy?.resultCompactor?.compact(after.text, policy)?.text ?: after.text
+                val whole = bounds.cut(tool, after.text)
+                val text = policy?.resultCompactor?.compact(whole, policy)?.text ?: whole
                 DirectAnswer(text, raw.error && !after.replaced)
             }
         }

@@ -58,13 +58,21 @@ internal class ProviderTurnBuild(
 
         fun initial(construct: AdmittedTurnBuilder): BuiltTurn = build(original, construct)
 
-        /** Keep the original routing and release any extra lease the edited request acquired. */
+        /** Keep the original routing and release any extra lease the edited request acquired. The edited request
+         *  goes through the wrapper the provider made for it: code mode's reads the tools and the results of the
+         *  request it was built from, and the first request's knows neither what the harness added. */
         fun built(body: JsonObject, first: BuiltTurn): BuiltTurn {
             val rebound = SurfaceBody.parse(body, original.typed.tools as? ToolSurfaceRules, original.agentId)
             val again = build(rebound, direct)
             again.onEnd?.ended()
             val routed = first.routingFields.mapNotNull { field -> first.requestBody[field]?.let { field to it } }
-            return first.sending(JsonObject(again.requestBody + routed))
+            // Whether the request sent runs in code mode is the edited request's to say, with its wrapper.
+            val tools = first.meta.tools.copy(codeMode = again.meta.tools.codeMode)
+            return first.copy(
+                requestBody = JsonObject(again.requestBody + routed),
+                meta = first.meta.copy(tools = tools),
+                roundInterceptor = again.roundInterceptor,
+            )
         }
 
         private fun build(parsed: AnthropicTurnBody, construct: AdmittedTurnBuilder): BuiltTurn {

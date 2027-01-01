@@ -17,6 +17,7 @@ internal class CapabilityCallCheck(private val values: CapabilityValues, private
         val tool = tool()
         if (caller != null) {
             tooled(caller)
+            if (!caller.byAgent) unbounded()
             if (caller == CapabilityCaller.AGENT) unruled()
             if (caller.byAgent) spoken(caller, heads)
         }
@@ -30,6 +31,13 @@ internal class CapabilityCallCheck(private val values: CapabilityValues, private
                 values.fault(TOOL_TABLE, "is required with call = ${caller.wire}: $TOOL_SHAPE")
             !caller.byAgent && TOOL_TABLE in keys ->
                 values.fault(TOOL_TABLE, "is offered to the model only with call = agent or both")
+        }
+    }
+
+    /** What only a tool has: a bound on its result, and on the rounds of a request splice answers (decision 14). */
+    private fun unbounded() {
+        listOf(MAX_RESULT_BYTES_KEY, MAX_ROUNDS_KEY).filter { it in keys }.forEach {
+            values.fault(it, "bounds a tool the model calls, so it goes only with call = agent or both")
         }
     }
 

@@ -5,6 +5,7 @@
 package splice.harness.agent
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.capability.ToolLimits
 import splice.head.port.VerifiedProject
 
 /** What a session's requests are offered, and the answer to a call of one of the offered tools. */
@@ -50,6 +51,9 @@ public data class AgentOfferedTool(
     val requestScoped: Boolean = false,
     /** Its source accepts new calls from retained turns after handover. Calls already running always drain. */
     val outlivesHandOver: Boolean = false,
+    /** How long a call may take, how large its result may be, and the rounds of a request it is answered in
+     *  (docs/specs/harness.md, decision 14); a source that sets none has every tool's defaults. */
+    val limits: ToolLimits = ToolLimits(),
 )
 
 /** A call's answer: the text the model reads as the call's result, an error result when [error]. */

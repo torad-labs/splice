@@ -58,7 +58,10 @@ worker = { kind = "http", url = "http://127.0.0.1:9000/check", auth_env = "POLIC
   `"add-or-refuse"`.
 - `message` and `color`: what the held turn says while the capability starts (decision 7). `color` is one of the
   status line's own colour names.
-- `timeout_s`: how long the work may take, 1 to 3600.
+- `timeout_s`: how long the work may take, 1 to 3600. Sixty seconds when it is left out (a Context Getter: 180,
+  decision 9).
+- `max_result_bytes` and `max_rounds`: for a capability the model calls (decision 12), the largest result the
+  model reads and the rounds of one request its calls are answered in (decision 14).
 - `on_failure`: `"open"` (the turn goes on as today) or `"closed"` (the turn is refused, with the reason).
 - `send`: the fields the worker receives, by name: `first_user_message`, `folder` (the session's folder),
   `model`, `head`. A worker gets nothing its declaration does not name, so what leaves the machine is written
@@ -70,7 +73,8 @@ lists above, a `place` and `may` that do not fit (`"none"` with anything but `"r
 `turn = "any"` with `place = "first-user-message"`, a worker kind or a built-in worker splice does not have, or an
 HTTP worker with no `url`, an MCP worker with no `server` or `tool`, a `tool` with `call = "rule"`, a `call` of
 `"agent"` or `"both"` with no `tool` or on a head whose dialect is not Anthropic's Messages, or `place` or
-`when.turn` named with `call = "agent"`, is a config finding: every one is listed at once, and the daemon does not start. Each finding names its capability
+`when.turn` named with `call = "agent"`, a `max_result_bytes` or `max_rounds` that is not a whole number in its
+range (decision 14) or is named with `call = "rule"`, is a config finding: every one is listed at once, and the daemon does not start. Each finding names its capability
 and the key or value at fault, never a value that could be a secret; a `place` and `may` that do not fit names
 `place`.
 
@@ -357,6 +361,16 @@ agent's call.
   shape, carries the prompt where it carries the system text, and turns an answered call into its call and result
   (Chat's `role:"tool"` message, Responses' `function_call_output`). The model's message is put together from the
   sink's typed writes where the dialect streams no Anthropic frames, and no shared file learns a vendor's format.
+- **Code mode.** On a Codex head whose model runs in code mode the model is offered `exec` and writes a script, and
+  the provider wraps the turn's rounds to run it. The harness's rounds run outside the provider's
+  (`HarnessOverProvider`): a script that calls a tool splice answers ends the provider's step the way a call of a
+  client's tool does, with the call as the step's message; the harness hides the call from the client and answers
+  it; and the request built with its result goes through the wrapper the provider made for that request, which
+  hands the result to the waiting script. Every request the harness builds is sent through the wrapper built with
+  it, the first one too: code mode's wrapper knows the tools and the results of the request it was built from, and
+  the wrapper of the client's own request knows neither what the harness added. A turn with one wrapper, the
+  provider's, showed the tool in the script's manual and failed the script's call with
+  `tools.<name> is not a function`; `harness-code-mode` holds the turn that answers it.
 
 ### 13. The MCP worker
 
@@ -372,6 +386,52 @@ tool the hub cannot find for the session's folder, a session whose folder cannot
 failure handled by `on_failure`. When the work is stopped (the time limit, Esc, the client leaving, a drain) the
 server is sent `notifications/cancelled`. An MCP worker with no `server` or `tool` is a config finding naming
 `worker.server` or `worker.tool`. `splice status` shows `mcp <server>/<tool>`.
+
+### 14. Limits on a tool splice answers
+
+The loop that answers the model's calls (decision 12) runs inside one client request, and the client cannot stop a
+tool it never sees. Three limits bound it. None of them ends a turn: where one is reached the model is told in plain
+words, in the result of the call it made, and the turn goes on.
+
+| Key | What it bounds | Unset | Range |
+| --- | --- | --- | --- |
+| `timeout_s` | One call: how long its work may take | 60 | 1 to 3600 |
+| `max_result_bytes` | One result: its size in UTF-8 bytes | 262144 (256 KiB) | 1024 to 16777216 |
+| `max_rounds` | One request: the rounds splice answers calls in | no cap | 1 to 10000 |
+
+They are set where the tool's source is declared: a capability's own table (`[capabilities.<name>]`; the two new
+keys only with `call = "agent"` or `"both"`), and a mode's table in splice.toml (`[modes.<name>]`), for every
+tool of that mode. A tool with no table of its own (a project's tool, a TypeScript mod's) has the unset values. A
+value outside its range is a config finding that names the key; in a mode's table the finding switches the mode
+off, as any other finding in that table does.
+
+- **Time.** Every call has the limit, whatever answers it: a capability's worker (decision 6), a mode's handler
+  running in the daemon, a project's tool. A handler that has not answered in time is no longer waited for. Its work
+  is cancelled where it can be, and a handler blocked in its own I/O is waited for from outside it, so the limit
+  reaches the turn either way. The call's result is an error that says which tool did not answer, its limit, and
+  that the call may still have taken effect. A capability whose worker passes the limit fails as decision 6 says:
+  open, the result says so and the model goes on; closed, which its declaration chose, the turn is refused. Two
+  shorter limits stay inside this one and are not the tool's: a mode's hook has its own (30 s unless its manifest
+  says otherwise), and a TypeScript mod answers over a pipe that gives every request 12 s, a bound its handover
+  timings are built on.
+- **Size.** A result over the limit is cut at it: its start is kept, up to where a character ends, and a last line
+  says that splice cut it, how many bytes the tool returned, and the limit. The whole, that line included, is within
+  the limit. The cut is made after a mode's `after` hook has had the result, so it is what the model reads, and a
+  result that is an error is cut the same way. A refusal is not a result and is not cut.
+- **Rounds.** Unset, nothing caps them: a turn makes as many rounds as the model asks for, as a harness's own tool
+  loop does, and ends when the model answers, the person presses Esc, or the client leaves (decision 6). With
+  `max_rounds = N` on a tool the request carries (the smallest, when more than one sets it), splice works the
+  calls of N rounds. The calls of the round after are not run: each gets an error result saying the turn reached its
+  limit of N rounds and asking the model to answer with what it has, and the provider is asked once more. That
+  answer ends the turn. If it calls a tool splice answers again, the calls are left out, the turn ends as an answer
+  (`end_turn`, not `tool_use`), and its last block is a line from splice that says the limit was reached and the
+  last calls were not run. Nothing is refused, and the request's tools and `tool_choice` are not changed for the
+  last round, so every cached prefix holds. A message that calls a client's tool beside one of splice's ends the
+  round as the client's calls (decision 12, Beside the client's calls): the client's own loop is the client's to
+  bound.
+- **Where the vendor's agent owns the loop** (the ACP transport), a mode's tool has the same time limit and its
+  result the same size. A hook's refusal is the call's result there and is cut as one. There are no rounds of
+  splice's to cap.
 
 
 ## Not in this change

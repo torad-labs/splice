@@ -61,7 +61,7 @@ internal class HarnessStep(
         val built = body?.let(holding::rebuilt) ?: drive.inputs.built
         val placing = holding.placed(built, end.texts)
         holding.texts = end.texts
-        if (placing.chars > 0 || end.sending != null) drive.place(placing.turn.requestBody)
+        if (placing.chars > 0 || end.sending != null) drive.place(placing.turn)
         end.rounds?.let(drive::answering)
         drive.recordHeld(
             drive.held.copy(
@@ -143,7 +143,9 @@ internal class HarnessStep(
                 is ToolShapeOutcome.Shaped -> result.request
                 null -> body
             }
-            return placed(rebuilt(shaped), texts).turn.requestBody
+            val next = placed(rebuilt(shaped), texts).turn
+            drive.sendingNext(next)
+            return next.requestBody
         }
 
         /** The one function every request of a thread gets its capabilities' texts through, in the order they ran,

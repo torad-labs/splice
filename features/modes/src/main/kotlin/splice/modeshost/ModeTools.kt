@@ -4,6 +4,7 @@
 package splice.modeshost
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.capability.ToolLimits
 import splice.harness.agent.AgentOffer
 import splice.harness.agent.AgentOfferedTool
 import splice.harness.agent.AgentSession
@@ -23,8 +24,11 @@ public class ModeTools(
         val on = modes.offered(head, caller)
         val source = ModeTools(modes, head, on)
         val tools = on.flatMap { mode ->
+            // a mode's limits are its table's, in splice.toml, read on every request as its switch is
+            val limits = modes.settings[mode.name]?.limits ?: ToolLimits()
             mode.tools.map {
-                AgentOfferedTool(it.offeredAs, it.description, it.schema, "${mode.name}: ${it.name}", source)
+                val label = "${mode.name}: ${it.name}"
+                AgentOfferedTool(it.offeredAs, it.description, it.schema, label, source, limits = limits)
             }
         }
         val local = modes.projects?.offer(session, head, modes) ?: AgentOffer()

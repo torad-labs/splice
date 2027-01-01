@@ -88,7 +88,15 @@ on = true                  # every head and caller; false: none, Desktop include
 heads = { kimi = false }   # per head
 server_routes = true       # on a team server: key holders reach it at /server/mod/<name>/...
 server_admin_only = true   # and only the server's admins
+timeout_s = 120            # one call of one of its tools: 1 to 3600 seconds; 60 when unset
+max_result_bytes = 65536   # one result of one of its tools: 1024 to 16777216 bytes; 262144 (256 KiB) when unset
+max_rounds = 50            # the rounds of one request its tools are answered in: 1 to 10000; no cap when unset
 ```
+
+The last three bound the mode's tools (docs/specs/harness.md, decision 14), and none of them ends a turn. A handler
+that has not answered within `timeout_s` is no longer waited for, and the model reads a result that says so. A
+result over `max_result_bytes` is cut there and its last line says so. At `max_rounds` the model's next calls are
+not run, it is told to answer with what it has, and the turn ends with that answer.
 
 For a mode, a head and a caller, in this order:
 

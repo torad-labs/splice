@@ -19,6 +19,7 @@ import splice.harness.agent.AgentTool
 import splice.harness.agent.Answered
 import splice.harness.agent.ModelCall
 import splice.harness.agent.Settled
+import splice.harness.agent.ToolBounds
 import splice.harness.capabilities.CallFor
 import splice.harness.capabilities.CapabilityCall
 import splice.harness.capabilities.HeldVoice
@@ -43,6 +44,7 @@ internal class AgentAnswers(
     private val hooks: HookRuns? = null,
 ) {
     private val results = AgentResults(head, log)
+    private val bounds = ToolBounds(head, scope, log)
 
     /** Whether the head has stopped ([AgentStops.stopped]). */
     val stopped: Boolean get() = stops.stopped
@@ -112,7 +114,14 @@ internal class AgentAnswers(
         currentCoroutineContext().ensureActive()
         on.turn.toolStarted()
         val raw = runTool(effective, on, voice, posted)
-        return applyAfter(session, effective, raw)
+        return cut(effective.tool, applyAfter(session, effective, raw))
+    }
+
+    /** A result the model reads is never larger than its tool's `max_result_bytes` (decision 14). */
+    private fun cut(tool: AgentTool, end: Settled): Settled = when (end) {
+        is Settled.Text -> end.copy(text = bounds.cut(tool, end.text))
+        is Settled.Error -> end.copy(text = bounds.cut(tool, end.text))
+        is Settled.Refused, is Settled.Failed, is Settled.Stopped -> end
     }
 
     private suspend fun applyBefore(
@@ -157,20 +166,22 @@ internal class AgentAnswers(
         is Settled.Refused, is Settled.Failed, is Settled.Stopped -> null
     }
 
-    /** A mode may block in synchronous I/O even after cancellation. As for in-process hooks, cancel its job on
-     *  exit but wait from outside it so a deadline can still reach the client before the engine closes. */
+    /** A port's tool answers within its time limit, or the model is told it did not (decision 14). */
     private suspend fun ported(tool: AgentTool.OfPort, input: JsonElement, posted: WorkerPosted): Settled {
-        val work = scope.async {
-            posted.posted()
-            tool.answer(input)
-        }
-        val answer = try {
-            work.await()
-        } finally {
-            work.cancel()
-        }
+        val answer = bounds.answer(tool, input, posted)
         return if (answer.error) Settled.Error(answer.text) else Settled.Text(answer.text)
     }
+
+    /** What [asked] come to when the request's rounds have reached [cap], its `max_rounds`: none is worked, and each
+     *  one's result tells the model so, which then answers with what it has (decision 14). */
+    fun notRun(asked: List<ModelCall>, cap: Int): Answered {
+        log("[$head] a turn reached its limit of $cap rounds of tool calls; the model is told and answers\n")
+        return results.of(asked, asked.map { Settled.Error(unrun(it, cap)) })
+    }
+
+    private fun unrun(call: ModelCall, cap: Int): String =
+        "${call.tool.label} was not run: this turn reached its limit of $cap rounds of tool calls (max_rounds). " +
+            "Call no more tools in this turn. Answer now with what you have, and say what is left to do."
 
     private suspend fun worked(
         capability: Capability,

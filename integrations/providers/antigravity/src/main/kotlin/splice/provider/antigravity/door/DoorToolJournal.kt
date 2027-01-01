@@ -21,7 +21,8 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     private var path: Path? = null
     private val records = linkedMapOf<String, JsonObject>()
     private var current: ReceiptKey? = null
-    private var report: DoorThreadReport? = null
+    var report: DoorThreadReport? = null
+        private set
     private var published = false
     private var contracts = emptyMap<String, String>()
 
@@ -171,29 +172,15 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         positions.putAll(start)
     }
 
-    /** Select the exact arguments once, before both journaling and emitting the Desktop call.
-     * A second request can use the last completed slot through the normal contract check. If
-     * the most recent message wasn't an answer, allow the model to request more context. */
-    fun forDesktop(call: BridgedToolCall): BridgedToolCall {
-        val notice = report ?: return call
-        val latest = notice.latest(call) ?: return call
-        val action = action(latest, DoorAgyRequestParser.orderedObject(latest.input))
-        val next = positions[action] ?: return latest
-        val previous = records["$action-${next - 1}"] ?: return latest
-        val items = previous[RESULT_KEY] as? JsonArray ?: return latest
-        if (JsonScalars.str(previous, "error") != "false" || !notice.completed(items)) return call
-        positions[action] = next - 1
-        return latest
-    }
-
-    private fun action(call: BridgedToolCall, args: JsonObject): String =
-        digests.of(listOf(call.name, JsonWire.string(args)))
-
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
     fun begin(call: BridgedToolCall): BridgedToolResult? {
         val args = DoorAgyRequestParser.orderedObject(call.input)
-        val action = action(call, args)
-        val ordinal = positions.getOrDefault(action, 0)
+        val action = digests.of(listOf(call.name, JsonWire.string(args)))
+        val next = positions.getOrDefault(action, 0)
+        // Only a completed automatic report may reuse the last slot. All the usual
+        // contract and error checks still apply, including during crash recovery.
+        val previous = records["$action-${next - 1}"]
+        val ordinal = if (report?.completed(call, previous) == true) next - 1 else next
         val slot = "$action-$ordinal"
         val contract = contracts[call.name] ?: "undeclared"
         val saved = records[slot]
@@ -315,6 +302,6 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 private const val STEER = "Additional user messages received while the tool was running:"
 
 private const val CONTRACT = "contract"
-private const val RESULT_KEY = "result"
+internal const val RESULT_KEY = "result"
 
 private const val PAUSED_ANSWER_RECORD = "paused-answer"

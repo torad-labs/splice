@@ -1799,11 +1799,15 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 val block = told["content_block"] as? JsonObject
                 if (block?.get("type")?.jsonPrimitive?.content == "tool_use") calls.add(block)
                 if (told["type"]?.jsonPrimitive?.content == "message_delta") usage = told["usage"] as? JsonObject
-                val delta = told["delta"] as? JsonObject
-                delta?.get("partial_json")?.let { arguments.append(it.jsonPrimitive.content) }
-                delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
+                recordDelta(told)
             }
             return shown.toString()
+        }
+
+        private fun recordDelta(told: JsonObject) {
+            val delta = told["delta"] as? JsonObject
+            delta?.get("partial_json")?.let { arguments.append(it.jsonPrimitive.content) }
+            delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
         }
 
         fun notice(): String {

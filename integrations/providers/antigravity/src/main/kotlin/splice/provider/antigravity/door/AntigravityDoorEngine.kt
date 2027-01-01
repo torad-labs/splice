@@ -74,6 +74,7 @@ public sealed class DoorAgyTurnResult {
         val invalidRequest: Boolean = false,
         val recoverySpent: Boolean = false,
         val quotaReset: Duration? = null,
+        val summarySuperseded: Boolean = false,
     ) : DoorAgyTurnResult()
 }
 

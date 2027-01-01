@@ -16,6 +16,7 @@ import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
+import splice.core.failure.StoppedBy
 import splice.core.index.WireBlockIndex
 import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
@@ -135,7 +136,8 @@ public class AntigravityDoorAdapter(
         )
     }
 
-    private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
+    private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause = when {
+        res.summarySuperseded -> FailureCause.Splice.Stopped(StoppedBy.SUMMARY_SUPERSEDED)
         res.invalidRequest -> FailureCause.Provider.Rejected(false, ProviderWordsFilter.of(res.message))
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
         res.limited -> limit(res)

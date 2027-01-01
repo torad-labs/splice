@@ -2,7 +2,7 @@
 package splice.core.failure
 
 public enum class StoppedBy {
-    RESTART, CONSOLE, HEAD_STOPPING, TOOL_HANDOVER, TOOL_STOP, TOOL_UNANSWERED;
+    RESTART, CONSOLE, HEAD_STOPPING, TOOL_HANDOVER, TOOL_STOP, TOOL_UNANSWERED, SUMMARY_SUPERSEDED;
 
     /** Never replay an operator stop or a turn whose tool may already have changed something. */
     internal val resendable: Boolean get() = this == RESTART || this == HEAD_STOPPING

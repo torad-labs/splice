@@ -46,6 +46,8 @@ public sealed class FailureCause {
             val lift: Lift,
             val window: LimitWindow?,
             override val said: ProviderWords? = null,
+            /** The provider explicitly said the quota is spent, even if it also gave a reset. */
+            val spent: Boolean = false,
         ) : Provider() {
             override fun saying(words: ProviderWords?): Provider = copy(said = words)
 
@@ -56,7 +58,7 @@ public sealed class FailureCause {
             /** A named spent window without a reset, or a billing cycle, cannot recover by a short retry.
              *  A bare 429 does not establish quota exhaustion. Another pooled login may still answer either kind. */
             public val isExhausted: Boolean
-                get() = window == LimitWindow.BILLING_CYCLE || (lift is Lift.Unstated && window != null)
+                get() = spent || window == LimitWindow.BILLING_CYCLE || (lift is Lift.Unstated && window != null)
 
             /** A limit that states nothing: no reset, no pushback, no window. It does not say whose it is, the
              *  login's or the request's on any login, so one such answer marks no login (RetryLedger.leftBare). */

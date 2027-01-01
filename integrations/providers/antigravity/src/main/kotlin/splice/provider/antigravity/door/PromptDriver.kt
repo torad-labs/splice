@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.JsonWire
 import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AcpIncoming
+import splice.provider.antigravity.AgyLimit
 import splice.provider.antigravity.AgySession
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -85,6 +86,8 @@ internal class PromptDriver(
     private val inputTokens: Long get() = active.usage.context
     private val said = StringBuilder()
     private var pendingBanner = false
+    private val limit = AgyLimit()
+    private var candidate = ""
     private var internalWork = false
     private var requestedAnswer = false
     private var responseStart = 0
@@ -262,6 +265,7 @@ internal class PromptDriver(
         firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
         internalWork = false
         pendingBanner = false
+        candidate = ""
         requestedAnswer = false
         if (said.isNotEmpty()) {
             said.append("\n\n")
@@ -342,6 +346,11 @@ internal class PromptDriver(
         val result = DoorPromptReply.read(incoming.message, inputTokens, OUTPUT_UNREPORTED)
         if (result is DoorAgyTurnResult.Completed) {
             active.usage.finish(result)
+            if (!result.incomplete) {
+                limit.reset(candidate)?.let { reset ->
+                    return DoorAgyTurnResult.Failed(candidate.trim(), limited = true, quotaReset = reset)
+                }
+            }
             tools.entered(input)
         }
         if (result is DoorAgyTurnResult.Failed && result.signedOut) {
@@ -416,23 +425,35 @@ internal class PromptDriver(
     // agy emits its own 429 banner as assistant text just before the failing terminal frame.
     // Hold only that exact chunk. A literal quotation followed by normal output must survive.
     private suspend fun flushBanner() {
-        if (!pendingBanner) return
-        pendingBanner = false
-        said.append(LIMIT_BANNER)
-        sink.onText(LIMIT_BANNER)
+        if (pendingBanner) {
+            pendingBanner = false
+            said.append(LIMIT_BANNER)
+            sink.onText(LIMIT_BANNER)
+        }
+        if (candidate.isNotEmpty()) {
+            val held = candidate
+            candidate = ""
+            publish(held)
+        }
     }
 
     private suspend fun acceptText(text: String) {
-        if (tools.pages.unread() || text.isEmpty()) return
-        flushBanner()
-        if (text == LIMIT_BANNER) {
-            pendingBanner = true
-        } else {
-            firstOutputDue = null
-            input?.settle(DoorInputResult.ENTERED)
-            said.append(text)
-            sink.onText(text)
+        if (text.isEmpty()) return
+        if (said.length == responseStart && !pendingBanner && limit.possible(candidate + text)) {
+            candidate += text
+            return
         }
+        flushBanner()
+        if (tools.pages.unread()) return
+        if (text == LIMIT_BANNER) pendingBanner = true else publish(text)
+    }
+
+    private suspend fun publish(text: String) {
+        if (tools.pages.unread()) return
+        firstOutputDue = null
+        input?.settle(DoorInputResult.ENTERED)
+        said.append(text)
+        sink.onText(text)
     }
 
     private suspend fun handleSessionUpdate(update: JsonObject) {

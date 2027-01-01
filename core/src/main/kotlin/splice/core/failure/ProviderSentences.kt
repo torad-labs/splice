@@ -60,6 +60,9 @@ internal class ProviderSentences(private val spoken: Spoken, private val holds: 
     private fun limited(cause: FailureCause.Provider.Limited, head: String, ongoing: Boolean): Said {
         val window = spoken.window(cause.window)
         val reached = if (window == null) "$head is at its usage limit" else "$head reached $window"
+        if (cause.spent && cause.lift is Lift.At) {
+            return Said("$reached until ${spoken.at(cause.lift.at)}", cause.said, next = Next.Resend(SEND_AFTER))
+        }
         if (cause.isExhausted) {
             val what = if (cause.lift is Lift.Unstated) "$reached and did not say when it resets" else reached
             return Said(what, cause.said)

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.failure.Lift
+import splice.core.failure.LiftSource
 import splice.core.failure.LimitWindow
 import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
@@ -48,6 +49,7 @@ import splice.provider.antigravity.door.DoorOpeningHandoff
 import splice.provider.antigravity.door.DoorToolAnswer
 import splice.provider.antigravity.door.DoorToolHandler
 import splice.upstream.sse.WireSink
+import java.time.Instant
 
 public class AntigravityDoorAdapter(
     catalog: ModelCatalog,
@@ -125,6 +127,16 @@ public class AntigravityDoorAdapter(
     private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
         res.invalidRequest -> FailureCause.Provider.Rejected(false, ProviderWordsFilter.of(res.message))
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
+        res.quotaReset != null -> FailureCause.Provider.Limited(
+            Lift.At(
+                Instant.now().plusMillis(requireNotNull(res.quotaReset).inWholeMilliseconds),
+                firm = true,
+                source = LiftSource.BODY,
+            ),
+            LimitWindow.OTHER,
+            ProviderWordsFilter.of(res.message),
+            spent = true,
+        )
         // Google named no window and no reset. The same request meets the same limit, so it is not sent again.
         res.limited -> FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.OTHER)
         res.message.startsWith(AGY_NO_MODEL_PREFIX) ->

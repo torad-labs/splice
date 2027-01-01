@@ -1360,6 +1360,30 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
     }
 
+    @Test
+    fun `a long paused reply reaches Desktop intact across the memory threshold`() {
+        val ended = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                val words = "elm 🍃 maple ".repeat(1000)
+                repeat(12) { agy.says(1, it, "$it $words") }
+                agy.ends(1, 12)
+                assertTrue(ended.await(20, TimeUnit.SECONDS))
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals((0 until 12).joinToString("") { "$it $words" }, reply.rest())
+                assertEquals("done", read.await())
+                receipt("entered")
+                agy.assertSingleOwner(2)
+            }
+        }
+    }
+
     private fun results(calls: List<JsonObject>, answered: JsonObject, words: String? = null) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }

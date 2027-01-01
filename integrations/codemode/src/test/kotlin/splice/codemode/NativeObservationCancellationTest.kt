@@ -82,6 +82,7 @@ class NativeObservationCancellationTest {
 private class WaitReplyGate : CoroutineDispatcher() {
     private val inline = ThreadLocal<Boolean>()
     private val reply = CompletableDeferred<Runnable>()
+
     @Volatile private var waitJob: Job? = null
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
@@ -92,7 +93,8 @@ private class WaitReplyGate : CoroutineDispatcher() {
             return
         }
         val wait = waitJob
-        if (wait != null && (job === wait || wait.children.any { it === job }) && reply.complete(block)) return
+        val waitReply = wait != null && (job === wait || wait.children.any { it === job })
+        if (waitReply && reply.complete(block)) return
         Dispatchers.IO.dispatch(context, block)
     }
 

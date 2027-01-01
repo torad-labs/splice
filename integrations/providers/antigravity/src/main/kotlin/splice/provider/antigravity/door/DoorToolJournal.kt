@@ -179,9 +179,8 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         val next = positions.getOrDefault(action, 0)
         // Only a completed automatic report may reuse the last slot. All the usual
         // contract and error checks still apply, including during crash recovery.
-        // Any intervening action can change the thread, including assigning it more work.
-        val previous = records["$action-${next - 1}"]?.takeIf { it === records.values.lastOrNull() }
-        val ordinal = if (report?.completed(call, previous) == true) next - 1 else next
+        val previous = records["$action-${next - 1}"]
+        val ordinal = if (report?.reusable(call, previous, records.values) == true) next - 1 else next
         val slot = "$action-$ordinal"
         val contract = contracts[call.name] ?: "undeclared"
         val saved = records[slot]

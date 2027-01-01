@@ -38,8 +38,15 @@ internal class DoorThreadReport(ask: DoorAgyAsk) {
 
     private fun knownFields(input: JsonObject): Boolean = input.keys.all { it in readFields || it == "format" }
 
-    fun completed(call: BridgedToolCall, previous: JsonObject?): Boolean {
+    fun reusable(call: BridgedToolCall, previous: JsonObject?, history: Collection<JsonObject>): Boolean {
         if (previous == null || latest(call) == null) return false
+        // A parallel assignment may have started before the read and finished after it.
+        // Insertion order alone is not evidence that the result is still current.
+        if (history.any { JsonScalars.str(it, "name") != READ_TRANSCRIPT }) return false
+        return previous === history.lastOrNull() && completed(previous)
+    }
+
+    private fun completed(previous: JsonObject): Boolean {
         if (JsonScalars.str(previous, "error") != "false") return false
         val items = previous[RESULT_KEY] as? JsonArray ?: return false
         val block = items.singleOrNull() as? JsonObject ?: return false

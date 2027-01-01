@@ -122,8 +122,19 @@ internal class PromptDriver(
     private inner class PausedResponse {
         private var call: LoopStep.ToolCall? = null
         private var terminal: DoorAgyTurnResult? = null
-        val failed get() = (terminal as? DoorAgyTurnResult.Failed)?.quotaReset == null &&
-            terminal is DoorAgyTurnResult.Failed
+            set(value) {
+                field = value
+                when (value) {
+                    is DoorAgyTurnResult.Completed -> state.pausedCorrection("completed")
+                    is DoorAgyTurnResult.Failed -> {
+                        input?.settle(DoorInputResult.UNKNOWN)
+                        if (value.quotaReset == null) input?.close()
+                        state.pausedCorrection("failed")
+                    }
+                    null -> Unit
+                }
+            }
+        val failed get() = (terminal as? DoorAgyTurnResult.Failed)?.let { it.quotaReset == null } == true
         val held get() = call != null || terminal != null
 
         suspend fun accept(step: LoopStep) {
@@ -133,15 +144,6 @@ internal class PromptDriver(
                 state.pausedCorrection("awaiting tool")
             } else {
                 terminal = advanceStep(step)
-                when (terminal) {
-                    is DoorAgyTurnResult.Completed -> state.pausedCorrection("completed")
-                    is DoorAgyTurnResult.Failed -> {
-                        input?.settle(DoorInputResult.UNKNOWN)
-                        if (failed) input?.close()
-                        state.pausedCorrection("failed")
-                    }
-                    null -> Unit
-                }
             }
         }
 

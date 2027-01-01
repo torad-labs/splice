@@ -1,5 +1,6 @@
 package splice.provider.antigravity.door
 
+import splice.storage.io.SecureFile
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -9,7 +10,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.UUID
-import splice.storage.io.SecureFile
 
 /** Only the interval without an HTTP response needs storage. Larger answers use a
  * private delete-on-close handle. Nothing can look up a reply by conversation ID. */
@@ -41,8 +41,8 @@ internal class PausedOutput : AutoCloseable {
             StandardOpenOption.WRITE,
             StandardOpenOption.DELETE_ON_CLOSE,
         )
-        val owner = listOfNotNull(SecureFile.CREATE_0600).toTypedArray()
-        val channel = FileChannel.open(path, options, *owner)
+        val owner = SecureFile.CREATE_0600
+        val channel = if (owner == null) FileChannel.open(path, options) else FileChannel.open(path, options, owner)
         file = channel
         stream = DataOutputStream(Channels.newOutputStream(channel))
         memory.writeTo(stream)

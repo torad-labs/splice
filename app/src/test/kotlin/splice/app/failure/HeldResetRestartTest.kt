@@ -43,7 +43,7 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
                 openAiErrorBody("upstream_error", "Model temporarily off.", "")
             }
             provider.script(refused, refused, refused, reply { chatAnswer("back") })
-            val head = chat()
+            val head = listeners.chat()
             val leader = launched(ClientRequest(text = "leader"))
             val follower = launched(ClientRequest(text = "follower"))
             val first = head.client.open(leader)
@@ -100,7 +100,7 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
                 },
                 reply { chatAnswer("the retry was served") },
             )
-            val head = chat()
+            val head = listeners.chat()
             val id = "01000000-0000-7000-8000-000000000001"
             val request = ClientRequest(session = id, headers = mapOf("x-splice-client-wall-ms" to "606660000"))
             val stream = head.client.open(request)

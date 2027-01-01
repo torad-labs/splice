@@ -163,7 +163,7 @@ class ReadOnceStandardThroughHeadsTest {
     ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { status(401); body(CLIENT_LOGIN_REFUSED) })
-            val head = forwardingAnthropic()
+            val head = listeners.forwardingAnthropic()
 
             val answer = head.client.send(ClientRequest(bearer = "the-caller-own-login"))
 

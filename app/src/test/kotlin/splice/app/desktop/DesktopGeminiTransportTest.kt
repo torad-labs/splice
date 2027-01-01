@@ -1384,6 +1384,35 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
     }
 
+    @Test
+    fun `a restarted gateway returns the completed correction on the matching callback without another prompt`() {
+        val ended = java.util.concurrent.CountDownLatch(1)
+        lateinit var callback: JsonArray
+        chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                callback = results(original.calls, original.calls.single())
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                agy.says(1, 0, "Saved answer")
+                agy.ends(1, 1)
+                assertTrue(ended.await(20, TimeUnit.SECONDS))
+                receipt("entered")
+                assertTrue(read.isActive)
+            }
+        }
+        chat { desktop, agy ->
+            val reply = desktop.sendMessages(callback, tools = tools)
+            assertEquals("Saved answer", reply.rest())
+            assertTrue(reply.calls.isEmpty())
+            assertEquals(listOf("message_stop"), reply.terminals)
+            assertTrue(Files.notExists(agy.program.parent.resolve("prompt.0")))
+        }
+    }
+
     private fun results(calls: List<JsonObject>, answered: JsonObject, words: String? = null) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }

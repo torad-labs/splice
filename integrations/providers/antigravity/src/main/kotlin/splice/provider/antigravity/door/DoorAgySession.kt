@@ -193,7 +193,9 @@ internal class DoorAgySession(
     private fun ready(ask: DoorAgyAsk, paused: ActivePrompt? = null) =
         DoorAgyDispatch.Ready { sink ->
             if (paused != null) toolPause?.returning()
-            runTurn(ask, sink, paused)
+            mutex.withLock {
+                if (state.enterTurn()) runTurn(ask, sink, paused) else DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+            }
         }
 
     private fun reader(session: AgySession, exchange: DesktopToolPause, sink: DoorAgySink): PromptDriver {
@@ -230,8 +232,7 @@ internal class DoorAgySession(
         ask: DoorAgyAsk,
         sink: DoorAgySink,
         paused: ActivePrompt?,
-    ): DoorAgyTurnResult = mutex.withLock {
-        if (!state.enterTurn()) return@withLock DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+    ): DoorAgyTurnResult {
         var driving: PromptDriver? = null
         var openedMailbox: PromptMailbox? = null
         var settled = false
@@ -239,7 +240,7 @@ internal class DoorAgySession(
             lastUsedMs = clock()
             val activeSession = when (val opened = opener.ensureOpen(ask)) {
                 is DoorStep.Ready -> opened.value
-                is DoorStep.Failed -> return@withLock failureResult(opened.failure)
+                is DoorStep.Failed -> return failureResult(opened.failure)
             }
             val onOpened = MailboxObserver { openedMailbox = it }
             val prompt = when (val prepared = preparePrompt(activeSession, ask, paused, onOpened)) {
@@ -247,7 +248,7 @@ internal class DoorAgySession(
                 is DoorStep.Failed -> {
                     // Refusing a stale callback must leave the live prompt and other calls intact.
                     settled = true
-                    return@withLock failureResult(prepared.failure)
+                    return failureResult(prepared.failure)
                 }
             }
             openedMailbox = prompt.mailbox
@@ -257,7 +258,7 @@ internal class DoorAgySession(
                 // waiting for another result from the same batch, or emit the calls a second time.
                 sink.onText("[Splice] Received the result. Still waiting for ${remaining.joinToString()}.")
                 settled = true
-                return@withLock DoorAgyTurnResult.Completed(false, false, 0, 0)
+                return DoorAgyTurnResult.Completed(false, false, 0, 0)
             }
             val exchange = toolPause ?: DesktopToolPause(prompt)
             toolPause = null
@@ -265,7 +266,9 @@ internal class DoorAgySession(
             driving = driver
             val outcome = exchange.attach(driver, sink, steer)
             lastUsedMs = clock()
-            finish(ask, driver, activeSession, outcome).also { settled = true }
+            val result = finish(ask, driver, activeSession, outcome)
+            settled = true
+            return result
         } catch (cancelled: CancellationException) {
             finishCancelled(ask, driving, openedMailbox)
             settled = true

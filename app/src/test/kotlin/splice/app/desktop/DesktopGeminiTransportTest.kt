@@ -1742,6 +1742,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
     /** The text of one reply, as its events come in. */
     protected class Reply(private val http: HttpURLConnection) {
+        val arguments = StringBuilder()
         private val shown = StringBuilder()
         private var usage: JsonObject? = null
         val calls = mutableListOf<JsonObject>()
@@ -1785,6 +1786,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 if (block?.get("type")?.jsonPrimitive?.content == "tool_use") calls.add(block)
                 if (told["type"]?.jsonPrimitive?.content == "message_delta") usage = told["usage"] as? JsonObject
                 val delta = told["delta"] as? JsonObject
+                delta?.get("partial_json")?.let { arguments.append(it.jsonPrimitive.content) }
                 delta?.get("text")?.let { shown.append(it.jsonPrimitive.content) }
             }
             return shown.toString()

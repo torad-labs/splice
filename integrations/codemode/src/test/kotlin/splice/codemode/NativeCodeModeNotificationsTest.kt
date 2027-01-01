@@ -1,12 +1,13 @@
 package splice.codemode
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -25,7 +26,7 @@ class NativeCodeModeNotificationsTest {
                 val notices = Channel<NativeCodeModeNotification>(Channel.UNLIMITED)
                 val cell = runtime.startNativeSession(
                     "exact-owner",
-                    "text('prefix'); yield_control(); await new Promise(r=>setTimeout(r,25)); " +
+                    "text('prefix'); yield_control(); " +
                         "notify('after-yield'); const value=await tools.Read({key:'permission'}); " +
                         "store('receipt',value); text(value);",
                     setOf("Read"),
@@ -61,20 +62,23 @@ class NativeCodeModeNotificationsTest {
 
     @Test
     fun `canceling an observation preserves the cell notification owner and completed state`() = nativeProcessTest {
-        NativeCodeModeRuntime().use { runtime ->
+        val io = Dispatchers.IO
+        NativeCodeModeRuntime(ioDispatcher = io).use { runtime ->
             val notices = Channel<NativeCodeModeNotification>(Channel.UNLIMITED)
             val cell = runtime.startNativeSession(
                 "cancelled-observer",
-                "yield_control(); await new Promise(r=>setTimeout(r,100)); " +
-                    "notify('after-cancel'); store('kept','committed'); text('finished');",
-                emptySet(),
+                "await tools.Read({}); notify('after-cancel'); store('kept','committed'); text('finished');",
+                setOf("Read"),
                 emptyMap(),
                 options(notices),
             )
-            assertTrue(cell.advance() is CodeModeStep.Yielded)
-            val observer = async { cell.observe(NOTIFICATION_WAIT_MS) }
-            yield()
+            val release = cell.pauseAtRead("")
+            // Use the transport dispatcher so the wait registers inline before cancellation.
+            val observer = async(io, start = CoroutineStart.UNDISPATCHED) { cell.observe(OBSERVER_WAIT_MS) }
+            assertTrue(observer.isActive)
             observer.cancelAndJoin()
+            assertTrue(observer.isCancelled)
+            cell.submitResults(listOf(release))
             assertEquals("after-cancel", withTimeout(NOTIFICATION_WAIT_MS) { notices.receive() }.text)
             assertEquals("finished", (cell.observe(NOTIFICATION_WAIT_MS) as CodeModeStep.Completed).output)
             val stored = runtime.startSession("cancelled-observer", "text(load('kept'));", emptySet()).advance()

@@ -78,6 +78,7 @@ internal class PromptMailbox {
 
     // Guarded by PromptRegistry.stateLock.
     var open: Boolean = true
+    var detached = false
     val answered = mutableSetOf<String>()
     val desktop = mutableSetOf<String>()
     val callbacks = mutableSetOf<String>()
@@ -348,7 +349,10 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         val drained = synchronized(stateLock) {
             if (activePrompt !== mailbox) return false
             if (!hook.complete && !canCarry()) return false
-            drainPromptLocked(mailbox, carry = !hook.complete)
+            // A force during an HTTP pause supersedes the ACP prompt, not a tool already
+            // running in Desktop. Its original future and callback IDs stay on this mailbox.
+            mailbox.detached = mailbox.desktop.isNotEmpty()
+            drainPromptLocked(mailbox, carry = !hook.complete, keepDesktop = mailbox.detached)
         }
         failFutures(drained, "superseded by the user")
         return true
@@ -393,7 +397,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     private fun accepts(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean {
-        if (activePrompt !== mailbox || !mailbox.open) return false
+        if ((!mailbox.detached && activePrompt !== mailbox) || !mailbox.open) return false
         if (mailbox.desktop.isEmpty()) return false
         return results.isNotEmpty() &&
             results.all { it.toolUseId in mailbox.desktop || it.toolUseId in mailbox.answered }
@@ -411,13 +415,18 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             if (!accepts(mailbox, ask.trailingToolResults)) return false
             val callback = DoorDigests().of(ask.transcript.said)
             if (!mailbox.callbacks.add(callback)) return true
-            updateContext.run()
+            if (!mailbox.detached) updateContext.run()
             val results = ask.pendingResults(mailbox.desktop)
             if (ask.besideResults.isNotEmpty()) {
                 journal.queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
             }
             if (results.isEmpty()) return true
             journal.finish(results)
+            if (mailbox.detached) {
+                supplyResults(mailbox, results)
+                if (mailbox.desktop.isEmpty()) mailbox.closeChannel()
+                return true
+            }
             // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
             if (results.size == mailbox.desktop.size) {
                 val users = journal.pendingUsers()
@@ -475,6 +484,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     private fun drainPromptLocked(
         mailbox: PromptMailbox,
         carry: Boolean = false,
+        keepDesktop: Boolean = false,
     ): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
         if (activePrompt === mailbox) {
             activePrompt = null
@@ -482,12 +492,12 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             confirmation = null
             hook.retire(carry)
         }
-        mailbox.closeChannel()
+        if (!keepDesktop) mailbox.closeChannel()
         val drained = mutableListOf<Pair<String, CompletableFuture<BridgedToolResult>>>()
         val iterator = pending.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (entry.value.owner === mailbox) {
+            if (entry.value.owner === mailbox && !(keepDesktop && entry.key in mailbox.desktop)) {
                 drained += entry.key to entry.value.future
                 iterator.remove()
             }

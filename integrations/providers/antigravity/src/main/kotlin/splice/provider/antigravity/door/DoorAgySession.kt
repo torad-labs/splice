@@ -47,6 +47,9 @@ internal class DoorAgySession(
     private var steer = CompletableDeferred<List<String>>()
     private var running = emptyList<String>()
     private var pausedAt = emptyList<String>()
+
+    @Volatile
+    private var toolPause: DesktopToolPause? = null
     val input: DoorInput? get() = state.input
 
     /** Reservation and transcript interruption are serialized by the engine pool lock. */
@@ -99,11 +102,11 @@ internal class DoorAgySession(
 
     /** The HTTP response ended but agy is still waiting for the result of its MCP call. */
     val awaitingTool: Boolean
-        get() = state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
+        get() = toolPause != null || state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
 
     private fun abandoned(mailbox: PromptMailbox) {
         // Retire off the MCP handler thread. Closing the server also stops that handler's executor.
-        if (state.abandoned(mailbox)) scope.launch(io) { close() }
+        if (state.abandoned(mailbox) || toolPause?.original?.mailbox === mailbox) scope.launch(io) { close() }
     }
 
     /** True when this session cannot cleanly continue [ask] and should be replaced by a fresh one. */
@@ -141,7 +144,7 @@ internal class DoorAgySession(
     suspend fun dispatch(ask: DoorAgyAsk): DoorAgyDispatch {
         val snapshot = state.snapshot()
         if (snapshot.dead) return DoorAgyDispatch.Ready { DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) }
-        val paused = snapshot.activePrompt
+        val paused = toolPause?.original ?: snapshot.activePrompt
         if (paused != null) return dispatchPaused(ask, paused)
         val opened = opener.ensureOpen(ask)
         if (opened is DoorStep.Failed) {
@@ -170,8 +173,12 @@ internal class DoorAgySession(
 
     private fun queueBesideTool(ask: DoorAgyAsk) = DoorAgyDispatch.Ready { sink ->
         if (ask.transcript.said != pausedAt) {
-            journal.queue(ask)
-            opener.updateContext(ask)
+            toolPause?.returning()
+            mutex.withLock {
+                journal.queue(ask)
+                if (toolPause?.reader() == null) opener.updateContext(ask)
+                toolPause?.let { watch(it) }
+            }
         }
         if (awaitingTool) {
             sink.onText("[Splice] I queued your message with the current tool. It will go with the result.")
@@ -182,7 +189,34 @@ internal class DoorAgySession(
     }
 
     private fun ready(ask: DoorAgyAsk, paused: ActivePrompt? = null) =
-        DoorAgyDispatch.Ready { sink -> runTurn(ask, sink, paused) }
+        DoorAgyDispatch.Ready { sink ->
+            if (paused != null) toolPause?.returning()
+            runTurn(ask, sink, paused)
+        }
+
+    private fun reader(session: AgySession, prompt: ActivePrompt, sink: DoorAgySink) =
+        PromptDriver(session, prompt, bridge, sink, PromptTools(pages, journal, opener.throttle), steer, state, input)
+
+    /** Only the current owner reads ACP. The matching HTTP callback signals before acquiring
+     * the lock, so the reader yields even if Gemini has produced no frames. */
+    private fun watch(pause: DesktopToolPause) {
+        val port = input ?: return
+        val returning = pause.arm()
+        scope.launch(io) {
+            if (!pause.waitForForce(port, returning)) return@launch
+            mutex.withLock {
+                if (toolPause !== pause || state.isClosed()) return@withLock
+                val session = state.snapshot().session ?: return@withLock
+                try {
+                    pause.read(returning, pause.reader() ?: reader(session, pause.original, pause))
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    close()
+                    throw failure
+                }
+            }
+        }
+    }
 
     /** Runs one HTTP `/v1/messages` turn against this session (either fresh prompt or tool_result resume). */
     private suspend fun runTurn(
@@ -212,24 +246,19 @@ internal class DoorAgySession(
             openedMailbox = prompt.mailbox
             val remaining = bridge.outstanding(prompt.mailbox)
             if (remaining.isNotEmpty()) {
+                toolPause?.let { watch(it) }
                 // Acknowledging this HTTP request releases its reservation. Do not read ACP while
                 // waiting for another result from the same batch, or emit the calls a second time.
                 sink.onText("[Splice] Received the result. Still waiting for ${remaining.joinToString()}.")
                 settled = true
                 return@withLock DoorAgyTurnResult.Completed(false, false, 0, 0)
             }
-            val driver = PromptDriver(
-                agy = activeSession,
-                prompt = prompt,
-                bridge = bridge,
-                sink = sink,
-                tools = PromptTools(pages, journal, opener.throttle),
-                steer = steer,
-                input = input,
-                state = state,
-            )
+            val pausedReader = toolPause
+            toolPause = null
+            val continued = pausedReader?.reader()
+            val driver = continued ?: reader(activeSession, prompt, sink)
             driving = driver
-            val outcome = driver.drive()
+            val outcome = if (continued != null) pausedReader.attach(continued, sink) else driver.drive()
             lastUsedMs = clock()
             finish(ask, driver, activeSession, outcome).also { settled = true }
         } catch (cancelled: CancellationException) {
@@ -268,7 +297,10 @@ internal class DoorAgySession(
             finishCancelled(ask, driver, driver.active.mailbox)
             return outcome
         }
-        if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) pausedAt = ask.transcript.said
+        if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) {
+            pausedAt = ask.transcript.said
+            if (input != null) toolPause = DesktopToolPause(driver.active).also { watch(it) }
+        }
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
@@ -289,6 +321,7 @@ internal class DoorAgySession(
     }
 
     override fun close() {
+        toolPause?.returning()
         try {
             if (state.close()) resume.release()
         } finally {

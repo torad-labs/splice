@@ -74,7 +74,7 @@ internal class PromptDriver(
     private val agy: AgySession,
     prompt: ActivePrompt,
     private val bridge: DoorToolBridge,
-    private val sink: DoorAgySink,
+    private var sink: DoorAgySink,
     private val tools: PromptTools,
     private val steer: CompletableDeferred<List<String>>,
     private val state: DoorAgySessionState,
@@ -101,9 +101,32 @@ internal class PromptDriver(
     private val acp = AcpDispatch()
     private val permission = DoorToolPermission(state.snapshot().mcpApplied)
 
-    suspend fun drive(): DoorAgyTurnResult {
+    private var pendingCall: LoopStep.ToolCall? = null
+
+    /** Yield the reader to the callback between frames. A new tool needs that response's
+     * handlers and cannot be exposed, or run locally, on the previous HTTP request. */
+    suspend fun untilCallback(returning: CompletableDeferred<Unit>): DoorAgyTurnResult? {
+        while (!state.isClosed() && pendingCall == null) {
+            val step = nextStep(returning) ?: continue
+            if (step == LoopStep.Callback) return null
+            if (step is LoopStep.ToolCall) {
+                if (step.call.contextConfirmed) tools.entered(input)
+                pendingCall = step
+                return null
+            }
+            advanceStep(step)?.let { return it }
+        }
+        return null
+    }
+
+    suspend fun attached(response: DoorAgySink): DoorAgyTurnResult {
+        sink = response
+        return drive(resuming = true)
+    }
+
+    suspend fun drive(resuming: Boolean = false): DoorAgyTurnResult {
         try {
-            tools.journal.uncertainty()?.let { notice ->
+            if (!resuming) tools.journal.uncertainty()?.let { notice ->
                 said.append(notice)
                 sink.onText(notice)
             }
@@ -123,7 +146,7 @@ internal class PromptDriver(
         var result: DoorAgyTurnResult? = null
         while (result == null) {
             if (state.isClosed()) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
-            val step = nextStep() ?: continue
+            val step = pendingCall?.also { pendingCall = null } ?: nextStep() ?: continue
             if (step is LoopStep.ToolCall && !step.call.contextConfirmed) return tools.unconfirmed()
             result = advanceStep(step)
         }
@@ -137,6 +160,7 @@ internal class PromptDriver(
             sink.onText("\n[Splice] Stopped for the new message.\n")
             DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
         }
+        LoopStep.Callback -> null
         LoopStep.SendNow -> interruptPrompt()
         LoopStep.Retry -> retryPrompt()
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
@@ -294,7 +318,8 @@ internal class PromptDriver(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun nextStep(): LoopStep? = select {
+    private suspend fun nextStep(returning: CompletableDeferred<Unit>? = null): LoopStep? = select {
+        returning?.onAwait { LoopStep.Callback }
         steer.onAwait { LoopStep.Interrupt(it) }
         // Keep reading ACP while hooks run. A force stays latched on the port until the final ACK.
         val pending = bridge.pendingContext
@@ -452,6 +477,7 @@ internal class PromptDriver(
         data class Interrupt(val prefix: List<String>) : LoopStep()
         data class ToolCall(val call: BridgedToolCall) : LoopStep()
         data class AcpMessage(val message: JsonObject) : LoopStep()
+        data object Callback : LoopStep()
         data object SendNow : LoopStep()
         data object BridgeClosed : LoopStep()
         data object Retry : LoopStep()

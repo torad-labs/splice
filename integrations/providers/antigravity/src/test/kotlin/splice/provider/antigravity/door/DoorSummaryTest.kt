@@ -28,7 +28,7 @@ internal class DoorSummaryTest {
         val opened = dir.resolve("opened")
         val command = """
             echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"EMBER"}}}}'
-            echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"stopReason":"end_turn"}}'
+            echo '{"jsonrpc":"2.0","id":'"${'$'}id"',"result":{"stopReason":"end_turn"}}'
         """.trimIndent()
         val script = DoorTestFixtures.agyScript("test", command, onNew = "echo opened >> '$opened'")
         val exe = DoorTestFixtures.writeScript(dir, script)

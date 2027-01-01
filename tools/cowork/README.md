@@ -87,6 +87,29 @@ Receipts under the profile's splice-wake directory store a digest, audit offset
 and message UUID, not reply text. If a send is unconfirmed, inspect the chat
 and any unsent draft before using a new ID.
 
+## Desktop closed: a sleeping Project thread
+
+With `--seat`, `bridge` starts a Project thread itself when Desktop is not running (feature `project-seat`). It needs
+`seatd` and `claude-splice` on the PATH. Without the option, or for any other chat, the request waits for Desktop as
+before.
+
+* seatd holds one seat for the thread, `project-<chat id>`, so two programs never write one conversation. A second
+  message waits for the first one's turn to end and then starts the thread again. A thread whose own program still
+  runs outside a seat is not started.
+* The program is Claude Code on Splice's launcher, resuming the thread's own session in the chat's own folder and
+  Claude folder. It keeps the thread's model, reasoning level, permission mode and connected folders from its record,
+  and reads the project's instructions as `spaces.json` has them now. It runs one turn and ends.
+* Desktop's own tools are not there: no workspace shell, file cards, other threads or connectors, and nobody to
+  approve a tool call. The model is told so, and a call that needs an approval is refused by Claude Code. A thread set
+  to skip permissions asks before each call here. Gemini threads are left to Desktop.
+* The message goes in with its exact signed words, under an id made from the chat and the request ID. The receipt is
+  `delivered` with `"in":"transcript"` once the thread's transcript holds that id: Desktop's log has no row for it.
+  Repeat the same ID and input to read it again. A start that took no message fails with the program's last words,
+  and the same request may then start the thread again.
+* What Desktop's log left open when it closed, a turn or a prompt, holds such a message back no longer.
+
+Desktop shows the turn the next time it opens the thread, from the transcript.
+
 ## Pasting at rest
 
 The helper pastes long messages in pieces because Desktop can turn a longer paste

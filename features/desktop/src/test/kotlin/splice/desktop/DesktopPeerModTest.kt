@@ -35,12 +35,12 @@ internal class DesktopPeerModTest {
     @Test
     fun `signed phone replies reach resting and working chats with the packaged helper`(@TempDir dir: Path) {
         unpack(dir)
-        for (path in listOf("cowork/phone.test.ts", "cowork/test/desktop.js")) {
+        for (path in listOf("cowork/phone.test.ts", "cowork/seat.test.ts", "cowork/test/desktop.js")) {
             val file = dir.resolve(path)
             Files.createDirectories(file.parent)
             checkNotNull(javaClass.getResourceAsStream("/$path")).use { Files.copy(it, file) }
         }
-        val check = ProcessBuilder("bun", "test", "phone.test.ts")
+        val check = ProcessBuilder("bun", "test", "phone.test.ts", "seat.test.ts")
             .directory(dir.resolve("cowork").toFile())
             .redirectErrorStream(true)
             .start()
@@ -80,7 +80,7 @@ internal class DesktopPeerModTest {
         val command = ProcessBuilder("bun", dir.resolve("cowork/main.ts").toString(), "features").start()
         val said = command.inputStream.bufferedReader().readText()
         assertEquals(0, command.waitFor(), command.errorStream.bufferedReader().readText())
-        assertTrue("bridge-now" in said && "link" in said && "phone-at-rest" in said, said)
+        assertTrue("bridge-now" in said && "link" in said && "phone-at-rest" in said && "project-seat" in said, said)
 
         val hold = ProcessBuilder("bun", dir.resolve("cowork/key-hold.ts").toString(), "check")
             .apply { environment()["SPLICE_KEY_HOLD_DEVICES"] = "/dev/null" }

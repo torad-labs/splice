@@ -196,8 +196,12 @@ internal class DoorAgySession(
             runTurn(ask, sink, paused)
         }
 
-    private fun reader(session: AgySession, prompt: ActivePrompt, sink: DoorAgySink) =
-        PromptDriver(session, prompt, bridge, sink, PromptTools(pages, journal, opener.throttle), steer, state, input)
+    private fun reader(session: AgySession, exchange: DesktopToolPause, sink: DoorAgySink): PromptDriver {
+        if (sink !== exchange) input?.resume()
+        exchange.reader()?.let { return it }
+        val tools = PromptTools(pages, journal, opener.throttle)
+        return PromptDriver(session, exchange.original, bridge, sink, tools, steer, state, input)
+    }
 
     /** Only the current owner reads ACP. The matching HTTP callback signals before acquiring
      * the lock, so the reader yields even if Gemini has produced no frames. */
@@ -212,7 +216,7 @@ internal class DoorAgySession(
                 val session = state.snapshot().session ?: return@withLock
                 var yielded = false
                 try {
-                    pause.read(returning, pause.reader() ?: reader(session, pause.original, pause))
+                    pause.read(returning, reader(session, pause, pause))
                     yielded = true
                 } finally {
                     if (!yielded) close()
@@ -257,8 +261,7 @@ internal class DoorAgySession(
             }
             val exchange = toolPause ?: DesktopToolPause(prompt)
             toolPause = null
-            input?.resume()
-            val driver = exchange.reader() ?: reader(activeSession, prompt, sink)
+            val driver = reader(activeSession, exchange, sink)
             driving = driver
             val outcome = exchange.attach(driver, sink, steer)
             lastUsedMs = clock()

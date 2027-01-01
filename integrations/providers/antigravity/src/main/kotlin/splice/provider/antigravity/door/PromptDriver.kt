@@ -101,32 +101,55 @@ internal class PromptDriver(
     private val acp = AcpDispatch()
     private val permission = DoorToolPermission(state.snapshot().mcpApplied)
 
-    private var pendingCall: LoopStep.ToolCall? = null
-
-    private val held get() = pendingCall != null || terminal != null
-    private var terminal: DoorAgyTurnResult? = null
+    private val paused = PausedResponse()
 
     /** A held call has no HTTP sink yet. A completed correction needs no
      * second cancellation. Either can be superseded before Desktop returns. */
     suspend fun untilCallback(returning: CompletableDeferred<Unit>) {
         val port = input ?: return
         while (!state.isClosed() && !returning.isCompleted) {
-            if (terminal is DoorAgyTurnResult.Failed) return
-            if (held) {
+            if (paused.failed) return
+            if (paused.held) {
                 if (!port.awaitForce(returning)) return
-                pendingCall = null
-                terminal = if (terminal == null) interruptPrompt() else resumeOrFinish(checkNotNull(terminal))
-                continue
+                paused.supersede()
+            } else {
+                nextStep(returning)?.let { paused.accept(it) }
             }
-            val step = nextStep(returning) ?: continue
+        }
+    }
+
+    private inner class PausedResponse {
+        private var call: LoopStep.ToolCall? = null
+        private var terminal: DoorAgyTurnResult? = null
+        val failed get() = terminal is DoorAgyTurnResult.Failed
+        val held get() = call != null || terminal != null
+
+        suspend fun accept(step: LoopStep) {
             if (step is LoopStep.ToolCall) {
-                if (step.call.contextConfirmed) tools.entered(port)
-                pendingCall = step
+                if (step.call.contextConfirmed) tools.entered(input)
+                call = step
                 state.pausedCorrection("awaiting tool")
             } else {
                 terminal = advanceStep(step)
                 if (terminal is DoorAgyTurnResult.Completed) state.pausedCorrection("completed")
             }
+        }
+
+        suspend fun supersede() {
+            call = null
+            val ended = terminal
+            terminal = if (ended == null) interruptPrompt() else resumeOrFinish(ended)
+        }
+
+        fun take(): LoopStep? {
+            val pending = call ?: return null
+            call = null
+            return if (input?.interrupt()?.isCompleted == true) LoopStep.SendNow else pending
+        }
+
+        suspend fun result(): DoorAgyTurnResult? = when (val ended = terminal) {
+            is DoorAgyTurnResult.Completed -> resumeOrFinish(ended)
+            else -> ended
         }
     }
 
@@ -147,11 +170,7 @@ internal class PromptDriver(
                     sink.onText(notice)
                 }
             }
-            val result = when (val ended = terminal) {
-                is DoorAgyTurnResult.Completed -> resumeOrFinish(ended) ?: stepLoop()
-                null -> stepLoop()
-                else -> ended
-            }
+            val result = paused.result() ?: stepLoop()
             // EOF and a closed bridge can end the last attempt without an ACP reply.
             if (result is DoorAgyTurnResult.Failed && !active.attempts.canRecover) {
                 return result.copy(recoverySpent = true)
@@ -167,12 +186,7 @@ internal class PromptDriver(
         var result: DoorAgyTurnResult? = null
         while (result == null) {
             if (state.isClosed()) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
-            val step = when {
-                pendingCall == null -> nextStep() ?: continue
-                input?.interrupt()?.isCompleted == true -> LoopStep.SendNow
-                else -> checkNotNull(pendingCall)
-            }
-            pendingCall = null
+            val step = paused.take() ?: nextStep() ?: continue
             if (step is LoopStep.ToolCall && !step.call.contextConfirmed) return tools.unconfirmed()
             result = advanceStep(step)
         }
@@ -422,17 +436,16 @@ internal class PromptDriver(
         }
         if (tools.pages.unread()) return continueParts()
         // If withdrawal won the claim, finish this terminal frame instead of waiting for another.
-        if (input != null) {
-            input.claim()?.let { return replacePrompt(input, tools.pages.followUp(it)) }
-            if (sink !is DesktopToolPause) {
-                tools.journal.pendingContent()?.let {
-                    val failed = replacePrompt(input, tools.pages.followUp(it))
-                    if (failed == null) tools.journal.markMessagesSupplied()
-                    return failed
-                }
-            }
-        }
-        return afterInternalWork(result)
+        return if (input == null) afterInternalWork(result) else followUp(input, result)
+    }
+
+    private suspend fun followUp(port: DoorInput, result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {
+        port.claim()?.let { return replacePrompt(port, tools.pages.followUp(it)) }
+        if (sink is DesktopToolPause) return afterInternalWork(result)
+        val extra = tools.journal.pendingContent() ?: return afterInternalWork(result)
+        val failed = replacePrompt(port, tools.pages.followUp(extra))
+        if (failed == null) tools.journal.markMessagesSupplied()
+        return failed
     }
 
     private fun afterInternalWork(result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {

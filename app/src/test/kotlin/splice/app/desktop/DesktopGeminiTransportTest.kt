@@ -1385,7 +1385,7 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["completed", "partial", "successor"])
+    @ValueSource(strings = ["completed", "partial", "successor", "stale"])
     fun `a restarted gateway returns the completed correction on the matching callback without another prompt`(
         phase: String,
     ) {
@@ -1422,6 +1422,16 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         chat { desktop, agy ->
             // A wrong second prompt must fail immediately, even while HTTP keepalives continue.
             agy.says(0, 0, "Unexpected duplicate prompt")
+            if (phase == "stale") {
+                val calls = callback[1].jsonObject.getValue("content").jsonArray
+                val id = calls.single().jsonObject.getValue("id").jsonPrimitive.content
+                val earlier = Json.parseToJsonElement(callback.toString().replace(id, "toolu_prior")).jsonArray
+                val wrong = desktop.sendMessages(earlier, tools = tools)
+                val shown = wrong.until(1)
+                assertTrue(shown.isBlank(), shown)
+                assertTrue(wrong.failure.isNotBlank())
+                assertTrue(Files.notExists(agy.program.parent.resolve("opening")))
+            }
             val reply = desktop.sendMessages(callback, tools = tools)
             assertEquals("Saved answer", reply.until("Saved answer".length))
             assertEquals("Saved answer", reply.rest())

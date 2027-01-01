@@ -5,6 +5,7 @@
 // request, so a head added to splice is listed at Desktop's next discovery.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { Provider } from "../harness/lib/capability.ts";
 import { Splice, freePort, json, mockHead } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
@@ -62,6 +63,23 @@ const HAIKU = "claude-haiku-5-5";
 
 /** The rows by their ids. */
 const byId = (rows: ModelRow[]): Record<string, ModelRow> => Object.fromEntries(rows.map((r) => [r.id, r]));
+
+const low = process.platform === "linux"
+  ? Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/)[0])
+  : 0;
+
+// The shared allocator has no low pool on machines with a very wide ephemeral range.
+test.skipIf(low <= 5000)("the running daemon and its heads use distinct ports outside the ephemeral pool", async () => {
+  const response = await fetch(`http://127.0.0.1:${s.controlPort}/api/heads`, {
+    headers: { authorization: `Bearer ${s.mgmtKey()}` },
+  });
+  expect(response.status).toBe(200);
+  const { heads } = await response.json() as { heads: { port: number }[] };
+  expect(heads.length).toBeGreaterThan(0);
+  const ports = [s.controlPort, ...heads.map((head) => head.port)];
+  expect(new Set(ports).size).toBe(ports.length);
+  for (const port of ports) expect(port).toBeLessThan(low);
+});
 
 describe("df-models", () => {
   test("discovery lists the terminal picker's rows under their own names and labels: Claude's first, then the saved default, then the rest in the picker's order", async () => {

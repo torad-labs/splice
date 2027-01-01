@@ -1,24 +1,5 @@
 // pagesGateway runs several files in parallel. A port in a written config must survive the gap before Java binds.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { Splice, freePort } from "../server/lib/harness.ts";
-
-const low = process.platform === "linux"
-  ? Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").trim().split(/\s+/)[0])
-  : 0;
-
-// The shared allocator has no low pool on machines with a very wide ephemeral range.
-test.skipIf(low <= 5000)("neither the head nor the control port can be reassigned by a port-zero listener", async () => {
-  const head = await freePort();
-  const daemon = await Splice.create(`[heads.example]\nport = ${head}`);
-  try {
-    expect(daemon.controlPort).not.toBe(head);
-    expect(head).toBeLessThan(low);
-    expect(daemon.controlPort).toBeLessThan(low);
-  } finally {
-    await daemon.dispose();
-  }
-});
 
 test.skipIf(process.platform !== "linux")("two workers choosing the same candidates get distinct ports before either daemon binds", async () => {
   // Each worker has an independent module cache. Keep both alive until both have chosen a port.

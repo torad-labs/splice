@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
 
 private const val SPENT = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. " +
     "Resets in 38m25s.\n"
@@ -25,12 +26,18 @@ internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
             } else {
                 assertEquals(400, reply.status)
             }
+            val owners = agy.program.resolveSibling("owners")
+            assertEquals(1, Files.readAllLines(owners).size)
             agy.archiveFirstPrompt()
+            for (line in listOf("line.0.0", "line.0.1")) {
+                Files.move(agy.program.resolveSibling(line), agy.program.resolveSibling("old-$line"))
+            }
             val retry = desktop.send(request)
             assertEquals(request, agy.given(0))
             agy.says(0, 0, "READY")
             agy.ends(0, 1)
             assertEquals("READY", retry.rest())
+            assertEquals(2, Files.readAllLines(owners).size)
             assertEquals(listOf("message_stop"), retry.terminals)
         }
 

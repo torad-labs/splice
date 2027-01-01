@@ -78,7 +78,7 @@ internal class SpliceSentences(private val spoken: Spoken) {
     private fun stoppedBy(by: StoppedBy, head: String): Said = when (by) {
         StoppedBy.RESTART -> Said("splice restarted during this turn", next = Next.Resend(SEND_AGAIN))
         StoppedBy.CONSOLE -> Said("This turn was stopped from the splice console")
-        StoppedBy.SUMMARY_SUPERSEDED -> Said("A new message interrupted the summary. The previous context stays in place")
+        StoppedBy.SUMMARY_SUPERSEDED -> Said("A new message interrupted the summary. Previous context kept")
         StoppedBy.HEAD_STOPPING -> Said("$head is shutting down", next = Next.Resend(SEND_AGAIN))
         StoppedBy.TOOL_HANDOVER -> toolInterrupted("The handover deadline expired before this turn finished")
         StoppedBy.TOOL_STOP -> toolInterrupted("$head stopped before this turn finished")

@@ -104,7 +104,11 @@ public class AntigravityDoorAdapter(
                 usage = usage(res),
             )
             is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
-                error = classifyFailure(res),
+                error = if (res.summarySuperseded) {
+                    FailureCause.Splice.Stopped(StoppedBy.SUMMARY_SUPERSEDED)
+                } else {
+                    classifyFailure(res)
+                },
             )
         }
 
@@ -136,8 +140,7 @@ public class AntigravityDoorAdapter(
         )
     }
 
-    private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause = when {
-        res.summarySuperseded -> FailureCause.Splice.Stopped(StoppedBy.SUMMARY_SUPERSEDED)
+    private fun classifyFailure(res: DoorAgyTurnResult.Failed): FailureCause.Provider = when {
         res.invalidRequest -> FailureCause.Provider.Rejected(false, ProviderWordsFilter.of(res.message))
         res.signedOut -> FailureCause.Provider.AuthRejected(LoginOwner.SPLICE)
         res.limited -> limit(res)

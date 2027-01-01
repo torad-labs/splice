@@ -29,7 +29,7 @@ internal class PromptTools(
     suspend fun interruption(sink: DoorAgySink, inputTokens: Long): DoorAgyTurnResult {
         // Success would let Desktop replace its history with a partial summary.
         if (summarizing) {
-            return DoorAgyTurnResult.Failed("A new message interrupted this summary. Keep the previous context.")
+            return DoorAgyTurnResult.Failed("A new message interrupted the summary.", summarySuperseded = true)
         }
         sink.onText("\n[Splice] Stopped for the new message.\n")
         return DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)

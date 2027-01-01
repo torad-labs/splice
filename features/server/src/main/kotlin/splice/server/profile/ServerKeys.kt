@@ -175,7 +175,7 @@ public class ServerKeys(
      *  adds one, and an expired one opens nothing, so the file and the admin list stay one row per live session. A
      *  revoked row and every other source's row are kept, so no revocation is ever forgotten. */
     public suspend fun mint(request: KeyRequest): MintedKey = writer {
-        require(request.source != DEVICE_SOURCE) { "Use issue for a device key so the caller can handle an existing key" }
+        require(request.source != DEVICE_SOURCE) { "Device keys use issue to handle name conflicts" }
         create(request, clock.millis())
     }
 

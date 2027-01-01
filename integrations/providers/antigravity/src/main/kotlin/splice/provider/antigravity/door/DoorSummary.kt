@@ -17,6 +17,10 @@ internal class DoorSummary {
     fun matches(turn: DoorTurnScope, conversation: DoorConversation): Boolean {
         if (!turn.compaction || !turn.desktopInput) return false
         if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
+        return matchesInput(conversation)
+    }
+
+    private fun matchesInput(conversation: DoorConversation): Boolean {
         val input = conversation.input
         val blocks = input as? JsonArray ?: return instruction(JsonScalars.strIfString(input))
         if (!instruction(text(blocks.lastOrNull() as? JsonObject))) return false

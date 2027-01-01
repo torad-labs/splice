@@ -43,7 +43,9 @@ internal class DoorAgySession(
     limitWaits: List<Duration> = doorLimitWaits,
 ) : AutoCloseable {
     private val mutex = Mutex()
-    private val journal = DoorToolJournal(resumeDir, receipts)
+    private var journal = DoorToolJournal(resumeDir, receipts)
+    private var completed: SummaryOwner? = null
+    private var summaryClient: String? = null
     private var steer = CompletableDeferred<List<String>>()
     private var running = emptyList<String>()
     private var pausedAt = emptyList<String>()
@@ -54,9 +56,22 @@ internal class DoorAgySession(
 
     /** Reservation and transcript interruption are serialized by the engine pool lock. */
     fun reserved(ask: DoorAgyAsk) {
+        completed = null
         state.reserveInput(ask.clientSession)
         running = ask.transcript.said
         steer = CompletableDeferred()
+    }
+
+    fun reserveSummary(client: String?, ask: DoorAgyAsk, summary: DoorAgyAsk): Boolean {
+        val snapshot = state.snapshot()
+        if (snapshot.session == null || snapshot.activePrompt != null) return false
+        if (snapshot.ended || client == null) return false
+        if (completed != ask.summaryOwner(client)) return false
+        if (!ask.transcript.continues(snapshot.heard)) return false
+        reserved(summary)
+        summaryClient = client
+        journal = DoorToolJournal(null)
+        return true
     }
 
     fun responseFinished() = state.responseFinished()
@@ -65,6 +80,10 @@ internal class DoorAgySession(
         val prefix = ask.transcript.said.dropLast(1)
         if (running.isEmpty()) return
         if (ask.trailingToolResults.isNotEmpty() || ask.transcript.continuation) return
+        if (summaryClient != null) {
+            if (ask.clientSession == summaryClient) steer.complete(prefix)
+            return
+        }
         if (!sameTools(ask)) return
         if (prefix.size in running.size..running.size + 1 && ask.transcript.startsWith(running, opener.notes)) {
             steer.complete(prefix)
@@ -200,7 +219,7 @@ internal class DoorAgySession(
     private fun reader(session: AgySession, exchange: DesktopToolPause, sink: DoorAgySink): PromptDriver {
         if (sink !== exchange) input?.resume()
         exchange.reader()?.let { return it }
-        val tools = PromptTools(pages, journal, opener.throttle)
+        val tools = PromptTools(pages, journal, opener.throttle, summarizing = summaryClient != null)
         return PromptDriver(session, exchange.original, bridge, sink, tools, steer, state, input)
     }
 
@@ -312,6 +331,8 @@ internal class DoorAgySession(
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
+            if (summaryClient != null) return settled
+            completed = ask.summaryOwner()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
             val documented = ask.tools.takeIf { sameTools(ask) }
             resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id, documented)

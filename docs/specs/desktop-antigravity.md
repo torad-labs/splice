@@ -45,6 +45,15 @@ input pages and submissions without measured input. It sums the latest observed 
 submission. Input includes cache reads. These counters cannot see Google's internal retries or
 translate a turn into a subscription percentage.
 
+Desktop's explicit text-only compactor can use a completed owner's last turn when
+the authenticated chat, active dialogue, system instructions, model, effort and tools
+match. The summary has no input mailbox, persistent tool journal or resume record.
+The owner retires on every exit. A busy or mismatched owner stays separate. A cold
+summary omits the generated skill menu only when its boundaries are unambiguous.
+Both summary paths expose only the internal message reader through MCP. Ordinary
+turns retain the full tool catalog and Project instructions. A warm session avoids
+replaying the prefix. Google determines whether it counts as a cache hit.
+
 After compaction, DoorConversation separates speakers from environment entries once. User blocks
 and tool results supply the input. An assistant prefix requests continuation. Only these speakers
 contribute to the dialogue identity. Notes before or after the current input go through the system

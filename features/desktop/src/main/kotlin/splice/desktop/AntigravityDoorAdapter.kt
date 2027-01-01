@@ -16,6 +16,7 @@ import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
 import splice.core.failure.ServerFault
+import splice.core.failure.StoppedBy
 import splice.core.index.WireBlockIndex
 import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
@@ -103,7 +104,11 @@ public class AntigravityDoorAdapter(
                 usage = usage(res),
             )
             is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
-                error = classifyFailure(res),
+                error = if (res.summarySuperseded) {
+                    FailureCause.Splice.Stopped(StoppedBy.SUMMARY_SUPERSEDED)
+                } else {
+                    classifyFailure(res)
+                },
             )
         }
 

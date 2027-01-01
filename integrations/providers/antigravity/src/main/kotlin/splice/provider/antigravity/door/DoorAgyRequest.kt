@@ -27,6 +27,9 @@ internal data class DoorAgyAsk(
 ) {
     val turnRoot: String get() = transcript.turnRoot
 
+    fun summaryOwner(client: String? = clientSession): SummaryOwner? =
+        client?.let { SummaryOwner(it, model, effort, tools) }
+
     /** Opening history is text on the hook. Carry its user images as ACP blocks alongside
      * the new input. The active history excludes both the archive and the current user message. */
     fun withHistoryImages(): DoorAgyAsk {

@@ -74,6 +74,7 @@ public sealed class DoorAgyTurnResult {
         val invalidRequest: Boolean = false,
         val recoverySpent: Boolean = false,
         val quotaReset: Duration? = null,
+        val summarySuperseded: Boolean = false,
     ) : DoorAgyTurnResult()
 }
 
@@ -91,6 +92,7 @@ public class AntigravityDoorEngine(
     private val started: AgentStarted = AgentStarted {},
     private val limitWaits: List<Duration> = doorLimitWaits,
 ) : AutoCloseable {
+    private val summaries = DoorSummary()
     private val poolLock = Any()
     private val receipts = DoorReceiptRecovery(resumeDir)
     private val sessions = LinkedHashMap<String, PooledSession>()
@@ -177,11 +179,34 @@ public class AntigravityDoorEngine(
                 },
             )
         return holdResponse {
-            if (turn.compaction || turn.auxiliary) serveAuxiliary(ask, respond) else serveReserved(ask, respond)
+            when {
+                summaries.matches(turn, ask) -> {
+                    val summary = ask.copy(tools = emptyList())
+                    val owner = reserveSummary(turn, ask, summary)
+                    when (owner) {
+                        null -> serveAuxiliary(summaries.cold(request, summary), respond)
+                        else -> drive(owner, summary, respond)
+                    }
+                }
+                turn.compaction || turn.auxiliary -> serveAuxiliary(ask, respond)
+                else -> serveReserved(ask, respond)
+            }
         }
     }
 
-    /** Titles, reviews and compaction have no claim on the chat's mailbox, workspace or resume record. */
+    /** Reserve and retire in one operation. Never wait for a busy chat or send a second
+     * copy on failure. Release closes the pre-boundary owner even on cancellation. */
+    private fun reserveSummary(turn: DoorTurnScope, ask: DoorAgyAsk, summary: DoorAgyAsk): PooledSession? =
+        synchronized(poolLock) {
+            val entry = sessions[ask.conversationKey] ?: return null
+            if (!entry.idle || entry.isDisposable()) return null
+            if (!entry.session.reserveSummary(turn.sessionHint, ask, summary)) return null
+            entry.inFlight = 1
+            entry.retired = true
+            entry
+        }
+
+    /** Titles, reviews and isolated compaction have no claim on the chat's mailbox, workspace or resume record. */
     private suspend fun <T> serveAuxiliary(ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         if (synchronized(poolLock) { closed }) return respond(failed("antigravity door engine is closed"))
         return DoorAgySession(
@@ -196,6 +221,10 @@ public class AntigravityDoorEngine(
             is AcquireResult.Acquired -> acquired.entry
             AcquireResult.Closed -> return respond(failed("antigravity door engine is closed"))
         }
+        return drive(entry, ask, respond)
+    }
+
+    private suspend fun <T> drive(entry: PooledSession, ask: DoorAgyAsk, respond: DoorAgyResponder<T>): T {
         return try {
             respond(entry.session.dispatch(ask))
         } finally {

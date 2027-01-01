@@ -21,6 +21,7 @@ import splice.core.failure.HeadVoice
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.RequestFacts
+import splice.core.failure.StoppedBy
 import splice.core.failure.TurnVoice
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
@@ -202,9 +203,11 @@ public class DirectAnthropicTurn(
         val error = outcome.error
         if (error != null) {
             terminal.closeAll()
-            // Desktop replays a bare stream error as two whole requests. Commit the limit
+            // Desktop replays a bare stream error as two whole requests. Commit a final stop
             // to this stream with a signed notice, without inventing an answer.
-            if (error is FailureCause.Provider.Limited && error.spent) terminal.noticeRefusal(error)
+            val superseded = (error as? FailureCause.Splice.Stopped)?.by == StoppedBy.SUMMARY_SUPERSEDED
+            val exhausted = error is FailureCause.Provider.Limited && error.spent
+            if (superseded || exhausted) terminal.noticeRefusal(error)
             terminal.emitError(error)
             return
         }

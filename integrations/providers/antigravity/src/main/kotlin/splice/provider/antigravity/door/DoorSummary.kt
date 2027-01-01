@@ -1,6 +1,7 @@
 package splice.provider.antigravity.door
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
@@ -12,12 +13,42 @@ private const val DOOR_MENU_CLOSE = "\n</available_skills>"
 
 /** Only the explicit Desktop summarizer can finish an idle conversation. The ordinary
  * compaction classifier also recognizes quotes, other templates and system instructions. */
-internal class DoorSummary {
-    fun matches(turn: DoorTurnScope, ask: DoorAgyAsk): Boolean {
+internal object DoorSummary {
+    fun matches(turn: DoorTurnScope, conversation: DoorConversation): Boolean {
         if (!turn.compaction || !turn.desktopInput) return false
         if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
-        val text = JsonScalars.str(ask.latestUserContent) ?: return false
-        return text.startsWith(DOOR_SUMMARY_START) && text.endsWith(DOOR_SUMMARY_END)
+        val input = conversation.input
+        val blocks = input as? JsonArray ?: return instruction(JsonScalars.strIfString(input))
+        if (!instruction(text(blocks.lastOrNull() as? JsonObject))) return false
+        val prefix = blocks.dropLast(1)
+        return notice(prefix) || results(prefix, conversation)
+    }
+
+    private fun instruction(text: String): Boolean =
+        text.startsWith(DOOR_SUMMARY_START) && text.endsWith(DOOR_SUMMARY_END)
+
+    private fun text(block: JsonObject?): String =
+        if (JsonScalars.str(block, ASK_TYPE) == ASK_TEXT) JsonScalars.str(block, ASK_TEXT).orEmpty() else ""
+
+    // Desktop adds one LF when joining a pending completion notice to its own summary request.
+    private fun notice(prefix: List<JsonElement>): Boolean {
+        val first = text(prefix.singleOrNull() as? JsonObject)
+        return first.endsWith('\n') && ThreadNotice.targets(first.dropLast(1)).isNotEmpty()
+    }
+
+    /** Match structured responses only against the immediately preceding assistant call(s).
+     * A quoted tool result, human correction or arbitrary text must keep its normal tools. */
+    private fun results(prefix: List<JsonElement>, conversation: DoorConversation): Boolean {
+        if (prefix.isEmpty()) return false
+        val previous = conversation.dialogue.dropLast(1).lastOrNull() ?: return false
+        if (JsonScalars.str(previous, ASK_ROLE) != ASK_ASSISTANT) return false
+        val ids = (previous[ASK_CONTENT] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            .filter { JsonScalars.str(it, ASK_TYPE) == "tool_use" && JsonScalars.str(it, "name") == READ_TRANSCRIPT }
+            .mapNotNull { JsonScalars.str(it, "id") }.toSet()
+        return prefix.all {
+            val item = it as? JsonObject
+            JsonScalars.str(item, ASK_TYPE) == "tool_result" && JsonScalars.str(item, "tool_use_id") in ids
+        }
     }
 
     /** A cold summarizer cannot execute skills. Keep every instruction around the generated

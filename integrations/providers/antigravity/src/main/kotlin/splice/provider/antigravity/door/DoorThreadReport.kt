@@ -67,14 +67,19 @@ internal class DoorThreadReport(ask: DoorAgyAsk) {
         val blocks = ask.latestUserContent as? JsonArray ?: return emptySet()
         if (blocks.size !in 1..2) return emptySet()
         if (blocks.size == 2 && !continuation(text(blocks.first() as? JsonObject))) return emptySet()
-        val notice = text(blocks.last() as? JsonObject)
-        if (!notice.startsWith(THREAD_NOTICE)) return emptySet()
-        val ids = notice.removePrefix(THREAD_NOTICE).split(", ")
-        return if (ids.all(childId::matches)) ids.toSet() else emptySet()
+        return ThreadNotice.targets(text(blocks.last() as? JsonObject))
     }
 
     private fun text(block: JsonObject?): String =
         if (JsonScalars.str(block, ASK_TYPE) == ASK_TEXT) JsonScalars.str(block, ASK_TEXT).orEmpty() else ""
 
     private fun continuation(text: String): Boolean = text.startsWith(COMPACT_SUMMARY_OPENING) && text.endsWith('\n')
+}
+
+internal object ThreadNotice {
+    fun targets(notice: String): Set<String> {
+        if (!notice.startsWith(THREAD_NOTICE)) return emptySet()
+        val ids = notice.removePrefix(THREAD_NOTICE).split(", ")
+        return if (ids.all(childId::matches)) ids.toSet() else emptySet()
+    }
 }

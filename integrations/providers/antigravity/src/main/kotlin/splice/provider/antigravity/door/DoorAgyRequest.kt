@@ -24,6 +24,7 @@ internal data class DoorAgyAsk(
     val latestUserContent: JsonElement,
     val besideResults: List<JsonObject> = emptyList(),
     val clientSession: String? = null,
+    val textOnlySummary: Boolean = false,
 ) {
     val turnRoot: String get() = transcript.turnRoot
 
@@ -90,6 +91,7 @@ internal object DoorAgyRequestParser {
             conversationKey = deriveConversationKey(messages, turn.sessionHint, notesByTurn),
             trailingToolResults = results,
             besideResults = if (results.isEmpty()) emptyList() else extractBeside(content),
+            textOnlySummary = DoorSummary.matches(turn, conversation),
             latestUserContent = freshPromptContent(content, messages),
             clientSession = turn.sessionHint?.takeIf { turn.desktopInput && !turn.compaction && !turn.auxiliary },
         )

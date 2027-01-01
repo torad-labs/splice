@@ -1593,7 +1593,8 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             Files.createFile(dir.resolve("invoke.$line"))
         }
 
-        fun cancelReply(result: String) {
+        fun cancelReply(result: String, chunk: String? = null) {
+            if (chunk != null) Files.writeString(dir.resolve("cancel-chunk"), JsonPrimitive(chunk).toString())
             Files.writeString(dir.resolve("cancel-reply"), result)
         }
 
@@ -1846,7 +1847,9 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                       observe "${'$'}control" active
                       if [[ ${'$'}control == *'"method":"session/cancel"'* ]]; then
                         if [[ -f "@DIR@/cancel-reply" ]]; then
-                          echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"stale"}}}}'
+                          chunk='"stale"'
+                          if [[ -f "@DIR@/cancel-chunk" ]]; then chunk=$(cat "@DIR@/cancel-chunk"); fi
+                          echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":'"${'$'}chunk"'}}}}'
                           # Hold the old terminal until the reader has processed the preceding update.
                           echo '{"jsonrpc":"2.0","id":"drain","method":"test/barrier","params":{}}'
                           while IFS= read -r control; do

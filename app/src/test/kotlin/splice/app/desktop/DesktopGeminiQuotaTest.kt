@@ -92,8 +92,9 @@ internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
             assertTrue("38m25s" in reply.failure, reply.failure)
         }
 
-    @Test
-    fun `a natural quota stop crossing a second correction cannot confirm the first`() =
+    @ParameterizedTest
+    @ValueSource(ints = [0, 10, 1000])
+    fun `a natural quota stop crossing a second correction cannot confirm the first`(split: Int) =
         chat { desktop, agy ->
             val request = listOf("Check the release")
             val reply = desktop.send(request)
@@ -101,9 +102,9 @@ internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
             val phone = SignedPhone(tempDir, desktop.gemini)
             phone.hand("now")
             assertEquals(listOf(phone.text), agy.given(1))
-            agy.says(1, 0, SPENT)
-            agy.beforeConfirmation(turn = 1, line = 1)
-            agy.cancelReply("""{"stopReason":"end_turn"}""")
+            if (split > 0) agy.says(1, 0, SPENT.take(split))
+            agy.beforeConfirmation(turn = 1, line = if (split > 0) 1 else 0)
+            agy.cancelReply("""{"stopReason":"end_turn"}""", SPENT.drop(split).ifEmpty { null })
             phone.hand("now", "second")
             assertEquals(listOf(phone.text), agy.given(2))
             agy.says(2, 0, "Confirmed second")

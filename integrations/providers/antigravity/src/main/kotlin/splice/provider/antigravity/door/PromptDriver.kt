@@ -264,17 +264,18 @@ internal class PromptDriver(
     }
 
     /** Only Desktop-owned calls pause HTTP. Local results complete the same authenticated MCP exchange. */
-    private suspend fun forward(call: BridgedToolCall): Boolean {
-        if (!bridge.isCallPending(mailbox, call.id)) return false
+    private suspend fun forward(received: BridgedToolCall): Boolean {
+        if (!bridge.isCallPending(mailbox, received.id)) return false
         flushBanner()
         tools.entered(input)
-        val page = tools.pages.answer(call)
+        val page = tools.pages.answer(received)
         if (page != null || tools.pages.unread()) {
             val reply = page ?: DoorToolAnswer("Read the remaining message pages first.", true)
-            val result = BridgedToolResult(call.id, listOf(DoorToolRpc.text(reply.text)), reply.error)
+            val result = BridgedToolResult(received.id, listOf(DoorToolRpc.text(reply.text)), reply.error)
             bridge.supplyResults(mailbox, listOf(result))
             return false
         }
+        val call = tools.journal.forDesktop(received)
         val recovered = tools.journal.begin(call)
         if (recovered != null) {
             bridge.supplyResults(mailbox, listOf(recovered))

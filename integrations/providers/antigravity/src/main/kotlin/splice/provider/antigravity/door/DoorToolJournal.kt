@@ -21,6 +21,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     private var path: Path? = null
     private val records = linkedMapOf<String, JsonObject>()
     private var current: ReceiptKey? = null
+    private var report: DoorThreadReport? = null
     private var published = false
     private var contracts = emptyMap<String, String>()
 
@@ -30,6 +31,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 
     fun open(ask: DoorAgyAsk) {
         offered(ask.tools)
+        report = DoorThreadReport(ask)
         val key = recovery.key(ask)
         current = key
         published = false
@@ -46,6 +48,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
             records.putAll(recovery.restore(key))
             if (records.isNotEmpty()) save() else migrate(ask)
         }
+        if (records.values.any { "message" in it }) report = null
         // Cold replay already includes earlier user text present in the supplied transcript.
         for ((id, record) in records) {
             val size = JsonScalars.int(record, "length") ?: continue
@@ -156,6 +159,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     /** A correction starts after completed actions, even if an earlier retry rewound the cursor.
      * Each action has consecutive slots because an unresolved slot blocks the next occurrence. */
     fun checkpoint(): Map<String, Int> {
+        report = null
         val start = records.asSequence().filter { RESULT_KEY in it.value }
             .groupingBy { it.key.substringBeforeLast('-') }.eachCount()
         rewindForRecovery(start)
@@ -167,10 +171,28 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         positions.putAll(start)
     }
 
+    /** Select the exact arguments once, before both journaling and emitting the Desktop call.
+     * A second request can use the last completed slot through the normal contract check. If
+     * the most recent message wasn't an answer, allow the model to request more context. */
+    fun forDesktop(call: BridgedToolCall): BridgedToolCall {
+        val notice = report ?: return call
+        val latest = notice.latest(call) ?: return call
+        val action = action(latest, DoorAgyRequestParser.orderedObject(latest.input))
+        val next = positions[action] ?: return latest
+        val previous = records["$action-${next - 1}"] ?: return latest
+        val items = previous[RESULT_KEY] as? JsonArray ?: return latest
+        if (JsonScalars.str(previous, "error") != "false" || !notice.completed(items)) return call
+        positions[action] = next - 1
+        return latest
+    }
+
+    private fun action(call: BridgedToolCall, args: JsonObject): String =
+        digests.of(listOf(call.name, JsonWire.string(args)))
+
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
     fun begin(call: BridgedToolCall): BridgedToolResult? {
         val args = DoorAgyRequestParser.orderedObject(call.input)
-        val action = digests.of(listOf(call.name, JsonWire.string(args)))
+        val action = action(call, args)
         val ordinal = positions.getOrDefault(action, 0)
         val slot = "$action-$ordinal"
         val contract = contracts[call.name] ?: "undeclared"
@@ -224,6 +246,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 
     fun queue(ask: DoorAgyAsk) {
+        report = null
         val id = "steer-" + digests.of(ask.transcript.said)
         records[id] = buildJsonObject {
             put("message", ask.latestUserContent)

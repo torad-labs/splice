@@ -135,6 +135,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
         val history = messages(listOf(notice))
         val response = desktop.sendMessages(history, tools = tools)
         agy.given(0)
+        assertTrue(read in geminiCatalog(agy.opening()))
         val owner = ProcessHandle.of(agy.owners().single().toLong()).orElseThrow()
         val pending = agy.readMarker(read, 1, arguments)
         assertEquals("", response.rest())

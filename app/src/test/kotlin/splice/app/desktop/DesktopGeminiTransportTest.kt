@@ -1613,7 +1613,7 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                 put("method", "test/barrier")
             }
             awaitFile("observed")
-            assertEquals(1, Files.readAllLines(dir.resolve("owners")).size)
+            assertEquals(turn + 1, Files.readAllLines(dir.resolve("owners")).size)
         }
 
         fun archiveFirstPrompt() {

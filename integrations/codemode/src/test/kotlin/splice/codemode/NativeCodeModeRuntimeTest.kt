@@ -147,13 +147,13 @@ class NativeCodeModeRuntimeTest {
         NativeCodeModeRuntime(ioDispatcher = io, spawn = WorkerSpawn(ProcessBuilder::start)).use { runtime ->
             val cell = runtime.startNativeSession(
                 "preempt-wait",
-                "text('before'); yield_control(); await new Promise(r=>setTimeout(r,100)); text('after');",
-                emptySet(),
+                "text('before'); await tools.Read({}); text('after');",
+                setOf("Read"),
                 emptyMap(),
                 NativeCodeModeOptions(),
             )
-            assertEquals("before", (cell.advance() as CodeModeStep.Yielded).output)
-            val first = async(waiting) { cell.observe(NATIVE_TEST_WAIT_MS) }
+            val release = cell.pauseAtRead("before")
+            val first = async(waiting) { cell.observe(OBSERVER_WAIT_MS) }
             val pending = dispatch.await()
             try {
                 cell.yieldObservation()
@@ -163,6 +163,7 @@ class NativeCodeModeRuntimeTest {
             val yielded = first.await() as CodeModeStep.Yielded
             assertEquals(cell.cellId, yielded.cellId)
             assertEquals("", yielded.output)
+            cell.submitResults(listOf(release))
             assertEquals("after", (cell.observe(NATIVE_TEST_WAIT_MS) as CodeModeStep.Completed).output)
         }
     }

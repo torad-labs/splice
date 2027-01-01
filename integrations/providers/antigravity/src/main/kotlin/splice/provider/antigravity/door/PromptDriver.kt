@@ -149,7 +149,7 @@ internal class PromptDriver(
 
         suspend fun result(): DoorAgyTurnResult? = when (val ended = terminal) {
             is DoorAgyTurnResult.Completed -> resumeOrFinish(ended)
-            else -> ended
+            is DoorAgyTurnResult.Failed, null -> ended
         }
     }
 

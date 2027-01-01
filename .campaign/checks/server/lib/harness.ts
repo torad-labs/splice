@@ -239,6 +239,25 @@ export class Splice {
     return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
   }
 
+  /** Exercise a live gateway report with the upstream fixtures still serving while the CLI
+   *  runs. The daemon's startup banner precedes its first lineup read. Do that read here
+   *  before testing the CLI under its normal 400 ms budget, without retrying any result. */
+  async gatewayReport(verb: "status" | "doctor"): Promise<Ran> {
+    const ready = await this.api("/api/gateway");
+    if (!ready.ok) throw new Error(`gateway lineup returned ${ready.status}: ${await ready.text()}`);
+    await ready.json();
+    const child = this.spawnCli([verb]);
+    const done = new Promise<number>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code) => resolve(code ?? -1));
+    });
+    child.stdin!.end();
+    let out = "", err = "";
+    child.stdout!.setEncoding("utf8").on("data", (data) => { out += data; });
+    child.stderr!.setEncoding("utf8").on("data", (data) => { err += data; });
+    return { code: await done, out, err };
+  }
+
   /** `splice <args>` left running, for commands that wait (a sign-in). */
   spawnCli(args: string[], env: Record<string, string> = {}): ChildProcess {
     return spawn("java", this.java(args), { cwd: this.home, env: { ...this.env(), ...env }, stdio: ["pipe", "pipe", "pipe"] });

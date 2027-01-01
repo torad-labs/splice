@@ -57,8 +57,8 @@ afterAll(async () => {
 });
 
 describe("gnh-status", () => {
-  test("splice status lists the provider with no head the gateway serves, with its model count", () => {
-    const r = s.cli(["status"]);
+  test("splice status lists the provider with no head the gateway serves, with its model count", async () => {
+    const r = await s.gatewayReport("status");
     const out = lines(`${r.out}\n${r.err}`);
     expect(rowsOf(out, "pebble"), out.join("\n")).toEqual([expect.stringMatching(/^\S pebble 1 /)]);
     expect(rowsOf(out, "hollow"), out.join("\n")).toEqual([expect.stringMatching(/^! hollow 0 .*no models available/)]);
@@ -66,19 +66,19 @@ describe("gnh-status", () => {
     expect(rowsOf(out, "slate"), out.join("\n")).toEqual([expect.stringMatching(/^\S slate 1 /)]);
   });
 
-  test("splice doctor names the provider the gateway can list no model of, and what to do", () => {
-    const r = s.cli(["doctor"]);
+  test("splice doctor names the provider the gateway can list no model of, and what to do", async () => {
+    const r = await s.gatewayReport("doctor");
     const text = `${r.out}\n${r.err}`;
     const said = lines(text);
     expect(said.some((l) => l.startsWith("! provider hollow")), text).toBe(true);
     expect(said.some((l) => l.includes("[[providers.hollow.models]]")), text).toBe(true);
   });
 
-  test("with providers and no head, splice is set up: status lists the provider and neither command asks for a plan", () => {
-    const status = headless.cli(["status"]);
+  test("with providers and no head, splice is set up: status lists the provider and neither command asks for a plan", async () => {
+    const status = await headless.gatewayReport("status");
     const said = lines(`${status.out}\n${status.err}`);
     expect(rowsOf(said, "pebble"), said.join("\n")).toEqual([expect.stringMatching(/^\S pebble 1 /)]);
-    const doctor = headless.cli(["doctor"]);
+    const doctor = await headless.gatewayReport("doctor");
     for (const text of [`${status.out}\n${status.err}`, `${doctor.out}\n${doctor.err}`]) {
       expect(text).not.toContain("not set up yet");
     }

@@ -31,9 +31,10 @@ internal class DoorSummary {
     fun adopted(first: JsonObject?): String? {
         if (JsonScalars.str(first, ASK_ROLE) != ASK_USER) return null
         val content = first?.get(ASK_CONTENT)
-        val opening = when (content) {
-            is JsonArray -> text(content.firstOrNull() as? JsonObject)
-            else -> JsonScalars.strIfString(content)
+        val opening = if (content is JsonArray) {
+            text(content.firstOrNull() as? JsonObject)
+        } else {
+            JsonScalars.strIfString(content)
         }
         if (!opening.startsWith(COMPACT_SUMMARY_OPENING)) return null
         val body = opening.substringAfter("\nSummary:\n", "")

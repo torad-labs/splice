@@ -75,6 +75,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     @Test
     fun `compaction beside the read keeps the bound result and cannot consume the callback`() = chat { desktop, agy ->
         runBlocking {
+            agy.traceSessions()
             val history = messages(listOf(notice))
             val response = desktop.sendMessages(history, tools = tools)
             agy.given(0)
@@ -91,6 +92,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             assertFalse(pending.isCompleted)
             val answer = desktop.sendMessages(callback(history, call), tools = tools)
             assertEquals(outcome, pending.await())
+            agy.invokeBefore(0)
             agy.says(0, 0, "CEDAR")
             agy.ends(0, 1)
             assertEquals("CEDAR", answer.rest())
@@ -102,6 +104,7 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     fun `a new completion from the same thread must read its new answer`() = chat { desktop, agy ->
         runBlocking {
             var history = messages(listOf(notice))
+            agy.invokeBefore(0)
             listOf("CEDAR", "BIRCH").forEachIndexed { index, code ->
                 val response = desktop.sendMessages(history, tools = tools)
                 agy.given(index)
@@ -166,11 +169,20 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
                 history = callback(history, response.readCall(), result = text)
                 response = desktop.sendMessages(history, tools = tools)
                 assertEquals(text, pending.await())
+                if (index == 0) acknowledgeEnvironment(agy)
             }
-            agy.says(0, 0, "Fresh answer")
-            agy.ends(0, 1)
+            agy.says(0, 1, "Fresh answer")
+            agy.ends(0, 2)
             assertEquals("Fresh answer", response.rest())
         }
+    }
+
+    // Desktop changes its environment after the call. The real agy acknowledges the
+    // staged PreInvocation hook before the next tool or text, even within the same prompt.
+    private fun acknowledgeEnvironment(agy: Agy) {
+        agy.invokeBefore(0)
+        agy.beforeConfirmation()
+        assertTrue("Environment" in agy.hook(0))
     }
 
     private fun Reply.readCall(): JsonObject {
@@ -194,9 +206,10 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             val input = call.getValue("input").jsonObject
             val answer = desktop.sendMessages(callback(history, call), tools = tools)
             assertEquals(outcome, pending.await())
+            acknowledgeEnvironment(agy)
             if (repeatRead) assertEquals(outcome, agy.callTool(read, args, 2))
-            agy.says(0, 0, "Ledger returned CEDAR")
-            agy.ends(0, 1)
+            agy.says(0, 1, "Ledger returned CEDAR")
+            agy.ends(0, 2)
             assertEquals("Ledger returned CEDAR", answer.rest())
             assertTrue(answer.calls.isEmpty())
             if (limit == 1) assertEquals("0", input.getValue("max_wait_seconds").toString())

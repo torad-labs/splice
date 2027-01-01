@@ -135,7 +135,7 @@ class LeftOutFieldsTest {
     fun `turns the person does not read carry no line and leave it for the one they do`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { responsesAnswer("answered") })
-            val head = responses()
+            val head = listeners.responses()
             val compaction = "Your task is to create a detailed summary of this conversation."
 
             val side = head.client.send(turn().copy(extra = buildJsonObject { put(FIELD, 7) }))

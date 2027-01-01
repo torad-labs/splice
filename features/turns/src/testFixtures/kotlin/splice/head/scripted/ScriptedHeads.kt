@@ -1,5 +1,10 @@
-// NEW: failure-handling slice 0, the harness. A real head of each API type in front of the scripted provider, on
-// the virtual clock, built the way HeadServerEndingsTest builds its head (HeadDepsFixture's headDeps and headStores).
+// NEW: failure-handling slice 0, the harness. A real provider of each API type in front of the scripted provider, on
+// the virtual clock, assembled from HeadDepsFixture's headDeps and headStores.
+//
+// gateway-only, slice a: each is served the way the gateway serves a provider, by a ProviderRuntime behind a loopback
+// door the fixture owns (ScriptedDoor), so what a test proves through a scripted head is what a gateway turn meets.
+// ScriptedHeads.listeners still builds a head on a port of its own (HeadServer), for the tests of what only a per-head
+// listener does; they are deleted with the listener.
 package splice.head.scripted
 
 import kotlinx.coroutines.NonCancellable
@@ -34,7 +39,7 @@ import splice.dialect.chat.failure.ChatReplies
 import splice.dialect.responses.ResponsesReplies
 import splice.head.HeadDeps
 import splice.head.HeadServer
-import splice.head.awaitListening
+import splice.head.ProviderRuntime
 import splice.head.headDeps
 import splice.head.headStores
 import splice.head.quotaFor
@@ -133,9 +138,9 @@ internal class HeadWaiter(private val time: VirtualTime) : Waiter {
     fun passed(): Duration = time.passed()
 }
 
-/** One running head, the client in front of it, and the seams a test drives it through. */
+/** One served provider, the client in front of it, and the seams a test drives it through. */
 public class ScriptedHead internal constructor(
-    private val server: HeadServer,
+    private val serving: HeadServing,
     private val waiter: HeadWaiter,
     private val model: String,
     /** The head's running turns: what the console lists and stops. */
@@ -148,17 +153,17 @@ public class ScriptedHead internal constructor(
     /** One reader per port the head listened on, so a stream opened before a restart keeps its connection. */
     private val readers = ConcurrentHashMap<Int, ClientReader>()
 
-    /** The port the head listens on; a restart moves it. */
-    public val port: Int get() = server.port
+    /** The port its turns are reached on: the fixture's door in front of its runtime, or a listener's own, which a
+     *  restart moves. */
+    public val port: Int get() = serving.port
 
-    /** Claude Code's side of this head, on the port it listens on now. */
-    public val client: ClientReader get() = readers.computeIfAbsent(server.port) {
+    /** Claude Code's side of this head, on the port it is reached on now. */
+    public val client: ClientReader get() = readers.computeIfAbsent(serving.port) {
         ClientReader(it, model, clock = waiter::passed)
     }
 
-    /** The turns the head holds until their cause lifts, as status reads them off /health (failure-handling
-     *  slice 5). */
-    public fun heldTurns(): List<HeldTurnReading> = server.heldTurns()
+    /** The turns the head holds until their cause lifts, as status reads them (failure-handling slice 5). */
+    public fun heldTurns(): List<HeldTurnReading> = serving.heldTurns()
 
     /** Lines the head logged, in order. */
     public val log: List<String> get() = lines.toList()
@@ -202,12 +207,12 @@ public class ScriptedHead internal constructor(
         while (gate.snapshot().queued < count) yield()
     }
 
-    /** Restarts the head, as splice restarts a head: drain, end what still runs, listen again. */
+    /** Restarts the head, as splice restarts a head: drain, end what still runs, listen again. Only a listener's head
+     *  ([ScriptedHeads.listeners]) is restarted alone; the gateway restarts no provider in place. */
     public suspend fun restart() {
         waiter.stopping = true
         try {
-            server.restart()
-            awaitListening(server.port)
+            serving.restart()
         } finally {
             waiter.stopping = false
         }
@@ -217,7 +222,7 @@ public class ScriptedHead internal constructor(
     public suspend fun stop() {
         waiter.stopping = true
         try {
-            server.stop()
+            serving.stop()
         } finally {
             readers.values.forEach(ClientReader::close)
             readers.clear()
@@ -225,10 +230,7 @@ public class ScriptedHead internal constructor(
         }
     }
 
-    internal suspend fun start() {
-        server.start()
-        awaitListening(server.port)
-    }
+    internal suspend fun start(): Unit = serving.start()
 }
 
 /** Where a head's records go, the relay it reaches the provider through, when it has one, the quota tracker a test
@@ -342,21 +344,70 @@ internal data class HeadAccounts(
     )
 }
 
-/** Builds heads of each API type in front of one [provider], on [time], storing what they keep under [tmp]. */
-public class ScriptedHeads(
-    private val tmp: Path,
-    public val time: VirtualTime,
-    private val sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
-    private val observer: PerfObserver = NoPerfObserver,
+/** What every head of one test shares: where they store what they keep, their clock, the one provider they talk to
+ *  and the heads built so far. */
+internal class ScriptedRig(
+    val tmp: Path,
+    val time: VirtualTime,
+    val sessions: HeadDeps.SessionSeams,
+    val observer: PerfObserver,
 ) {
-    /** The provider every head built here talks to. */
-    public val provider: ScriptedProvider = ScriptedProvider(time)
+    val provider: ScriptedProvider = ScriptedProvider(time)
+    val heads = CopyOnWriteArrayList<ScriptedHead>()
+    val built = AtomicInteger()
 
-    private val heads = CopyOnWriteArrayList<ScriptedHead>()
-    internal val built = AtomicInteger()
+    /** Releases the provider's holds, stops every head, closes the clock and stops the provider, even when the caller
+     *  was cancelled. A stop that fails keeps none of the others from running: the first failure is thrown, and the
+     *  later ones ride on it as suppressed exceptions. */
+    suspend fun stop() {
+        provider.release()
+        val failures = withContext(NonCancellable) {
+            val stops = heads.map { head -> runCatching { head.stop() } }
+            heads.clear()
+            time.close()
+            stops + runCatching { provider.stop() }
+        }.mapNotNull { it.exceptionOrNull() }
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach(first::addSuppressed)
+            throw first
+        }
+    }
+}
+
+/**
+ * Builds a provider of each API type in front of one [provider], on [time], storing what they keep under a test's
+ * folder. Each is served as the gateway serves it: a ProviderRuntime behind the fixture's own loopback door. Those
+ * [listeners] builds are heads on a port of their own instead.
+ */
+public class ScriptedHeads internal constructor(private val rig: ScriptedRig, private val listens: Boolean) {
+    public constructor(
+        tmp: Path,
+        time: VirtualTime,
+        sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
+        observer: PerfObserver = NoPerfObserver,
+    ) : this(ScriptedRig(tmp, time, sessions, observer), listens = false)
+
+    private val tmp: Path get() = rig.tmp
+    private val heads get() = rig.heads
+    internal val built: AtomicInteger get() = rig.built
+
+    /** The clock every head built here runs on. */
+    public val time: VirtualTime get() = rig.time
+
+    /** The provider every head built here talks to. */
+    public val provider: ScriptedProvider get() = rig.provider
 
     /** Providers the gateway serves with no head at all (gateway-no-heads), in front of the same [provider]. */
-    public val headless: HeadlessProviders = HeadlessProviders(this, tmp)
+    public val headless: HeadlessProviders = HeadlessProviders(this, rig.tmp)
+
+    /**
+     * The same builders, each making a head on a port of its own (HeadServer) in front of the same [provider]. Only
+     * for a test of what a per-head listener alone does (a head restarted by itself, a caller's own login forwarded
+     * upstream, the LAN share's word at a head's port), and for one the gateway answers differently today (which of
+     * Claude Code's requests it reads as a side request). Each such test is deleted with the listener, or built the
+     * gateway's way once the gateway answers as it asks.
+     */
+    public val listeners: ScriptedHeads = if (listens) this else ScriptedHeads(rig, listens = true)
 
     /** An Anthropic Messages passthrough head. [replies] is how it reads its own failures: a vendor's own reading
      *  (Kimi's, Claude's) where a test names one, and the Anthropic standard otherwise. [tracksQuota] gives it the
@@ -463,22 +514,9 @@ public class ScriptedHeads(
         build: (ProviderTuning, LogSink) -> Provider,
     ): ScriptedHead = head(kind, shape, HeadAccounts(), build = build)
 
-    /** Releases the provider's holds, stops every head, closes the clock and stops the provider, even when the caller
-     *  was cancelled. A stop that fails keeps none of the others from running: the first failure is thrown, and the
-     *  later ones ride on it as suppressed exceptions. */
-    public suspend fun stop() {
-        provider.release()
-        val failures = withContext(NonCancellable) {
-            val stops = heads.map { head -> runCatching { head.stop() } }
-            heads.clear()
-            time.close()
-            stops + runCatching { provider.stop() }
-        }.mapNotNull { it.exceptionOrNull() }
-        failures.firstOrNull()?.let { first ->
-            failures.drop(1).forEach(first::addSuppressed)
-            throw first
-        }
-    }
+    /** Stops every head built here and by [listeners], then the clock and the provider, even when the caller was
+     *  cancelled. The first failure to stop is thrown, and the later ones ride on it as suppressed exceptions. */
+    public suspend fun stop(): Unit = rig.stop()
 
     private suspend fun head(
         kind: String,
@@ -487,6 +525,10 @@ public class ScriptedHeads(
         says: HeadSays = HeadSays(),
         build: (ProviderTuning, LogSink) -> Provider,
     ): ScriptedHead {
+        check(listens || accounts.login != HeadLogin.FORWARDED) {
+            "the gateway runs no turn on its caller's own login (GatewayUpstreamHeaders): build this head from " +
+                "ScriptedHeads.listeners"
+        }
         provider.start()
         val key = "scripted-$kind"
         val lines = CopyOnWriteArrayList<String>()
@@ -504,7 +546,7 @@ public class ScriptedHeads(
             time.elapsed,
             waiter,
             HeadDeps.HeadTicks(time.ticker, time.ticker),
-            session = sessions,
+            session = rig.sessions,
         )
         val base = headDeps(tmp, upstream, log, gate, seams)
         val suffix = "-$key-${built.incrementAndGet()}"
@@ -512,7 +554,7 @@ public class ScriptedHeads(
         val quota = if (accounts.tracksQuota) QuotaTracker(tmp.resolve("quota$suffix.json"), time.wall) else null
         val stores = headStores(tmp, suffix = suffix)
         val identity = PerfIdentity(key, kind, shape.model, suffix)
-        val observations = PerfRecorder(identity, observer, time.elapsed, time.wall)
+        val observations = PerfRecorder(identity, rig.observer, time.elapsed, time.wall)
         val deps = base.copy(
             traffic = base.traffic.copy(liveTurns = liveTurns),
             stores = stores.copy(captures = stores.captures.copy(observations = observations)),
@@ -528,19 +570,24 @@ public class ScriptedHeads(
         val relay = if (shape.relayed) PathRelay(URI(provider.baseUrl).port) else null
         val baseUrl = relay?.let { "http://127.0.0.1:${it.port}" } ?: provider.baseUrl
         val auth = pool?.members?.single(PoolAccount::primary)?.auth ?: accounts.login.auth(key)
-        val server = HeadServer(
-            build(tuning(key, shape, baseUrl, auth, says.loginCommand), log),
-            listenPort = 0,
-            deps = deps,
-            voiceFacts = VoiceFacts(says.providerName, local = kind == LOCAL_KIND, zone = LINE_ZONE),
-        )
+        val tuned = tuning(key, shape, baseUrl, auth, says.loginCommand)
+        val facts = VoiceFacts(says.providerName, local = kind == LOCAL_KIND, zone = LINE_ZONE)
+        val serving = serving(build(tuned, log), deps, facts)
         val wiring = HeadWiring(tmp.resolve("perf$suffix.jsonl"), relay, quota, pool) { name ->
             accounts.login(name, primary = false, time)
         }
-        val head = ScriptedHead(server, waiter, "claude-$key--${shape.model}", liveTurns, gate, lines, wiring)
+        val head = ScriptedHead(serving, waiter, "claude-$key--${shape.model}", liveTurns, gate, lines, wiring)
         heads += head
         head.start()
         return head
+    }
+
+    /** What serves [served]: the gateway's runtime behind the fixture's door, or, for [listeners], a head's own
+     *  port. */
+    private fun serving(served: Provider, deps: HeadDeps, facts: VoiceFacts): HeadServing {
+        if (listens) return ListenerServing(HeadServer(served, listenPort = 0, deps = deps, voiceFacts = facts))
+        val runtime = ProviderRuntime(served, deps, facts)
+        return GatewayServing(runtime, ScriptedDoor(runtime, deps, served.catalog.discoveryPrefix))
     }
 
     internal fun tuning(
@@ -566,8 +613,9 @@ public class ScriptedHeads(
 }
 
 /**
- * Runs [block] against heads in front of one scripted provider, and stops them all when it ends, even when it was
- * cancelled. A failure to stop never hides the block's own failure: it rides on it as a suppressed exception.
+ * Runs [block] against providers served as the gateway serves them, in front of one scripted provider, and stops them
+ * all when it ends, even when it was cancelled. A failure to stop never hides the block's own failure: it rides on it
+ * as a suppressed exception.
  * [observer] hears what each head observes of its turns, as the daemon's own observer does.
  */
 public suspend fun <T> withScriptedHeads(

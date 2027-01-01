@@ -52,6 +52,8 @@ dependencies {
     testFixturesImplementation(libs.ktor.server.websockets)
     testFixturesImplementation(libs.ktor.client.core)
     testFixturesImplementation(libs.ktor.client.cio)
+    // The gateway listener's ingress guard, in front of the door a scripted provider's turns arrive through.
+    testFixturesImplementation(project(":integrations-http"))
     testFixturesImplementation(project(":integrations-dialects-anthropic"))
     testFixturesImplementation(project(":integrations-dialects-openai-chat"))
     testFixturesImplementation(project(":integrations-dialects-openai-responses"))

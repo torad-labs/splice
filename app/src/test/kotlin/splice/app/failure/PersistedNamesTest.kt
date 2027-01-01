@@ -137,7 +137,7 @@ class PersistedNamesTest {
     fun `a restart writes no cause`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatText("running"); hold(); chatEnd() })
-            val head = localChat()
+            val head = listeners.localChat()
             val stream = head.client.open()
             stream.awaitText("running")
             head.restart()
@@ -293,7 +293,7 @@ class PersistedNamesTest {
     fun `a node's word refused before any provider request writes no cause`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             // PreDriveRefusals.refuseIfNodeWordUnheld records a LocalRefusal: a tag and a detail, never a cause.
-            val head = forwardingAnthropic()
+            val head = listeners.forwardingAnthropic()
             head.client.send(ClientRequest(bearer = SHARE_NODE_TOKEN))
 
             val ended = HeadRecords(head).ended()

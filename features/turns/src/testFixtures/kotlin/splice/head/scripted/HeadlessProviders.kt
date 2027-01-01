@@ -1,7 +1,7 @@
 // NEW: gateway-no-heads. Providers served by a ProviderRuntime with no head anywhere in their construction (no
 // HeadConfig, no ProviderBuild, no bound port), in front of the same scripted provider ScriptedHeads' heads talk to.
-// Built the way ScriptedHeads builds a HeadServer, minus the port: what a test proves of them is what a gateway turn
-// meets.
+// Built as ScriptedHeads builds its own, with no door in front: a test hands the runtime each GatewayTurn itself, so it
+// can say what the gateway read of a turn (its door, its window, its listener's word), which ScriptedDoor fixes.
 package splice.head.scripted
 
 import splice.core.auth.ClientAuthProvider

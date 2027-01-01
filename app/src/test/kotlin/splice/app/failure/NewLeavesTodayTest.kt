@@ -52,7 +52,7 @@ class NewLeavesTodayTest {
         withScriptedHeads(tmp) {
             // PreDriveRefusals.refuseIfNodeWordUnheld: the word would go upstream as the caller's own login, so the
             // head answers it, never retried, since only this machine can bring a login back.
-            val head = forwardingAnthropic()
+            val head = listeners.forwardingAnthropic()
 
             val answer = head.client.send(ClientRequest(bearer = SHARE_NODE_TOKEN))
 

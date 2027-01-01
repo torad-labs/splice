@@ -139,7 +139,7 @@ class DetachedCompactionTearTest {
                 reply { responsesStart(); responsesText("subagent answer"); responsesEnd() },
                 reply { responsesStart(); responsesText("fresh summary"); responsesEnd() },
             )
-            val head = responses()
+            val head = listeners.responses()
             val tools = buildJsonObject {
                 putJsonArray("tools") {
                     addJsonObject {

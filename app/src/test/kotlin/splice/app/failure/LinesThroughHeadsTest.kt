@@ -339,7 +339,7 @@ class LinesThroughHeadsTest {
     fun `a turn shared from another machine with no login held for it shows its own line`(@TempDir tmp: Path) =
         runTest {
             withScriptedHeads(tmp) {
-                val head = forwardingAnthropic()
+                val head = listeners.forwardingAnthropic()
 
                 val answer = head.client.send(ClientRequest(bearer = SHARE_NODE_TOKEN))
 

@@ -20,7 +20,12 @@ import splice.provider.antigravity.AgySession
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-internal class PromptTools(val pages: DoorLongMessage, val journal: DoorToolJournal, val throttle: DoorThrottle) {
+internal class PromptTools(
+    val pages: DoorLongMessage,
+    val journal: DoorToolJournal,
+    val throttle: DoorThrottle,
+    val summarizing: Boolean = false,
+) {
     suspend fun receiveNextToolCall(mailbox: PromptMailbox): BridgedToolCall? =
         withTimeoutOrNull(PARALLEL_TOOL_BATCH_MS) {
             mailbox.calls.receiveCatching().getOrNull()
@@ -239,8 +244,13 @@ internal class PromptDriver(
         is LoopStep.Interrupt -> {
             interruptedAt = step.prefix
             cancelOnDisconnect()
-            sink.onText("\n[Splice] Stopped for the new message.\n")
-            DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
+            if (tools.summarizing) {
+                // A successful terminal would let Desktop replace its history with a partial summary.
+                DoorAgyTurnResult.Failed("A new message interrupted this summary. Keep the previous context.")
+            } else {
+                sink.onText("\n[Splice] Stopped for the new message.\n")
+                DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
+            }
         }
         LoopStep.SendNow -> interruptPrompt()
         LoopStep.Retry -> retryPrompt()

@@ -11,7 +11,7 @@ import splice.daemonclient.command.ControlCall
 import splice.daemonclient.command.VerbExit
 
 public const val SERVER_USAGE: String =
-    "key create --person <owner-id> [--name <name>] [--expires <duration>] [--json] | " +
+    "key create --person <owner-id> [--name <name> | --device <name>] [--expires <duration>] [--json] | " +
         "key list [--person <owner-id>] [--json] | key revoke <prefix> | key revoke-person <owner-id> | " +
         "person set <owner-id> [--inflight N|default] [--rpm N|default] [--tpm N|default] [--upstream NAME] " +
         "[--team NAME] [--commands a,b|all|default] | team set <team> --commands a,b|default | " +

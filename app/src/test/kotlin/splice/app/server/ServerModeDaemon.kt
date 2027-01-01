@@ -49,17 +49,23 @@ internal class ServerModeDaemon(
 
     /** Runs one `splice server` verb on this daemon's state: its first line, which for `key create` is the key. */
     fun command(vararg args: String): String {
+        val ran = attempt(*args)
+        assertEquals(0, ran.exit, ran.said)
+        return ran.said.lines().first()
+    }
+
+    /** Runs one `splice server` verb that may be refused: how it exited and everything it printed, on either stream. */
+    fun attempt(vararg args: String): VerbRun {
         val env = mapOf("SPLICE_CONFIG" to "$config", "SPLICE_STATE_DIR" to "$stateDir", "HOME" to "$dir")
         val printed = StringBuilder()
-        val command = ServerCommand(
-            TerminalOutput { printed.appendLine(it) },
-            TerminalOutput { },
-            EnvReader { env[it] },
-        )
-        assertEquals(0, command.run(args.toList()), printed.toString())
-        return printed.lines().first()
+        val says = TerminalOutput { printed.appendLine(it) }
+        val exit = ServerCommand(says, says, EnvReader { env[it] }).run(args.toList())
+        return VerbRun(exit, printed.toString())
     }
 }
+
+/** How one `splice server` verb went. */
+internal data class VerbRun(val exit: Int, val said: String)
 
 /** The requests a test makes of a server-mode daemon on this machine. */
 internal object ServerModeHttp {

@@ -48,6 +48,10 @@ public data class ServerKey(val identity: KeyIdentity, val lifecycle: KeyLifecyc
 
     internal val ordinary: Boolean get() = source != BROWSER_SOURCE && service == null
 
+    /** Whether this key names one of its owner's own machines (DEVICE_SOURCE): it may use every provider this gateway
+     *  serves, the ones `[server] commands` leaves out for members included. */
+    public val ownersDevice: Boolean get() = source == DEVICE_SOURCE
+
     internal fun numbered(generation: Long): ServerKey = copy(lifecycle = lifecycle.copy(generation = generation))
 
     internal fun used(now: Long): ServerKey = copy(lifecycle = lifecycle.copy(lastUsedAt = now))
@@ -81,6 +85,7 @@ public data class KeyRequest(
 ) {
     init {
         require(service == null || source == OPERATOR_SOURCE) { "only an operator can issue a service key" }
+        require(source != DEVICE_SOURCE || device != null) { "a device key names its device" }
     }
 }
 
@@ -88,6 +93,11 @@ public data class KeyRequest(
  *  logs this object shows it: only [reveal] gives it, for the one answer that shows it to its person. */
 public class MintedKey(private val key: String, public val row: ServerKey) {
     public fun reveal(): String = key
+}
+
+internal sealed class KeyIssue {
+    data class Created(val key: MintedKey) : KeyIssue()
+    data class Held(val row: ServerKey) : KeyIssue()
 }
 
 /** What presenting a key came to. */
@@ -165,7 +175,24 @@ public class ServerKeys(
      *  adds one, and an expired one opens nothing, so the file and the admin list stay one row per live session. A
      *  revoked row and every other source's row are kept, so no revocation is ever forgotten. */
     public suspend fun mint(request: KeyRequest): MintedKey = writer {
+        require(request.source != DEVICE_SOURCE) { "Device keys use issue to handle name conflicts" }
+        create(request, clock.millis())
+    }
+
+    internal suspend fun issue(request: KeyRequest): KeyIssue = writer {
         val now = clock.millis()
+        // Check and publish on the same writer lane. Concurrent requests must see the first live key.
+        if (request.source == DEVICE_SOURCE) {
+            val held = byHash.values.firstOrNull {
+                val sameDevice = it.ownersDevice && it.person == request.person && it.device == request.device
+                sameDevice && it.refusalAt(now) == null
+            }
+            if (held != null) return@writer KeyIssue.Held(held)
+        }
+        KeyIssue.Created(create(request, now))
+    }
+
+    private fun create(request: KeyRequest, now: Long): MintedKey {
         val kept = byHash.filterValues { !it.lapsedSession(now) }
         val prefix = mint.prefix(kept.values.mapTo(HashSet()) { it.prefix })
         val key = mint.key(prefix)
@@ -179,7 +206,7 @@ public class ServerKeys(
             ),
         )
         publish(kept + (row.hash to row))
-        MintedKey(key, row)
+        return MintedKey(key, row)
     }
 
     /** Imports a hash once. Conflicts include revoked and expired rows, which a repeat import must not revive. */
@@ -299,6 +326,9 @@ internal const val SIGNIN_SOURCE: String = "signin"
 internal const val BROWSER_SOURCE: String = "browser"
 
 internal const val IMPORT_SOURCE: String = "import"
+
+/** The source of a key the owner issued, on the gateway's own machine, for another machine of theirs. */
+internal const val DEVICE_SOURCE: String = "device"
 
 // why: an operator reads "last used" to find the keys nobody uses, in days; a minute of it lost to a crash changes
 // no such answer, and one write a minute is nothing to the disk.

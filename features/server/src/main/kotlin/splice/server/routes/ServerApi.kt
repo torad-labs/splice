@@ -22,6 +22,8 @@ import splice.server.keys.GrantRequest
 import splice.server.keys.KeyImport
 import splice.server.keys.KeyImportReader
 import splice.server.keys.ServiceGrantReader
+import splice.server.profile.DEVICE_SOURCE
+import splice.server.profile.KeyIssue
 import splice.server.profile.KeyRequest
 import splice.server.profile.SIGNIN_SOURCE
 import splice.server.profile.ServerKey
@@ -48,6 +50,7 @@ public class KeyApi(
     private val people: ServerPeople? = null,
 ) {
     private val nameShape = Regex("""^[^\p{Cntrl}]{1,$NAME_MAX}$""")
+    private val deviceShape = Regex("""^[a-z0-9][a-z0-9-]{0,${DEVICE_LABEL_MAX - 1}}$""")
     private val invalidOwner = refused("person must be an email or a plain owner ID such as docs-bot")
 
     /** Every key, or only [person]'s when one is named: `{"keys": [...]}`, no secret in it. */
@@ -57,11 +60,44 @@ public class KeyApi(
         return done(buildJsonObject { put("keys", buildJsonArray { rows.forEach { add(row(it)) } }) })
     }
 
-    /** Mints a key from `{"person": owner_id, "name"?: text, "expires"?: "30d"}` and answers it with the key, once. */
+    /** Mints a key from `{"person": owner_id, "name"?: text, "expires"?: "30d", "device"?: name}` and answers it with
+     *  the key, once. With `device` the key is for that machine of the person's own (DEVICE_SOURCE), which only this
+     *  entry, the loopback control plane's, may issue. */
     public suspend fun create(body: JsonObject?, actor: String = CONTROL_ACTOR): ServerAnswer =
-        create(body, AuditActor.Control(actor))
+        create(body, AuditActor.Control(actor), ownMachine = true)
 
-    internal suspend fun create(body: JsonObject?, actor: AuditActor): ServerAnswer {
+    internal suspend fun create(body: JsonObject?, actor: AuditActor, ownMachine: Boolean = false): ServerAnswer {
+        val device = JsonScalars.str(body, DEVICE_FIELD)?.trim()
+        return if (device == null) member(body, actor) else ownDevice(body, device, actor.takeIf { ownMachine })
+    }
+
+    /** A key for [device], a machine of the person's own. [actor] is null when the ask did not come from the gateway's
+     *  own machine. */
+    private suspend fun ownDevice(body: JsonObject?, device: String, actor: AuditActor?): ServerAnswer {
+        val person = JsonScalars.str(body, PERSON)?.let(ServerOwnerIds::read)
+        val expires = JsonScalars.str(body, "expires")
+        val lifetime = expires?.let(ServerDurations::read)
+        return when {
+            actor == null -> refused(
+                "a device key is issued on the gateway's own machine: run " +
+                    "`splice server key create --person <owner-id> --device <name>` there",
+            )
+            person == null -> invalidOwner
+            !deviceShape.matches(device) -> refused(
+                "device must be 1 to $DEVICE_LABEL_MAX lowercase letters, digits or hyphens, " +
+                    "starting with a letter or digit",
+            )
+            expires != null && lifetime == null -> refused("expires must be a duration such as 12h, 30d or 8w")
+            ServiceGrantReader.read(body) != GrantRequest.Valid(null) -> refused("a device key is not a service key")
+            else -> minted(
+                KeyRequest(person, "device $device", lifetime, DEVICE_SOURCE, device),
+                HttpStatusCode.Created,
+                actor,
+            )
+        }
+    }
+
+    private suspend fun member(body: JsonObject?, actor: AuditActor): ServerAnswer {
         val person = JsonScalars.str(body, PERSON)?.let(ServerOwnerIds::read)
         val name = JsonScalars.str(body, "name")?.trim()?.takeIf(String::isNotEmpty)
         val expires = JsonScalars.str(body, "expires")
@@ -150,9 +186,24 @@ public class KeyApi(
         return minted(request, HttpStatusCode.OK, AuditActor.User(person))
     }
 
+    private fun deviceConflict(held: ServerKey): ServerAnswer = ServerAnswer.Refused(
+        HttpStatusCode.Conflict,
+        "${held.person} already holds a live key for the device ${held.device} (${held.prefix}); " +
+            "`splice server key revoke ${held.prefix}` retires it",
+    )
+
     private suspend fun minted(request: KeyRequest, status: HttpStatusCode, actor: AuditActor): ServerAnswer {
-        val minted = keys.mint(request)
-        val how = request.device?.let { " by a sign-in on the device ${LogSafe.str(it)}" }.orEmpty()
+        val minted = when (val issue = keys.issue(request)) {
+            is KeyIssue.Created -> issue.key
+            is KeyIssue.Held -> return deviceConflict(issue.row)
+        }
+        val how = request.device?.let {
+            if (request.source == DEVICE_SOURCE) {
+                " for their own device ${LogSafe.str(it)}"
+            } else {
+                " by a sign-in on the device ${LogSafe.str(it)}"
+            }
+        }.orEmpty()
         log("[server] key ${minted.row.prefix} issued to ${LogSafe.str(request.person)}$how\n")
         audit?.record(
             actor,
@@ -219,6 +270,11 @@ public class KeyApi(
 
 // why: a key's name is a label an operator reads in a list ("laptop", "ci"); 64 characters hold any such label.
 private const val NAME_MAX = 64
+
+// why: a device's name is shown beside its sessions on the owner's other machines, as a host name is; 63 is a DNS
+// label's length.
+private const val DEVICE_LABEL_MAX = 63
+private const val DEVICE_FIELD = "device"
 
 private const val KEY_PREFIX_FIELD = "prefix"
 

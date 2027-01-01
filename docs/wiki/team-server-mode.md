@@ -975,6 +975,7 @@ Every `splice server` verb is a call on the running daemon's control plane with 
 
 ```bash
 splice server key create --person ann@team.example --name laptop --expires 90d [--json]
+splice server key create --person ann@team.example --device laptop [--expires 90d] [--json]
 splice server key list [--person ann@team.example] [--json]
 splice server key revoke <prefix>
 splice server key revoke-person <owner-id>
@@ -996,6 +997,23 @@ splice server backup --now [--json]
 spk_ab12cd34_N7kQ…                      (the full 40-character secret follows the second underscore)
 for ann@team.example (laptop), expires 2027-03-01 10:15. This is the one time it is shown: splice keeps only its hash.
 ```
+
+### A key for your own other machine
+
+`--device <name>` issues a device key: a key for another machine that belongs to the same person who runs this
+gateway.
+
+- It is served every provider the gateway has, the ones left out of `[server] commands` included. That is how your
+  own laptop uses the plan logins signed in on this machine, which a teammate's key never reaches.
+- Everything else holds as for any key: your caps and budget, a ledger row per turn under your name, `--expires`,
+  and `key revoke`.
+- A device has one live key. Asking for a second is refused with the prefix of the one it holds; revoke that one
+  first.
+- Only this command issues one, on the machine that runs the gateway. The listener's own key API refuses a `device`,
+  whoever asks.
+- The key list shows it with the source `device` and the device's name.
+
+A plan login is for one person. Give a device key only to a machine of your own.
 
 | Exit | Meaning |
 | --- | --- |

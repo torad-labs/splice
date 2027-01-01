@@ -182,7 +182,11 @@ public class AntigravityDoorEngine(
                 ask.textOnlySummary -> {
                     // The flattened prompt retains the result, its source and the instruction.
                     // A summary copies evidence. Only a real callback can settle the live mailbox.
-                    val summary = ask.copy(tools = emptyList(), trailingToolResults = emptyList(), besideResults = emptyList())
+                    val summary = ask.copy(
+                        tools = emptyList(),
+                        trailingToolResults = emptyList(),
+                        besideResults = emptyList(),
+                    )
                     val owner = reserveSummary(turn, ask, summary)
                     when (owner) {
                         null -> serveAuxiliary(DoorSummary.cold(request, summary), respond)

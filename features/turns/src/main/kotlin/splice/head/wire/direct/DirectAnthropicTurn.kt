@@ -202,6 +202,9 @@ public class DirectAnthropicTurn(
         val error = outcome.error
         if (error != null) {
             terminal.closeAll()
+            // Desktop replays a bare stream error as two whole requests. Commit the limit
+            // to this stream with a signed notice, without inventing an answer.
+            if (error is FailureCause.Provider.Limited && error.spent) terminal.noticeRefusal(error)
             terminal.emitError(error)
             return
         }

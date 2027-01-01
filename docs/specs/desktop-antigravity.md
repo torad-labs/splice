@@ -26,7 +26,8 @@ available throughout. The notices stay out of the answer and the model's history
 banner until the terminal frame. An individual quota warning with a reset duration can itself be the
 entire reply, even with a clean ACP stop. In that case Desktop gets a limit with the reset time. Splice
 does not retry it or use it to confirm a phone correction. A deliberate resend still goes through.
-An answer quoting the warning keeps the quoted text.
+For a streaming request, a signed notice precedes the error so Desktop does not silently submit
+the same turn twice more as whole requests. An answer quoting the warning keeps the quoted text.
 
 One user prompt gets up to three automatic recoveries in total. A broken generation and a terminal
 rate limit both spend that allowance. Rate-limit waits are 30 seconds, 2 minutes and 8 minutes.

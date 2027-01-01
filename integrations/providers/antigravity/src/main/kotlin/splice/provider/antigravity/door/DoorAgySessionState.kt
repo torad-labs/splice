@@ -261,6 +261,10 @@ internal class DoorAgySessionState(
         return prompt.usage.forClient(outcome)
     }
 
+    fun pausedCorrection(status: String) {
+        log("[antigravity] paused correction $status\n")
+    }
+
     fun report(prompt: ActivePrompt) {
         log(prompt.attempts.summary(prompt.usage.observed))
     }

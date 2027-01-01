@@ -176,7 +176,7 @@ public class DesktopSteer(
         val ports = gateway?.matches(intent.session).orEmpty()
         val port = ports.singleOrNull() ?: return message.withoutPort(checkExisting(key), ports.isNotEmpty())
         // Capture the legacy v2 recipient before waiting for disk. A signed v3 turn always wins.
-        val turn = intent.gatewayTurn ?: port.turn ?: return checkExisting(key) ?: message.inactive
+        val turn = intent.gatewayTurn ?: port.legacyTurn ?: return checkExisting(key) ?: message.inactive
         return publish(message, key, port, turn, intent.withdraw)
     }
 

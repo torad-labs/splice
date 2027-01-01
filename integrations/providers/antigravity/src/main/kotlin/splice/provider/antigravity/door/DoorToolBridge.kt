@@ -397,7 +397,8 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     private fun accepts(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean {
-        if ((!mailbox.detached && activePrompt !== mailbox) || !mailbox.open) return false
+        if (!mailbox.detached && activePrompt !== mailbox) return false
+        if (!mailbox.open) return false
         if (mailbox.desktop.isEmpty()) return false
         return results.isNotEmpty() &&
             results.all { it.toolUseId in mailbox.desktop || it.toolUseId in mailbox.answered }
@@ -422,21 +423,23 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             }
             if (results.isEmpty()) return true
             journal.finish(results)
-            if (mailbox.detached) {
-                supplyResults(mailbox, results)
-                if (mailbox.desktop.isEmpty()) mailbox.closeChannel()
-                return true
-            }
-            // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
-            if (results.size == mailbox.desktop.size) {
-                val users = journal.pendingUsers()
-                hook.stage(users = users)
-                if (users.isNotEmpty()) waitingForHook = journal
-                supplyResults(mailbox, journal.withAttachments(results))
-            } else {
-                supplyResults(mailbox, results)
-            }
+            finishBatch(mailbox, results, journal)
             return true
+        }
+    }
+
+    private fun finishBatch(mailbox: PromptMailbox, results: List<BridgedToolResult>, journal: DoorToolJournal) {
+        if (mailbox.detached) {
+            supplyResults(mailbox, results)
+            if (mailbox.desktop.isEmpty()) mailbox.closeChannel()
+        } else if (results.size == mailbox.desktop.size) {
+            // Publish the user steps before completing the MCP future. PreInvocation can run immediately.
+            val users = journal.pendingUsers()
+            hook.stage(users = users)
+            if (users.isNotEmpty()) waitingForHook = journal
+            supplyResults(mailbox, journal.withAttachments(results))
+        } else {
+            supplyResults(mailbox, results)
         }
     }
 
@@ -497,7 +500,8 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         val iterator = pending.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (entry.value.owner === mailbox && !(keepDesktop && entry.key in mailbox.desktop)) {
+            if (keepDesktop && entry.key in mailbox.desktop) continue
+            if (entry.value.owner === mailbox) {
                 drained += entry.key to entry.value.future
                 iterator.remove()
             }

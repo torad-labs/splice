@@ -71,9 +71,12 @@ internal class DoorAgySession(
         }
     }
 
-    private fun intervening(ask: DoorAgyAsk): Boolean =
-        ask.trailingToolResults.isEmpty() && !ask.transcript.continuation &&
-            ask.transcript.startsWith(pausedAt, opener.notes) && sameTools(ask)
+    private fun queueable(ask: DoorAgyAsk): Boolean {
+        if (!sameRecipient(ask) || !awaitingTool) return false
+        if (ask.transcript.continuation) return false
+        return ask.transcript.startsWith(pausedAt, opener.notes) && sameTools(ask)
+    }
+
     private val bridge = DoorToolBridge(abandoned = AbandonedPrompt(::abandoned))
     private val state = DoorAgySessionState(bridge, log) {
         scope.launch(io) { close() }
@@ -102,7 +105,8 @@ internal class DoorAgySession(
 
     /** The HTTP response ended but agy is still waiting for the result of its MCP call. */
     val awaitingTool: Boolean
-        get() = toolPause != null || state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
+        get() = toolPause != null ||
+            state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
 
     private fun abandoned(mailbox: PromptMailbox) {
         // Retire off the MCP handler thread. Closing the server also stops that handler's executor.
@@ -127,13 +131,11 @@ internal class DoorAgySession(
         when {
             snapshot.ended -> "ended"
             snapshot.activePrompt != null ->
-                if (ask.trailingToolResults.isEmpty() && !canQueue(ask)) "pending_tool" else null
+                if (ask.trailingToolResults.isNotEmpty() || queueable(ask)) null else "pending_tool"
             snapshot.heard.isNotEmpty() && !ask.transcript.continues(snapshot.heard, opener.notes) -> "transcript"
             !sameTools(ask) -> "tool_contract"
             else -> null
         }
-
-    private fun canQueue(ask: DoorAgyAsk): Boolean = sameRecipient(ask) && awaitingTool && intervening(ask)
 
     /** Never transfer a pending call between Desktop and a mode or another input owner. */
     private fun sameRecipient(ask: DoorAgyAsk): Boolean =
@@ -166,7 +168,7 @@ internal class DoorAgySession(
     }
 
     private fun dispatchPaused(ask: DoorAgyAsk, paused: ActivePrompt): DoorAgyDispatch = when {
-        intervening(ask) -> queueBesideTool(ask)
+        ask.trailingToolResults.isEmpty() && queueable(ask) -> queueBesideTool(ask)
         sameRecipient(ask) && bridge.matchesAll(paused.mailbox, ask.trailingToolResults) -> ready(ask, paused)
         else -> DoorAgyDispatch.Ready { staleResult() }
     }
@@ -202,17 +204,18 @@ internal class DoorAgySession(
     private fun watch(pause: DesktopToolPause) {
         val port = input ?: return
         val returning = pause.arm()
+        if (state.isClosed()) return
         scope.launch(io) {
             if (!pause.waitForForce(port, returning)) return@launch
             mutex.withLock {
                 if (toolPause !== pause || state.isClosed()) return@withLock
                 val session = state.snapshot().session ?: return@withLock
+                var yielded = false
                 try {
                     pause.read(returning, pause.reader() ?: reader(session, pause.original, pause))
-                } catch (failure: Exception) {
-                    if (failure is CancellationException) throw failure
-                    close()
-                    throw failure
+                    yielded = true
+                } finally {
+                    if (!yielded) close()
                 }
             }
         }
@@ -246,19 +249,18 @@ internal class DoorAgySession(
             openedMailbox = prompt.mailbox
             val remaining = bridge.outstanding(prompt.mailbox)
             if (remaining.isNotEmpty()) {
-                toolPause?.let { watch(it) }
                 // Acknowledging this HTTP request releases its reservation. Do not read ACP while
                 // waiting for another result from the same batch, or emit the calls a second time.
                 sink.onText("[Splice] Received the result. Still waiting for ${remaining.joinToString()}.")
                 settled = true
                 return@withLock DoorAgyTurnResult.Completed(false, false, 0, 0)
             }
-            val pausedReader = toolPause
+            val exchange = toolPause ?: DesktopToolPause(prompt)
             toolPause = null
-            val continued = pausedReader?.reader()
-            val driver = continued ?: reader(activeSession, prompt, sink)
+            input?.resume()
+            val driver = exchange.reader() ?: reader(activeSession, prompt, sink)
             driving = driver
-            val outcome = if (continued != null) pausedReader.attach(continued, sink) else driver.drive()
+            val outcome = exchange.attach(driver, sink, steer)
             lastUsedMs = clock()
             finish(ask, driver, activeSession, outcome).also { settled = true }
         } catch (cancelled: CancellationException) {
@@ -266,25 +268,23 @@ internal class DoorAgySession(
             settled = true
             throw cancelled
         } finally {
-            retireInterrupted(settled, openedMailbox)
-            releaseTurn()
+            releaseTurn(settled, openedMailbox)
         }
     }
 
-    private fun releaseTurn() {
+    private fun releaseTurn(settled: Boolean, opened: PromptMailbox?) {
+        if (settled) {
+            toolPause?.let { watch(it) }
+        } else {
+            val mailbox = state.snapshot().activePrompt?.mailbox ?: opened
+            if (mailbox != null) state.endPrompt(mailbox, "prompt delivery interrupted", markDead = true)
+        }
         lastUsedMs = clock()
         if (state.snapshot().activePrompt == null) pages.clear()
         state.exitTurnAndCleanupIfClosed()
         // Settle terminal input before the client can observe the final SSE frame. The
         // reservation's finally also covers admission failures that never ran a driver.
         state.responseFinished()
-    }
-
-    private fun retireInterrupted(settled: Boolean, opened: PromptMailbox?) {
-        if (settled) return
-        // No driver remains to drain a prompt after a failed SSE, local call or receipt write.
-        val mailbox = state.snapshot().activePrompt?.mailbox ?: opened ?: return
-        state.endPrompt(mailbox, "prompt delivery interrupted", markDead = true)
     }
 
     private fun finish(
@@ -299,7 +299,10 @@ internal class DoorAgySession(
         }
         if (outcome is DoorAgyTurnResult.Completed && outcome.hasToolUse) {
             pausedAt = ask.transcript.said
-            if (input != null) toolPause = DesktopToolPause(driver.active).also { watch(it) }
+            input?.let {
+                it.pause()
+                toolPause = DesktopToolPause(driver.active)
+            }
         }
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {

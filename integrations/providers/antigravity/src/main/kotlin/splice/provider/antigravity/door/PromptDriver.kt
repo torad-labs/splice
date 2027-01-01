@@ -76,7 +76,7 @@ internal class PromptDriver(
     private val bridge: DoorToolBridge,
     private var sink: DoorAgySink,
     private val tools: PromptTools,
-    private val steer: CompletableDeferred<List<String>>,
+    private var steer: CompletableDeferred<List<String>>,
     private val state: DoorAgySessionState,
     private val input: DoorInput? = null,
 ) {
@@ -103,34 +103,55 @@ internal class PromptDriver(
 
     private var pendingCall: LoopStep.ToolCall? = null
 
-    /** Yield the reader to the callback between frames. A new tool needs that response's
-     * handlers and cannot be exposed, or run locally, on the previous HTTP request. */
-    suspend fun untilCallback(returning: CompletableDeferred<Unit>): DoorAgyTurnResult? {
-        while (!state.isClosed() && pendingCall == null) {
+    private val held get() = pendingCall != null || terminal != null
+    private var terminal: DoorAgyTurnResult? = null
+
+    /** A held call has no HTTP sink yet. A completed correction needs no
+     * second cancellation. Either can be superseded before Desktop returns. */
+    suspend fun untilCallback(returning: CompletableDeferred<Unit>) {
+        val port = input ?: return
+        while (!state.isClosed() && !returning.isCompleted) {
+            if (terminal is DoorAgyTurnResult.Failed) return
+            if (held) {
+                if (!port.awaitForce(returning)) return
+                pendingCall = null
+                terminal = if (terminal == null) interruptPrompt() else resumeOrFinish(checkNotNull(terminal))
+                continue
+            }
             val step = nextStep(returning) ?: continue
-            if (step == LoopStep.Callback) return null
             if (step is LoopStep.ToolCall) {
-                if (step.call.contextConfirmed) tools.entered(input)
+                if (step.call.contextConfirmed) tools.entered(port)
                 pendingCall = step
-                return null
+                state.pausedCorrection("awaiting tool")
+            } else {
+                terminal = advanceStep(step)
+                if (terminal is DoorAgyTurnResult.Completed) state.pausedCorrection("completed")
             }
-            advanceStep(step)?.let { return it }
         }
-        return null
     }
 
-    suspend fun attached(response: DoorAgySink): DoorAgyTurnResult {
-        sink = response
-        return drive(resuming = true)
-    }
-
-    suspend fun drive(resuming: Boolean = false): DoorAgyTurnResult {
+    suspend fun drive(
+        response: DoorAgySink? = null,
+        interruption: CompletableDeferred<List<String>> = steer,
+    ): DoorAgyTurnResult {
         try {
-            if (!resuming) tools.journal.uncertainty()?.let { notice ->
-                said.append(notice)
-                sink.onText(notice)
+            if (response != null) {
+                sink = response
+                steer = interruption
+                // Desktop can finish a tool after this prompt started. Replay
+                // the receipt when the replacement asks for that same effect.
+                tools.journal.rewindForRecovery(active.effectStart)
+            } else {
+                tools.journal.uncertainty()?.let { notice ->
+                    said.append(notice)
+                    sink.onText(notice)
+                }
             }
-            val result = stepLoop()
+            val result = when (val ended = terminal) {
+                is DoorAgyTurnResult.Completed -> resumeOrFinish(ended) ?: stepLoop()
+                null -> stepLoop()
+                else -> ended
+            }
             // EOF and a closed bridge can end the last attempt without an ACP reply.
             if (result is DoorAgyTurnResult.Failed && !active.attempts.canRecover) {
                 return result.copy(recoverySpent = true)
@@ -146,7 +167,12 @@ internal class PromptDriver(
         var result: DoorAgyTurnResult? = null
         while (result == null) {
             if (state.isClosed()) return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
-            val step = pendingCall?.also { pendingCall = null } ?: nextStep() ?: continue
+            val step = when {
+                pendingCall == null -> nextStep() ?: continue
+                input?.interrupt()?.isCompleted == true -> LoopStep.SendNow
+                else -> checkNotNull(pendingCall)
+            }
+            pendingCall = null
             if (step is LoopStep.ToolCall && !step.call.contextConfirmed) return tools.unconfirmed()
             result = advanceStep(step)
         }
@@ -160,7 +186,6 @@ internal class PromptDriver(
             sink.onText("\n[Splice] Stopped for the new message.\n")
             DoorAgyTurnResult.Completed(false, false, inputTokens, OUTPUT_UNREPORTED, interrupted = true)
         }
-        LoopStep.Callback -> null
         LoopStep.SendNow -> interruptPrompt()
         LoopStep.Retry -> retryPrompt()
         is LoopStep.ToolCall -> if (forward(step.call)) pauseForTools() else null
@@ -268,10 +293,10 @@ internal class PromptDriver(
             }
         }
         port.settle(DoorInputResult.UNKNOWN)
-        return replacePrompt(port, port.claim() ?: return null)
+        return replacePrompt(port, tools.pages.followUp(port.claim() ?: return null))
     }
 
-    private suspend fun replacePrompt(port: DoorInput, text: String): DoorAgyTurnResult? {
+    private suspend fun replacePrompt(port: DoorInput, content: JsonElement): DoorAgyTurnResult? {
         val fresh = bridge.openPrompt()
         if (fresh == null) {
             port.settle(DoorInputResult.MISSED)
@@ -279,7 +304,7 @@ internal class PromptDriver(
         }
         tools.throttle.recovered()
         tools.throttle.begin()
-        val id = agy.prompt(tools.pages.followUp(text))
+        val id = agy.prompt(content)
         if (id == null) {
             // A failed flush may still have delivered a complete line.
             port.settle(DoorInputResult.UNKNOWN)
@@ -319,7 +344,7 @@ internal class PromptDriver(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun nextStep(returning: CompletableDeferred<Unit>? = null): LoopStep? = select {
-        returning?.onAwait { LoopStep.Callback }
+        returning?.onAwait { null }
         steer.onAwait { LoopStep.Interrupt(it) }
         // Keep reading ACP while hooks run. A force stays latched on the port until the final ACK.
         val pending = bridge.pendingContext
@@ -357,7 +382,8 @@ internal class PromptDriver(
         if (!bridge.contextReady && tools.usesContext(incoming, active.id, acp)) return tools.unconfirmed()
         when (incoming) {
             is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
-            is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
+            is AcpIncoming.Permission ->
+                agy.answer(incoming.id, permission.decide(incoming.params, bridge.registeredToolNames()))
             is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
             is AcpIncoming.Answer -> return promptReply(incoming)
             AcpIncoming.Ignore -> Unit
@@ -396,7 +422,16 @@ internal class PromptDriver(
         }
         if (tools.pages.unread()) return continueParts()
         // If withdrawal won the claim, finish this terminal frame instead of waiting for another.
-        if (input != null) input.claim()?.let { return replacePrompt(input, it) }
+        if (input != null) {
+            input.claim()?.let { return replacePrompt(input, tools.pages.followUp(it)) }
+            if (sink !is DesktopToolPause) {
+                tools.journal.pendingContent()?.let {
+                    val failed = replacePrompt(input, tools.pages.followUp(it))
+                    if (failed == null) tools.journal.markMessagesSupplied()
+                    return failed
+                }
+            }
+        }
         return afterInternalWork(result)
     }
 
@@ -467,17 +502,10 @@ internal class PromptDriver(
         }
     }
 
-    /** Allows only registered tools from our virtual Desktop Chat MCP server, one call at a time; declines everything
-     *  else (including native tools, colliding names/suffixes, and requests lacking a one-time allow option). */
-    private fun answerPermission(reqId: JsonElement, params: JsonObject) {
-        agy.answer(reqId, permission.decide(params, bridge.registeredToolNames()))
-    }
-
     private sealed class LoopStep {
         data class Interrupt(val prefix: List<String>) : LoopStep()
         data class ToolCall(val call: BridgedToolCall) : LoopStep()
         data class AcpMessage(val message: JsonObject) : LoopStep()
-        data object Callback : LoopStep()
         data object SendNow : LoopStep()
         data object BridgeClosed : LoopStep()
         data object Retry : LoopStep()

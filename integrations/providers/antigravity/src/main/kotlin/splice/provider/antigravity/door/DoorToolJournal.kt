@@ -176,6 +176,18 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         }
     }.filter(String::isNotBlank)
 
+    /** The old MCP call cannot carry new user input after an interrupt. */
+    fun pendingContent(): JsonArray? {
+        val blocks = messages().flatMap { block ->
+            when (block) {
+                is JsonArray -> block
+                is JsonObject -> listOf(block)
+                is JsonPrimitive -> listOf(DoorToolRpc.text(block.content))
+            }
+        }
+        return if (blocks.isEmpty()) null else JsonArray(blocks)
+    }
+
     fun withAttachments(results: List<BridgedToolResult>): List<BridgedToolResult> {
         val last = results.lastOrNull() ?: return results
         val images = messages().flatMap { DoorToolResults().items(it) }.filter {
@@ -186,20 +198,13 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 
     fun replay(ask: DoorAgyAsk): DoorAgyAsk {
-        val extra = messages()
-        if (extra.isEmpty()) return ask
-        val blocks = listOf(ask.latestUserContent, JsonPrimitive(STEER)) + extra
-        return ask.copy(
-            latestUserContent = JsonArray(
-                blocks.flatMap { block ->
-                    when (block) {
-                        is JsonArray -> block
-                        is JsonObject -> listOf(block)
-                        is JsonPrimitive -> listOf(DoorToolRpc.text(block.content))
-                    }
-                },
-            ),
-        )
+        val extra = pendingContent() ?: return ask
+        val original = when (val content = ask.latestUserContent) {
+            is JsonArray -> content
+            is JsonObject -> listOf(content)
+            is JsonPrimitive -> listOf(DoorToolRpc.text(content.content))
+        }
+        return ask.copy(latestUserContent = JsonArray(original + DoorToolRpc.text(STEER) + extra))
     }
 
     // Suppress repeats on this owner. A cold replacement still needs the unacknowledged messages.

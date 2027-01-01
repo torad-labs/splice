@@ -1,7 +1,6 @@
 package splice.provider.antigravity.door
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.selects.select
 
 /**
  * Desktop closed its HTTP stream with tool_use. Only its matching tool_result can open the
@@ -10,7 +9,6 @@ import kotlinx.coroutines.selects.select
 internal class DesktopToolPause(val original: ActivePrompt) : DoorAgySink {
     private val output = mutableListOf<Part>()
     private var driver: PromptDriver? = null
-    private var terminal: DoorAgyTurnResult? = null
 
     @Volatile
     private var callback = CompletableDeferred<Unit>()
@@ -23,22 +21,24 @@ internal class DesktopToolPause(val original: ActivePrompt) : DoorAgySink {
     fun arm(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { callback = it }
 
     suspend fun waitForForce(port: DoorInput, returning: CompletableDeferred<Unit>): Boolean {
-        if (driver != null) return terminal == null
-        return select {
-            returning.onAwait { false }
-            port.interrupt().onAwait { true }
-        }
+        if (driver != null) return true
+        return port.awaitForce(returning)
     }
 
     suspend fun read(returning: CompletableDeferred<Unit>, create: PromptDriver) {
-        if (callback !== returning || returning.isCompleted || terminal != null) return
+        if (callback !== returning || returning.isCompleted) return
         val reader = driver ?: create.also { driver = it }
-        terminal = reader.untilCallback(returning)
+        reader.untilCallback(returning)
     }
 
     fun reader(): PromptDriver? = driver
 
-    suspend fun attach(reader: PromptDriver, sink: DoorAgySink): DoorAgyTurnResult {
+    suspend fun attach(
+        reader: PromptDriver,
+        sink: DoorAgySink,
+        steer: CompletableDeferred<List<String>>,
+    ): DoorAgyTurnResult {
+        if (driver == null) return reader.drive()
         for (part in output) {
             when (part.kind) {
                 Kind.TEXT -> sink.onText(part.text.toString())
@@ -47,7 +47,7 @@ internal class DesktopToolPause(val original: ActivePrompt) : DoorAgySink {
             }
         }
         output.clear()
-        return terminal ?: reader.attached(sink)
+        return reader.drive(sink, steer)
     }
 
     private fun append(kind: Kind, text: String) {
@@ -65,5 +65,5 @@ internal class DesktopToolPause(val original: ActivePrompt) : DoorAgySink {
         error("Desktop tool dispatch needs the callback stream")
 
     private enum class Kind { TEXT, THOUGHT, NOTICE }
-    private class Part(val kind: Kind, val text: StringBuilder = StringBuilder())
+    private data class Part(val kind: Kind, val text: StringBuilder = StringBuilder())
 }

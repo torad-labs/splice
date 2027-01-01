@@ -1,6 +1,7 @@
 package splice.provider.antigravity.door
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.selects.select
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import java.util.UUID
@@ -19,6 +20,13 @@ public class DoorInput internal constructor(internal val session: String) {
     private var wake = CompletableDeferred<Unit>()
 
     private var generation = UUID.randomUUID().toString()
+
+    // A session-only signature cannot authorize cancelling a replacement behind
+    // a paused Desktop request. A turn-specific signature still sees the live turn.
+    private var pausedTurn: String? = null
+    public val legacyTurn: String? get() = synchronized(lock) { (pausedTurn ?: generation).takeIf { open } }
+    internal fun pause() = synchronized(lock) { pausedTurn = generation }
+    internal fun resume() = synchronized(lock) { pausedTurn = null }
 
     /** Opaque cancellation target. A delayed press may still queue its words, but cannot stop a successor. */
     public val turn: String? get() = synchronized(lock) { generation.takeIf { open } }
@@ -70,6 +78,11 @@ public class DoorInput internal constructor(internal val session: String) {
     }
 
     internal fun interrupt(): CompletableDeferred<Unit> = synchronized(lock) { wake }
+
+    internal suspend fun awaitForce(returning: CompletableDeferred<Unit>): Boolean = select {
+        returning.onAwait { false }
+        interrupt().onAwait { true }
+    }
 
     internal fun claim(): String? = synchronized(lock) {
         val id = urgent ?: pending.keys.firstOrNull() ?: return null

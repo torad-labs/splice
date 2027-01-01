@@ -196,7 +196,10 @@ routes the old aggregate served; the full set is whatever the mounts under
   conflict is a separate 409 error. Consult the original receipt before a
   separate send. A restart never converts a conflict into a window paste.
   While Gemini waits for a Desktop tool, its gateway turn still owns input. The reader picks up the
-  correction on the matching callback. A partial callback does not release the turn or replay the tool.
+  correction immediately on Send now. The original tool still belongs to Desktop. Its matching
+  callback carries the answer back to Desktop. A partial callback cannot release the turn or replay
+  the tool. A fresh turn-specific signature can interrupt a correction while the tool is still open.
+  Session-only signatures stay bound to the original pause until Desktop returns.
   A steering POST can return an `effect` separately from the receipt. `now` means the interrupt was
   requested, `next` schedules delivery at the next prompt boundary, `claimed` means the reader already
   took that input and `unchanged` means the press changed nothing. None is proof of entry.

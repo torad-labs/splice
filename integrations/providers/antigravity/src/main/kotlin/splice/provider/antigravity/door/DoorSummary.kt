@@ -24,7 +24,10 @@ internal class DoorSummary {
     /** A summary is speculative until Desktop places its body at the active boundary.
      * Bind only its digest, never archive the text or search tool results for a quote. */
     fun generated(answer: String): String? {
-        val body = answer.substringAfterLast("<summary>", "").substringBefore("</summary>", "")
+        // Desktop retains inline tag examples. Only the outer pair delimits the report.
+        val text = answer.trimStart()
+        val report = if (text.startsWith("<analysis>")) text.substringAfter("</analysis>", "") else text
+        val body = report.substringAfter("<summary>", "").substringBeforeLast("</summary>", "")
         return digest(body)
     }
 

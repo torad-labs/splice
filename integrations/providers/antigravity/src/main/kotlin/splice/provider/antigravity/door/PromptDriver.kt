@@ -134,8 +134,8 @@ internal class PromptDriver(
                 field = value
                 when (value) {
                     is DoorAgyTurnResult.Completed -> {
-                        val pause = sink as? DesktopToolPause
-                        if (pause != null && input != null && value.finalAnswer) {
+                        val pause = (sink as? DesktopToolPause)?.takeIf { value.finalAnswer }
+                        if (pause != null && input != null) {
                             val calls = bridge.outstanding(pause.original.mailbox).toSet()
                             tools.journal.answered(input.session, calls, pause.output.answer())
                         }

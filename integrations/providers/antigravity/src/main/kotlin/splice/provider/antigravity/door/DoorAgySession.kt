@@ -159,30 +159,16 @@ internal class DoorAgySession(
         journal.open(ask)
         journal.finish(ask.trailingToolResults)
         val recovered = journal.recovered(ask)
-        if (recovered != null) {
-            if (recovered.isEmpty() && ask.besideResults.isNotEmpty()) {
-                journal.queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
-            }
-            if (recovered.isEmpty() || (ask.besideResults.isEmpty() && journal.pendingContent() == null)) {
-                return DoorAgyDispatch.Ready { sink ->
-                    if (recovered.isEmpty()) {
-                        sink.onText("[Splice] Received the result. Still waiting for the remaining Desktop tools.")
-                    } else {
-                        sink.onText(recovered)
-                        journal.settled()
-                    }
-                    state.markDead()
-                    DoorAgyTurnResult.Completed(false, false, 0, 0)
-                }
-            }
-        }
+        if (recovered != null && !recovered.needsPrompt) return recovered.deliver(state)
         val replayed = journal.replay(ask)
         pages.bind(replayed.transcript)
         val wire = opener.prepareWire(if (fresh) replayed.withHistoryImages() else replayed, fresh)
-        if (DoorPromptSize().overflow(wire, fresh) == null) return ready(wire, prefix = recovered)
-        val prepared = pages.prepare(wire, fresh, opener.canPage())
-        if (pages.indexed) resume.usedRecords()
-        return ready(prepared, prefix = recovered)
+        val prepared = if (DoorPromptSize().overflow(wire, fresh) == null) {
+            wire
+        } else {
+            pages.prepare(wire, fresh, opener.canPage()).also { if (pages.indexed) resume.usedRecords() }
+        }
+        return ready(prepared, prefix = recovered?.text)
     }
 
     private fun dispatchPaused(ask: DoorAgyAsk, paused: ActivePrompt): DoorAgyDispatch = when {

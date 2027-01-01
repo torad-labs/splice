@@ -87,15 +87,35 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         save()
     }
 
-    fun recovered(ask: DoorAgyAsk): String? {
+    fun recovered(ask: DoorAgyAsk): RecoveredAnswer? {
         val saved = records[ANSWER] ?: return null
         val client = ask.clientSession ?: return null
-        if (JsonScalars.str(saved, "owner") != digests.of(listOf(client))) return null
-        val calls = (saved["calls"] as? JsonArray)?.map { JsonScalars.str(it) } ?: return null
+        val owner = JsonScalars.str(saved, "owner")
+        val calls = (saved["calls"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
         val returned = ask.trailingToolResults
-        if (returned.isEmpty() || returned.any { it.toolUseId !in calls }) return null
-        if (records.values.any { pending(it) && JsonScalars.str(it, "id") in calls }) return ""
-        return JsonScalars.str(saved, "text")
+        if (owner != digests.of(listOf(client)) || returned.isEmpty()) return null
+        if (returned.any { it.toolUseId !in calls }) return null
+        val waiting = records.values.any { pending(it) && JsonScalars.str(it, "id") in calls }
+        if (waiting && ask.besideResults.isNotEmpty()) {
+            queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
+        }
+        val more = ask.besideResults.isNotEmpty() || pendingContent() != null
+        return RecoveredAnswer(checkNotNull(JsonScalars.str(saved, "text")), waiting, more)
+    }
+
+    inner class RecoveredAnswer(val text: String, private val waiting: Boolean, more: Boolean) {
+        val needsPrompt = !waiting && more
+
+        fun deliver(state: DoorAgySessionState) = DoorAgyDispatch.Ready { sink ->
+            if (waiting) {
+                sink.onText("[Splice] Received the result. Still waiting for the remaining Desktop tools.")
+            } else {
+                sink.onText(text)
+                settled()
+            }
+            state.markDead()
+            DoorAgyTurnResult.Completed(false, false, 0, 0)
+        }
     }
 
     fun forgetAnswer() {

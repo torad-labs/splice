@@ -1384,24 +1384,39 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
         }
     }
 
-    @Test
-    fun `a restarted gateway returns the completed correction on the matching callback without another prompt`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["completed", "partial", "successor"])
+    fun `a restarted gateway returns the completed correction on the matching callback without another prompt`(
+        phase: String,
+    ) {
         val ended = java.util.concurrent.CountDownLatch(1)
         lateinit var callback: JsonArray
         chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
             PausePhone(tempDir, desktop.gemini).exercise {
                 val original = desktop.send(listOf("Read both markers"), tools = tools)
                 agy.given(0)
-                val read = agy.readMarker(names.first(), 1)
+                val batch = if (phase == "partial") names else names.take(1)
+                val reads = batch.mapIndexed { index, name -> agy.readMarker(name, index + 1) }
                 original.rest()
-                callback = results(original.calls, original.calls.single())
+                val calls = original.calls.toMutableList()
+                if (phase == "partial") {
+                    val partial = desktop.sendMessages(results(calls, calls.first()), tools = tools)
+                    partial.rest()
+                    calls.addAll(partial.calls)
+                }
+                assertEquals(batch.size, calls.size)
+                callback = results(calls, calls.last(), repeatBatch = true)
                 post(payload("now", turn()))
                 assertEquals(listOf(text), agy.given(1))
                 agy.says(1, 0, "Saved answer")
                 agy.ends(1, 1)
                 assertTrue(ended.await(20, TimeUnit.SECONDS))
                 receipt("entered")
-                assertTrue(read.isActive)
+                assertTrue(reads.any { it.isActive })
+                if (phase == "successor") {
+                    post(payload("now", turn(), "second", "another correction"))
+                    assertEquals(listOf("another correction"), agy.given(2))
+                }
             }
         }
         chat { desktop, agy ->
@@ -1413,19 +1428,27 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             assertTrue(reply.calls.isEmpty())
             assertEquals(listOf("message_stop"), reply.terminals)
             assertTrue(Files.notExists(agy.program.parent.resolve("prompt.0")))
+            assertTrue(Files.notExists(agy.program.parent.resolve("opening")))
         }
     }
 
-    private fun results(calls: List<JsonObject>, answered: JsonObject, words: String? = null) = buildJsonArray {
+    private fun results(
+        calls: List<JsonObject>,
+        answered: JsonObject,
+        words: String? = null,
+        repeatBatch: Boolean = false,
+    ) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
         addJsonObject { put("role", "assistant"); put("content", JsonArray(calls)) }
         addJsonObject {
             put("role", "user")
             putJsonArray("content") {
-                addJsonObject {
-                    put("type", "tool_result")
-                    put("tool_use_id", answered.getValue("id"))
-                    put("content", "done")
+                for (call in if (repeatBatch) calls else listOf(answered)) {
+                    addJsonObject {
+                        put("type", "tool_result")
+                        put("tool_use_id", call.getValue("id"))
+                        put("content", "done")
+                    }
                 }
                 if (words != null) {
                     addJsonObject { put("type", "text"); put("text", words) }

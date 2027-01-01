@@ -11,7 +11,7 @@ private val QUOTA_SPENT = Regex("""^\W*Individual quota reached\.""")
 // why: a reply that only discusses the quota is longer than agy's own two sentences about it.
 private const val MAX_QUOTA_CHARS = 400
 
-private const val NOTICE = "Individual quota reached. Please upgrade your subscription to increase your limits. " +
+private const val AGY_QUOTA_RESET_PREFIX = "Individual quota reached. Please upgrade your subscription to increase your limits. " +
     "Resets in "
 
 /** agy says that the plan's quota is spent as an ordinary message that ends the turn, not as an error. */
@@ -21,13 +21,13 @@ internal class AgyLimit {
     fun possible(text: String): Boolean {
         if (text.length > MAX_QUOTA_CHARS) return false
         val body = text.trimStart().removePrefix("⚠").trimStart()
-        return NOTICE.startsWith(body) || body.startsWith(NOTICE)
+        return AGY_QUOTA_RESET_PREFIX.startsWith(body) || body.startsWith(AGY_QUOTA_RESET_PREFIX)
     }
 
     fun reset(text: String): Duration? {
         val body = text.trim().removePrefix("⚠").trimStart()
-        if (!body.startsWith(NOTICE) || !body.endsWith('.')) return null
-        val duration = body.removePrefix(NOTICE).removeSuffix(".")
+        if (!body.startsWith(AGY_QUOTA_RESET_PREFIX) || !body.endsWith('.')) return null
+        val duration = body.removePrefix(AGY_QUOTA_RESET_PREFIX).removeSuffix(".")
         return Duration.parseOrNull(duration)?.takeIf { it.isFinite() && it.isPositive() }
     }
 

@@ -2824,6 +2824,22 @@ private const val SPENT = "\n⚠ Individual quota reached. Please upgrade your s
     "Resets in 38m25s.\n"
 
 internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
+    // Desktop 2.1.358 sends a bare stream failure again twice as whole requests. A completed
+    // signed notice before the error keeps one press to one ACP prompt, even with no model output.
+    @Test
+    fun `a signed quota notice precedes the stream error so Desktop does not replay the request`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("No tools. Reply only READY."))
+            agy.says(0, 0, SPENT)
+            agy.ends(0, 1)
+            val notice = reply.notice()
+            assertTrue("38m25s" in notice, notice)
+            assertEquals("", reply.rest())
+            assertEquals(listOf("error"), reply.terminals)
+            assertTrue("38m25s" in reply.failure, reply.failure)
+            agy.assertSingleOwner(1)
+        }
+
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `the quota notice followed by a clean ACP stop is a limit and the user can try again`(stream: Boolean) =

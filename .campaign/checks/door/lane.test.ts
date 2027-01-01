@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { doorTurn, readSettings, rotateKey, rows, slottedHead, turnOn, writeSettings } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
-import { DOOR_VARS, ELSEWHERE, SPLICE_LOGIN, ask, gatewayMode, lane, onDoor, session, toDoor, under } from "./lib/claude.ts";
+import { DOOR_VARS, ELSEWHERE, SPLICE_LOGIN, ask, gatewayMode, lane, onDoor, retireLaunchPeer, session, toDoor, under } from "./lib/claude.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
@@ -78,6 +78,7 @@ describe("door-claude-lane", () => {
     expect((await ask(x, { model: ASTRA_BIG })).status).toBe(200);
     expect(readSettings(s)).toEqual(MINE);
     // the one file splice may lay there is its own /login (door-login)
+    await retireLaunchPeer(s);
     expect(under(join(s.home, ".claude")).filter((f) => f !== SPLICE_LOGIN)).toEqual(["settings.json"]);
   });
 

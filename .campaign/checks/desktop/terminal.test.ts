@@ -3,9 +3,8 @@
 // writes nothing in the `claude` command's folder. (Rewritten for 0.6.1, when the door left the settings file.)
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { under } from "../door/lib/claude.ts";
+import { retireLaunchPeer, under, waitForLaunchPeer } from "../door/lib/claude.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, launch } from "../speed/lib/session.ts";
@@ -26,18 +25,13 @@ let astra: Upstream;
 let s: Splice;
 let d: Door;
 let initial: Recipe;
-const peerName = `cc-${process.pid}`;
-let helper: string;
 
 beforeAll(async () => {
   astra = new Upstream("astra", "astra-large").start();
   s = await Splice.boot(slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }));
   d = turnOn(s);
   initial = await recipe(s, "claude-astra");
-  // The launch registers this Bun PID. Its return helper publishes helper.json after its key.
-  // Without observing startup, the cleanup check can see an empty directory before the key arrives.
-  helper = join(s.state, "peers", peerName, "helper.json");
-  await until("the launch peer publishes its return socket", () => existsSync(helper), 30_000);
+  await waitForLaunchPeer(s);
 }, 300_000);
 
 afterAll(async () => {
@@ -93,11 +87,7 @@ describe("desktop-terminal", () => {
     expect((await doorTurn(d.url, { key: d.key, model: d.model, session: crypto.randomUUID() })).status).toBe(200);
     await launch(s, "claude-astra");
     rotateKey(s);
-    expect(existsSync(helper)).toBe(true);
-    const revoked = await s.api(`/api/peers/${peerName}`, { method: "DELETE" });
-    expect(revoked.status).toBe(200);
-    expect(((await revoked.json()) as { revoked: string }).revoked).toBe(peerName);
-    await until("the launched peer finishes retiring", () => !existsSync(helper));
+    await retireLaunchPeer(s);
     expect(under(join(s.home, ".claude"))).toEqual([]);
     expect(s.cli(["desktop", "off"]).code).toBe(0);
     expect(under(join(s.home, ".claude"))).toEqual([]);

@@ -465,7 +465,7 @@ public class AntigravityDoorEngine(
 
         fun bindReport(client: String, ids: Set<String>): ReportBinding? {
             if (session.input?.session != client || session.pausedReadIds != ids) return null
-            return report ?: ReportBinding(client, ids).also { report = it }
+            return report?.takeIf { it.ids == ids } ?: ReportBinding(client, ids).also { report = it }
         }
 
         fun isDisposable(): Boolean = retired || session.dead

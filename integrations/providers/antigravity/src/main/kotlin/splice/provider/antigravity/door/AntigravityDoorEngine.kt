@@ -220,10 +220,8 @@ public class AntigravityDoorEngine(
         val ids = ask.trailingToolResults.map { it.toolUseId }.toSet()
         if (ids.isEmpty() || ids.size != ask.trailingToolResults.size) return null
         val binding = synchronized(poolLock) {
-            val entry = sessions[ask.conversationKey] ?: return null
-            if (entry.session.input?.session != client || entry.session.pausedReadIds != ids) return null
-            entry.report ?: ReportBinding(client, ids).also { entry.report = it }
-        }
+            sessions[ask.conversationKey]?.bindReport(client, ids)
+        } ?: return null
         // A callback or a new reservation clears the binding. The compactor cannot
         // attach this answer to a replacement process even if it finishes late.
         return SummaryReceipt { answer ->
@@ -464,6 +462,11 @@ public class AntigravityDoorEngine(
         /** Whether [ask] goes on from where this session stands, which is known only between its turns: ask it of a
          *  session with none in flight. */
         fun continues(ask: DoorAgyAsk): Boolean = !session.needsFreshSession(ask)
+
+        fun bindReport(client: String, ids: Set<String>): ReportBinding? {
+            if (session.input?.session != client || session.pausedReadIds != ids) return null
+            return report ?: ReportBinding(client, ids).also { report = it }
+        }
 
         fun isDisposable(): Boolean = retired || session.dead
 

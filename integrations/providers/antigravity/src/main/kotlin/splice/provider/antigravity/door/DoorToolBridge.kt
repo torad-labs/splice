@@ -165,7 +165,7 @@ internal class DoorToolBridge(
 
     fun outstanding(mailbox: PromptMailbox): List<String> = registry.outstanding(mailbox)
 
-    fun onlyReads(mailbox: PromptMailbox, ids: Set<String>): Boolean = registry.onlyReads(mailbox, ids)
+    fun readBatch(mailbox: PromptMailbox): Set<String>? = registry.readBatch(mailbox)
 
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean =
         registry.matchesAll(mailbox, results)
@@ -408,9 +408,10 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     }
 
     /** A summary cannot take ownership of a partial batch or a pending action. */
-    fun onlyReads(mailbox: PromptMailbox, ids: Set<String>): Boolean = synchronized(stateLock) {
-        mailbox.desktop.toSet() == ids && pending.size == ids.size &&
-            ids.all { pending[it]?.owner === mailbox && pending[it]?.name == READ_TRANSCRIPT }
+    fun readBatch(mailbox: PromptMailbox): Set<String>? = synchronized(stateLock) {
+        if (pending.size != mailbox.desktop.size) return null
+        if (pending.values.any { it.owner !== mailbox || it.name != READ_TRANSCRIPT }) return null
+        mailbox.desktop.toSet()
     }
 
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {

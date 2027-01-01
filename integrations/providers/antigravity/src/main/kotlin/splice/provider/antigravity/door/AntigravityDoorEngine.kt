@@ -222,7 +222,7 @@ public class AntigravityDoorEngine(
         val binding = ReportBinding(client, ids)
         synchronized(poolLock) {
             val entry = sessions[ask.conversationKey] ?: return null
-            if (entry.session.input?.session != client || !entry.session.awaitsReport(ids)) return null
+            if (entry.session.input?.session != client || entry.session.pausedReadIds != ids) return null
             entry.report = binding
         }
         // A callback or a new reservation clears the binding. The compactor cannot
@@ -426,8 +426,6 @@ public class AntigravityDoorEngine(
         return true
     }
 
-    private fun mustRelease(entry: PooledSession): Boolean = retiring || entry.isDisposable()
-
     private fun release(key: String, entry: PooledSession) {
         var toWake: List<CompletableDeferred<Unit>> = emptyList()
         val toClose = synchronized(poolLock) {
@@ -436,7 +434,7 @@ public class AntigravityDoorEngine(
                 toWake = waiters.toList()
                 waiters.clear()
             }
-            if (mustRelease(entry)) {
+            if (retiring || entry.isDisposable()) {
                 if (sessions[key] === entry) sessions.remove(key)
                 entry.retired = true
                 if (entry.inFlight == 0) entry.session else null
@@ -460,8 +458,8 @@ public class AntigravityDoorEngine(
     }
 
     private class PooledSession(val session: DoorAgySession) {
-        var report: ReportBinding? = null
         // Guarded by poolLock.
+        var report: ReportBinding? = null
         var inFlight: Int = 0
         var retired: Boolean = false
 

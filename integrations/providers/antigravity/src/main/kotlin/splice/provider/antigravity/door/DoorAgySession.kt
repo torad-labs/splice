@@ -130,17 +130,15 @@ internal class DoorAgySession(
 
     /** The compactor saw the whole outstanding batch, not just one parallel result.
      * A correction can own the reader even with no HTTP response in flight. */
-    fun awaitsReport(ids: Set<String>): Boolean {
-        val pause = toolPause ?: return false
-        return bridge.onlyReads(pause.original.mailbox, ids)
-    }
+    val pausedReadIds: Set<String>?
+        get() = toolPause?.let { bridge.readBatch(it.original.mailbox) }
 
     fun sealReport(ids: Set<String>): Boolean {
         if (!mutex.tryLock()) return false
         try {
             val pause = toolPause ?: return false
             if (pause.reader() != null || journal.pendingContent() != null) return false
-            if (!awaitsReport(ids)) return false
+            if (pausedReadIds != ids) return false
             return input?.sealPaused() == true
         } finally {
             mutex.unlock()

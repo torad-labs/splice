@@ -48,6 +48,10 @@ public data class ServerKey(val identity: KeyIdentity, val lifecycle: KeyLifecyc
 
     internal val ordinary: Boolean get() = source != BROWSER_SOURCE && service == null
 
+    /** Whether this key names one of its owner's own machines (DEVICE_SOURCE): it may use every provider this gateway
+     *  serves, the ones `[server] commands` leaves out for members included. */
+    public val ownersDevice: Boolean get() = source == DEVICE_SOURCE
+
     internal fun numbered(generation: Long): ServerKey = copy(lifecycle = lifecycle.copy(generation = generation))
 
     internal fun used(now: Long): ServerKey = copy(lifecycle = lifecycle.copy(lastUsedAt = now))
@@ -81,6 +85,7 @@ public data class KeyRequest(
 ) {
     init {
         require(service == null || source == OPERATOR_SOURCE) { "only an operator can issue a service key" }
+        require(source != DEVICE_SOURCE || device != null) { "a device key names its device" }
     }
 }
 
@@ -155,6 +160,14 @@ public class ServerKeys(
         .sortedWith(compareBy({ it.createdAt }, { it.prefix }))
 
     /** Everyone who holds a key the listener would admit now: by the same rule admit() refuses one by. */
+    /** The live key of [person]'s own machine named [device], if one is held. */
+    internal fun liveDevice(person: String, device: String): ServerKey? {
+        val now = clock.millis()
+        return byHash.values.firstOrNull {
+            it.ownersDevice && it.person == person && it.device == device && it.refusalAt(now) == null
+        }
+    }
+
     public fun livePeople(): Set<String> {
         val now = clock.millis()
         return byHash.values.filter { it.ordinary && it.refusalAt(now) == null }
@@ -299,6 +312,9 @@ internal const val SIGNIN_SOURCE: String = "signin"
 internal const val BROWSER_SOURCE: String = "browser"
 
 internal const val IMPORT_SOURCE: String = "import"
+
+/** The source of a key the owner issued, on the gateway's own machine, for another machine of theirs. */
+internal const val DEVICE_SOURCE: String = "device"
 
 // why: an operator reads "last used" to find the keys nobody uses, in days; a minute of it lost to a crash changes
 // no such answer, and one write a minute is nothing to the disk.

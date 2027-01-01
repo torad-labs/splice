@@ -77,7 +77,7 @@ internal class TeamDoorRoute(
         if (notice != null) return upgradeNotice(call, key, gateway, notice)
         val held = admission.beforeDoor(call, key) ?: return
         try {
-            val routed = gateway.routed(call, voice, counting = false, access(person)) ?: return
+            val routed = gateway.routed(call, voice, counting = false, access(key, person)) ?: return
             val provider = ProviderCommand(routed.provider, routed.names)
             val withheld = withheld(call)
             val relay = object : AdmittedRelay {
@@ -101,7 +101,7 @@ internal class TeamDoorRoute(
 
     private suspend fun upgradeNotice(call: ApplicationCall, key: ServerKey, gateway: TeamGateway, notice: String) {
         val person = TurnIdentity.of(call, key).person
-        val routed = gateway.routed(call, voice, counting = false, access(person)) ?: return
+        val routed = gateway.routed(call, voice, counting = false, access(key, person)) ?: return
         val provider = ProviderCommand(routed.provider, routed.names)
         if (!upgrade.refuses(call, key, provider, notice)) {
             routed.serve(TeamTurnMeta(notice = notice, withheldHeaders = withheld(call)))
@@ -112,7 +112,7 @@ internal class TeamDoorRoute(
 
     /** A token count: no slot, but the person's allowlist holds as it does for a turn. */
     private suspend fun counted(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
-        val routed = gateway.routed(call, voice, counting = true, access(key.person)) ?: return
+        val routed = gateway.routed(call, voice, counting = true, access(key, key.person)) ?: return
         val refusal = parts.limits.access.refusal(key.person, ProviderCommand(routed.provider, routed.names))
         if (refusal != null) return voice.refuse(call, HttpStatus.FORBIDDEN, refusal)
         if (!refusesPending(call, routed)) routed.serve(TeamTurnMeta(withheldHeaders = withheld(call)))
@@ -124,7 +124,8 @@ internal class TeamDoorRoute(
         return true
     }
 
-    private fun access(person: String): TeamAccess = TeamAccess(person, served(), mayInspect(person))
+    private fun access(key: ServerKey, person: String): TeamAccess =
+        TeamAccess(person, served(key), mayInspect(person))
 
     private fun mayInspect(person: String): ProviderFilter = ProviderFilter { provider, names ->
         parts.limits.access.refusal(person, ProviderCommand(provider, names)) == null
@@ -132,15 +133,21 @@ internal class TeamDoorRoute(
 
     /** The models the person may pick: those of the providers this server serves and their allowlist lets them use. */
     private suspend fun listed(call: ApplicationCall, key: ServerKey, gateway: TeamGateway) {
-        val served = served()
+        val served = served(key)
         gateway.models(call, voice) { provider, names ->
             served(provider, names) &&
                 parts.limits.access.refusal(key.person, ProviderCommand(provider, names)) == null
         }
     }
 
-    /** The providers this server serves: those `[server] commands` names, by key or by a head that runs one. */
-    private fun served(): ProviderFilter = ProviderFilter { _, names -> names.any { it in server.commands } }
+    /** The providers this server serves [key]: those `[server] commands` names, by key or by a head that runs one.
+     *  A key for one of the owner's own machines is served every provider the gateway has, the ones kept from
+     *  `[server] commands` because they sign with the owner's own plan included: that machine is the owner's too. */
+    private fun served(key: ServerKey): ProviderFilter = if (key.ownersDevice) {
+        ProviderFilter { _, _ -> true }
+    } else {
+        ProviderFilter { _, names -> names.any { it in server.commands } }
+    }
 }
 
 private const val TEAM_DOOR_SHUT = "this server's door is not open: no provider is up to serve it"

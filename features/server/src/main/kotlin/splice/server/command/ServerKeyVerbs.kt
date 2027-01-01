@@ -12,9 +12,11 @@ import splice.daemonclient.command.VerbArgsParser
 internal class ServerKeyVerbs(private val ask: ControlAsk) {
     private val lines = ServerLines()
 
-    /** `key create --person <email> [--name <name>] [--expires <duration>] [--json]` */
+    /** `key create --person <email> [--name <name> | --device <name>] [--expires <duration>] [--json]` */
     fun create(args: List<String>): Int? {
-        val parsed = VerbArgsParser(setOf(PERSON_FLAG, NAME_FLAG, EXPIRES_FLAG), setOf(JSON_SWITCH)).parse(args)
+        val flags = setOf(PERSON_FLAG, NAME_FLAG, EXPIRES_FLAG, DEVICE_FLAG)
+        val parsed = VerbArgsParser(flags, setOf(JSON_SWITCH)).parse(args)
+            ?.takeUnless { NAME_FLAG in it.values && DEVICE_FLAG in it.values }
             ?.takeIf { it.words.isEmpty() && PERSON_FLAG in it.values } ?: return null
         val body = buildJsonObject {
             parsed.values.forEach { (flag, value) -> put(flag.removePrefix("--"), value) }
@@ -52,3 +54,4 @@ internal const val PEOPLE_PATH = "/api/server/people"
 internal const val PERSON_FLAG = "--person"
 private const val NAME_FLAG = "--name"
 private const val EXPIRES_FLAG = "--expires"
+private const val DEVICE_FLAG = "--device"

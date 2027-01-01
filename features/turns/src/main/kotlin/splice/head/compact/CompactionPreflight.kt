@@ -4,6 +4,7 @@ package splice.head.compact
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.failure.CompactionFit
+import splice.core.failure.OtherModels
 import splice.core.failure.RequestFacts
 import splice.core.model.CompactionBudget
 import splice.core.model.CompactionBudgets
@@ -29,11 +30,17 @@ internal class CompactionPreflight(private val catalog: ModelCatalog, private va
     }
 
     /** The provider may refuse a compaction admitted here. Keep the facts its refusal can use to size a retry. */
-    fun requestFacts(meta: TurnMeta, hasPriorExchange: Boolean, otherLogin: Boolean): RequestFacts = RequestFacts(
+    fun requestFacts(
+        meta: TurnMeta,
+        hasPriorExchange: Boolean,
+        otherLogin: Boolean,
+        otherModels: OtherModels?,
+    ): RequestFacts = RequestFacts(
         meta.compact,
         firstExchange = !hasPriorExchange,
         otherLogin = otherLogin,
         compactionFit = if (hasPriorExchange) fit(meta) else null,
+        otherModels = otherModels,
     )
 
     private fun fit(meta: TurnMeta): CompactionFit? {

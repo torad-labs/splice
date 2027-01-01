@@ -4,12 +4,18 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.client.ActiveHistory
+import splice.core.failure.OtherModels
 import splice.core.model.ClientWindow
 import splice.head.ModelProbe
 import splice.head.port.ProjectWitness
 
-/** The window and optional local project witness supplied by this door, never by the request body. */
-public data class DoorAdmission(public val window: Long?, public val project: ProjectWitness?)
+/** The window and optional local project witness supplied by this door, never by the request body, and the models
+ *  its caller could ask in place of the one this turn asked ([others]). */
+public data class DoorAdmission(
+    public val window: Long?,
+    public val project: ProjectWitness?,
+    public val others: OtherModels? = null,
+)
 
 /** What a door turn asks: its body, the model it names, the session it is a turn of, whether it is an auto-mode
  *  security review ([autoModeReview]), and, for a request of Claude Desktop's app mode, what the request reveals

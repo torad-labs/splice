@@ -42,6 +42,14 @@ private val HEADS = listOf(
 private val LOGINS = listOf(null, "claudex login", "claude-muse login", "splice key set OPENROUTER_API_KEY")
 private val PROVIDERS = listOf(null, "DeepSeek", "xAI", "Meta", "Anthropic", "OpenRouter")
 private val MODELS = listOf("glm-5.3", "gpt-5.6", "kimi-k2-thinking", "deepseek-v4", "claude-opus-5", "qwen3:32b")
+
+/** The other models a too-long line may name, and two whose names a line may not repeat: an address and a key-shaped
+ *  run, each with the largest window so a line that did not filter them would name them first. */
+private val ROOMS = MODELS.mapIndexed { index, model -> ModelRoom(model, (index + 1) * 200_000L) } + listOf(
+    ModelRoom("models.internal.example/llama", 4_000_000L),
+    ModelRoom("Zk3vQ9pLm2Xr7Tn4Wb8Jc6Hd1Ge5Fs0A", 3_000_000L),
+)
+
 private val ZONES = listOf(
     "America/Chicago", "UTC", "Europe/Berlin", "Asia/Tokyo", "America/New_York", "Australia/Sydney", "Asia/Kolkata",
     "America/Sao_Paulo", "Pacific/Auckland",
@@ -165,7 +173,12 @@ private fun Random.providerCause(now: Instant, said: ProviderWords?): FailureCau
     3 -> FailureCause.Provider.NeedsPayment(lift(now), nextBoolean(), said)
     4 -> FailureCause.Provider.Forbidden(said, block().takeIf { nextBoolean() })
     5 -> FailureCause.Provider.AuthRejected(pick(LoginOwner.entries), said)
-    6 -> FailureCause.Provider.TooLong(pick(listOf(null, 131_072L, 262_144L)), nextBoolean(), said)
+    6 -> FailureCause.Provider.TooLong(
+        pick(listOf(null, 131_072L, 262_144L)),
+        nextBoolean(),
+        said,
+        inputTokens = pick(listOf(null, 120_000L, 300_000L)),
+    )
     else -> providerVerdict(nextInt(6), said)
 }
 
@@ -198,7 +211,12 @@ private fun Random.decline(now: Instant): Decline = pick(
         Decline.TooLarge(pick(listOf(null, 56_623_104L, 33_554_433L, 9_000_000L)), 33_554_432L),
         Decline.HeapBusy,
         Decline.Budget(limit = pick(DOLLARS), resetsAt = now.plusSeconds(nextLong(86_400L))),
-        Decline.Preflight(pick(PreflightKind.entries), windowTokens = pick(listOf(131_072L, 262_144L))),
+        Decline.Preflight(
+            pick(PreflightKind.entries),
+            windowTokens = pick(listOf(131_072L, 262_144L)),
+            inputTokens = pick(listOf(null, 140_000L, 700_000L)),
+            otherModels = pick(listOf(emptyList(), ROOMS)),
+        ),
         Decline.Preflight(PreflightKind.COMPACT_OVERFLOW, 131_072L, CompactionFit(140_000L, 131_072L, 4_096L)),
         Decline.BadBody(readBytes = 12L, declaredBytes = pick(listOf(null, 12L, 40L))),
         Decline.ReadTimeout,
@@ -259,6 +277,7 @@ private fun Random.facts(now: Instant): LineFacts = LineFacts(
         compaction = nextInt(4) == 0,
         firstExchange = nextInt(4) == 0,
         compactionFit = CompactionFit(268_000L, 262_144L, 4_096L),
+        otherModels = pick(listOf(null, OtherModels { ROOMS })),
     ),
     now = now,
 )

@@ -327,6 +327,9 @@ has already begun. On a later prompt, `prompt is too long` tells Claude Code to 
 oversized compaction, the same words followed by `N tokens > M` tell it to drop oldest rounds and
 retry the summary, not resend the same request. Use unscaled input tokens and a retry target that
 leaves room for the summary. A first exchange has nothing to drop and keeps its own wording.
+Where the size is known, the line's second sentence says the request's tokens beside the model's
+window. On a gateway turn it then names up to three of the caller's other models that hold more than
+both, largest first, by the ids that caller's model list shows. It names none where no size is known.
 Splice does not shorten the transcript or retry the refusal itself. The one exception is agy's opening prompt
 for a chat that was just compacted and still does not fit; see [Antigravity](desktop-antigravity.md).
 

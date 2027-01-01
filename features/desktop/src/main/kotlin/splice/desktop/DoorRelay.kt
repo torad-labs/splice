@@ -41,7 +41,14 @@ internal class DoorRelay(
             JsonWire.bytes(request),
             caller.named,
             sessionWindow(caller, ask),
-            read = GatewayRead(route.askedModel(ask), ask.appWindow, request, ask.admission?.project, intent),
+            read = GatewayRead(
+                route.askedModel(ask),
+                ask.appWindow,
+                request,
+                ask.admission?.project,
+                intent,
+                ask.admission?.others,
+            ),
         )
         if (counting) return route.provider.countTokens(call, turn)
         if (intent.main) {

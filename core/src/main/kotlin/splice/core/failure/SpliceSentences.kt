@@ -97,6 +97,8 @@ internal class SpliceSentences(private val spoken: Spoken) {
 
 /** Why splice refused a request before any provider saw it. */
 internal class DeclineSentences(private val spoken: Spoken) {
+    private val tooLong = TooLongSentence(spoken)
+
     fun said(why: Decline, facts: LineFacts): Said {
         val head = facts.head
         return when (why) {
@@ -243,13 +245,13 @@ internal class DeclineSentences(private val spoken: Spoken) {
 
     private fun preflight(why: Decline.Preflight, head: String): Said {
         val window = spoken.tokens(why.windowTokens)
-        return why.compactionFit?.refusal("The model on $head holds $window tokens.") ?: Said(
-            when (why.kind) {
-                PreflightKind.COMPACTABLE -> "This prompt is too long for $head"
-                PreflightKind.COMPACT_OVERFLOW -> "This conversation is too long for $head to summarize"
-                PreflightKind.FIRST_EXCHANGE -> "This first message is too long for $head"
-            },
-            next = Next.Then("Its model holds $window tokens."),
-        )
+        why.compactionFit?.refusal("The model on $head holds $window tokens.")?.let { return it }
+        val what = when (why.kind) {
+            PreflightKind.COMPACTABLE -> "This prompt is too long for $head"
+            PreflightKind.COMPACT_OVERFLOW -> "This conversation is too long for $head to summarize"
+            PreflightKind.FIRST_EXCHANGE -> "This first message is too long for $head"
+        }
+        val size = RequestSize(why.inputTokens, estimated = true, why.windowTokens)
+        return Said(what, next = tooLong.next(what, head, size, why.otherModels))
     }
 }

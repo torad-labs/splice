@@ -228,6 +228,36 @@ class DesktopDoorWindowTest {
         }
     }
 
+    // A person whose request is too long for its model reads how far over it is and which of the door's other models
+    // hold it, by the ids the door lists, so they can pick one and send again. A smaller model is not named.
+    @Test
+    fun `a request too long for its model names the door's models that hold it`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { status(400); body(CONTEXT_EXCEEDED) })
+            val astraId = "gpt-6.3-astra"
+            val runtime = headless.chat(HeadShape(model = astraId), windows = HeadlessWindows(140_000)).runtime
+            val catalog = ModelCatalog(
+                discoveryPrefix = prefix,
+                models = listOf(
+                    ModelEntry("gpt-6.1-sol", label = "Sol", contextWindow = 400_000),
+                    ModelEntry("inkling-mini", label = "Inkling", contextWindow = 100_000),
+                    ModelEntry(astraId, label = "Astra", contextWindow = 140_000),
+                ),
+                defaultContextWindow = 200_000,
+                pinnedModel = "gpt-6.1-sol",
+            )
+            val ask = Ask(astraId, headers = emptyList(), model = "$prefix$astraId", window = 140_000, answers = 400)
+
+            val refusal = asked(tmp.resolve("long"), runtime, DesktopConfig(), TURN, ask, catalog)
+
+            val line = "[splice] This first message is too long for scripted-headless-chat. It is 150,000 tokens " +
+                "and scripted-headless-chat's model holds 140,000, so switch to " +
+                "`claude-scripted-headless-chat--oai-6.1-sol`."
+            assertTrue(line in refusal, refusal)
+            assertTrue("inkling" !in refusal && "astra" !in refusal, refusal)
+        }
+    }
+
     // door-network, decision 6: the relay to another machine's door holds Desktop's key back, so its Desktop is answered
     // there as that machine, whose terminal sessions hold the starting model's window.
     @Test
@@ -311,6 +341,8 @@ class DesktopDoorWindowTest {
         val model: String = row,
         val stream: Boolean = false,
         val window: Long = 200_000,
+        /** The status the door answers this ask with. */
+        val answers: Int = 200,
     ) {
         val body: String
             get() = """{"model":"$model","max_tokens":64,"stream":$stream,""" +
@@ -365,7 +397,7 @@ class DesktopDoorWindowTest {
                     }
                 }
                 text = response.bodyAsText()
-                assertEquals(200, response.status.value, text)
+                assertEquals(ask.answers, response.status.value, text)
             }
             text
         }
@@ -409,6 +441,11 @@ class DesktopDoorWindowTest {
     }
 }
 
+/** OpenAI's refusal of a request past its model's window, which states the window and what the request asked of it. */
+private const val CONTEXT_EXCEEDED =
+    """{"error":{"message":"This model's maximum context length is 140000 tokens. However, you requested 182000 """ +
+        """tokens (150000 in the messages, 32000 in the completion).","type":"invalid_request_error",""" +
+        """"param":"messages","code":"context_length_exceeded"}}"""
 private const val TURN = "/door/v1/messages"
 private const val COUNT = "/door/v1/messages/count_tokens"
 private const val MODELS = "/door/v1/models"

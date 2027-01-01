@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.util.AttributeKey
 import kotlinx.serialization.json.JsonObject
+import splice.core.failure.OtherModels
 import splice.core.model.ClientWindow
 import splice.head.hold.ClientWallHeader
 import splice.head.port.ProjectWitness
@@ -58,13 +59,17 @@ public class GatewayTurn(
  *
  *  [request] is the turn's body as the JSON object it was written from. The head decodes that object rather than
  *  parsing the same bytes again, which kept a second copy of every history string alive for the whole turn. Null
- *  where the gateway handed bytes alone. */
+ *  where the gateway handed bytes alone.
+ *
+ *  [otherModels] are the models the gateway's caller could ask in place of this one, which the line of a request too
+ *  long for this model names. Null where the gateway lists none. */
 public data class GatewayRead(
     val asked: String? = null,
     val window: ClientWindow? = null,
     val request: JsonObject? = null,
     val project: ProjectWitness? = null,
     val intent: GatewayIntent? = null,
+    val otherModels: OtherModels? = null,
 )
 
 /** What the authenticated listener in front of the gateway says of a turn: the server its person prefers, the id it named

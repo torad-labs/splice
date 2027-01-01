@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.failure.ModelRoom
+import splice.core.failure.OtherModels
 import splice.core.model.ClientWindow
 import splice.core.model.CompactionReserve
 import splice.core.model.CompactionReserveDefaults
@@ -255,6 +257,66 @@ class ProviderRuntimeTest {
             post(runtime, GatewayTurn(asking(""","sampling_seed":7""").toByteArray(), "claude", null))
             post(runtime, GatewayTurn(asking(""","sampling_seed":7,"tone":"dry"""").toByteArray(), "claude", null))
             assertEquals(mapOf("sampling_seed" to 2L, "tone" to 1L), runtime.health().leftOutFields)
+        }
+    }
+
+    // A person whose prompt is too long for its model reads how large it is beside what the model holds, and which of
+    // the gateway's other models hold more, so they can switch and send again. What the line can say follows what the
+    // provider stated; a smaller model, and a name a line may not repeat, are never named.
+    @Test
+    fun `a prompt too long for its model says the sizes its provider stated and the gateway's larger models`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            val refusals = listOf(
+                "This model's maximum context length is 140000 tokens. However, you requested 182000 tokens " +
+                    "(150000 in the messages, 32000 in the completion).",
+                "This model's maximum context length is 140000 tokens.",
+                "Your input exceeds the context window of this model.",
+            )
+            provider.script(
+                *refusals.map { said ->
+                    reply {
+                        status(400)
+                        body(
+                            """{"error":{"message":"$said","type":"invalid_request_error",""" +
+                                """"param":"messages","code":"context_length_exceeded"}}""",
+                        )
+                    }
+                }.toTypedArray(),
+            )
+            val runtime = headless.chat(windows = HeadlessWindows(140_000)).runtime
+            val others = OtherModels {
+                listOf(
+                    ModelRoom("gpt-6.1-sol", 400_000),
+                    ModelRoom("inkling-mini", 100_000),
+                    ModelRoom("models.internal.example/llama", 4_000_000),
+                    ModelRoom("gem-4-pro", 1_048_576),
+                )
+            }
+            val asked: suspend (String) -> Answer = { last ->
+                val text = """{"model":"claude-scripted-headless-chat--scripted-model","max_tokens":64,""" +
+                    """"stream":false,"messages":[{"role":"user","content":"seed"},""" +
+                    """{"role":"assistant","content":"answered"},{"role":"user","content":"$last"}]}"""
+                post(runtime, GatewayTurn(text.toByteArray(), "claude", null, read = GatewayRead(otherModels = others)))
+            }
+            val what = "[splice] This prompt is too long for scripted-headless-chat."
+
+            val both = asked("both sizes")
+            val window = asked("the window alone")
+            val neither = asked("no size")
+
+            listOf(both, window, neither).forEach { assertEquals(400, it.status, it.text) }
+            assertTrue(
+                "$what It is 150,000 tokens and scripted-headless-chat's model holds 140,000, so switch to " +
+                    "`gem-4-pro` or `gpt-6.1-sol`.\"" in both.text,
+                both.text,
+            )
+            assertTrue(
+                "$what Its model holds 140,000 tokens, and `gem-4-pro` and `gpt-6.1-sol` hold more.\"" in window.text,
+                window.text,
+            )
+            assertTrue("$what\"" in neither.text, "no size is known, so no model is said to hold it: ${neither.text}")
         }
     }
 

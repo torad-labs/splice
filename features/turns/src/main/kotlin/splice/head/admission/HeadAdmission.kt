@@ -283,7 +283,9 @@ internal class HeadAdmission(
         admitted.retainRequest()
         val meta = prepared.built.meta
         val otherLogin = hasOtherLogin(meta.route.relay.door)
-        val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
+        val otherModels = GatewayTurns.of(call)?.read?.otherModels
+        val request =
+            admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin, otherModels)
         val session = resendSession(call, meta.scope.sessionId)
         val voice = resends.voiceOf(driver.voice, session, prepared.resendHash, request)
         val leftOut = deps.seams.reports.leftOut

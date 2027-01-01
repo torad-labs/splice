@@ -220,7 +220,8 @@ class ReadOnceThroughHeadsTest {
             val answer = local.client.send(ClientRequest(extra = Json.parseToJsonElement(LATER_EXCHANGE).jsonObject))
 
             assertLine(answer, "This prompt is too long for")
-            assertLine(answer, "holds 4,096 tokens")
+            // The runtime states both sizes, so the line does too: it said the window alone before.
+            assertLine(answer, "It is 4,608 tokens and scripted-local's model holds 4,096.")
         }
     }
 
@@ -237,7 +238,7 @@ class ReadOnceThroughHeadsTest {
                 assertEquals(400, answer.status)
                 assertEquals("false", answer.shouldRetry)
                 val line = lineOf(answer)
-                assertTrue("to summarize. Its model holds 4,096 tokens." in line, line)
+                assertTrue("to summarize. It is 4,608 tokens and scripted-local's model holds 4,096." in line, line)
                 assertFalse("prompt is too long" in line, line)
             }
         }
@@ -261,7 +262,11 @@ class ReadOnceThroughHeadsTest {
 
             val ordinary = client.send(ClientRequest(extra = Json.parseToJsonElement(LATER_EXCHANGE).jsonObject))
             assertEquals(400, ordinary.status)
-            assertLine(ordinary, "Its model holds 131,072 tokens.")
+            // 99,074 tokens of messages fit the window; DeepSeek refused them with the 32,000 its answer asked for.
+            assertLine(
+                ordinary,
+                "It is 99,074 tokens, and scripted-anthropic's model holds 131,072 including its answer.",
+            )
 
             val compact = client.send(ClientRequest(maxTokens = 16_000, extra = COMPACTION_TURN))
             assertEquals(400, compact.status)

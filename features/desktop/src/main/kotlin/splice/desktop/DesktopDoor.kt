@@ -52,6 +52,7 @@ public class DesktopDoor(
     private val routing = DoorRouting()
     private val toProvider = DoorRelay(clock, sessionSpeeds)
     private val windows = DoorAppWindows(desktop)
+    private val others = DoorOtherModels(desktop)
     private val discovery = GatewayDiscovery()
     private val gatewayModels = GatewayModels()
     private val projects = DoorProjects(UserHome.dir())
@@ -136,7 +137,7 @@ public class DesktopDoor(
         val cli = if (local && intent.main) projects.session(headers, ask) else null
         if (helperStep(call, caller, ask, cli)) return
         val project = cli?.let { projects.witness(call, caller, it) }
-        val admission = DoorAdmission(caller.window(lineup), project)
+        val admission = DoorAdmission(caller.window(lineup), project, others.of(caller, lineup, route))
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         if (intent.main) routing.remember(caller.owner, ask, route)
         toProvider.send(call, caller, route, resolved, counting, intent)

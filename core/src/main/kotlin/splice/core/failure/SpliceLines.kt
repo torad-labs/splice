@@ -18,6 +18,8 @@ public data class RequestFacts(
     val repeated: Boolean = false,
     val otherLogin: Boolean = false,
     val compactionFit: CompactionFit? = null,
+    /** The models the request's caller could ask instead, which a line that says it is too long names. */
+    val otherModels: OtherModels? = null,
 ) {
     internal fun shorterCompaction(): CompactionFit? = compactionFit?.takeIf { compaction && !firstExchange }
 }

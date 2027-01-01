@@ -236,10 +236,11 @@ class HeadServerPreflightTest {
         }
     }
 
-    /** The refusal says what is too long for claudex and how many tokens its model [holds]: a person reads the model's
-     *  window, not the estimate the preflight measured (failure-handling slice 2). */
-    private fun assertTooLong(message: String, what: String, holds: String) {
-        assertTrue("[splice] $what Its model holds $holds tokens." in message, message)
+    /** The refusal says what is too long for claudex, then [sizes]: the input the preflight measured beside the
+     *  window its model holds. It said the window alone until a person asked to read both, to see how far over a
+     *  request is before choosing another model. */
+    private fun assertTooLong(message: String, what: String, sizes: String) {
+        assertTrue("[splice] $what $sizes" in message, message)
     }
 
     internal fun recorded(root: Path): String {
@@ -302,7 +303,12 @@ class HeadServerPreflightTest {
             assertEquals(400, ordinary.status.value, "measured growth exceeds W−R before SSE")
             assertEquals("false", ordinary.headers["x-should-retry"])
             val refusal = ordinary.bodyAsText()
-            assertTooLong(refusal, "This prompt is too long for claudex.", "272,000")
+            // Under the window, and refused for the room the answer needs: the line says the window holds both.
+            assertTooLong(
+                refusal,
+                "This prompt is too long for claudex.",
+                "It is about 250,101 tokens, and claudex's model holds 272,000 including its answer.",
+            )
             val compact = compact(client, server.port, previous, "summary")
             assertEquals(200, compact.status.value, "an unmeasured compact reaches the provider")
             assertTrue("event: message_stop" in compact.bodyAsText())
@@ -397,7 +403,11 @@ class HeadServerPreflightTest {
             val oversized = ask(grown, "continue")
             assertEquals(400, oversized.status.value, "measured input alone exceeds W")
             val firstRefusal = oversized.bodyAsText()
-            assertTooLong(firstRefusal, "This first message is too long for claudex.", "872,000")
+            assertTooLong(
+                firstRefusal,
+                "This first message is too long for claudex.",
+                "It is about 873,000 tokens and claudex's model holds 872,000.",
+            )
             assertEquals(2, upstream.upstreamBodies.size)
             assertTrue("compaction-preflight-first-exchange" in recorded(root))
         }

@@ -24,13 +24,7 @@ internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
     @ValueSource(booleans = [false, true])
     fun `a force precedes the callback and the next invocation gets its instructions in order`(updated: Boolean) =
         chat { desktop, agy ->
-            val tools = buildJsonArray {
-                addJsonObject {
-                    put("name", "get_marker")
-                    put("description", "Read a marker")
-                    putJsonObject("input_schema") { put("type", "object") }
-                }
-            }
+            val tools = markerTool()
             val opening = buildJsonArray {
                 addJsonObject { put("role", "user"); put("content", "Read the marker once and return it.") }
                 addJsonObject { put("role", "system"); put("content", "Private project.") }
@@ -106,6 +100,14 @@ internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
                 agy.ends(2, 1)
                 assertEquals("Confirmed", nextReply.rest())
                 agy.assertSingleOwner()
+            }
+        }
+
+    private fun markerTool() = buildJsonArray {
+            addJsonObject {
+                put("name", "get_marker")
+                put("description", "Read a marker")
+                putJsonObject("input_schema") { put("type", "object") }
             }
         }
 

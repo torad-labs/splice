@@ -42,6 +42,22 @@ internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
         }
 
     @Test
+    fun `a quota warning cannot confirm that Gemini read a phone correction`() = chat { desktop, agy ->
+        val request = listOf("Wait for both reviews")
+        val reply = desktop.send(request)
+        assertEquals(request, agy.given(0))
+        val phone = SignedPhone(tempDir, desktop.gemini)
+        phone.hand("next")
+        phone.hand("now")
+        assertEquals(listOf(phone.text), agy.given(1))
+        agy.says(1, 0, SPENT)
+        agy.ends(1, 1)
+        assertEquals("", reply.rest())
+        phone.unconfirmed()
+        assertTrue("38m25s" in reply.failure, reply.failure)
+    }
+
+    @Test
     fun `a split warning is still a limit`() = chat { desktop, agy ->
         val reply = desktop.send(listOf("Check my build"))
         agy.says(0, 0, SPENT.take(10))

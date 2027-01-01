@@ -55,9 +55,9 @@ internal class Spoken(private val time: LocalTimeText) {
 
     fun count(n: Long, unit: String): String = if (n == 1L) "1 $unit" else "$n ${unit}s"
 
-    /** Names as a sentence lists them: "A", "A and B", "A, B and C". */
-    fun list(names: List<String>): String =
-        if (names.size < 2) names.joinToString("") else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    /** Names as a sentence lists them: "A", "A and B", "A, B and C", or with [last] in place of "and". */
+    fun list(names: List<String>, last: String = "and"): String =
+        if (names.size < 2) names.joinToString("") else names.dropLast(1).joinToString(", ") + " $last " + names.last()
 
     /** Request fields as a line names them, at most [most]: "`a` and `b`", "`a`, `b`, `c` and more". */
     fun fields(names: List<String>, most: Int): String {

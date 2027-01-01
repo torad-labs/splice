@@ -14,6 +14,8 @@ private const val AFTER_MONITOR_STOP =
 
 /** The fourteen leaves a provider reports. [ongoing]: the line opens a recovery, said as it happens. */
 internal class ProviderSentences(private val spoken: Spoken, private val holds: HoldSentences) {
+    private val tooLong = TooLongSentence(spoken)
+
     fun said(cause: FailureCause.Provider, at: Position, facts: LineFacts, ongoing: Boolean): Said = when (cause) {
         is FailureCause.Provider.Limited -> limited(cause, facts.head, ongoing)
         is FailureCause.Provider.NeedsPayment -> holds.credit(cause, facts, THEN_SEND_AGAIN)
@@ -112,8 +114,8 @@ internal class ProviderSentences(private val spoken: Spoken, private val holds: 
                 "The answer filled $head's context window before it finished, so the prompt is too long to continue"
             else -> "This prompt is too long for $head"
         }
-        val holds = cause.limitTokens?.let { Next.Then("Its model holds ${spoken.tokens(it)} tokens.") }
-        return Said(what, next = holds ?: Next.None)
+        val size = RequestSize(cause.inputTokens, estimated = false, cause.limitTokens)
+        return Said(what, next = tooLong.next(what, head, size, facts.request.otherModels?.rooms().orEmpty()))
     }
 
     /** A login the provider refused: a key a team's credential command renewed (custom-provider, cp-credential), or a

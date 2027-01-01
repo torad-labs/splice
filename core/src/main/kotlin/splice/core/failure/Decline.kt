@@ -28,11 +28,14 @@ public sealed class Decline {
     public data class Budget(val limit: String, val resetsAt: Instant) : Decline()
 
     /** The compaction preflight's size bound refused the request before sending it, against the model's window of
-     *  [windowTokens]. */
+     *  [windowTokens]. [inputTokens] is the input it measured, and [otherModels] the models the caller could ask
+     *  instead; both empty where the site has neither. */
     public data class Preflight(
         val kind: PreflightKind,
         val windowTokens: Long,
         val compactionFit: CompactionFit? = null,
+        val inputTokens: Long? = null,
+        val otherModels: List<ModelRoom> = emptyList(),
     ) : Decline()
 
     /** The body could not be read whole or parsed. */

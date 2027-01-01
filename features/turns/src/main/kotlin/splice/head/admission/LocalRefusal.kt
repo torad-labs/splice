@@ -175,7 +175,9 @@ internal class PreDriveRefusals(
         } else {
             null
         }
-        val cause = FailureCause.Splice.Declined(Decline.Preflight(kind, refused.windowTokens, fit))
+        val others = GatewayTurns.of(call)?.read?.otherModels?.rooms().orEmpty()
+        val why = Decline.Preflight(kind, refused.windowTokens, fit, refused.inputTokens, others)
+        val cause = FailureCause.Splice.Declined(why)
         // The trace says what the client reads; the log and the perf row keep the bound's own numbers.
         trace?.failureSentence(responses.lineOf(cause).sentence)
         driver.recordLocalRefusal(

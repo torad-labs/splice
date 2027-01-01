@@ -92,6 +92,7 @@ public class AntigravityDoorEngine(
     private val started: AgentStarted = AgentStarted {},
     private val limitWaits: List<Duration> = doorLimitWaits,
 ) : AutoCloseable {
+    private val summaries = DoorSummary()
     private val poolLock = Any()
     private val receipts = DoorReceiptRecovery(resumeDir)
     private val sessions = LinkedHashMap<String, PooledSession>()
@@ -179,11 +180,11 @@ public class AntigravityDoorEngine(
             )
         return holdResponse {
             when {
-                DoorSummary.matches(turn, ask) -> {
+                summaries.matches(turn, ask) -> {
                     val summary = ask.copy(tools = emptyList())
                     val owner = reserveSummary(turn, ask, summary)
                     when (owner) {
-                        null -> serveAuxiliary(DoorSummary.cold(request, summary), respond)
+                        null -> serveAuxiliary(summaries.cold(request, summary), respond)
                         else -> drive(owner, summary, respond)
                     }
                 }

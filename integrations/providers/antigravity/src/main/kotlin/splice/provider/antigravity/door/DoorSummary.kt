@@ -4,15 +4,15 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
+private const val START = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
+private const val END = " a <summary> block. " +
+    "Tool calls will be rejected and you will fail the task."
+private const val MENU = "\n<available_skills>\n"
+private const val CLOSE = "\n</available_skills>"
+
 /** Only the explicit Desktop summarizer can finish an idle conversation. The ordinary
  * compaction classifier also recognizes quotes, other templates and system instructions. */
-internal object DoorSummary {
-    private const val START = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
-    private const val END = " a <summary> block. " +
-        "Tool calls will be rejected and you will fail the task."
-    private const val MENU = "\n<available_skills>\n"
-    private const val CLOSE = "\n</available_skills>"
-
+internal class DoorSummary {
     fun matches(turn: DoorTurnScope, ask: DoorAgyAsk): Boolean {
         if (!turn.compaction || !turn.desktopInput) return false
         if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false

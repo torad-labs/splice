@@ -3,6 +3,7 @@ package splice.provider.antigravity.door
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.client.COMPACT_SUMMARY_OPENING
 import splice.core.util.JsonScalars
 
 private const val DOOR_SUMMARY_START = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
@@ -19,6 +20,29 @@ internal class DoorSummary {
         if (turn.auxiliary || turn.sessionHint.isNullOrBlank()) return false
         return matchesInput(conversation)
     }
+
+    /** A summary is speculative until Desktop places its body at the active boundary.
+     * Bind only its digest, never archive the text or search tool results for a quote. */
+    fun generated(answer: String): String? {
+        val body = answer.substringAfterLast("<summary>", "").substringBefore("</summary>", "")
+        return digest(body)
+    }
+
+    fun adopted(first: JsonObject?): String? {
+        if (JsonScalars.str(first, ASK_ROLE) != ASK_USER) return null
+        val content = first?.get(ASK_CONTENT)
+        val opening = when (content) {
+            is JsonArray -> text(content.firstOrNull() as? JsonObject)
+            else -> JsonScalars.strIfString(content)
+        }
+        if (!opening.startsWith(COMPACT_SUMMARY_OPENING)) return null
+        val body = opening.substringAfter("\nSummary:\n", "")
+            .substringBeforeLast("\n\nIf you need specific details from before compaction")
+        return digest(body)
+    }
+
+    private fun digest(body: String): String? =
+        body.trim().takeIf { it.isNotEmpty() }?.let { DoorDigests().of(listOf(it)) }
 
     private fun matchesInput(conversation: DoorConversation): Boolean {
         val input = conversation.input
@@ -89,3 +113,7 @@ internal data class SummaryOwner(
     val effort: String?,
     val tools: List<AnthropicToolDef>,
 )
+
+internal fun interface SummaryReceipt {
+    operator fun invoke(answer: String)
+}

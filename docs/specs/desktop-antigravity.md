@@ -54,6 +54,13 @@ Both summary paths expose only the internal message reader through MCP. Ordinary
 turns retain the full tool catalog and Project instructions. A warm session avoids
 replaying the prefix. Google determines whether it counts as a cache hit.
 
+A Project compaction can include the pending transcript results. Its summary alone
+does not settle the tool callback. Splice keeps a digest on the paused owner for
+that exact batch of reads. When the same Desktop session opens a new conversation
+with that summary, Splice closes the superseded reader before starting the next
+prompt. The continuation may retain the tool exchange. A separate callback,
+queued input, or a correction keeps its original owner.
+
 After compaction, DoorConversation separates speakers from environment entries once. User blocks
 and tool results supply the input. An assistant prefix requests continuation. Only these speakers
 contribute to the dialogue identity. Notes before or after the current input go through the system

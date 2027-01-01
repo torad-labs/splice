@@ -165,6 +165,8 @@ internal class DoorToolBridge(
 
     fun outstanding(mailbox: PromptMailbox): List<String> = registry.outstanding(mailbox)
 
+    fun onlyReads(mailbox: PromptMailbox, ids: Set<String>): Boolean = registry.onlyReads(mailbox, ids)
+
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean =
         registry.matchesAll(mailbox, results)
 
@@ -384,7 +386,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     ): Boolean = synchronized(stateLock) {
         val prompt = activePrompt?.takeIf { it.open }
         if (closed || prompt == null) return@synchronized false
-        pending[id] = PendingCall(prompt, future)
+        pending[id] = PendingCall(prompt, future, name)
         // A parallel call may sit in the mailbox while Desktop adds instructions for the next
         // invocation. Until the outstanding result is released, calls still belong to the old batch.
         val confirmed = hook.complete || prompt.desktop.isNotEmpty()
@@ -403,6 +405,12 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
 
     fun outstanding(mailbox: PromptMailbox): List<String> = synchronized(stateLock) {
         mailbox.desktop.toList()
+    }
+
+    /** A summary cannot take ownership of a partial batch or a pending action. */
+    fun onlyReads(mailbox: PromptMailbox, ids: Set<String>): Boolean = synchronized(stateLock) {
+        mailbox.desktop.toSet() == ids && pending.size == ids.size &&
+            ids.all { pending[it]?.owner === mailbox && pending[it]?.name == READ_TRANSCRIPT }
     }
 
     fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {
@@ -543,6 +551,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     private data class PendingCall(
         val owner: PromptMailbox,
         val future: CompletableFuture<BridgedToolResult>,
+        val name: String,
     )
 }
 

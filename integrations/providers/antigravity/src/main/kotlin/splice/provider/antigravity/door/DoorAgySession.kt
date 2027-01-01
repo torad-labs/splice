@@ -41,6 +41,7 @@ internal class DoorAgySession(
     receipts: DoorReceiptRecovery = DoorReceiptRecovery(resumeDir),
     started: AgentStarted = AgentStarted {},
     limitWaits: List<Duration> = doorLimitWaits,
+    private val onSummary: SummaryReceipt? = null,
 ) : AutoCloseable {
     private val mutex = Mutex()
     private var journal = DoorToolJournal(resumeDir, receipts)
@@ -126,6 +127,25 @@ internal class DoorAgySession(
     val awaitingTool: Boolean
         get() = toolPause != null ||
             state.snapshot().activePrompt?.let { bridge.outstanding(it.mailbox).isNotEmpty() } == true
+
+    /** The compactor saw the whole outstanding batch, not just one parallel result.
+     * A correction can own the reader even with no HTTP response in flight. */
+    fun awaitsReport(ids: Set<String>): Boolean {
+        val pause = toolPause ?: return false
+        return bridge.onlyReads(pause.original.mailbox, ids)
+    }
+
+    fun sealReport(ids: Set<String>): Boolean {
+        if (!mutex.tryLock()) return false
+        try {
+            val pause = toolPause ?: return false
+            if (pause.reader() != null || journal.pendingContent() != null) return false
+            if (!awaitsReport(ids)) return false
+            return input?.sealPaused() == true
+        } finally {
+            mutex.unlock()
+        }
+    }
 
     private fun abandoned(mailbox: PromptMailbox) {
         // Retire off the MCP handler thread. Closing the server also stops that handler's executor.
@@ -331,6 +351,7 @@ internal class DoorAgySession(
         val settled = state.settle(outcome, ask, driver.active, driver.answer)
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
+            if (!settled.interrupted) onSummary?.invoke(driver.answer)
             if (summaryClient != null) return settled
             completed = ask.summaryOwner()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.

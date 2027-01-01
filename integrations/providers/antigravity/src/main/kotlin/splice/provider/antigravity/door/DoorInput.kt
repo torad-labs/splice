@@ -77,6 +77,14 @@ public class DoorInput internal constructor(internal val session: String) {
         id in pending || submitted?.id == id
     }
 
+    /** An offer can still hold this port after leaving the engine lock. Close admission
+     * atomically only if the paused generation has no pending or claimed correction. */
+    internal fun sealPaused(): Boolean = synchronized(lock) {
+        if (!open || generation != pausedTurn || pending.isNotEmpty() || submitted != null) return false
+        open = false
+        true
+    }
+
     internal fun interrupt(): CompletableDeferred<Unit> = synchronized(lock) { wake }
 
     internal suspend fun awaitForce(returning: CompletableDeferred<Unit>): Boolean = select {

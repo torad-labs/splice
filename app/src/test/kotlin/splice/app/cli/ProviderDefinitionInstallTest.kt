@@ -4,19 +4,54 @@
 package splice.app.cli
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.AddWiring
+import splice.core.GATEWAY_VERSION
 import splice.core.testing.TestPorts
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 class ProviderDefinitionInstallTest {
+
+    @Test
+    fun `install restarts a live daemon even when its first health probe is not ready`(@TempDir tmp: Path) {
+        val probes = AtomicInteger()
+        val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        http.createContext("/health") { exchange ->
+            val ready = probes.incrementAndGet() > 1
+            val body = if (ready) """{"version":"$GATEWAY_VERSION"}""" else "starting"
+            val bytes = body.toByteArray()
+            exchange.sendResponseHeaders(if (ready) 200 else 503, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        http.start()
+        try {
+            val file = Files.writeString(tmp.resolve("team.toml"), provider("team") + head("team", "team"))
+            val env = mapOf(
+                "HOME" to tmp.toString(),
+                "SPLICE_CONFIG" to tmp.resolve("splice.toml").toString(),
+                "SPLICE_CONTROL_PORT" to http.address.port.toString(),
+            )
+            val restarts = AtomicInteger()
+            val command = AddWiring.add(restart = DaemonRestart { restarts.incrementAndGet() == 1 })
+            val added = runBlocking { command.add(listOf("provider", file.toString()), EnvReader(env::get)) }
+            assertTrue(added)
+            assertEquals(1, restarts.get(), "saving the definition alone leaves the old daemon serving")
+        } finally {
+            http.stop(0)
+        }
+    }
 
     @Test
     fun `a head with no port never gets the port another head of the definition names`(@TempDir tmp: Path) {

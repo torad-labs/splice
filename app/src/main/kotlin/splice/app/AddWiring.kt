@@ -15,6 +15,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonRestart
 import splice.diagnostics.probe.LocalProbeInputs
@@ -36,6 +37,12 @@ import splice.upstream.transport.JdkLocalHttp
 internal object AddWiring {
     private val output = TerminalOutput(::println)
     private val errors = TerminalOutput(System.err::println)
+    private val health = DaemonHealth()
+
+    // A newly bound daemon can miss its first /health deadline. Calling it absent would
+    // save the provider but leave the old topology running. Only wait for a bound listener.
+    private const val READY_POLLS = 4
+    private const val READY_INTERVAL_MS = 250L
 
     /** [restart] is the plain `splice restart` unless a caller owns the restart itself: setup adds its
      *  ticked providers and restarts once at the end. [doctor] is the checkup the add ends on, which setup runs once
@@ -56,7 +63,9 @@ internal object AddWiring {
                 ).run(LoginAttempt(key, provider)) is SignInResult.SignedIn
             },
             restart = restart,
-            daemonUp = DaemonUpProbe(DaemonHealth()::daemonUp),
+            daemonUp = DaemonUpProbe { port ->
+                health.waitForBoundDaemon(port, health.cliVersion(), READY_POLLS, READY_INTERVAL_MS) == BoundDaemon.Up
+            },
             prompt = ConsolePrompter(),
             liveTurn = liveTurn(),
             doctor = doctor,

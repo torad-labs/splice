@@ -46,12 +46,9 @@ internal class DoorSummary {
 
 /** Receipt for the last successful final answer only. No pending tool, cancellation,
  * changed capability or other Desktop session can donate its conversation. */
-internal class SummaryOwner(ask: DoorAgyAsk) {
-    private val client = ask.clientSession
-    private val model = ask.model
-    private val effort = ask.effort
-    private val tools = ask.tools
-
-    fun matches(session: String?, ask: DoorAgyAsk): Boolean =
-        client != null && client == session && model == ask.model && effort == ask.effort && tools == ask.tools
-}
+internal data class SummaryOwner(
+    val client: String,
+    val model: String,
+    val effort: String?,
+    val tools: List<AnthropicToolDef>,
+)

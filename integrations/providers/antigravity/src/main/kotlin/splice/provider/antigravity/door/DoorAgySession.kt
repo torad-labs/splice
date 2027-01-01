@@ -65,7 +65,8 @@ internal class DoorAgySession(
     fun reserveSummary(client: String?, ask: DoorAgyAsk, summary: DoorAgyAsk): Boolean {
         val snapshot = state.snapshot()
         if (snapshot.session == null || snapshot.activePrompt != null) return false
-        if (snapshot.ended || completed?.matches(client, ask) != true) return false
+        if (snapshot.ended || client == null) return false
+        if (completed != ask.summaryOwner(client)) return false
         if (!ask.transcript.continues(snapshot.heard)) return false
         reserved(summary)
         summaryClient = client
@@ -331,7 +332,7 @@ internal class DoorAgySession(
         if (settled is DoorAgyTurnResult.Completed && settled.finalAnswer) {
             journal.settled()
             if (summaryClient != null) return settled
-            completed = SummaryOwner(ask)
+            completed = ask.summaryOwner()
             // Live documentation may have changed. A tool callback cannot redefine the opening contract.
             val documented = ask.tools.takeIf { sameTools(ask) }
             resume.completed(ask.conversationKey, state.snapshot().heard, activeSession.id, documented)

@@ -49,27 +49,30 @@ internal class AddCommand(
     /** custom-provider (cp-install): `splice add provider <file|url>`, a team's published definition. */
     private val definitions = AddProviderCommand(output, errors, ports, bindable)
 
-    suspend fun add(args: List<String>, env: EnvReader): Boolean =
-        if (args.firstOrNull() == PROVIDER_WORD) definitions.add(args.drop(1), env) else profile(args, env)
-
-    /** `splice add <profile>`: a provider from one of splice's own profiles. */
-    private suspend fun profile(args: List<String>, env: EnvReader): Boolean {
-        val parsed = AddArgParser().parse(args) ?: return AddArgParser().usage(output)
-        val candidate = prepare.candidate(parsed, env) ?: return false
-        return added(candidate, env)
+    suspend fun add(args: List<String>, env: EnvReader): Boolean {
+        if (args.firstOrNull() == PROVIDER_WORD) return definitions.add(args.drop(1), env)
+        val fitted = saveProfile(args, env) ?: return false
+        val options = fitted.args.options
+        val live = options.live ||
+            (!options.yes && confirm("Run one short live turn on '${fitted.key}' through splice now?", false))
+        return finish(fitted, env, live)
     }
 
-    private suspend fun added(candidate: AddCandidate, env: EnvReader): Boolean {
+    /** Setup batches these saves before one activation, even when no daemon is ready yet. */
+    suspend fun saveProfile(args: List<String>, env: EnvReader): AddCandidate? {
+        val parser = AddArgParser()
+        val parsed = parser.parse(args)
+        if (parsed == null) {
+            parser.usage(output)
+            return null
+        }
+        val candidate = prepare.candidate(parsed, env) ?: return null
         output.line("$BOLD${candidate.resolved.origin}$RESET$DIM: provider '${candidate.key}'$RESET")
         val authed = authenticate(candidate, env)
         val fitted = if (authed) checks.adoptUndeclaredWindows(candidate, AddProfiles(), env) else candidate
         val ok = authed && verified(fitted, env) && save(fitted, env)
         if (!ok) output.line("${YELLOW}nothing written$RESET: ${fitted.file.path} is unchanged")
-        if (!ok) return false
-        val options = fitted.args.options
-        val live = options.live ||
-            (!options.yes && confirm("Run one short live turn on '${fitted.key}' through splice now?", false))
-        return finish(fitted, env, live)
+        return fitted.takeIf { ok }
     }
 
     private suspend fun authenticate(c: AddCandidate, env: EnvReader): Boolean {

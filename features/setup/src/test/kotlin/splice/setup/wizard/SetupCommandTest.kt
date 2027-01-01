@@ -581,6 +581,22 @@ class SetupCommandTest {
         }
 
         @Test
+        fun `a single saved profile receives the final setup restart`() {
+            val events = mutableListOf<String>()
+            val heads = SetupHeads(
+                AddProfiles(),
+                SetupPrompts(TestHost.err),
+                ProfileAdd { name -> events.add("save $name") },
+                DaemonRestart { events.add("restart") },
+                TestHost.env,
+                TestHost.err,
+            )
+            val plans = runBlocking { heads.addAll(listOf("codex")) }
+            assertEquals(listOf("save codex", "restart"), events)
+            assertEquals(AddedPlans(listOf("codex"), restarted = true), plans)
+        }
+
+        @Test
         fun `daemon restarts at most once after adding heads`(@TempDir home: Path) {
             var restarts = 0
             withHome(home) {

@@ -59,6 +59,7 @@ class AddCommandTest {
         http: AddHttp,
         login: Boolean = true,
         daemonUp: Boolean = false,
+        status: AddDaemonStatus = AddDaemonStatus { if (daemonUp) BoundDaemon.Up else BoundDaemon.Free },
         during: DuringLogin = DuringLogin.NOTHING,
         answers: Map<String, ArrayDeque<String>> = emptyMap(),
     ) = AddCommand(
@@ -82,7 +83,7 @@ class AddCommandTest {
                 restarted += 1
                 restartOk
             },
-            daemonStatus = { if (daemonUp) BoundDaemon.Up else BoundDaemon.Free },
+            daemonStatus = status,
             prompt = { question, default -> answers[question]?.removeFirstOrNull()?.ifEmpty { default } ?: default },
             liveTurn = { provider, model, _ ->
                 liveSent += provider to model
@@ -120,6 +121,20 @@ class AddCommandTest {
         "GET http://localhost:1/v1" to "{}",
         "GET http://localhost:1/v1/models" to """{"data":[{"id":"m"},{"id":"other"}]}""",
     )
+
+    @Test
+    fun `setup saves a profile without probing or restarting the daemon`(@TempDir home: Path) =
+        UserHome.within(home) {
+            Files.createDirectories(config().parent)
+            Files.writeString(config(), "")
+            val args = listOf("api-key", "--name", "fw", "--base-url", "http://localhost:1/v1", "--model", "m:1000")
+            val setup = command(http(fwRoutes), status = { error("setup owns activation") })
+            val saved = runBlocking { setup.saveProfile(args + "--yes", env) }
+            assertEquals("fw", saved?.key)
+            assertEquals(setOf("fw"), TopologyLoader.parse(Files.readString(config())).providers.keys)
+            assertEquals(0, restarted)
+            assertEquals(0, doctored)
+        }
 
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
     @Test

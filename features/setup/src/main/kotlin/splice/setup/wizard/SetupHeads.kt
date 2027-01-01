@@ -47,7 +47,7 @@ internal fun interface ModelPicker {
     ): MultiSelectOutcome<String>
 }
 
-/** One splice add profile --yes call; production is AddCommand with a no-op restart. */
+/** Save one selected profile. Setup owns the restart after the last save. */
 internal fun interface ProfileAdd {
     suspend operator fun invoke(name: String): Boolean
 

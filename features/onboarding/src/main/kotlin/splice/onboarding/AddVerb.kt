@@ -18,4 +18,7 @@ public class AddVerb(
     /** True when the head was saved and is reachable as printed; false leaves splice.toml unchanged
      *  or names the restart that is still owed. */
     public suspend fun add(args: List<String>, env: EnvReader): Boolean = command.add(args, env)
+
+    /** Setup owns the restart and checkup after all selected profiles have been saved. */
+    public suspend fun saveProfile(args: List<String>, env: EnvReader): Boolean = command.saveProfile(args, env) != null
 }

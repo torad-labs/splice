@@ -42,13 +42,7 @@ internal object AddWiring {
     private const val READY_POLLS = 4
     private const val READY_INTERVAL_MS = 250L
 
-    /** [restart] is the plain `splice restart` unless a caller owns the restart itself: setup adds its
-     *  ticked providers and restarts once at the end. [doctor] is the checkup the add ends on, which setup runs once
-     *  itself, after its last provider. */
-    fun add(
-        restart: DaemonRestart = DaemonRestart { LifecycleWiring.restart() },
-        doctor: AddDoctor = checkup(),
-    ): AddVerb = AddVerb(
+    fun add(restart: DaemonRestart = DaemonRestart { LifecycleWiring.restart() }): AddVerb = AddVerb(
         output = output,
         errors = errors,
         ports = AddPorts(
@@ -66,7 +60,7 @@ internal object AddWiring {
             },
             prompt = ConsolePrompter(),
             liveTurn = liveTurn(),
-            doctor = doctor,
+            doctor = checkup(),
         ),
         localRows = RuntimeRows(),
     )

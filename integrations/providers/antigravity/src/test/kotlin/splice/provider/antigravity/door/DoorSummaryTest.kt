@@ -89,6 +89,7 @@ internal class DoorSummaryTest {
         http.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".encodeToByteArray()) }
         val catalog = http.inputStream.bufferedReader().use { it.readText() }
         val result = Json.parseToJsonElement(catalog).jsonObject.getValue("result").jsonObject
-        assertTrue(result.getValue("tools").jsonArray.any { it.jsonObject.getValue("name").jsonPrimitive.content == "read" })
+        val entries = result.getValue("tools").jsonArray
+        assertTrue(entries.any { it.jsonObject.getValue("name").jsonPrimitive.content == "read" })
     }
 }

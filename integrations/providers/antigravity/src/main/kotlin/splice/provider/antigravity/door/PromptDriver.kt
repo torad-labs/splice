@@ -93,7 +93,8 @@ internal class PromptDriver(
     private var banner = PromptBanner()
     private var internalWork = false
     private var requestedAnswer = false
-    private var responseStart = 0
+    private var anyText = false
+    private var currentText = false
     private var firstOutputDue = if (sink.live) TimeSource.Monotonic.markNow() + FIRST_OUTPUT_WAIT else null
 
     /** What agy has said to the person in this HTTP turn. */
@@ -121,7 +122,8 @@ internal class PromptDriver(
     private inner class PausedResponse {
         private var call: LoopStep.ToolCall? = null
         private var terminal: DoorAgyTurnResult? = null
-        val failed get() = terminal is DoorAgyTurnResult.Failed
+        val failed get() = (terminal as? DoorAgyTurnResult.Failed)?.quotaReset == null &&
+            terminal is DoorAgyTurnResult.Failed
         val held get() = call != null || terminal != null
 
         suspend fun accept(step: LoopStep) {
@@ -131,14 +133,30 @@ internal class PromptDriver(
                 state.pausedCorrection("awaiting tool")
             } else {
                 terminal = advanceStep(step)
-                if (terminal is DoorAgyTurnResult.Completed) state.pausedCorrection("completed")
+                when (terminal) {
+                    is DoorAgyTurnResult.Completed -> state.pausedCorrection("completed")
+                    is DoorAgyTurnResult.Failed -> {
+                        input?.settle(DoorInputResult.UNKNOWN)
+                        if (failed) input?.close()
+                        state.pausedCorrection("failed")
+                    }
+                    null -> Unit
+                }
             }
         }
 
         suspend fun supersede() {
             call = null
-            val ended = terminal
-            terminal = if (ended == null) interruptPrompt() else resumeOrFinish(ended)
+            terminal = when (val ended = terminal) {
+                is DoorAgyTurnResult.Completed -> resumeOrFinish(ended)
+                is DoorAgyTurnResult.Failed -> {
+                    // Only an explicit new force after a clean quota terminal can try again.
+                    val port = checkNotNull(input)
+                    val text = checkNotNull(port.claim())
+                    replacePrompt(port, tools.pages.followUp(text))
+                }
+                null -> interruptPrompt()
+            }
         }
 
         fun take(): LoopStep? {
@@ -159,6 +177,7 @@ internal class PromptDriver(
     ): DoorAgyTurnResult {
         try {
             if (response != null) {
+                checkNotNull(sink as? DesktopToolPause).output.replay(response, said)
                 sink = response
                 steer = interruption
                 // Desktop can finish a tool after this prompt started. Replay
@@ -166,6 +185,8 @@ internal class PromptDriver(
                 tools.journal.rewindForRecovery(active.effectStart)
             } else {
                 tools.journal.uncertainty()?.let { notice ->
+                    anyText = true
+                    currentText = true
                     said.append(notice)
                     sink.onText(notice)
                 }
@@ -332,11 +353,11 @@ internal class PromptDriver(
         internalWork = false
         banner = PromptBanner()
         requestedAnswer = false
-        if (said.isNotEmpty()) {
-            said.append("\n\n")
+        if (anyText) {
+            if (sink !is DesktopToolPause) said.append("\n\n")
             sink.onText("\n\n")
         }
-        responseStart = said.length
+        currentText = false
         return null
     }
 
@@ -450,7 +471,7 @@ internal class PromptDriver(
 
     private fun afterInternalWork(result: DoorAgyTurnResult.Completed): DoorAgyTurnResult? {
         if (result.incomplete || !internalWork) return result
-        if (said.substring(responseStart).isNotBlank()) return result
+        if (currentText) return result
         // A native tool or thought ended without text. Ask for an answer once, never rerun the command.
         if (!requestedAnswer && goOn(ANSWER_ONLY)) {
             requestedAnswer = true
@@ -496,7 +517,9 @@ internal class PromptDriver(
         if (tools.pages.unread() || text.isEmpty()) return
         firstOutputDue = null
         input?.settle(DoorInputResult.ENTERED)
-        said.append(text)
+        anyText = true
+        if (text.isNotBlank()) currentText = true
+        if (sink !is DesktopToolPause) said.append(text)
         sink.onText(text)
     }
 

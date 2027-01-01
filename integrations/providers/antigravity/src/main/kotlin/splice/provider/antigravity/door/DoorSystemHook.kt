@@ -44,6 +44,23 @@ internal class DoorSystemHook {
 
     // agy can cache these commands for all MCP continuations of a prompt. Rebind them
     // when opening a mailbox, even if the first invocation has no context.
+    // A detached result can arrive while a different prompt is streaming.
+    // Never retroactively require that prompt to acknowledge the new instructions.
+    private val deferred = mutableListOf<Pair<String?, String?>>()
+
+    fun defer(system: String?, history: String?) {
+        deferred.add(system to history)
+    }
+
+    fun beginInvocation() {
+        if (deferred.isEmpty()) configure() else releaseDeferred()
+    }
+
+    fun releaseDeferred() {
+        for ((system, history) in deferred) stage(system, history)
+        deferred.clear()
+    }
+
     fun configure() {
         val path = location ?: return
         val count = pending.size.coerceAtLeast(1)

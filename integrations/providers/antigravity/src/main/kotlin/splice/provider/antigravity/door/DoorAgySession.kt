@@ -178,7 +178,7 @@ internal class DoorAgySession(
             toolPause?.returning()
             mutex.withLock {
                 journal.queue(ask)
-                if (toolPause?.reader() == null) opener.updateContext(ask)
+                opener.updateContext(ask, defer = toolPause?.reader() != null)
                 toolPause?.let { watch(it) }
             }
         }
@@ -330,7 +330,10 @@ internal class DoorAgySession(
     }
 
     override fun close() {
-        toolPause?.returning()
+        toolPause?.let {
+            it.returning()
+            it.output.close()
+        }
         try {
             if (state.close()) resume.release()
         } finally {
@@ -360,7 +363,7 @@ internal class DoorAgySession(
         val delivered = bridge.deliverResults(paused.mailbox, ask, journal) {
             journal.offered(ask.tools)
             opener.offer(ask.tools)
-            opener.updateContext(ask)
+            opener.updateContext(ask, defer = paused.mailbox.detached)
         }
         return if (delivered) DoorStep.Ready(paused) else DoorStep.Failed(staleResult())
     }
@@ -453,7 +456,7 @@ private class DoorSessionOpener(
 
     /** A changed Desktop note goes to agy's next invocation without rebuilding the chat or
      *  posting another prompt. A missing note does not erase the one already in the conversation. */
-    fun updateContext(ask: DoorAgyAsk) {
+    fun updateContext(ask: DoorAgyAsk, defer: Boolean = false) {
         val transcript = ask.transcript
         val context = transcript.turnContext?.takeUnless { it == lastContext }
         if (context != null) lastContext = context
@@ -465,7 +468,7 @@ private class DoorSessionOpener(
         val revised = annotations.revisions(transcript, notes)
         notes = transcript.notes
         val instructions = combined(context, docs)
-        if (instructions != null || revised != null) bridge.armOpeningContext(instructions, revised)
+        if (instructions != null || revised != null) bridge.armOpeningContext(instructions, revised, defer)
     }
 
     private fun combined(system: String?, context: String?): String? =

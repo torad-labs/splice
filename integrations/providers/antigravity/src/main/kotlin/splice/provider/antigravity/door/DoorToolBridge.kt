@@ -138,8 +138,8 @@ internal class DoorToolBridge(
         systemHook.install(folder, port, tokenHex)
     }
 
-    fun armOpeningContext(system: String?, history: String? = null) {
-        registry.armContext(system, history)
+    fun armOpeningContext(system: String?, history: String? = null, defer: Boolean = false) {
+        registry.armContext(system, history, defer)
     }
 
     /** Exact tool names currently registered on this virtual loopback bridge for the active session. */
@@ -289,8 +289,10 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     private val pending = HashMap<String, PendingCall>()
     private var closed = false
 
-    fun armContext(system: String?, history: String?) {
-        synchronized(stateLock) { hook.stage(system, history) }
+    fun armContext(system: String?, history: String?, defer: Boolean) {
+        synchronized(stateLock) {
+            if (defer) hook.defer(system, history) else hook.stage(system, history)
+        }
     }
 
     val contextReady: Boolean get() = synchronized(stateLock) { hook.complete }
@@ -325,7 +327,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             } else {
                 val previous = activePrompt
                 val oldEntries = if (previous != null) drainPromptLocked(previous) else emptyList()
-                hook.configure()
+                hook.beginInvocation()
                 PromptMailbox().also { activePrompt = it } to oldEntries
             }
         }
@@ -338,11 +340,12 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
         failFutures(drained, reason)
     }
 
-    // Only unissued context from a completed Desktop tool batch can travel to
-    // a replacement prompt. Opening context and partially read batches need their ACKs.
+    // An exposed tool proves the opening context was acknowledged. Later, unissued
+    // updates may follow a replacement. A partly issued hook still needs its ACK.
     private fun canCarry(): Boolean {
         val mailbox = activePrompt ?: return false
-        return mailbox.callbacks.isNotEmpty() && mailbox.desktop.isEmpty() && hook.untouched
+        val exposed = mailbox.desktop.isNotEmpty() || mailbox.callbacks.isNotEmpty()
+        return exposed && hook.untouched
     }
 
     fun interrupt(mailbox: PromptMailbox): Boolean {
@@ -416,7 +419,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
             if (!accepts(mailbox, ask.trailingToolResults)) return false
             val callback = DoorDigests().of(ask.transcript.said)
             if (!mailbox.callbacks.add(callback)) return true
-            if (!mailbox.detached) updateContext.run()
+            updateContext.run()
             val results = ask.pendingResults(mailbox.desktop)
             if (ask.besideResults.isNotEmpty()) {
                 journal.queue(ask.copy(latestUserContent = JsonArray(ask.besideResults)))
@@ -445,6 +448,7 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
 
     /** The futures are private to the blocking MCP handlers. Commit under the same lock as expiry. */
     fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int = synchronized(stateLock) {
+        if (!mailbox.detached && mailbox === activePrompt) hook.releaseDeferred()
         results.count { result ->
             val entry = pending[result.toolUseId]
             if (entry != null && entry.owner === mailbox) {
@@ -461,7 +465,11 @@ private class PromptRegistry(private val hook: DoorSystemHook) {
     /** Only calls already exposed to Desktop can strand a paused HTTP turn. A local call, or a
      * newly arrived call that the reader has not forwarded yet, is not an outstanding callback. */
     fun expire(id: String): PromptMailbox? = synchronized(stateLock) {
-        val mailbox = pending.remove(id)?.owner ?: return@synchronized null
+        val mailbox = pending[id]?.owner ?: return@synchronized null
+        // MCP's HTTP wait expired. Desktop still owes this callback and it is
+        // the only stream that can display the replacement's answer.
+        if (mailbox.detached) return@synchronized null
+        pending.remove(id)
         if (!mailbox.desktop.remove(id) || mailbox.desktop.isNotEmpty()) return@synchronized null
         mailbox.closeChannel()
         mailbox

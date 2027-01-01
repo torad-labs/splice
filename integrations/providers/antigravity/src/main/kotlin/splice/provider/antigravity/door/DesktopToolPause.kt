@@ -7,7 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
  * next one. Meanwhile the same ACP reader can run a signed correction on the same session.
  */
 internal class DesktopToolPause(val original: ActivePrompt) : DoorAgySink {
-    private val output = mutableListOf<Part>()
+    val output = PausedOutput()
     private var driver: PromptDriver? = null
 
     @Volatile
@@ -39,31 +39,13 @@ internal class DesktopToolPause(val original: ActivePrompt) : DoorAgySink {
         steer: CompletableDeferred<List<String>>,
     ): DoorAgyTurnResult {
         if (driver == null) return reader.drive()
-        for (part in output) {
-            when (part.kind) {
-                Kind.TEXT -> sink.onText(part.text.toString())
-                Kind.THOUGHT -> sink.onThinking(part.text.toString())
-                Kind.NOTICE -> sink.onNotice(part.text.toString())
-            }
-        }
-        output.clear()
         return reader.drive(sink, steer)
     }
 
-    private fun append(kind: Kind, text: String) {
-        if (text.isEmpty()) return
-        val part = output.lastOrNull()?.takeIf { it.kind == kind }
-            ?: Part(kind).also { output.add(it) }
-        part.text.append(text)
-    }
-
-    override suspend fun onThinking(text: String) = append(Kind.THOUGHT, text)
-    override suspend fun onText(text: String) = append(Kind.TEXT, text)
-    override suspend fun onNotice(text: String) = append(Kind.NOTICE, text)
+    override suspend fun onThinking(text: String) = output.append(PausedOutput.Kind.THOUGHT, text)
+    override suspend fun onText(text: String) = output.append(PausedOutput.Kind.TEXT, text)
+    override suspend fun onNotice(text: String) = output.append(PausedOutput.Kind.NOTICE, text)
 
     override suspend fun onToolUse(id: String, name: String, inputJson: String): Unit =
         error("Desktop tool dispatch needs the callback stream")
-
-    private enum class Kind { TEXT, THOUGHT, NOTICE }
-    private data class Part(val kind: Kind, val text: StringBuilder = StringBuilder())
 }

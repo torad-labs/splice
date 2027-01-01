@@ -21,7 +21,8 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     private var path: Path? = null
     private val records = linkedMapOf<String, JsonObject>()
     private var current: ReceiptKey? = null
-    private var report: DoorThreadReport? = null
+    var report: DoorThreadReport? = null
+        private set
     private var published = false
     private var contracts = emptyMap<String, String>()
 
@@ -170,8 +171,6 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         positions.clear()
         positions.putAll(start)
     }
-
-    fun forDesktop(call: BridgedToolCall): BridgedToolCall = report?.latest(call) ?: call
 
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
     fun begin(call: BridgedToolCall): BridgedToolResult? {

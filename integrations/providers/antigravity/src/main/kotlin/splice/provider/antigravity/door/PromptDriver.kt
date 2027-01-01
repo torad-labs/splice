@@ -53,6 +53,8 @@ internal class PromptTools(
         is AcpIncoming.Refused, AcpIncoming.Ignore -> false
     }
 
+    fun forDesktop(call: BridgedToolCall): BridgedToolCall = journal.report?.latest(call) ?: call
+
     fun entered(input: DoorInput?) {
         if (!pages.unread()) input?.settle(DoorInputResult.ENTERED)
     }
@@ -275,7 +277,7 @@ internal class PromptDriver(
             bridge.supplyResults(mailbox, listOf(result))
             return false
         }
-        val call = tools.journal.forDesktop(received)
+        val call = tools.forDesktop(received)
         val recovered = tools.journal.begin(call)
         if (recovered != null) {
             bridge.supplyResults(mailbox, listOf(recovered))

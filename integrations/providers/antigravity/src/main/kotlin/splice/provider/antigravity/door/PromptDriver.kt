@@ -286,9 +286,7 @@ internal class PromptDriver(
                 }
                 is AcpIncoming.Permission -> agy.answer(incoming.id, null)
                 is AcpIncoming.Refused -> agy.refuse(incoming.id, incoming.method)
-                is AcpIncoming.Update -> if (acp.sessionUpdate(incoming.update) == "usage_update") {
-                    active.usage.observe(incoming.update, acp.usageUsed(incoming.update))
-                }
+                is AcpIncoming.Update -> banner.discard(acp, incoming.update, active.usage)
                 AcpIncoming.Ignore -> Unit
             }
         }

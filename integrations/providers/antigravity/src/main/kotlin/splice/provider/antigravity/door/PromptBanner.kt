@@ -1,5 +1,7 @@
 package splice.provider.antigravity.door
 
+import kotlinx.serialization.json.JsonObject
+import splice.provider.antigravity.AcpDispatch
 import splice.provider.antigravity.AgyLimit
 
 /** Scope the candidate to one ACP prompt. A single HTTP answer can span several prompts. */
@@ -22,6 +24,14 @@ internal class PromptBanner {
         if (text != LIMIT_BANNER) return prefix + text
         held = text
         return prefix
+    }
+
+    /** A notice may straddle cancellation. Classify the old chunks without showing them in the new answer. */
+    fun discard(acp: AcpDispatch, update: JsonObject, usage: PromptUsage) {
+        when (acp.sessionUpdate(update)) {
+            "usage_update" -> usage.observe(update, acp.usageUsed(update))
+            "agent_message_chunk" -> if (limit.reset(held) == null) read(acp.contentText(update))
+        }
     }
 
     fun drain(): String = held.also { held = "" }

@@ -73,6 +73,17 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
         "Tool calls will be rejected and you will fail the task."
 
     @Test
+    fun `a summary beside the notification cannot execute another read`() = chat { desktop, agy ->
+        val request = desktop.sendMessages(messages(listOf("$notice\n", compact)), tools = tools)
+        assertEquals(listOf("$notice\n", compact), agy.given(0))
+        val catalog = agy.catalog().keys
+        agy.says(0, 0, "<summary>Still awaiting a report</summary>")
+        agy.ends(0, 1)
+        assertEquals("<summary>Still awaiting a report</summary>", request.rest())
+        assertEquals(setOf("splice_read_message"), catalog)
+    }
+
+    @Test
     fun `compaction beside the read keeps the bound result and cannot consume the callback`() = chat { desktop, agy ->
         runBlocking {
             agy.traceSessions()

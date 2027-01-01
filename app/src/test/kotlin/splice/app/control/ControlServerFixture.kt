@@ -19,6 +19,7 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.core.version.ClientVersionTracker
 import splice.head.admission.AdmissionErrorBody
+import splice.head.awaitListening
 import splice.http.ingress.HeapIngress
 import splice.launch.wrap.WrappedClaudeLaunch
 import splice.sessions.peer.store.PeerStore
@@ -191,4 +192,10 @@ internal fun providerBooks(
             clientWindows = managed.statusline.clientWindows,
         )
     }
+}
+
+/** Establish loopback readiness before a route test makes its first, non-retried request. */
+internal suspend fun ControlServer.startListening() {
+    start()
+    awaitListening(listeningPort)
 }

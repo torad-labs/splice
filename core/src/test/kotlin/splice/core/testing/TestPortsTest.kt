@@ -63,12 +63,13 @@ class TestPortsTest {
     @Test
     fun `single ports and runs leave the upper half of the band to tool workers`() {
         val range = Path.of("/proc/sys/net/ipv4/ip_local_port_range")
-        val text = if (Files.exists(range)) Files.readString(range) else "32768"
+        val text = if (Files.exists(range)) Files.newBufferedReader(range).use { it.readLine() } else "32768"
         val limit = text.trim().split(Regex("\\s+")).first().toInt()
         val floor = if (limit >= 21_000) 20_000 else 4_000
+        val band = floor until (floor + limit) / 2
         val first = TestPorts.reserveRun(2)
         for (port in listOf(first, first + 1, TestPorts.reserve())) {
-            ServerSocket(port).use { assertTrue(it.localPort in floor until (floor + limit) / 2) }
+            ServerSocket(port).use { assertTrue(it.localPort in band, "reserved $port outside JVM band $band") }
         }
     }
 

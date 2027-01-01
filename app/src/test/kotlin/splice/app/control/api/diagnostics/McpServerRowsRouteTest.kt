@@ -32,6 +32,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
+import splice.app.control.startListening
 import splice.client.mcp.McpAccessKey
 import splice.control.mcp.FakeMcpServer
 import splice.control.mcp.McpHost
@@ -81,7 +82,7 @@ class McpServerRowsRouteTest {
             runtime = ControlRuntime(mcpHost = McpHost(sharing, { global }, log = { })),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        runBlocking { control.start() }
+        runBlocking { control.startListening() }
     }
 
     @AfterEach

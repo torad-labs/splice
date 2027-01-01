@@ -22,7 +22,9 @@ import java.io.Writer
 
 /** Hold structural opening and progress until a model frame, a failure, or the deadline.
  * The first client-visible model frame commits immediately. The bounded wait stays below the
- * client's stall watchdog; a vanished client without FIN can retain its slot until the bound. */
+ * client's stall watchdog; a vanished client without FIN can retain its slot until the bound.
+ * A [pinned] turn, one that names its weights, commits on its proof or its failure alone: whatever is written before
+ * either is staged, and the turn's own watchdog bounds the wait. */
 internal class PendingSse(
     private val perf: TurnPerf,
     private val clock: ElapsedClock,
@@ -31,6 +33,7 @@ internal class PendingSse(
     private val holdMs: Long = 120_000L,
     private val wall: WallClock = WallClock(System::currentTimeMillis),
     live: LiveReply? = null,
+    private val pinned: Boolean = false,
 ) {
     internal sealed class Decision {
         data object Stream : Decision()
@@ -45,14 +48,14 @@ internal class PendingSse(
     }
 
     private val choice = CompletableDeferred<Decision>()
-    private val output = PendingSseWriter(perf, clock, trace, recording, choice, live)
+    private val output = PendingSseWriter(perf, clock, trace, recording, choice, live, pinned)
 
     val channel get() = output.channel
 
     /** A frame from the model's side. A frame that is not the emitter's own ending, a relayed provider frame among
      *  them, still answers an overflow by its words (OverflowFrame). */
     suspend fun model(frame: String) {
-        if (structural(frame) && output.stageModel(frame)) return
+        if ((structural(frame) || stays(frame)) && output.stageModel(frame)) return
         settle(frame, OverflowFrame.body(frame)?.let(::overflowAnswer))
     }
 
@@ -62,7 +65,10 @@ internal class PendingSse(
     val modelWrite: FrameWrite = object : FrameWrite {
         override suspend fun invoke(frame: String) = model(frame)
 
-        override suspend fun delta(frame: String, facts: DeltaFacts) = settle(frame, null, facts)
+        override suspend fun delta(frame: String, facts: DeltaFacts) {
+            if (pinned && output.stageModel(frame)) return
+            settle(frame, null, facts)
+        }
     }
 
     /** The emitter's error ending (failure-handling slice 2). [unsent] is what the failure is while the status is still
@@ -92,7 +98,7 @@ internal class PendingSse(
         // silent model still speaks at the heartbeat; structural pings and comments stay held.
         val visible = frame.startsWith("event: content_block_delta\n") &&
             frame.contains("\"type\":\"thinking_delta\"")
-        if (visible) choice.complete(Decision.Stream)
+        if (visible && !pinned) choice.complete(Decision.Stream)
         if (output.stageProgress(frame)) return
         if (choice.await() !is Decision.Stream) return
         output.writeProgress(frame)
@@ -101,12 +107,14 @@ internal class PendingSse(
     /** A recovery line, a visible wait's or a hold's (failure-handling slice 5): it commits the stream at once, so
      *  the client reads it while the wait it names runs. */
     suspend fun retryProgress(frame: String) {
+        if (pinned && output.stageProgress(frame)) return
         choice.complete(Decision.Stream)
         if (choice.await() !is Decision.Stream) return
         output.writeProgress(frame)
     }
 
     suspend fun decide(): Decision {
+        if (pinned) return choice.await()
         withTimeoutOrNull(holdMs) { choice.await() }?.let { return it }
         finish()
         return choice.await()
@@ -122,6 +130,9 @@ internal class PendingSse(
     fun abortClient() = output.abortClient()
 
     suspend fun detachForRecording(): Boolean = output.detachForRecording()
+
+    /** Whether a pinned turn's [frame] waits for its proof: every one but the error that ends it. */
+    private fun stays(frame: String): Boolean = pinned && !frame.startsWith("event: error\n")
 
     private fun structural(frame: String): Boolean =
         frame.startsWith("event: message_start\n") || frame.startsWith("event: ping\n")

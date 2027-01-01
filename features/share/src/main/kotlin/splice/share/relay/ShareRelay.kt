@@ -52,6 +52,7 @@ import splice.core.turn.TurnTransport
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.core.wire.REQUESTED_MODEL_HEADER
 import splice.http.CappedBodies
 import splice.http.RefusalVoice
 import splice.http.relay.HttpTurnRelay
@@ -88,7 +89,15 @@ internal class ShareRelay(
     /** [ask] asked the way [call] asked it, of the first server of [way] that takes a connection, and that server's
      *  answer given to [call]; or, once none of them took one, what [way] says of that. */
     override suspend fun outward(call: ApplicationCall, ask: OutwardAsk, way: OutwardWay) {
-        val wait = ClientWait(ask.keepalive, ask.edit, ask.whole, outside = true, idleMs = ask.streamIdleMs)
+        val wait = ClientWait(
+            ask.keepalive,
+            ask.edit,
+            ask.whole,
+            outside = true,
+            idleMs = ask.streamIdleMs,
+            stamps = ask.stamps,
+            pinned = ask.stamps?.pin != null,
+        )
         answered(call, wait) { held -> taken(call, ask, way, held) }
     }
 
@@ -156,7 +165,9 @@ internal class ShareRelay(
         val target = URI.create("http://127.0.0.1:${head.port}${turn.path}")
         val request = request(call, target, body, signed) { it !in turn.held }
         val every = turn.keepalive?.takeIf { streamed.asks(body) }
-        forward(call, request, who, ClientWait(every, idleMs = turn.streamIdleMs))
+        // The head holds the status of a call that names its weights until they are proved, so this relay does too.
+        val pinned = REQUESTED_MODEL_HEADER in call.request.headers
+        forward(call, request, who, ClientWait(every, idleMs = turn.streamIdleMs, pinned = pinned))
     }
 
     /** [body] for [target], with the [signed] headers in place of whatever the other machine sent under those names:
@@ -202,14 +213,15 @@ internal class ShareRelay(
     }
 
     /** What [asking] ends in, given to [call]. A client that is kept alive does not wait in silence for its stream
-     *  to open: when no answer has started within [HEAD_SOON_MS], the answer finds the stream open when it does. */
+     *  to open: when no answer has started within [HEAD_SOON_MS], the answer finds the stream open when it does. One
+     *  whose call names its weights does wait, since an open stream can no longer refuse the wrong ones. */
     private suspend fun answered(call: ApplicationCall, wait: ClientWait, asking: Asking) {
         val held = HeldAnswer()
         try {
-            if (wait.every == null) return answers.given(call, asking.sent(held), wait)
+            if (wait.every == null || wait.pinned) return answers.given(call, asking.sent(held), wait)
             coroutineScope {
                 // Response headers alone start no answer: a server may send them at once and then prefill in silence.
-                val sending = async { answers.started(asking.sent(held)) }
+                val sending = async { answers.started(asking.sent(held), wait) }
                 if (clock.endedWithin(HEAD_SOON_MS, sending)) {
                     answers.given(call, sending.await(), wait)
                 } else {

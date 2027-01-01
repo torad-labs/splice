@@ -16,6 +16,9 @@ import splice.core.turn.TURN_DOOR_HEADER
 import splice.core.turn.TurnAgent
 import splice.core.turn.TurnRelay
 import splice.core.turn.turnDoors
+import splice.core.wire.ModelPin
+import splice.core.wire.ModelStamps
+import splice.core.wire.REQUESTED_MODEL_HEADER
 
 internal object RelayHeaders {
     private val noticeText = ServedNoticeText()
@@ -41,6 +44,7 @@ internal object RelayHeaders {
                 workedFor = workedFor(headers),
                 agent = agentOf(headers),
                 askedModel = named(headers, ASKED_MODEL_HEADER),
+                modelPin = digest(headers),
             )
         return TurnRelay(
             preferredUpstream = turn.listener.preferredUpstream,
@@ -49,6 +53,7 @@ internal object RelayHeaders {
             workedFor = workedFor(headers),
             agent = agentOf(headers),
             askedModel = turn.read.asked,
+            modelPin = digest(headers),
         )
     }
 
@@ -62,6 +67,13 @@ internal object RelayHeaders {
 
     private fun relayed(call: ApplicationCall): String? =
         call.request.headers[SERVED_NOTICE_HEADER]?.let(noticeText::decode)
+
+    /** The weights [call] names. A caller's to say on any route, since it can only narrow what answers it. */
+    fun pin(call: ApplicationCall): ModelPin = pin(call.request.headers)
+
+    private fun pin(headers: Headers): ModelPin = ModelStamps.pin(headers.getAll(REQUESTED_MODEL_HEADER))
+
+    private fun digest(headers: Headers): String? = (pin(headers) as? ModelPin.Pinned)?.digest
 
     private fun workedFor(headers: Headers): String? = headers[GATHERS_FOR_HEADER]?.takeIf { it.isNotBlank() }
 

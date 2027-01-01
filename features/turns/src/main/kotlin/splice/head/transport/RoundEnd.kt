@@ -18,14 +18,14 @@ import java.io.IOException
 
 /** Per attempt: SseRoundConsume makes one for each stream it reads, because a re-issued request is a new attempt.
  *  It holds when the attempt's request was posted and, once the stream stops early, how it ended. */
-internal class RoundEnd(val postedAtMs: Long? = null) : AttemptEnd {
+internal class RoundEnd(val postedAtMs: Long? = null, val stamps: StampWatch? = null) : AttemptEnd {
     @Volatile
     var torn: IOException? = null
 
     @Volatile
     var oversized: SseFrameTooLarge? = null
 
-    override val over: Boolean get() = torn != null || oversized != null
+    override val over: Boolean get() = torn != null || oversized != null || stamps?.withheld != null
 
     /** The sink the translator writes to: what it writes on a flow that ended early must not reach a client whose turn
      *  ends on the recorded ending instead. */

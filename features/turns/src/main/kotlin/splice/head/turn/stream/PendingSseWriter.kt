@@ -27,6 +27,7 @@ internal class PendingSseWriter(
     recording: FrameRecording?,
     private val choice: CompletableDeferred<PendingSse.Decision>,
     live: LiveReply?,
+    pinned: Boolean,
 ) {
     private enum class Kind { MODEL, PROGRESS, RAW }
     private data class Frame(val text: String, val kind: Kind)
@@ -65,6 +66,10 @@ internal class PendingSseWriter(
         live = live,
         statusGate = object : StatusGate {
             override fun open() {
+                if (!pinned) proved()
+            }
+
+            override fun proved() {
                 choice.complete(PendingSse.Decision.Stream)
             }
         },

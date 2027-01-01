@@ -14,9 +14,11 @@ import kotlinx.serialization.json.put
 import splice.core.client.SESSION_HEADER
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
+import splice.core.failure.RequestFeature
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PromptTokenEstimate
 import splice.core.util.JsonWire
+import splice.core.wire.ModelPin
 import splice.head.admission.AdmissionGate
 import splice.head.admission.AdmissionResponses
 import splice.head.admission.Materializing
@@ -40,6 +42,11 @@ internal class CountTokens(
         // pre-flight sizing for minutes (review 2026-07-22). Memory stays bounded by the
         // materialization gate (fastFail: contention 529s instead of queueing, so a count_tokens
         // flood cannot camp the shared heap budget) plus the maxRequestBytes cap.
+        // An estimate is splice's own, so it can answer no call that names its weights.
+        if (RelayHeaders.pin(call) != ModelPin.None) {
+            val unproven = Decline.Untranslatable(RequestFeature.NAMED_WEIGHTS)
+            return responses.respondRefusal(call, FailureCause.Splice.Declined(unproven))
+        }
         var readBytes = 0L
         // door-default, decision 9: a count of another head's model is that head's, scaled as its turns are.
         var other: OtherAnswer? = null

@@ -1,0 +1,121 @@
+// Which weights answered. A caller that needs one exact set of weights names it by digest in
+// X-Torad-Requested-Model-SHA256, and a provider with `model_stamp = true` runs servers that say in each answer which
+// weights they loaded: the `stamp` of the training platform's contract (contracts/schemas/common.schema.json). Only
+// that stamp is evidence. The model's name, the request, a header the server sends and an earlier answer are not, so
+// what none of them proves is said as `unknown`. A match says that the server reported the digest, and no more: the
+// stamp's own `execution` and `attestation` are the caller's to check.
+package splice.core.wire
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import splice.core.util.JsonScalars
+
+/** The header a call names the weights it needs in: the SHA-256 of their ModelRef, as 64 lowercase hex digits. */
+public const val REQUESTED_MODEL_HEADER: String = "X-Torad-Requested-Model-SHA256"
+
+/** The header an answer says in which weights its server reported, or `unknown`. */
+public const val SERVED_MODEL_HEADER: String = "X-Torad-Served-Model-SHA256"
+
+/** What a call's [REQUESTED_MODEL_HEADER] says. */
+public sealed class ModelPin {
+    public data object None : ModelPin()
+
+    /** Sent twice, or not one digest. */
+    public data object Malformed : ModelPin()
+
+    public data class Pinned(val digest: String) : ModelPin()
+}
+
+/** The weights one answer reported. */
+public sealed class ServedModel {
+    /** As [SERVED_MODEL_HEADER] says it. */
+    public abstract val header: String
+
+    public data class Reported(val digest: String, val instance: String, val generation: Long) : ServedModel() {
+        override val header: String get() = digest
+    }
+
+    public data object Unknown : ServedModel() {
+        override val header: String get() = "unknown"
+    }
+}
+
+/** Why an answer to a pinned call is withheld, by the [code] its client reads. */
+public enum class Unproven(public val code: String) {
+    /** The server reported other weights. */
+    MISMATCH("model_mismatch"),
+
+    /** The server did not say, or not readably, which weights answered. */
+    UNKNOWN("model_unknown"),
+}
+
+/** The check on the answers of a provider whose servers stamp them, for a call that names [pin], or none. */
+public data class StampRule(val pin: String?) {
+    /** Why an answer that reported [served] is withheld; null when the call named no weights or these. */
+    public fun unproven(served: ServedModel): Unproven? = when {
+        pin == null -> null
+        served is ServedModel.Reported -> Unproven.MISMATCH.takeIf { served.digest != pin }
+        else -> Unproven.UNKNOWN
+    }
+
+    /** The log's account of one answer: what was asked and what was reported, apart. */
+    public fun line(served: ServedModel): String {
+        val source = (served as? ServedModel.Reported)
+            ?.let { " instance=${it.instance} generation=${it.generation}" }.orEmpty()
+        val outcome = unproven(served)?.code ?: "ok"
+        return "model requested=${pin ?: "any"} served=${served.header} outcome=$outcome$source"
+    }
+}
+
+/** Reads the two headers' sources: a call's pin and an answer's stamp. */
+public object ModelStamps {
+    private val digest = Regex("[0-9a-f]{64}")
+    private val name = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
+    private val fields = setOf("execution", "model", "instance", "generation", "weakest_basis", "attestation")
+    private val executions = setOf("live", "rehearsal")
+    private val bases = setOf("memory", "load", "named")
+
+    /** The pin in [values], every line the call sent of [REQUESTED_MODEL_HEADER]. */
+    public fun pin(values: List<String>?): ModelPin {
+        val lines = values.orEmpty()
+        if (lines.isEmpty()) return ModelPin.None
+        return lines.singleOrNull()?.takeIf(digest::matches)?.let(ModelPin::Pinned) ?: ModelPin.Malformed
+    }
+
+    /** The weights [payload] reports: a whole JSON answer, or the data of a stream's first event. */
+    public fun served(payload: String): ServedModel =
+        JsonScalars.strictObjectOrNull(Json, payload)?.let { read(it[STAMP]) } ?: ServedModel.Unknown
+
+    /** What a later event's [payload] says of the weights again; null when it says nothing of them. */
+    public fun restated(payload: String): ServedModel? {
+        if (STAMP !in payload) return null
+        val event = JsonScalars.strictObjectOrNull(Json, payload) ?: return ServedModel.Unknown
+        return event[STAMP]?.let(::read)
+    }
+
+    /** The data of one server-sent [event], its lines joined; null for a comment or an event without data. */
+    public fun data(event: String): String? = event.lineSequence().filter { it.startsWith(DATA_FIELD) }
+        .joinToString("\n") { it.removePrefix(DATA_FIELD).trim() }
+        .ifBlank { null }
+
+    private fun read(element: JsonElement?): ServedModel {
+        val stamp = (element as? JsonObject)?.takeIf { it.keys == fields } ?: return ServedModel.Unknown
+        val generation = (stamp["generation"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+        val stated = text(stamp, "execution") in executions && text(stamp, "weakest_basis") in bases
+        val named = name.matches(text(stamp, "instance")) && digest.matches(text(stamp, "attestation"))
+        val model = text(stamp, "model").takeIf(digest::matches)
+        if (model == null || generation == null || generation < 0) return ServedModel.Unknown
+        return if (stated && named) {
+            ServedModel.Reported(model, text(stamp, "instance"), generation)
+        } else {
+            ServedModel.Unknown
+        }
+    }
+
+    private fun text(stamp: JsonObject, field: String): String = JsonScalars.strIfString(stamp[field])
+}
+
+private const val STAMP = "stamp"
+private const val DATA_FIELD = "data:"

@@ -124,6 +124,10 @@ public interface Provider : ProviderIdentity, RequestPlacements {
      *  it, the edit is the request; on any other the provider builds its own request from the edited one. */
     public val sendsMessages: Boolean get() = false
 
+    /** Whether this provider's servers say in each answer which weights gave it (`model_stamp`). Only then can a turn
+     *  name its weights (splice.core.wire.ModelStamp). */
+    public val stampsModel: Boolean get() = false
+
     /** How this head reads a failure of its own: its API type's standard reader, this provider's declared deviation
      *  before it, and the foreign-key rule every API type shares before both (failure-handling slice 3). Every
      *  failure a reply, an event or the websocket carries is read once, here, so one head's reading never depends on

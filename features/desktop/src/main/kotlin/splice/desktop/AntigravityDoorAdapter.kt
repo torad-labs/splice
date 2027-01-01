@@ -30,6 +30,7 @@ import splice.core.turn.UsageOrigin
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
+import splice.core.wire.REQUESTED_MODEL_HEADER
 import splice.head.GatewayTurn
 import splice.head.wire.direct.DirectAnthropicTurn
 import splice.head.wire.direct.DirectModes
@@ -66,7 +67,15 @@ public class AntigravityDoorAdapter(
     private fun request(turn: GatewayTurn): JsonObject? =
         turn.read.request ?: JsonScalars.objectOrNull(json, turn.body.decodeToString())
 
+    /** agy says nothing of the weights that answer, so a call that names its weights is refused before it is sent. */
+    private suspend fun refusesPin(call: ApplicationCall): Boolean {
+        if (REQUESTED_MODEL_HEADER !in call.request.headers) return false
+        voice.refuse(call, HttpStatus.BAD_REQUEST, "Antigravity cannot show which weights would answer this request")
+        return true
+    }
+
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
+        if (refusesPin(call)) return
         val body = request(turn)
             ?: return voice.refuse(call, HttpStatus.BAD_REQUEST, "the request body is not a JSON object")
         val surface = DirectToolSurface(call, turn, body, policies)
@@ -160,6 +169,7 @@ public class AntigravityDoorAdapter(
     }
 
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
+        if (refusesPin(call)) return
         val body = request(turn)
         val active = body?.let(handoff::active)
         // Count the same history that will reach agy. Preserve the original wire estimate for an uncut request.

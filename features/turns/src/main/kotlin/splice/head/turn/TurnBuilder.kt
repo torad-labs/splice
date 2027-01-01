@@ -10,6 +10,7 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.PromptTokenEstimate
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
+import splice.core.wire.REQUESTED_MODEL_HEADER
 import splice.head.ClientWindowWitness
 import splice.head.GatewayIntent
 import splice.head.GatewayTurns
@@ -125,7 +126,8 @@ internal class TurnBuilder(
         // The caller's headers that ride upstream ([UpstreamHeaders]). Per-turn headers already outrank the
         // provider's own in TurnDriver's merge, so a forwarded value REPLACES a configured default (e.g. the caller's
         // anthropic-version wins over the provider's), and UpstreamClient folds the casing.
-        val forwarded = upstream.upstreamHeaders(call)
+        val named = relay.modelPin?.let { mapOf(REQUESTED_MODEL_HEADER to it) }.orEmpty()
+        val forwarded = upstream.upstreamHeaders(call) + named
         val built = if (forwarded.isEmpty()) {
             prepared
         } else {

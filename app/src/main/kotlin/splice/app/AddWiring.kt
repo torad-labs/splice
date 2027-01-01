@@ -15,7 +15,6 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonRestart
 import splice.diagnostics.probe.LocalProbeInputs
@@ -25,7 +24,6 @@ import splice.onboarding.AddLogin
 import splice.onboarding.AddPorts
 import splice.onboarding.AddPrompter
 import splice.onboarding.AddVerb
-import splice.onboarding.DaemonUpProbe
 import splice.onboarding.LocalRowsAnswer
 import splice.onboarding.LocalRuntimeRows
 import splice.setup.DaemonUp
@@ -63,8 +61,8 @@ internal object AddWiring {
                 ).run(LoginAttempt(key, provider)) is SignInResult.SignedIn
             },
             restart = restart,
-            daemonUp = DaemonUpProbe { port ->
-                health.waitForBoundDaemon(port, health.cliVersion(), READY_POLLS, READY_INTERVAL_MS) == BoundDaemon.Up
+            daemonStatus = { port ->
+                health.waitForBoundDaemon(port, health.cliVersion(), READY_POLLS, READY_INTERVAL_MS)
             },
             prompt = ConsolePrompter(),
             liveTurn = liveTurn(),

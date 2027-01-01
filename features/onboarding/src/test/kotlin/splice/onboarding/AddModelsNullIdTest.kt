@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,7 +39,7 @@ class AddModelsNullIdTest {
             ports = AddPorts(
                 login = { _, _, _ -> true },
                 restart = { true },
-                daemonUp = { false },
+                daemonStatus = { BoundDaemon.Free },
                 prompt = { _, default -> default },
             ),
         )

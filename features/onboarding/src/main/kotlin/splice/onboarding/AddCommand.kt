@@ -22,6 +22,7 @@ import splice.core.topology.gateway.GatewaySelectorPrefixes
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonSettings
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
@@ -123,9 +124,15 @@ internal class AddCommand(
      *  footer says what to run instead of a model that would not be served yet. */
     private fun finish(c: AddCandidate, env: EnvReader, live: Boolean): Boolean {
         val port = settings.controlPort(c.topology, env)
+        val daemon = ports.daemonStatus(port)
+        ports.activationProblem(daemon, port)?.let { problem ->
+            output.line(problem)
+            ports.doctor(env)
+            return false
+        }
         val daemonLabel = "daemon".padEnd(ADD_PAD)
         val activated = when {
-            !ports.daemonUp(port) -> true.also {
+            daemon == BoundDaemon.Free -> true.also {
                 output.line("  $daemonLabel not running; it serves '${c.key}' when it starts")
             }
             c.args.options.yes || confirm("Restart the daemon so it serves '${c.key}' now?", default = true) ->

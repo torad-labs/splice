@@ -15,6 +15,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -202,7 +203,7 @@ class AddModelsTest {
         val ports = AddPorts(
             login = { _, _, _ -> error("the provider has its key") },
             restart = { true },
-            daemonUp = { false },
+            daemonStatus = { BoundDaemon.Free },
             prompt = { _, default -> default },
             liveTurn = { provider, model, _ ->
                 liveSent += provider to model

@@ -46,6 +46,7 @@ import splice.core.topology.Topology
 import splice.core.topology.gateway.GatewayProviderRoute
 import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonRestart
 import splice.head.HeadDeps
 import splice.head.HeadServer
@@ -60,7 +61,6 @@ import splice.onboarding.AddLogin
 import splice.onboarding.AddPorts
 import splice.onboarding.AddPrompter
 import splice.onboarding.AddVerb
-import splice.onboarding.DaemonUpProbe
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -264,7 +264,7 @@ private class CodexRig(
             val ports = AddPorts(
                 login = AddLogin { _, _, _ -> error("the sign-in is already on disk, so no login runs") },
                 restart = DaemonRestart { true },
-                daemonUp = DaemonUpProbe { false },
+                daemonStatus = { BoundDaemon.Free },
                 prompt = AddPrompter { _, default -> default },
             )
             return UserHome.within(home) {

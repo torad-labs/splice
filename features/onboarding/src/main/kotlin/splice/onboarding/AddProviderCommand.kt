@@ -19,6 +19,7 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonSettings
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
@@ -186,7 +187,13 @@ internal class AddProviderCommand(
 
     /** A running daemon reads splice.toml at start, so it restarts as `splice add` restarts it. */
     private suspend fun restarted(merged: Topology, env: EnvReader): Boolean {
-        if (!ports.daemonUp(settings.controlPort(merged, env))) {
+        val port = settings.controlPort(merged, env)
+        val daemon = ports.daemonStatus(port)
+        ports.activationProblem(daemon, port)?.let { problem ->
+            output.line(problem)
+            return false
+        }
+        if (daemon == BoundDaemon.Free) {
             output.line("  daemon     not running; the provider comes up when splice starts")
             return true
         }

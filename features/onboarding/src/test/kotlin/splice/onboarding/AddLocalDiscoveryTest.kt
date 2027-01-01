@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.BoundDaemon
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -76,7 +77,7 @@ class AddLocalDiscoveryTest {
         val ports = AddPorts(
             login = { _, _, _ -> error("local profile must not prompt for login") },
             restart = { true },
-            daemonUp = { false },
+            daemonStatus = { BoundDaemon.Free },
             prompt = { _, default ->
                 promptedModels = true
                 default

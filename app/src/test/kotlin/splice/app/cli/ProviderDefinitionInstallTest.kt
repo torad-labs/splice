@@ -26,10 +26,24 @@ class ProviderDefinitionInstallTest {
 
     @Test
     fun `install restarts a live daemon even when its first health probe is not ready`(@TempDir tmp: Path) {
+        val (added, restarts) = installAgainstDaemon(tmp, becomesReady = true)
+        assertTrue(added)
+        assertEquals(1, restarts, "saving the definition alone leaves the old daemon serving")
+    }
+
+    @Test
+    fun `a listener that stays unavailable leaves a saved provider without claiming activation`(@TempDir tmp: Path) {
+        val (added, restarts) = installAgainstDaemon(tmp, becomesReady = false)
+        assertEquals(false, added)
+        assertEquals(0, restarts)
+        assertTrue("team" in TopologyLoader.parse(Files.readString(tmp.resolve("splice.toml"))).providers)
+    }
+
+    private fun installAgainstDaemon(tmp: Path, becomesReady: Boolean): Pair<Boolean, Int> {
         val probes = AtomicInteger()
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         http.createContext("/health") { exchange ->
-            val ready = probes.incrementAndGet() > 1
+            val ready = probes.incrementAndGet() > 1 && becomesReady
             val body = if (ready) """{"version":"$GATEWAY_VERSION"}""" else "starting"
             val bytes = body.toByteArray()
             exchange.sendResponseHeaders(if (ready) 200 else 503, bytes.size.toLong())
@@ -44,10 +58,13 @@ class ProviderDefinitionInstallTest {
                 "SPLICE_CONTROL_PORT" to http.address.port.toString(),
             )
             val restarts = AtomicInteger()
-            val command = AddWiring.add(restart = DaemonRestart { restarts.incrementAndGet() == 1 })
+            val restart = DaemonRestart {
+                assertTrue(probes.get() >= 2, "restart must follow a confirmed health check")
+                restarts.incrementAndGet() == 1
+            }
+            val command = AddWiring.add(restart = restart)
             val added = runBlocking { command.add(listOf("provider", file.toString()), EnvReader(env::get)) }
-            assertTrue(added)
-            assertEquals(1, restarts.get(), "saving the definition alone leaves the old daemon serving")
+            return added to restarts.get()
         } finally {
             http.stop(0)
         }

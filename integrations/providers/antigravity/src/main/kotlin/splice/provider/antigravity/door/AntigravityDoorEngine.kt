@@ -219,15 +219,17 @@ public class AntigravityDoorEngine(
         val client = turn.sessionHint ?: return null
         val ids = ask.trailingToolResults.map { it.toolUseId }.toSet()
         if (ids.isEmpty() || ids.size != ask.trailingToolResults.size) return null
-        val binding = ReportBinding(client, ids)
-        synchronized(poolLock) {
+        val binding = synchronized(poolLock) {
             val entry = sessions[ask.conversationKey] ?: return null
             if (entry.session.input?.session != client || entry.session.pausedReadIds != ids) return null
-            entry.report = binding
+            entry.report ?: ReportBinding(client, ids).also { entry.report = it }
         }
         // A callback or a new reservation clears the binding. The compactor cannot
         // attach this answer to a replacement process even if it finishes late.
-        return SummaryReceipt { answer -> binding.digest = summaries.generated(answer) }
+        return SummaryReceipt { answer ->
+            val digest = summaries.generated(answer) ?: return@SummaryReceipt
+            synchronized(poolLock) { binding.digests.add(digest) }
+        }
     }
 
     private fun retireAdopted(ask: DoorAgyAsk) {
@@ -447,10 +449,10 @@ public class AntigravityDoorEngine(
     }
 
     private class ReportBinding(private val client: String, val ids: Set<String>) {
-        @Volatile
-        var digest: String? = null
+        // Overlapping compactors can return different valid summaries of this batch.
+        val digests = mutableSetOf<String>()
 
-        fun matches(owner: String, body: String): Boolean = client == owner && digest == body
+        fun matches(owner: String, body: String): Boolean = client == owner && body in digests
     }
 
     private class PooledSession(val session: DoorAgySession) {

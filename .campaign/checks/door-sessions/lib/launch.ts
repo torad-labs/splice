@@ -21,7 +21,7 @@ export interface Started {
   /** The environment Claude Code was started in. */
   env: Record<string, string>;
   proc: ChildProcess;
-  stop(): void;
+  stop(): Promise<void>;
 }
 
 /** A stand-in for Claude Code: registers this process in the Claude folder it runs under, writes down its environment,
@@ -38,7 +38,8 @@ mkdir -p "$dir/sessions"
 now=$(date +%s)
 printf '{"pid":%s,"sessionId":"%s","cwd":"%s","startedAt":%s000,"updatedAt":%s000,"status":"idle"}' "$$" "$STAND_IN_SESSION" "$PWD" "$now" "$now" > "$dir/sessions/$$.json"
 env > "$HOME/stand-in-env-$$.txt"
-printf '%s\\n' "$$" > "$HOME/stand-in-started-$STAND_IN_SESSION"
+printf '%s\\n' "$$" > "$HOME/stand-in-started-$STAND_IN_SESSION.tmp"
+mv "$HOME/stand-in-started-$STAND_IN_SESSION.tmp" "$HOME/stand-in-started-$STAND_IN_SESSION"
 exec sleep 600
 `,
   );
@@ -70,28 +71,32 @@ export async function start(s: Splice, command = "claude", around = false): Prom
   proc.stderr?.on("data", (d) => (said += d));
   proc.stdout?.on("data", (d) => (said += d));
   const marker = join(s.home, `stand-in-started-${session}`);
-  await until(`${command} starts Claude Code`, () => existsSync(marker) || proc.exitCode !== null, 180_000);
-  if (!existsSync(marker)) throw new Error(`${command} exited ${proc.exitCode} before Claude Code started:\n${said}`);
-  const pid = Number(readFileSync(marker, "utf8").trim());
-  const envFile = join(s.home, `stand-in-env-${pid}.txt`);
-  await until("Claude Code wrote its environment", () => existsSync(envFile));
-  const started: Record<string, string> = {};
-  for (const line of readFileSync(envFile, "utf8").split("\n")) {
-    const i = line.indexOf("=");
-    if (i > 0) started[line.slice(0, i)] = line.slice(i + 1);
-  }
-  return {
-    pid,
-    session,
-    said: () => said,
-    env: started,
-    proc,
-    stop: () => {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {}
-    },
+  let failure: Error | undefined;
+  proc.once("error", (err) => { failure = err; });
+  const closed = new Promise<void>((resolve) => proc.once("close", () => resolve()));
+  const exited = () => proc.exitCode !== null || proc.signalCode !== null;
+  const stop = async () => {
+    if (proc.pid !== undefined && !exited()) proc.kill("SIGKILL");
+    await closed;
   };
+  try {
+    await until(`${command} starts Claude Code`, () => existsSync(marker) || exited() || !!failure, 180_000);
+    if (failure) throw failure;
+    if (exited()) throw new Error(`${command} exited ${proc.signalCode ?? proc.exitCode} before Claude Code started:\n${said}`);
+    const pid = Number(readFileSync(marker, "utf8").trim());
+    if (pid !== proc.pid || pid <= 0) throw new Error(`${command} PID mismatch: expected ${proc.pid}, saw ${pid}`);
+    // The completed marker is published only after the environment has been closed.
+    const envFile = join(s.home, `stand-in-env-${pid}.txt`);
+    const started: Record<string, string> = {};
+    for (const line of readFileSync(envFile, "utf8").split("\n")) {
+      const i = line.indexOf("=");
+      if (i > 0) started[line.slice(0, i)] = line.slice(i + 1);
+    }
+    return { pid, session, said: () => said, env: started, proc, stop };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
 }
 
 /** Where the session's Claude Code sends its turns: the door's address on a door launch, else its base URL. */

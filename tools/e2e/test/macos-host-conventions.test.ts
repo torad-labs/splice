@@ -125,8 +125,8 @@ describe("macOS host conventions", () => {
     // `java` OFF the minimal LaunchServices PATH (`/usr/bin:/bin:/usr/sbin:/sbin`)!
     const realJava = Bun.which("java")!;
     const javaHome = dirname(dirname(realJava));
-    const controlPort = allocateFreePort();
-    const headPort = allocateFreePort();
+    const controlPort = await allocateFreePort();
+    const headPort = await allocateFreePort();
 
     const installRun = await runQuiet(["/bin/bash", bundle.installerPath], {
       cwd: clonedHome,

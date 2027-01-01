@@ -1,0 +1,10 @@
+id: ts-test-port-lease
+valid:
+  - 'function start() { const port = server.port; return port; }'
+  - 'function start() { const port = server.port; other.stop(true); return port; }'
+  - 'function stop() { const port = server.port; server.stop(true); return result; }'
+invalid:
+  - 'function quietPort() { const port = held.port; held.stop(true); return port; }'
+  - 'async function port() { const p = s.port; await s.stop(true); return p; }'
+  - 'const lease = () => { try { const port = probe.port ?? 0; return port; } finally { for (const probe of held) probe.stop(true); } };'
+  - 'async function port() { const addr = socket.address(); const n = addr.port; await new Promise(done => socket.close(done)); return n; }'

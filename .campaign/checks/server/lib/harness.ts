@@ -6,7 +6,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { freePort as unusedPort } from "../../../../tools/lib/testing/ports.ts";
+import { freePort } from "../../../../tools/lib/testing/ports.ts";
 
 export const ROOT = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: import.meta.dir, encoding: "utf8" }).stdout.trim();
 const JAR = join(ROOT, "app/build/libs/app-all.jar");
@@ -23,25 +23,7 @@ export function jar(): string {
   return JAR;
 }
 
-// The shared allocator avoids the kernel's ephemeral pool. Parallel Bun workers have separate
-// allocation sets, so claim the number across workers too. Linux drops the abstract socket at
-// worker exit, even on a crash. It never occupies the TCP socket Java needs, including on restart.
-export async function freePort(): Promise<number> {
-  for (;;) {
-    const port = await unusedPort();
-    if (process.platform !== "linux") return port;
-    try {
-      const claim = Bun.listen({
-        unix: `\0splice-campaign-port-${port}`,
-        socket: { open(socket) { socket.end(); }, data() {} },
-      });
-      claim.unref();
-      return port;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    }
-  }
-}
+export { freePort };
 
 export interface Ran {
   code: number;
@@ -174,7 +156,7 @@ export class Splice {
       closeSync(fd);
     }
     for (let i = 0; i < 360; i++) {
-      if (this.proc.exitCode !== null) throw new Error(`the daemon exited ${this.proc.exitCode}:\n${this.logTail()}`);
+      if (this.proc.exitCode !== null || this.proc.signalCode !== null) throw new Error(`the daemon exited ${this.proc.signalCode ?? this.proc.exitCode}:\n${this.logTail()}`);
       if (readFileSync(this.log).subarray(from).toString("utf8").includes("[daemon] up")) return;
       await Bun.sleep(500);
     }
@@ -183,23 +165,27 @@ export class Splice {
 
   async stop(): Promise<void> {
     const p = this.proc;
-    this.proc = null;
-    if (p && p.exitCode === null && p.pid !== undefined) {
+    const alive = () => p !== null && p.exitCode === null && p.signalCode === null;
+    if (p?.pid !== undefined && alive()) {
       const group = (sig: NodeJS.Signals) => {
         try {
           process.kill(-p.pid!, sig);
         } catch {}
       };
       group("SIGTERM");
-      for (let i = 0; i < 40 && p.exitCode === null; i++) await Bun.sleep(250);
-      if (p.exitCode === null) group("SIGKILL");
+      for (let i = 0; i < 40 && alive(); i++) await Bun.sleep(250);
+      if (alive()) group("SIGKILL");
     }
     // A command that restarts the daemon (`splice remote add`, `splice restart`) leaves one this harness did not
     // start: every process whose environment names this home's state is this home's, and is stopped too.
     for (const sig of ["SIGTERM", "SIGKILL"] as const) {
       this.signalAll(sig);
-      for (let i = 0; i < 20 && this.pids().length; i++) await Bun.sleep(250);
+      for (let i = 0; i < 20 && (alive() || this.pids().length); i++) await Bun.sleep(250);
     }
+    const remaining = this.pids();
+    if (alive() && p?.pid !== undefined) remaining.push(p.pid);
+    if (remaining.length) throw new Error(`processes still own ${this.state}: ${[...new Set(remaining)].join(", ")}`);
+    this.proc = null;
   }
 
   /** Every process whose environment names this home's state directory, this test process aside. */
@@ -227,7 +213,7 @@ export class Splice {
   /** At once and without waiting, for a test process that is exiting: kill what runs here and remove the home. */
   reapNow(): void {
     this.signalAll("SIGKILL");
-    if (process.env.SPLICE_CHECK_KEEP !== "1") rmSync(this.home, { recursive: true, force: true });
+    if (process.env.SPLICE_CHECK_KEEP !== "1" && !this.pids().length) rmSync(this.home, { recursive: true, force: true });
   }
 
   async restart(): Promise<void> {
@@ -237,8 +223,8 @@ export class Splice {
 
   /** Stop and remove the home, unless SPLICE_CHECK_KEEP=1. */
   async dispose(): Promise<void> {
-    LIVE.delete(this);
     await this.stop();
+    LIVE.delete(this);
     if (process.env.SPLICE_CHECK_KEEP === "1") console.error(`kept ${this.home}`);
     else rmSync(this.home, { recursive: true, force: true });
   }

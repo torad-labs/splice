@@ -506,8 +506,8 @@ async function executeConventionCell(row: SpliceConventionRow): Promise<void> {
     };
 
     // Keep even an installer probe away from the host's default listener.
-    const fallbackControlPort = allocateFreePort();
-    const fallbackHeadPort = allocateFreePort();
+    const fallbackControlPort = await allocateFreePort();
+    const fallbackHeadPort = await allocateFreePort();
 
     const expected = seedMatrixCellState(ctx, row, {
       fallbackControlPort,
@@ -519,7 +519,7 @@ async function executeConventionCell(row: SpliceConventionRow): Promise<void> {
       {
         controlPort: expected.expectedControlPort,
         headPort: expected.expectedHeadPort,
-        codexPort: allocateFreePort(),
+        codexPort: await allocateFreePort(),
         chatBaseUrl: "__CHAT_URL__",
         responsesBaseUrl: "__RESP_URL__",
       },

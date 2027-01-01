@@ -27,6 +27,7 @@ import splice.app.control.controlServerFor
 import splice.app.control.fixture
 import splice.core.mode.ModeSetting
 import splice.core.terminal.TerminalOutput
+import splice.core.testing.TestPorts
 import splice.modes.api.ModeCatalogReader
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeMcp
@@ -36,9 +37,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -115,10 +114,6 @@ class FeedCommandTest {
     /** The line numbers of what was said, in the order it was said; a sentence with no line is left out. */
     private fun lineNumbers(): List<Int> =
         failed.mapNotNull { Regex("line (\\d+)").find(it)?.groupValues?.get(1)?.toInt() }
-
-    /** A port nothing listens on: bound, read and closed, so a connection to it is refused. (An HttpServer made and
-     *  stopped without being started keeps its socket bound, and the kernel takes the connection.) */
-    private fun closedPort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
 
     @Test
     fun `a value piped in is the feed, and a read by the tool then gives it back`() {
@@ -264,7 +259,7 @@ class FeedCommandTest {
 
     @Test
     fun `with follow, a daemon that is not there is said once, whatever the lines after it`() {
-        assertFalse(feed("training", "1\n2\n3\n", port = closedPort(), follow = true))
+        assertFalse(feed("training", "1\n2\n3\n", port = TestPorts.reserve(), follow = true))
 
         assertEquals(1, failed.size, "$failed")
         assertTrue("line 1" in failed.single() && "No connection" in failed.single(), "$failed")
@@ -314,7 +309,7 @@ class FeedCommandTest {
 
     @Test
     fun `a feed keeps its value while the local daemon starts`() {
-        val port = closedPort()
+        val port = TestPorts.reserve()
         val expected = key()
         recovery = DaemonRecovery(
             daemon = { requested ->

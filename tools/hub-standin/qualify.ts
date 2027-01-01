@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, chmod, copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
-import { createServer } from "node:net";
+import { freePort } from "../lib/testing/ports";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -88,19 +88,6 @@ async function digest(path: string): Promise<string> {
   return createHash("sha256").update(await readFile(path)).digest("hex");
 }
 
-async function port(): Promise<number> {
-  const socket = createServer();
-  await new Promise<void>((resolvePort, reject) => {
-    socket.once("error", reject);
-    socket.listen(0, "127.0.0.1", () => resolvePort());
-  });
-  const address = socket.address();
-  invariant(address && typeof address !== "string", "Could not select a loopback port");
-  const number = address.port;
-  await new Promise<void>((resolvePort, reject) => socket.close((error) => error ? reject(error) : resolvePort()));
-  return number;
-}
-
 async function waitFor(check: () => Promise<boolean>, label: string, milliseconds = 30_000): Promise<void> {
   const end = performance.now() + milliseconds;
   while (performance.now() < end) {
@@ -162,7 +149,7 @@ async function main(): Promise<void> {
   await chmod(desk, 0o700);
   const bin = join(desk, "bin"), state = join(desk, ".splice", "state");
   const peerLog = join(desk, "native-peer-outcomes.jsonl");
-  const controlPort = await port(), frontPort = await port();
+  const controlPort = await freePort(), frontPort = await freePort();
   invariant(controlPort !== frontPort, "Loopback ports collided; run again with a new desk");
   invariant(![controlPort, frontPort].some((number) => number === 3095 || number === 3096), "A reserved live port was selected");
   for (const path of [bin, state, join(desk, ".config", "splice"), join(desk, ".local", "bin")]) await mkdir(path, { recursive: true, mode: 0o700 });

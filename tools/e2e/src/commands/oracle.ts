@@ -49,6 +49,7 @@
  * this replay claim the fixtures were "not written to flatter the Kotlin port": they were recorded
  * from a known-good implementation (104/104, `cd server && node --test`).
  */
+import { ORACLE_PORTS } from "../../../lib/testing/ports.ts";
 import http from "node:http";
 import type net from "node:net";
 import { spawn } from "node:child_process";
@@ -93,12 +94,9 @@ const END = "mock.listen(0, '127.0.0.1');";
 
 const REQUEST_TIMEOUT_MS = 60_000; // a replayed fixture answers in ms; 60s means WEDGED, not slow
 const RUN_LOCK_WAIT_MS = 10 * 60_000; // a whole replay takes ~20 s; ten minutes of waiting means a wedged holder
-// CI-hermetic fixed scratch ports (OSS-M pattern), BELOW the kernel's ephemeral range (Linux 32768+,
-// macOS 49152+): at 39490 a parallel ladder task's outbound socket took the head port mid-boot.
-const HEAD_PORT = 29490;
-const CONTROL_PORT = 29491;
-/** The fixed ports the replay daemon binds; oracle.test.ts holds them outside the kernel's ephemeral range. */
-export const ORACLE_PORTS: readonly number[] = [HEAD_PORT, CONTROL_PORT];
+// The replay lock serializes callers. The tool allocator also keeps its hands off both ports.
+export { ORACLE_PORTS };
+const [HEAD_PORT, CONTROL_PORT] = ORACLE_PORTS;
 export const HARNESS_EXIT = 2;
 export const DIVERGENCE_EXIT = 1;
 

@@ -1,6 +1,7 @@
 // Tier 1 Environment E2E Harness: hermetic temp-HOME, loopback Cloudflare R2 HTTP mock,
 // real Bun PTY driver, stubbed OS/external tools (`claude`, `claude-desktop`, `gh`, `sudo`),
 // and deterministic daemon/temp-dir teardown across Linux and macOS.
+import { freePort } from "../../lib/testing/ports.ts";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -84,7 +85,7 @@ export interface EnvSandbox {
   restoreManagedDirWritable(): void;
   installStubDesktopBinary(): void;
   seedInstalled(jarPath: string, shimFile: string, options?: { previousVersion?: string }): void;
-  seedMultiHead064Topology(extra?: string): string;
+  seedMultiHead064Topology(extra?: string): Promise<string>;
   seedMinimalProviderTopology(): string;
   startDaemon(extraEnv?: Record<string, string>): Promise<number>;
   stopDaemon(): Promise<void>;
@@ -103,29 +104,7 @@ export function currentSeatdPlatform(): "linux-x86_64" | "linux-aarch64" | "darw
   return `${os}-${arch}` as "linux-x86_64" | "linux-aarch64" | "darwin-arm64" | "darwin-x86_64";
 }
 
-const allocatedPorts = new Set<number>();
-
-export function allocateFreePort(): number {
-  const held: Array<ReturnType<typeof Bun.serve>> = [];
-  try {
-    for (let attempt = 0; attempt < 32; attempt++) {
-      const probe = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        fetch: () => new Response("ok"),
-      });
-      held.push(probe);
-      const port = probe.port ?? 0;
-      if (port > 0 && !allocatedPorts.has(port)) {
-        allocatedPorts.add(port);
-        return port;
-      }
-    }
-    throw new Error("failed to allocate a distinct ephemeral loopback port");
-  } finally {
-    for (const probe of held) probe.stop(true);
-  }
-}
+export { freePort as allocateFreePort };
 
 export function packagedArtifacts(): { repoRoot: string; jarPath: string; shimFile: string; installerPath: string } {
   const { repoRoot, buildRoot } = layout();
@@ -408,7 +387,7 @@ function resolveJavaBinDir(): string {
 }
 
 /** Creates an isolated temp-HOME sandbox with stubbed OS tools (`claude`, `gh`, `sudo`, `systemctl`). */
-export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: string; seatdPinFile?: string }): EnvSandbox {
+export async function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: string; seatdPinFile?: string }): Promise<EnvSandbox> {
   const box = makeSandbox("splice-env-e2e-");
   const state = join(box.dir, "state");
   const configHome = join(box.dir, "config");
@@ -430,8 +409,8 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   mkdirSync(macAppsDir, { recursive: true });
   mkdirSync(tools, { recursive: true });
 
-  const controlPort = allocateFreePort();
-  const headPort = allocateFreePort();
+  const controlPort = await freePort();
+  const headPort = await freePort();
   const javaBinDir = resolveJavaBinDir();
   const trackedProcs = new Set<ReturnType<typeof Bun.spawn>>();
   const hostToolsDir = buildToolOnlyShimDir(join(box.dir, "host-tools"), javaBinDir);
@@ -570,9 +549,9 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
     symlinkSync(join(box.share, "splice-launch"), spliceLink);
   };
 
-  const seedMultiHead064Topology = (extra = ""): string => {
-    const port2 = allocateFreePort();
-    const port3 = allocateFreePort();
+  const seedMultiHead064Topology = async (extra = ""): Promise<string> => {
+    const port2 = await freePort();
+    const port3 = await freePort();
     const toml = [
       "[daemon]",
       `control_port = ${controlPort}`,

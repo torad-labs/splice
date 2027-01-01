@@ -1,0 +1,32 @@
+id: ts-test-port-lease
+language: TypeScript
+severity: error
+message: "Closing a temporary listener gives its port back to the kernel before the next bind. Keep the server open or reserve with freePort() from tools/lib/testing/ports.ts."
+files:
+  - "tools/**/*.ts"
+  - ".campaign/**/*.ts"
+rule:
+  all:
+    - any:
+        - kind: function_declaration
+        - kind: arrow_function
+    - has:
+        stopBy: end
+        any:
+          - all:
+              - pattern: const $PORT = $ADDRESS.port
+              - follows:
+                  stopBy: end
+                  pattern: const $ADDRESS = $S.address()
+          - pattern: const $PORT = $S.port
+          - pattern: const $PORT = $S.port ?? 0
+          - pattern: const $PORT = $S.port!
+    - has:
+        stopBy: end
+        any:
+          - pattern: $S.stop(true)
+          - pattern: $S.close()
+          - pattern: $S.close($FN)
+    - has:
+        stopBy: end
+        pattern: return $PORT

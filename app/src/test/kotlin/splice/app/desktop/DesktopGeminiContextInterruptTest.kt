@@ -31,6 +31,7 @@ internal class DesktopGeminiContextInterruptTest : GeminiTransportFixture() {
         agy.says(2, 0, "Corrected")
         agy.ends(2, 1)
         assertEquals("Corrected", correction.rest())
+        if (stream) assertTrue("summary" in summary.notice())
         assertEquals("", summary.rest())
         assertEquals(3, agy.owners().size)
         assertEquals(1, agy.cancellations())

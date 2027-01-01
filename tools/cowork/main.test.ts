@@ -38,14 +38,14 @@ test("Desktop, CLI and Project addresses select only the original conversation",
     kind: "splice-peer", name: peer, cwd, lifecycleBinding: { nativeOwner: { pid: 23 } },
   }));
   for (const target of [id, cli, peer]) {
-    expect(resolveChat(root, target, root)).toEqual({ id, audit, peer, cards });
+    expect(resolveChat(root, target, root)).toEqual({ id, audit, file, peer, cards });
   }
   expect(() => resolveChat(root, id.slice(0, 14), root)).toThrow("full");
   const other = id.replace("12345678", "87654321");
   writeFileSync(file.replace(id, other), JSON.stringify({ sessionId: other, cliSessionId: cli }));
   mkdirSync(join(file, "..", "87654321"));
   expect(() => resolveChat(root, cli, root)).toThrow("full");
-  expect(resolveChat(root, id, root)).toEqual({ id, audit, peer, cards });
+  expect(resolveChat(root, id, root)).toEqual({ id, audit, file, peer, cards });
   // Ended project chat resolves by deterministic dp- ID without nativeOwner or CLI session file.
   const deterministicPeer = desktopPeerId(file, "space")!;
   // Not worked out here: md5sum of the path, a colon and "space" in its quotes, with the version and variant bits of a UUIDv3.
@@ -53,7 +53,7 @@ test("Desktop, CLI and Project addresses select only the original conversation",
     .toBe("dp-ad61a3fbe05338038a7c4d1e9c12");
   const emptyReg = mkdtempSync(join(tmpdir(), "cowork-empty-reg-"));
   roots.push(emptyReg);
-  expect(resolveChat(root, deterministicPeer, emptyReg)).toEqual({ id, audit, peer: deterministicPeer, cards });
+  expect(resolveChat(root, deterministicPeer, emptyReg)).toEqual({ id, audit, file, peer: deterministicPeer, cards });
   writeFileSync(file, JSON.stringify({ sessionId: id, cliSessionId: cli, spaceId: "space", isArchived: true }));
   expect(() => resolveChat(root, deterministicPeer, emptyReg)).toThrow("Restore this archived chat");
 });

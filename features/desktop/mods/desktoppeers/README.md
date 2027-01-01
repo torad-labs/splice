@@ -87,3 +87,5 @@ the inbox message. It does not mean the agent answered.
 The archive carries the [Linux Cowork command](../../../../tools/cowork/README.md)
 in `cowork/` for signed phone actions only. A bridge can unpack those files into its own
 private folder and run `bun main.ts` there. Peer mail cannot use the signed user controls.
+With `--seat` that command also starts a sleeping Project thread in a seatd seat while Desktop
+is closed. The mod itself still starts nothing.

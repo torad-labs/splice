@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+- **A message to a sleeping Project thread no longer waits for Claude Desktop to be opened.** With Desktop closed, the
+  signed phone command in the Project mod (`desktoppeers.jar`) starts the thread's own session in a seatd seat for one
+  turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.
+  It runs without Desktop's own tools and approves nothing. A caller asks for this with `--seat`; see
+  tools/cowork/README.md.
+
 ### Fixed
 - **The console no longer calls a session on the gateway "Direct" or "Not through Splice"** when it has no provider
   named for it yet.

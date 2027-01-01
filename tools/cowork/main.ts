@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// Reach a Desktop-owned session through Desktop, never by writing to a transcript or resuming a second CLI.
+// Reach a Desktop-owned session through Desktop, never by writing to a transcript. Only with Desktop closed, and only
+// for a sleeping Project thread, its own session is started again in a seat of its own (seat.ts).
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -7,6 +8,7 @@ import { join } from "node:path";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { createInterface } from "node:readline";
 import { type Act, ink, openRequests, over, rowsOf, runningTurn, took } from "./log.js";
+import { entered, lastSaid, messageLine, messageUuid, seatPrograms, seatRuns, sleepingThread, startThread, threadPlace } from "./seat.ts";
 
 const desktop = "/usr/lib/claude-desktop/claude-desktop";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -57,7 +59,7 @@ function projectPeers(registry: string, root: string) {
 }
 
 /** `card`: the address its decision cards have their buttons at, for a chat of a project. */
-type Chat = { id: string; audit: string; peer?: string; cards?: string };
+type Chat = { id: string; audit: string; file: string; peer?: string; cards?: string };
 
 export function resolveChat(profile: string, requested: string, registry = join(homedir(), ".claude/sessions")): Chat {
   const root = join(profile, "local-agent-mode-sessions");
@@ -84,7 +86,7 @@ export function resolveChat(profile: string, requested: string, registry = join(
     const [space, own] = [String(row.spaceId), id.slice(6)].map(part => part.replaceAll("-", ""));
     const project = "app://localhost/epitaxy/project/chan_" + space;
     const cards = row.sessionType === "main_chat" ? project : `${project}?thread=cmsg_${space}${own}000000000000`;
-    matches.push({ id, peer, audit: join(dir, "audit.jsonl"), ...(row.spaceId ? { cards } : {}) });
+    matches.push({ id, peer, file, audit: join(dir, "audit.jsonl"), ...(row.spaceId ? { cards } : {}) });
   }
   if (matches.length !== 1) throw Error("Choose one existing chat by its full local_, CLI session or dp- ID.");
   return matches[0]!;
@@ -271,7 +273,7 @@ async function lock(path: string): Promise<() => void> {
   return () => void holder.stdin.end();
 }
 
-const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest", "window-only", "signed-steer"];
+const FEATURES = ["act", "links", "long", "clipboard", "mid-turn", "bridge-now", "link", "act-now", "phone-at-rest", "window-only", "signed-steer", "project-seat"];
 
 /** Only an ordinary bridge signature authorizes steer. Never turn a card or prompt answer into a new prompt. */
 type Bridge = { target: string; id: string; text: string; signature: string };
@@ -588,8 +590,8 @@ async function main() {
   if (action === "features") return console.log(JSON.stringify({ features: FEATURES }));
   const id = options.find(o => /^--id=[\w.-]{1,96}$/.test(o))?.slice(5);
   if (!target || !id || (action !== "bridge" && action !== "act") ||
-      options.some(o => o !== "--replace-clipboard" && o !== "--now" && !(action === "bridge" && o === "--window-only") && !o.startsWith("--id="))) {
-    throw Error("Usage: splice-cowork bridge|act <session> --id=unique-id [--replace-clipboard] [--now] [--window-only], or splice-cowork features. Bridge and act read signed JSON on stdin.");
+      options.some(o => o !== "--replace-clipboard" && o !== "--now" && !(action === "bridge" && (o === "--window-only" || o === "--seat")) && !o.startsWith("--id="))) {
+    throw Error("Usage: splice-cowork bridge|act <session> --id=unique-id [--replace-clipboard] [--now] [--window-only] [--seat], or splice-cowork features. Bridge and act read signed JSON on stdin.");
   }
   const config = process.env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
   const { profile, isolated, chat } = resolveDesktopChat(config, target);
@@ -610,7 +612,7 @@ async function main() {
   // Stands while words are in the box unsent: a caller that ends this program then would leave them there.
   const typing = record + ".typing";
   const hash = digest(act ? "act\0" + JSON.stringify(act) : "bridge\0" + given);
-  const report = (event: { status: string; uuid?: string | undefined; reason?: string; turn?: string }) =>
+  const report = (event: { status: string; uuid?: string | undefined; reason?: string; turn?: string; in?: "transcript" }) =>
     console.log(JSON.stringify({ session: chat.id, id, ownerVerified: true, ...event }));
   // Desktop qualifies a pasted decision ID with the thread ID, not the title it displays.
   // Derive both from this chat and the signed action. Never accept an arbitrary prefix.
@@ -623,7 +625,7 @@ async function main() {
   };
   // The existing receipt is also the crash boundary. Only an explicit rejection is retryable.
   // An old record or a crash during a possible submission still requires audit reconciliation.
-  const saveAttempt = (start: number, status?: "retry-signed" | "conflict" | "handed" | "gateway" | "released", attempt?: string) => {
+  const saveAttempt = (start: number, status?: "retry-signed" | "conflict" | "handed" | "gateway" | "released" | "seat", attempt?: string) => {
     const tmp = record + "." + process.pid;
     writeFileSync(tmp, JSON.stringify({ hash, start, status, attempt }), { mode: 0o600 });
     renameSync(tmp, record);
@@ -635,9 +637,57 @@ async function main() {
     }
     return old;
   };
+  let waitsFor = "";
+  /** Says what it waits for, each time that changes. */
+  const says = (reason: string) => {
+    if (reason !== waitsFor) report({ status: "waiting", reason });
+    waitsFor = reason;
+  };
+  // --seat, with Desktop closed: the thread's own session takes the message in a seat that is its alone, for one turn.
+  // The claim is written before anything starts, so a crash on either side of the start is settled from the thread's
+  // transcript. The caller asks for it, since the receipt is the transcript's and not Desktop's log.
+  const seats = options.includes("--seat") && Boolean(chat.cards);
+  const own = messageUuid(chat.id, id);
+  const letter = record + ".in";
+  const startSeat = () => {
+    const programs = seatPrograms();
+    if (typeof programs === "string") return void says("Waiting for Desktop to run; " + programs + ", so this thread can't start without it");
+    if (seatRuns(programs.seatd, threadPlace(chat.file).seat)) return void says("Waiting behind the message this thread is working on");
+    const thread = sleepingThread(chat.file);
+    if (typeof thread === "string") return void says("Waiting for Desktop to run; " + thread + ", so it can't start without it");
+    const start = statSync(thread.transcript).size;
+    writeFileSync(letter, messageLine(own, given), { mode: 0o600 });
+    saveAttempt(start, "seat");
+    startThread(programs, thread, letter, record + ".log");
+    return start;
+  };
+  const seated = async (start: number) => {
+    const place = threadPlace(chat.file);
+    const programs = seatPrograms();
+    try {
+      while (!entered(place.transcript, start, own)) {
+        if (typeof programs === "string") throw Error("Can't tell whether the thread took this message: " + programs + ".");
+        if (!seatRuns(programs.seatd, place.seat)) {
+          // Its turn can end between the two looks.
+          if (entered(place.transcript, start, own)) break;
+          // Nothing of it is in the conversation, so the same request may start the thread again.
+          unlinkSync(record);
+          throw Error("The thread's program ended before it took this message. It said: " + (lastSaid(record + ".log") || "nothing"));
+        }
+        says("Claude Desktop is closed, so this thread runs in a seat of its own; the message is on its way in");
+        await Bun.sleep(250);
+      }
+    } finally {
+      if (existsSync(letter)) unlinkSync(letter);
+    }
+    writeFileSync(record, JSON.stringify({ hash, start, status: "delivered", uuid: own, in: "transcript" }));
+    report({ uuid: own, status: "delivered", in: "transcript" });
+  };
   const follow = async (audited = false) => {
     const old = prior();
     if (old.status === "released") return report({ status: "missed" });
+    if (old.status === "seat") return seated(old.start);
+    if (old.in === "transcript") return report({ uuid: old.uuid, status: old.status, in: old.in });
     if (old.status === "gateway" || (old.status === "handed" && !audited)) {
       const result = await steer(bridge!, true);
       return report({ status: result.delivery, ...result });
@@ -684,12 +734,6 @@ async function main() {
   if (act?.kind === "card" && !chat.cards) throw Error("This chat is in no project, so it has no decision cards.");
   const at = act?.kind === "card" ? chat.cards! : "app://localhost/cowork/" + chat.id;
 
-  let waitsFor = "";
-  /** Says what it waits for, each time that changes. */
-  const says = (reason: string) => {
-    if (reason !== waitsFor) report({ status: "waiting", reason });
-    waitsFor = reason;
-  };
   let from = statSync(chat.audit).size;
   if (act) for (let now = stands(act, chat.audit); now !== true; now = stands(act, chat.audit)) {
     if (!now) return report({ status: "gone" });
@@ -798,7 +842,7 @@ async function main() {
   // Only the signer can issue the Stop for this exact turn. Release the lock and
   // return it the blocker, with no claim or paste. Never wait for the editor to blur.
   const blockedTurn = () => windowOnly && windowMode === "now" && !prompt && running;
-  const phoneRoute = async (retry: boolean): Promise<"steer" | "visible" | "window" | "waits" | "gone" | "busy"> => {
+  const phoneRoute = async (retry: boolean): Promise<"steer" | "visible" | "window" | "waits" | "gone" | "busy" | "seat"> => {
     refresh();
     if (!open) return "gone";
     if (open === "behind") {
@@ -806,6 +850,8 @@ async function main() {
       return "waits";
     }
     if (bridge) {
+      // What Desktop's log left open ended with Desktop. Only a handoff that may have been taken is settled first.
+      if (seats && !retry && !desktopPid()) return "seat";
       if (prompt) {
         says("Waiting for the open prompt in this chat to be answered");
         return "waits";
@@ -1051,6 +1097,16 @@ async function main() {
       }
       if (route === "busy") return report({ status: "busy", turn: running });
       if (route === "gone") return report({ status: "gone" });
+      if (route === "seat") {
+        const start = startSeat();
+        if (start !== undefined) {
+          release();
+          return await seated(start);
+        }
+        release();
+        await Bun.sleep(1000);
+        continue;
+      }
       if (route === "waits") {
         release();
         await Bun.sleep(1000);

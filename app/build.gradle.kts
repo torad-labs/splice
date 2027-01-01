@@ -773,6 +773,7 @@ tasks.register("stageRelease") {
             check(zip.getEntry("META-INF/services/splice.modes.api.Mode") != null)
             check(zip.getEntry("splice-modes/desktoppeers/mode.toml") != null)
             check(zip.getEntry("cowork/main.ts") != null)
+            check(zip.getEntry("cowork/seat.ts") != null)
             check(zip.getEntry("checks/Checks.class") == null)
         }
         val sources = jars + mapOf(

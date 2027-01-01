@@ -176,7 +176,7 @@
       "task": "coworkDeliveryTests",
       "inputs": ["tools/cowork/**","features/desktop/src/main/kotlin/splice/desktop/steer/**","app/src/main/kotlin/splice/app/control/DesktopRoutes.kt","plays/protocol/**","package.json","bun.lock"],
       "why": "The signed Cowork bridge must preserve a single delivery across restarts, drafts and uncertain replies. Run the Linux bridge process with disposable keys, a local HTTP server and an isolated composer fixture.",
-      "command": ["bun", "test", "tools/cowork/phone.test.ts"]
+      "command": ["bun", "test", "tools/cowork/phone.test.ts", "tools/cowork/seat.test.ts"]
     },
     {
       "task": "scriptModTests",

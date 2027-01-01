@@ -190,7 +190,7 @@ internal class DoorAgySession(
         val opened = opener.ensureOpen(ask)
         if (opened is DoorStep.Failed) {
             // A streaming response can render its error after the failed entry has been retired.
-            val result = failureResult(opened.failure)
+            val result = state.failureResult(opened.failure)
             return DoorAgyDispatch.Ready { result }
         }
         val fresh = state.snapshot().heard.isEmpty()
@@ -276,7 +276,7 @@ internal class DoorAgySession(
             lastUsedMs = clock()
             val activeSession = when (val opened = opener.ensureOpen(ask)) {
                 is DoorStep.Ready -> opened.value
-                is DoorStep.Failed -> return failureResult(opened.failure)
+                is DoorStep.Failed -> return state.failureResult(opened.failure)
             }
             val onOpened = MailboxObserver { openedMailbox = it }
             val prompt = when (val prepared = preparePrompt(activeSession, ask, paused, onOpened)) {
@@ -284,7 +284,7 @@ internal class DoorAgySession(
                 is DoorStep.Failed -> {
                     // Refusing a stale callback must leave the live prompt and other calls intact.
                     settled = true
-                    return failureResult(prepared.failure)
+                    return state.failureResult(prepared.failure)
                 }
             }
             openedMailbox = prompt.mailbox
@@ -379,9 +379,6 @@ internal class DoorAgySession(
             owner.retire()
         }
     }
-
-    private fun failureResult(failure: DoorAgyTurnResult.Failed): DoorAgyTurnResult =
-        if (state.isClosed()) DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG) else failure
 
     private suspend fun preparePrompt(
         activeSession: AgySession,

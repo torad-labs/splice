@@ -110,7 +110,7 @@ public class AntigravityDoorEngine(
             val keys = sessions.filterValues { it.inFlight == 0 }.keys.toList()
             keys.mapNotNull { sessions.remove(it)?.session }
         }
-        closeAll(idle)
+        idle.forEach(DoorAgySession::close)
         return synchronized(poolLock) { turns }
     }
 
@@ -243,7 +243,7 @@ public class AntigravityDoorEngine(
             val binding = entry.report ?: return
             if (entry.session.sealReport(binding.ids)) retireLocked(match.key, entry, closing)
         }
-        closeAll(closing)
+        closing.forEach(DoorAgySession::close)
     }
 
     private suspend fun <T> serveAuxiliary(
@@ -296,7 +296,7 @@ public class AntigravityDoorEngine(
             entries.forEach { it.retired = true }
             entries.map { it.session }
         }
-        closeAll(toClose)
+        toClose.forEach(DoorAgySession::close)
         toWake.forEach { it.complete(Unit) }
     }
 
@@ -336,7 +336,7 @@ public class AntigravityDoorEngine(
                 }
             }
         }
-        closeAll(toClose)
+        toClose.forEach(DoorAgySession::close)
         return step
     }
 
@@ -444,10 +444,6 @@ public class AntigravityDoorEngine(
         }
         toClose?.close()
         toWake.forEach { it.complete(Unit) }
-    }
-
-    private fun closeAll(toClose: List<DoorAgySession>) {
-        toClose.forEach { it.close() }
     }
 
     private class ReportBinding(private val client: String, val ids: Set<String>) {

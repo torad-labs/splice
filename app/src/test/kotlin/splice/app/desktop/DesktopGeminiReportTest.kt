@@ -140,7 +140,15 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
 
     @Test
     fun `adopting only the suffix of a quoted opener preserves the callback`() =
-        resumeReport("CEDAR", context = "Use a `<summary>` block, no tool calls.\n", adopted = "` block, no tool calls.\n")
+        resumeReport(
+            "CEDAR",
+            context = "Use a `<summary>` block, no tool calls.\n",
+            adopted = "` block, no tool calls.\n",
+        )
+
+    @Test
+    fun `an inline example with both tags belongs to the complete report`() =
+        resumeReport("CEDAR", context = "Example: `<summary>short</summary>`.\n")
 
     private fun resumeReport(
         code: String,

@@ -104,12 +104,12 @@ internal class DesktopGeminiHookReturnTest : GeminiTransportFixture() {
         }
 
     private fun markerTool() = buildJsonArray {
-            addJsonObject {
-                put("name", "get_marker")
-                put("description", "Read a marker")
-                putJsonObject("input_schema") { put("type", "object") }
-            }
+        addJsonObject {
+            put("name", "get_marker")
+            put("description", "Read a marker")
+            putJsonObject("input_schema") { put("type", "object") }
         }
+    }
 
     /** A note can be a second MCP content item. Observe all items returned to the original caller. */
     private fun markerResult(agy: Agy): String {

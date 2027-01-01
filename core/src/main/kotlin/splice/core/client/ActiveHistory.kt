@@ -51,5 +51,5 @@ public class ActiveHistory {
     }
 }
 
-public const val COMPACT_SUMMARY_OPENING =
+public const val COMPACT_SUMMARY_OPENING: String =
     "This session is being continued from a previous conversation that ran out of context."

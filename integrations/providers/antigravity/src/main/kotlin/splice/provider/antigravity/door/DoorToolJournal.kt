@@ -21,8 +21,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     private var path: Path? = null
     private val records = linkedMapOf<String, JsonObject>()
     private var current: ReceiptKey? = null
-    var report: DoorThreadReport? = null
-        private set
+    private var report: DoorThreadReport? = null
     private var published = false
     private var contracts = emptyMap<String, String>()
 
@@ -49,7 +48,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
             records.putAll(recovery.restore(key))
             if (records.isNotEmpty()) save() else migrate(ask)
         }
-        if (records.values.any { "message" in it }) report = null
+        if (records.values.any { STEER_MESSAGE in it }) report = null
         // Cold replay already includes earlier user text present in the supplied transcript.
         for ((id, record) in records) {
             val size = JsonScalars.int(record, "length") ?: continue
@@ -172,6 +171,8 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         positions.putAll(start)
     }
 
+    fun forDesktop(call: BridgedToolCall): BridgedToolCall = report?.latest(call) ?: call
+
     /** Record intent before dispatch. Never guess that a missing callback means the operation failed. */
     fun begin(call: BridgedToolCall): BridgedToolResult? {
         val args = DoorAgyRequestParser.orderedObject(call.input)
@@ -236,7 +237,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
         report = null
         val id = "steer-" + digests.of(ask.transcript.said)
         records[id] = buildJsonObject {
-            put("message", ask.latestUserContent)
+            put(STEER_MESSAGE, ask.latestUserContent)
             put("length", ask.transcript.said.size)
         }
         save()
@@ -283,10 +284,10 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
 
     // Suppress repeats on this owner. A cold replacement still needs the unacknowledged messages.
     fun markMessagesSupplied() {
-        records.forEach { (id, entry) -> if ("message" in entry) supplied += id }
+        records.forEach { (id, entry) -> if (STEER_MESSAGE in entry) supplied += id }
     }
 
-    private fun messages() = records.filterKeys { it !in supplied }.values.mapNotNull { it["message"] }
+    private fun messages() = records.filterKeys { it !in supplied }.values.mapNotNull { it[STEER_MESSAGE] }
 
     /** A cancelled prompt can leave a local effect outstanding. Keep its receipt and marker
      * for the next matching transcript, just as on a cold restart. */
@@ -299,6 +300,7 @@ internal class DoorToolJournal(root: Path?, private val recovery: DoorReceiptRec
     }
 }
 
+private const val STEER_MESSAGE = "message"
 private const val STEER = "Additional user messages received while the tool was running:"
 
 private const val CONTRACT = "contract"

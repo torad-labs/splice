@@ -275,7 +275,7 @@ internal class PromptDriver(
             bridge.supplyResults(mailbox, listOf(result))
             return false
         }
-        val call = tools.journal.report?.latest(received) ?: received
+        val call = tools.journal.forDesktop(received)
         val recovered = tools.journal.begin(call)
         if (recovered != null) {
             bridge.supplyResults(mailbox, listOf(recovered))

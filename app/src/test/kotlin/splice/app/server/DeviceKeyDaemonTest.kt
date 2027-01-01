@@ -5,6 +5,9 @@
 // device has one live key, the listener never issues one, and revoking it closes the gateway to that machine.
 package splice.app.server
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -116,6 +119,19 @@ class DeviceKeyDaemonTest {
         assertNotEquals(200, turn(OWN_MODEL, admin).statusCode())
         assertEquals(sent, beta.turns.size)
         assertEquals(listOf(TEAM_MODEL), models(admin))
+    }
+
+    @Test
+    fun `concurrent requests for one device issue one key and name that key to the other caller`() {
+        val attempts = runBlocking {
+            List(2) {
+                async(Dispatchers.IO) { daemon.attempt("key", "create", "--person", OWNER, "--device", "studio") }
+            }.awaitAll()
+        }
+        val issued = attempts.single { it.exit == 0 }.said.lines().first()
+        val conflict = attempts.single { it.exit != 0 }.said
+        assertTrue(issued.substringBeforeLast('_') in conflict)
+        assertEquals(200, turn(OWN_MODEL, issued).statusCode())
     }
 
     @Test

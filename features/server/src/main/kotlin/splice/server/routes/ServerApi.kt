@@ -23,6 +23,7 @@ import splice.server.keys.KeyImport
 import splice.server.keys.KeyImportReader
 import splice.server.keys.ServiceGrantReader
 import splice.server.profile.DEVICE_SOURCE
+import splice.server.profile.KeyIssue
 import splice.server.profile.KeyRequest
 import splice.server.profile.SIGNIN_SOURCE
 import splice.server.profile.ServerKey
@@ -49,7 +50,7 @@ public class KeyApi(
     private val people: ServerPeople? = null,
 ) {
     private val nameShape = Regex("""^[^\p{Cntrl}]{1,$NAME_MAX}$""")
-    private val deviceShape = Regex("""^[a-z0-9][a-z0-9-]{0,${DEVICE_MAX - 1}}$""")
+    private val deviceShape = Regex("""^[a-z0-9][a-z0-9-]{0,${DEVICE_LABEL_MAX - 1}}$""")
     private val invalidOwner = refused("person must be an email or a plain owner ID such as docs-bot")
 
     /** Every key, or only [person]'s when one is named: `{"keys": [...]}`, no secret in it. */
@@ -76,7 +77,6 @@ public class KeyApi(
         val person = JsonScalars.str(body, PERSON)?.let(ServerOwnerIds::read)
         val expires = JsonScalars.str(body, "expires")
         val lifetime = expires?.let(ServerDurations::read)
-        val held = person?.let { keys.liveDevice(it, device) }
         return when {
             actor == null -> refused(
                 "a device key is issued on the gateway's own machine: run " +
@@ -84,15 +84,10 @@ public class KeyApi(
             )
             person == null -> invalidOwner
             !deviceShape.matches(device) -> refused(
-                "device must be 1 to $DEVICE_MAX lowercase letters, digits or hyphens, starting with a letter or digit",
+                "device must be 1 to $DEVICE_LABEL_MAX lowercase letters, digits or hyphens, starting with a letter or digit",
             )
             expires != null && lifetime == null -> refused("expires must be a duration such as 12h, 30d or 8w")
             ServiceGrantReader.read(body) != GrantRequest.Valid(null) -> refused("a device key is not a service key")
-            held != null -> ServerAnswer.Refused(
-                HttpStatusCode.Conflict,
-                "$person already holds a live key for the device $device (${held.prefix}); " +
-                    "`splice server key revoke ${held.prefix}` retires it",
-            )
             else -> minted(
                 KeyRequest(person, "device $device", lifetime, DEVICE_SOURCE, device),
                 HttpStatusCode.Created,
@@ -190,8 +185,17 @@ public class KeyApi(
         return minted(request, HttpStatusCode.OK, AuditActor.User(person))
     }
 
+    private fun deviceConflict(held: ServerKey): ServerAnswer = ServerAnswer.Refused(
+        HttpStatusCode.Conflict,
+        "${held.person} already holds a live key for the device ${held.device} (${held.prefix}); " +
+            "`splice server key revoke ${held.prefix}` retires it",
+    )
+
     private suspend fun minted(request: KeyRequest, status: HttpStatusCode, actor: AuditActor): ServerAnswer {
-        val minted = keys.mint(request)
+        val minted = when (val issue = keys.issue(request)) {
+            is KeyIssue.Created -> issue.key
+            is KeyIssue.Held -> return deviceConflict(issue.row)
+        }
         val how = request.device?.let {
             if (request.source == DEVICE_SOURCE) {
                 " for their own device ${LogSafe.str(it)}"
@@ -268,7 +272,7 @@ private const val NAME_MAX = 64
 
 // why: a device's name is shown beside its sessions on the owner's other machines, as a host name is; 63 is a DNS
 // label's length.
-private const val DEVICE_MAX = 63
+private const val DEVICE_LABEL_MAX = 63
 private const val DEVICE_FIELD = "device"
 
 private const val KEY_PREFIX_FIELD = "prefix"

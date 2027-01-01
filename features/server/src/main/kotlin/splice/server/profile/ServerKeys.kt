@@ -95,6 +95,11 @@ public class MintedKey(private val key: String, public val row: ServerKey) {
     public fun reveal(): String = key
 }
 
+internal sealed class KeyIssue {
+    data class Created(val key: MintedKey) : KeyIssue()
+    data class Held(val row: ServerKey) : KeyIssue()
+}
+
 /** What presenting a key came to. */
 public sealed class KeyVerdict {
     public data class Admitted(val key: ServerKey) : KeyVerdict()
@@ -160,14 +165,6 @@ public class ServerKeys(
         .sortedWith(compareBy({ it.createdAt }, { it.prefix }))
 
     /** Everyone who holds a key the listener would admit now: by the same rule admit() refuses one by. */
-    /** The live key of [person]'s own machine named [device], if one is held. */
-    internal fun liveDevice(person: String, device: String): ServerKey? {
-        val now = clock.millis()
-        return byHash.values.firstOrNull {
-            it.ownersDevice && it.person == person && it.device == device && it.refusalAt(now) == null
-        }
-    }
-
     public fun livePeople(): Set<String> {
         val now = clock.millis()
         return byHash.values.filter { it.ordinary && it.refusalAt(now) == null }
@@ -178,7 +175,24 @@ public class ServerKeys(
      *  adds one, and an expired one opens nothing, so the file and the admin list stay one row per live session. A
      *  revoked row and every other source's row are kept, so no revocation is ever forgotten. */
     public suspend fun mint(request: KeyRequest): MintedKey = writer {
+        require(request.source != DEVICE_SOURCE) { "Use issue for a device key so the caller can handle an existing key" }
+        create(request, clock.millis())
+    }
+
+    internal suspend fun issue(request: KeyRequest): KeyIssue = writer {
         val now = clock.millis()
+        // Check and publish on the same writer lane. Concurrent requests must see the first live key.
+        if (request.source == DEVICE_SOURCE) {
+            val held = byHash.values.firstOrNull {
+                val sameDevice = it.ownersDevice && it.person == request.person && it.device == request.device
+                sameDevice && it.refusalAt(now) == null
+            }
+            if (held != null) return@writer KeyIssue.Held(held)
+        }
+        KeyIssue.Created(create(request, now))
+    }
+
+    private fun create(request: KeyRequest, now: Long): MintedKey {
         val kept = byHash.filterValues { !it.lapsedSession(now) }
         val prefix = mint.prefix(kept.values.mapTo(HashSet()) { it.prefix })
         val key = mint.key(prefix)
@@ -192,7 +206,7 @@ public class ServerKeys(
             ),
         )
         publish(kept + (row.hash to row))
-        MintedKey(key, row)
+        return MintedKey(key, row)
     }
 
     /** Imports a hash once. Conflicts include revoked and expired rows, which a repeat import must not revive. */

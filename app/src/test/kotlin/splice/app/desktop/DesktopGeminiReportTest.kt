@@ -134,7 +134,21 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     fun `a second compaction without a usable summary cannot erase the first handoff`() =
         resumeReport("CEDAR", retry = true)
 
-    private fun resumeReport(code: String, retain: Boolean = false, retry: Boolean = false) = chat { desktop, agy ->
+    @Test
+    fun `quoting the summary opener in the saved report still releases the reader`() =
+        resumeReport("CEDAR", context = "Use a `<summary>` block, no tool calls.\n")
+
+    @Test
+    fun `adopting only the suffix of a quoted opener preserves the callback`() =
+        resumeReport("CEDAR", context = "Use a `<summary>` block, no tool calls.\n", adopted = "` block, no tool calls.\n")
+
+    private fun resumeReport(
+        code: String,
+        retain: Boolean = false,
+        retry: Boolean = false,
+        context: String = "",
+        adopted: String = context,
+    ) = chat { desktop, agy ->
         agy.traceSessions()
         val history = messages(listOf(notice))
         val response = desktop.sendMessages(history, tools = tools)
@@ -146,14 +160,14 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
         val call = response.readCall()
         val request = desktop.sendMessages(callback(history, call, compact), tools = tools)
         assertTrue(outcome in agy.given(1).joinToString())
-        agy.says(1, 0, "<summary>Ledger returned CEDAR</summary>")
+        agy.says(1, 0, "<summary>${context}Ledger returned CEDAR</summary>")
         agy.ends(1, 1)
-        assertEquals("<summary>Ledger returned CEDAR</summary>", request.rest())
+        assertEquals("<summary>${context}Ledger returned CEDAR</summary>", request.rest())
         assertTrue(owner.isAlive)
         val opening = "This session is being continued from a previous conversation that ran out of context. " +
             "The summary below covers the earlier portion of the conversation.\n\n" +
             "<system-reminder>\n<tools-used-before-summary>$read</tools-used-before-summary>\n" +
-            "</system-reminder>\nSummary:\nLedger returned $code\n\n" +
+            "</system-reminder>\nSummary:\n${adopted}Ledger returned $code\n\n" +
             "If you need specific details from before compaction (like exact code snippets, error messages, " +
             "or content you generated), read the full transcript at: /project/session.jsonl"
         if (retry) {
@@ -171,8 +185,9 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
         agy.says(turn, 0, "Report: $code")
         agy.ends(turn, 1)
         assertEquals("Report: $code", next.rest())
-        assertEquals(code != "CEDAR", stillWaiting, "original agy still waiting for its callback")
-        if (code != "CEDAR") {
+        val unrelated = code != "CEDAR" || context != adopted
+        assertEquals(unrelated, stillWaiting, "original agy still waiting for its callback")
+        if (unrelated) {
             val answer = desktop.sendMessages(callback(history, call), tools = tools)
             assertEquals(outcome, runBlocking { pending.await() })
             agy.invokeBefore(0)

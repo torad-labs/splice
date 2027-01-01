@@ -1606,9 +1606,9 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
 
         fun readMarker(name: String, id: Int) = scope.async { callTool(name, "{}", id) }
 
-        fun beforeConfirmation() {
+        fun beforeConfirmation(turn: Int = 0, line: Int = 0) {
             // A method refusal proves the ACP reader made progress with the force already pending.
-            write(0, 0) {
+            write(turn, line) {
                 put("id", "before-ack")
                 put("method", "test/barrier")
             }

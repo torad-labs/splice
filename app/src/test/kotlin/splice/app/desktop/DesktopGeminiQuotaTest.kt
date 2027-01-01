@@ -76,4 +76,39 @@ internal class DesktopGeminiQuotaTest : GeminiTransportFixture() {
         assertEquals(SPENT + "That is the warning in the log.", reply.rest())
         assertEquals(listOf("message_stop"), reply.terminals)
     }
+
+    @Test
+    fun `a spent quota on the continuation preserves the partial answer without claiming success`() =
+        chat { desktop, agy ->
+            val reply = desktop.send(listOf("Check the release"))
+            val partial = "Let me look. "
+            agy.says(0, 0, partial)
+            assertEquals(partial, reply.until(partial.length))
+            agy.givesUp(0, 1, "A response attempt was discarded due to a generation error")
+            agy.says(1, 0, SPENT)
+            agy.ends(1, 1)
+            assertEquals(partial, reply.rest())
+            assertEquals(listOf("error"), reply.terminals)
+            assertTrue("38m25s" in reply.failure, reply.failure)
+        }
+
+    @Test
+    fun `a natural quota stop crossing a second correction cannot confirm the first`() =
+        chat { desktop, agy ->
+            val request = listOf("Check the release")
+            val reply = desktop.send(request)
+            assertEquals(request, agy.given(0))
+            val phone = SignedPhone(tempDir, desktop.gemini)
+            phone.hand("now")
+            assertEquals(listOf(phone.text), agy.given(1))
+            agy.says(1, 0, SPENT)
+            agy.beforeConfirmation(turn = 1, line = 1)
+            agy.cancelReply("""{"stopReason":"end_turn"}""")
+            phone.hand("now", "second")
+            assertEquals(listOf(phone.text), agy.given(2))
+            agy.says(2, 0, "Confirmed second")
+            agy.ends(2, 1)
+            assertEquals("Confirmed second", reply.rest())
+            phone.unconfirmed()
+        }
 }

@@ -1245,8 +1245,9 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
     }
 
     @Test
-    fun `another correction after an answer can enter before the same Desktop read returns`() =
-        chat { desktop, agy ->
+    fun `another correction after an answer can enter before the same Desktop read returns`() {
+        val ended = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction completed" in it) ended.countDown() }) { desktop, agy ->
             PausePhone(tempDir, desktop.gemini).exercise {
                 val original = desktop.send(listOf("Read both markers"), tools = tools)
                 agy.given(0)
@@ -1257,7 +1258,7 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
                 agy.says(1, 0, "First")
                 agy.beforeConfirmation(1, 1)
                 agy.ends(1, 2)
-                agy.awaitTerminalRead()
+                assertTrue(ended.await(20, TimeUnit.SECONDS))
                 receipt("entered")
                 post(payload("now", turn(), "second", "Second question"))
                 assertEquals(listOf("Second question"), agy.given(2))
@@ -1270,6 +1271,43 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
                 agy.assertSingleOwner()
             }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a tool requested during the pause is superseded or reuses the real result exactly once`(
+        supersede: Boolean,
+    ) {
+        val held = java.util.concurrent.CountDownLatch(1)
+        chat(tempDir, log = LogSink { if ("paused correction awaiting tool" in it) held.countDown() }) { desktop, agy ->
+            PausePhone(tempDir, desktop.gemini).exercise {
+                val original = desktop.send(listOf("Read both markers"), tools = tools)
+                agy.given(0)
+                val read = agy.readMarker(names.first(), 1)
+                original.rest()
+                post(payload("now", turn()))
+                assertEquals(listOf(text), agy.given(1))
+                val heldRead = agy.readMarker(if (supersede) names.last() else names.first(), 2)
+                assertTrue(held.await(20, TimeUnit.SECONDS))
+                if (supersede) {
+                    post(payload("now", turn(), "replacement", "No more reads"))
+                    assertEquals(listOf("No more reads"), agy.given(2))
+                    assertEquals("superseded by the user", heldRead.await())
+                }
+                val reply = desktop.sendMessages(results(original.calls, original.calls.single()), tools = tools)
+                assertEquals("done", read.await())
+                if (!supersede) assertEquals("done", heldRead.await())
+                val index = if (supersede) 2 else 1
+                agy.says(index, 0, "Done once")
+                agy.ends(index, 1)
+                assertEquals("Done once", reply.rest())
+                assertTrue(reply.calls.isEmpty())
+                receipt("entered")
+                if (supersede) receipt("entered", "replacement")
+                assertEquals(index, agy.cancellations())
+            }
+        }
+    }
 
     private fun results(calls: List<JsonObject>, answered: JsonObject) = buildJsonArray {
         addJsonObject { put("role", "user"); put("content", "Read both markers") }
@@ -1389,10 +1427,12 @@ private class PausePhone(private val root: Path, private val providers: ServingP
         }
         rig.steer.awaitWaiting(session, native)
         try {
-            send("now") // Drop the first response at the caller and reconnect by ID.
+            val first = send("now")
+            assertEquals("now", first["effect"]?.jsonPrimitive?.content)
             val retry = send("now")
             assertEquals("true", retry["gateway"].toString())
-            assertEquals("now", retry["effect"]?.jsonPrimitive?.content)
+            // The sole reader may already have claimed it between the two requests.
+            assertTrue(retry["effect"]?.jsonPrimitive?.content in setOf("now", "claimed"))
             assertEquals("handed", retry.getValue("delivery").jsonPrimitive.content)
             receipt("handed")
         } finally {
@@ -1678,10 +1718,6 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
             assertEquals(turn + 1, Files.readAllLines(dir.resolve("owners")).size)
         }
 
-        fun awaitTerminalRead() {
-            awaitFile("terminal-read")
-        }
-
         fun archiveFirstPrompt() {
             Files.move(dir.resolve("prompt.0"), dir.resolve("old-prompt"))
         }
@@ -1936,7 +1972,6 @@ internal abstract class GeminiTransportFixture(private var launch: Int = 0) {
                     if [[ -f "@DIR@/invoke.${'$'}at" ]]; then invoke_hook; fi
                     [[ -s "@DIR@/line.${'$'}turn.${'$'}at" ]] || exit 0
                     cat "@DIR@/line.${'$'}turn.${'$'}at"
-                    if grep -q '"stopReason":"end_turn"' "@DIR@/line.${'$'}turn.${'$'}at"; then : > "@DIR@/terminal-read"; fi
                     if grep -qE '"(stopReason|code)":' "@DIR@/line.${'$'}turn.${'$'}at"; then break; fi
                   done
                   turn=${'$'}((turn + 1)) ;;

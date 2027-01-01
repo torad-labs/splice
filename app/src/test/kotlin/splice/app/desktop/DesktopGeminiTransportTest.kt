@@ -1227,7 +1227,7 @@ internal class DesktopGeminiPauseTest : GeminiTransportFixture() {
             receipt("handed")
             val force = payload("now", target)
             post(force)
-            post(force)
+            if (exhausted) post(force)
             // No Desktop tool_result exists yet. Waiting for it here was the live deadlock.
             assertEquals(listOf(text), agy.given(1))
             agy.says(1, 0, if (exhausted) SPENT else "Corrected")

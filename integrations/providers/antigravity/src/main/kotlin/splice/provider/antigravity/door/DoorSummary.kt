@@ -21,8 +21,10 @@ internal class DoorSummary {
         val blocks = input as? JsonArray ?: return instruction(JsonScalars.strIfString(input))
         if (!instruction(text(blocks.lastOrNull() as? JsonObject))) return false
         val prefix = blocks.dropLast(1)
-        if (prefix.isEmpty()) return true
-        return notice(prefix) || results(prefix, conversation)
+        return when {
+            prefix.isEmpty() -> true
+            else -> notice(prefix) || results(prefix, conversation)
+        }
     }
 
     private fun instruction(text: String): Boolean =

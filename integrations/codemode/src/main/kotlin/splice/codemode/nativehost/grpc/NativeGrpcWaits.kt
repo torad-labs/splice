@@ -155,8 +155,6 @@ internal class NativeGrpcWaits(
         }
     }
 
-    suspend fun cancel(operation: Long) = interrupts.cancel(operation)
-
     fun cancelObservation(operation: Long) = interrupts.cancelObservation(operation)
 
     suspend fun yieldObservation(operation: Long): Boolean = interrupts.yieldObservation(operation)
@@ -176,7 +174,7 @@ internal class NativeGrpcWaits(
     }
 }
 
-/** The two ways a live wait is cut short. CancelWait retires it, and retiring includes the host's acknowledgement
+/** Only unretained control waits retire on cancellation. The host acknowledges retirement
  *  before a replacement is released. YieldObservation asks it to answer with what it has. */
 internal class NativeGrpcWaitInterrupts(
     private val channel: NativeGrpcChannel,
@@ -185,11 +183,6 @@ internal class NativeGrpcWaitInterrupts(
     private val active: ConcurrentHashMap<Long, NativeGrpcWaitRun>,
 ) {
     private val yields = NativeGrpcYields(channel, sink)
-
-    suspend fun cancel(operation: Long) {
-        val run = beginRetirement(operation) ?: return
-        finishRetirement(run)
-    }
 
     fun cancelObservation(operation: Long) {
         val run = beginRetirement(operation) ?: return

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -59,6 +60,62 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
     fun `a second MCP read of a completed child reuses this notification result`() =
         exercise(listOf(notice), null, repeatRead = true)
 
+    private val compact = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n" +
+        "Your task is to create a detailed summary of the conversation so far. Keep the build number.\n\n" +
+        "REMINDER: Do NOT call any tools. Respond with plain text only — a <summary> block. " +
+        "Tool calls will be rejected and you will fail the task."
+
+    @Test
+    fun `compaction beside the read keeps the bound result and cannot consume the callback`() = chat { desktop, agy ->
+        runBlocking {
+            val history = messages(listOf(notice))
+            val response = desktop.sendMessages(history, tools = tools)
+            agy.given(0)
+            val pending = async(Dispatchers.IO) { agy.callTool(read, arguments) }
+            assertEquals("", response.rest())
+            val call = response.calls.single()
+            val request = desktop.sendMessages(callback(history, call, compact), tools = tools)
+            val given = agy.given(1).joinToString()
+            val catalog = agy.catalog().keys
+            agy.says(1, 0, "<summary>CEDAR</summary>")
+            agy.ends(1, 1)
+            assertEquals("<summary>CEDAR</summary>", request.rest())
+            assertTrue(read in given && outcome in given && compact in given)
+            assertFalse(pending.isCompleted)
+            val answer = desktop.sendMessages(callback(history, call), tools = tools)
+            assertEquals(outcome, pending.await())
+            agy.says(0, 0, "CEDAR")
+            agy.ends(0, 1)
+            assertEquals("CEDAR", answer.rest())
+            assertEquals(setOf("splice_read_message"), catalog)
+        }
+    }
+
+    @Test
+    fun `a new completion from the same thread must read its new answer`() = chat { desktop, agy ->
+        runBlocking {
+            var history = messages(listOf(notice))
+            listOf("CEDAR", "BIRCH").forEachIndexed { index, code ->
+                val response = desktop.sendMessages(history, tools = tools)
+                agy.given(index)
+                val pending = async(Dispatchers.IO) { agy.callTool(read, arguments, index + 1) }
+                assertEquals("", response.rest())
+                val text = outcome.replace("CEDAR", code)
+                val next = callback(history, response.calls.single(), result = text)
+                val answer = desktop.sendMessages(next, tools = tools)
+                assertEquals(text, pending.await())
+                agy.says(index, 0, code)
+                agy.ends(index, 1)
+                assertEquals(code, answer.rest())
+                history = buildJsonArray {
+                    next.forEach { add(it) }
+                    addJsonObject { put("role", "assistant"); put("content", code) }
+                    messages(listOf(notice)).forEach { add(it) }
+                }
+            }
+        }
+    }
+
     private fun exercise(texts: List<String>, limit: Int?, repeatRead: Boolean = false) = chat { desktop, agy ->
         runBlocking {
             val history = messages(texts)
@@ -89,7 +146,12 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
         addJsonObject { put("role", "system"); put("content", "Project environment") }
     }
 
-    private fun callback(history: JsonArray, call: JsonObject) = buildJsonArray {
+    private fun callback(
+        history: JsonArray,
+        call: JsonObject,
+        instruction: String? = null,
+        result: String = outcome,
+    ) = buildJsonArray {
         history.forEach { add(it) }
         addJsonObject { put("role", "assistant"); putJsonArray("content") { add(call) } }
         addJsonObject {
@@ -98,9 +160,11 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
                 addJsonObject {
                     put("type", "tool_result")
                     put("tool_use_id", call.getValue("id"))
-                    put("content", outcome)
+                    put("content", result)
                 }
+                if (instruction != null) addJsonObject { put("type", "text"); put("text", instruction) }
             }
         }
+        addJsonObject { put("role", "system"); put("content", "Environment") }
     }
 }

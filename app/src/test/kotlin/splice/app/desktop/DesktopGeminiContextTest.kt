@@ -1,10 +1,7 @@
 package splice.app.desktop
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -13,8 +10,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.net.HttpURLConnection
-import java.net.URI
 
 /** Project thread capture, Desktop 20.3155.2. Generated content only. Inspect what crossed
  * both ACP transports, including the MCP list, before allowing the reply to complete. */
@@ -190,18 +185,5 @@ internal class DesktopGeminiContextTest : GeminiTransportFixture() {
         }
         assertEquals("invalid_request_error", summary.kind)
         assertTrue("summary" in summary.failure)
-    }
-
-    private fun Agy.catalog(): Map<String, JsonElement> {
-        val spec = opening().getValue("params").jsonObject.getValue("mcpServers").jsonArray.single().jsonObject
-        val auth = spec.getValue("headers").jsonArray.single().jsonObject.getValue("value").jsonPrimitive.content
-        val http = URI(spec.getValue("url").jsonPrimitive.content).toURL().openConnection() as HttpURLConnection
-        http.doOutput = true
-        http.setRequestProperty("Authorization", auth)
-        http.setRequestProperty("Content-Type", "application/json")
-        http.outputStream.use { it.write("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""".encodeToByteArray()) }
-        val result = Json.parseToJsonElement(http.inputStream.bufferedReader().use { it.readText() })
-        val entries = result.jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
-        return entries.associateBy { it.jsonObject.getValue("name").jsonPrimitive.content }
     }
 }

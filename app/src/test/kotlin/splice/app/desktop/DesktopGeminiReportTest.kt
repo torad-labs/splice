@@ -1,5 +1,6 @@
 package splice.app.desktop
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -180,9 +181,20 @@ internal class DesktopGeminiReportTest : GeminiTransportFixture() {
             var response = desktop.sendMessages(history, tools = tools)
             agy.given(0)
             results.forEachIndexed { index, (name, args, text) ->
-                val pending = async(Dispatchers.IO) { agy.callTool(name, args, index + 1) }
+                val offered = CompletableDeferred<Unit>()
+                val pending = async(Dispatchers.IO) {
+                    val received = agy.callTool(name, args, index + 1)
+                    if (!offered.isCompleted) {
+                        // End the stream so a stale local reply fails the assertion instead of
+                        // waiting forever for the missing Desktop call amid SSE keepalives.
+                        agy.says(0, 1, "Unexpected local reply for $name")
+                        agy.ends(0, 2)
+                    }
+                    received
+                }
                 assertEquals("", response.rest())
                 history = callback(history, response.readCall(), result = text)
+                offered.complete(Unit)
                 response = desktop.sendMessages(history, tools = tools)
                 assertEquals(text, pending.await())
                 if (index == 0) acknowledgeEnvironment(agy)

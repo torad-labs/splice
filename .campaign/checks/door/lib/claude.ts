@@ -6,7 +6,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Recipe, doorTurn, recipe } from "../../desktop/lib/desktop.ts";
-import { type Splice, type Turn, jar, json } from "../../server/lib/harness.ts";
+import { type Splice, type Turn, jar, json, until } from "../../server/lib/harness.ts";
 import { type Launched, type Skill, readSkill } from "../../speed/lib/session.ts";
 
 /** The variables that put Claude Code on the door. */
@@ -187,6 +187,26 @@ export function slash(x: Session, name: string): Skill | null {
     if (existsSync(file)) return readSkill(file);
   }
   return null;
+}
+
+// A launch registers the fixture's still-live Bun PID. Its return helper publishes helper.json
+// after its registry key and removes it after withdrawing the key. Before publication an empty
+// directory looks just like a completed cleanup.
+const launchPeer = `cc-${process.pid}`;
+const helperFile = (s: Splice) => join(s.state, "peers", launchPeer, "helper.json");
+
+export async function waitForLaunchPeer(s: Splice): Promise<void> {
+  await until("the launch peer publishes its return socket", () => existsSync(helperFile(s)), 30_000);
+}
+
+/** End only this fixture's peer before inspecting the files that outlive a session. */
+export async function retireLaunchPeer(s: Splice): Promise<void> {
+  await waitForLaunchPeer(s);
+  const response = await s.api(`/api/peers/${launchPeer}`, { method: "DELETE" });
+  if (response.status !== 200 || ((await response.json()) as { revoked: string }).revoked !== launchPeer) {
+    throw new Error(`did not revoke ${launchPeer} (HTTP ${response.status})`);
+  }
+  await until("the launched peer finishes retiring", () => !existsSync(helperFile(s)));
 }
 
 /** Every file under `dir`, by its path from it; none when there is no such folder. */

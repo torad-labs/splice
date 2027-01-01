@@ -4,11 +4,11 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { under } from "../door/lib/claude.ts";
+import { retireLaunchPeer, under, waitForLaunchPeer } from "../door/lib/claude.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { Upstream } from "../server/lib/upstream.ts";
 import { ask, launch } from "../speed/lib/session.ts";
-import { type Door, doorTurn, recipe, rotateKey, rows, slottedHead, turnOn } from "./lib/desktop.ts";
+import { type Door, type Recipe, doorTurn, recipe, rotateKey, rows, slottedHead, turnOn } from "./lib/desktop.ts";
 
 /** Claude Code's provider switches and what goes with them: any of these reaching a session sends it past its head. */
 const SWITCHES = [
@@ -24,11 +24,14 @@ const SWITCHES = [
 let astra: Upstream;
 let s: Splice;
 let d: Door;
+let initial: Recipe;
 
 beforeAll(async () => {
   astra = new Upstream("astra", "astra-large").start();
   s = await Splice.boot(slottedHead({ key: "astra", command: "claude-astra", port: await freePort(), url: astra.url, big: "astra-large", small: "astra-small" }));
   d = turnOn(s);
+  initial = await recipe(s, "claude-astra");
+  await waitForLaunchPeer(s);
 }, 300_000);
 
 afterAll(async () => {
@@ -38,7 +41,7 @@ afterAll(async () => {
 
 describe("desktop-terminal", () => {
   test("a launch's recipe unsets Claude Code's provider switches, and its key is the terminal's, not Desktop's", async () => {
-    const r = await recipe(s, "claude-astra");
+    const r = initial;
     for (const name of SWITCHES) expect([name, r.unset.includes(name)]).toEqual([name, true]);
     for (const name of SWITCHES) expect([name, name in r.env]).toEqual([name, false]);
     expect(r.env.ANTHROPIC_AUTH_TOKEN ?? "").not.toBe("");
@@ -84,16 +87,7 @@ describe("desktop-terminal", () => {
     expect((await doorTurn(d.url, { key: d.key, model: d.model, session: crypto.randomUUID() })).status).toBe(200);
     await launch(s, "claude-astra");
     rotateKey(s);
-    // The launch fixture uses this still-running Bun PID as its Claude owner.
-    // End that registration before checking for leftovers. Its live return
-    // socket can have a key even though it has no public registry record.
-    const name = `cc-${process.pid}`;
-    const revoked = await s.api(`/api/peers/${name}`, { method: "DELETE" });
-    expect(revoked.status).toBe(200);
-    expect(((await revoked.json()) as { revoked: string }).revoked).toBe(name);
-    await until("the retiring peer releases its registry key", () =>
-      !under(join(s.home, ".claude")).some((path) => /^sessions\/\d+\.[a-f0-9]{64}\.key$/.test(path)),
-    );
+    await retireLaunchPeer(s);
     expect(under(join(s.home, ".claude"))).toEqual([]);
     expect(s.cli(["desktop", "off"]).code).toBe(0);
     expect(under(join(s.home, ".claude"))).toEqual([]);

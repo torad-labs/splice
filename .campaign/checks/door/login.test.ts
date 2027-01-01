@@ -15,7 +15,7 @@ import { clientHead } from "../desktop/lib/desktop.ts";
 import { Splice, freePort, until } from "../server/lib/harness.ts";
 import { CodexBackend, gptEnv, gptHead } from "../speed/lib/codex.ts";
 import { expanded, prompt } from "../speed/lib/session.ts";
-import { type Desk, SPLICE_LOGIN, type Session, ask, desk, session, slash, toDoor, under } from "./lib/claude.ts";
+import { type Desk, SPLICE_LOGIN, type Session, ask, desk, retireLaunchPeer, session, slash, toDoor, under } from "./lib/claude.ts";
 
 // No test here is a claim about speed: a busy machine must not fail one on bun's default five seconds.
 setDefaultTimeout(120_000);
@@ -90,6 +90,7 @@ describe("door-login", () => {
     expect(command).not.toBeNull();
     expect(command!.meta.description ?? "").toMatch(/account/i);
     expect(command!.meta.description ?? "").toMatch(/splice/i);
+    await retireLaunchPeer(s);
     expect(under(join(s.home, ".claude"))).toEqual([SPLICE_LOGIN]);
   });
 

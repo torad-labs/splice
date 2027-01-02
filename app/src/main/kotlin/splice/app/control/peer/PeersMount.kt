@@ -33,6 +33,7 @@ import splice.core.util.EnvReader
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchCaller
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peercontrol.GatewayPeerHub
 import splice.sessions.peercontrol.GatewayPeerInbox
 import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
@@ -88,7 +89,9 @@ internal class PeersMount(
 
     /** Peer messaging as the gateway's keyed listener reaches it: messages a device key brought from another of the
      *  owner's machines. This machine's name is read once, when the first of them asks. */
-    val gatewayPeers: GatewayPeers by lazy { GatewayPeerInbox(tailnetInbox, ShareMachine(parts.log).name()) }
+    val gatewayPeers: GatewayPeers by lazy {
+        GatewayPeerHub(GatewayPeerInbox(tailnetInbox, ShareMachine(parts.log).name()))
+    }
 
     /** Starts keeping the stand-ins for the sessions on the owner's other machines, in the daemon's scope; nothing
      *  while the services hold no places for them. */

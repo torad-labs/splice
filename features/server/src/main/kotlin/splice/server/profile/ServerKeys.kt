@@ -171,6 +171,13 @@ public class ServerKeys(
             .mapTo(sortedSetOf()) { it.person }
     }
 
+    /** Every device that holds a device key the listener would admit now, by the name on its key. */
+    public fun liveDevices(): Set<String> {
+        val now = clock.millis()
+        return byHash.values.filter { it.ownersDevice && it.refusalAt(now) == null }
+            .mapNotNullTo(sortedSetOf()) { it.device }
+    }
+
     /** Mints a key for [request]. Browser sessions that have expired unrevoked are dropped as it does: each sign-in
      *  adds one, and an expired one opens nothing, so the file and the admin list stay one row per live session. A
      *  revoked row and every other source's row are kept, so no revocation is ever forgotten. */

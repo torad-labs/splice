@@ -19,7 +19,7 @@
 //   GET  /server/metrics           each person's traffic, live, as Prometheus text, for an admin's key (F6)
 //   ANY  /server/mod/<name>/...    a mode whose `[modes.<name>] server_routes` is true, told who is asking and never
 //                                  the key; with `server_admin_only` only an admin's key reaches it (ModRoute)
-//   GET  /gateway/peers, POST /gateway/peers/send
+//   GET  /gateway/peers, POST /gateway/peers/send, PUT /gateway/peers/sessions, GET /gateway/peers/stream
 //                                  peer messaging between the machines of the gateway's owner, for a device key
 //                                  alone (GatewayPeerRoute)
 //   POST /server/otlp/v1/{logs,metrics,traces}
@@ -177,10 +177,16 @@ internal class ServerRequests(
     private val mods =
         ModRoute(optional.mods, server.teams, parts.people, adminAccess, voice, io, ServerCredentials(parts.keys))
 
-    private val peers = GatewayPeerRoute(optional.peers, voice)
+    private val peers = GatewayPeerRoute(optional.peers, parts.keys, keyAdmission, voice)
 
     /** The path the telemetry relay answers under (F8). */
     private val otlpRoute = listOf(SERVER_ROOT, OTLP_ROUTE)
+
+    /** Ends the connections the owner's devices hold here, which no drain should wait for: each device opens its next
+     *  one on the daemon that answers then. */
+    fun endHeldStreams() {
+        peers.endStreams()
+    }
 
     suspend fun answer(call: ApplicationCall) {
         // An alias (#791) is read as the path it stands for once, here, so every route after judges that path.

@@ -30,7 +30,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -70,7 +70,7 @@ private class KeyHead(tmp: Path, val auth: KeyAuth) {
     private val mock = MockChatGptUpstream()
     private val perfFile: Path = tmp.resolve("perf.jsonl")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head = GatewayHead(
+    private val head = HeadServer(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "openrouter", label = "openrouter"),
@@ -87,6 +87,7 @@ private class KeyHead(tmp: Path, val auth: KeyAuth) {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
+        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000),

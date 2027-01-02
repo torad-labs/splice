@@ -1,4 +1,4 @@
-// NEW: the MID-STREAM TEAR wall (V4-67). A real GatewayHead on the Anthropic-passthrough dialect, a
+// NEW: the MID-STREAM TEAR wall (V4-67). A real HeadServer on the Anthropic-passthrough dialect, a
 // real upstream socket that DIES mid-response, and every assertion made on the BYTES THE CLIENT
 // RECEIVES — never on splice's internal call counts, because the campaign's root-cause lesson is
 // that policy-mirroring tests ratified every regression they were written to prevent.
@@ -59,8 +59,8 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
-import splice.head.GatewayHead
 import splice.head.HeadDeps
+import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.headStores
 import splice.upstream.ProviderLocations
@@ -366,7 +366,7 @@ class MidStreamTearContinuesTest {
 
     private val upstream = TearingAnthropicUpstream()
     private lateinit var tmp: java.nio.file.Path
-    private val heads = mutableListOf<GatewayHead>()
+    private val heads = mutableListOf<HeadServer>()
     private val journal = CopyOnWriteArrayList<String>()
 
     private var prefillPort = 0
@@ -414,8 +414,9 @@ class MidStreamTearContinuesTest {
             ),
             staticHeaders = mapOf("anthropic-version" to "2023-06-01"),
         )
-        val head = GatewayHead(
+        val head = HeadServer(
             provider = provider,
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 60_000),

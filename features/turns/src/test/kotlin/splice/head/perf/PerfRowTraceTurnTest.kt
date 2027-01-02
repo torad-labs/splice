@@ -1,6 +1,6 @@
 // NEW: a perf row names the trace turn that recorded its request, so the console opens the
 // request a person clicked (GET /api/heads/{head}/trace?turn=ID) rather than guessing it by time: five
-// turns run at once and subagents share a session. Proven through the REAL GatewayHead, on both paths
+// turns run at once and subagents share a session. Proven through the REAL HeadServer, on both paths
 // that write a perf row: a turn that was served, and a turn refused before it was served (a blocking
 // budget, one of the local refusals). A head that keeps no trace writes a row with no turn in it.
 package splice.head.perf
@@ -31,7 +31,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.HeldKeyAuth
 import splice.head.fableCatalog
 import splice.head.fableProvider
@@ -75,7 +75,7 @@ class PerfRowTraceTurnTest {
     private val upstream: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val client = HttpClient(CIO)
     private val json = Json { ignoreUnknownKeys = true }
-    private val heads = mutableListOf<GatewayHead>()
+    private val heads = mutableListOf<HeadServer>()
     private lateinit var tmp: Path
 
     private val catalog = fableCatalog()
@@ -101,7 +101,7 @@ class PerfRowTraceTurnTest {
     }
 
     /** One head's files: its perf rows and, when it keeps one, its trace. */
-    private inner class Head(val server: GatewayHead, val perf: Path, val trace: Path)
+    private inner class Head(val server: HeadServer, val perf: Path, val trace: Path)
 
     private fun start(traced: Boolean, budget: HeadBudget = NoHeadBudget): Head {
         val id = heads.size
@@ -109,8 +109,9 @@ class PerfRowTraceTurnTest {
         val provider = fableProvider(catalog, HeldKeyAuth("upstream-key"), "http://127.0.0.1:${upstream.address.port}")
         val days = ActivityDays(traceDir, "anthropic", 7, ownerOnly = true)
         val trace = if (traced) splice.head.syntheticTraceStore(days, "anthropic", BODY_CAP) else null
-        val server = GatewayHead(
+        val server = HeadServer(
             provider = provider,
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

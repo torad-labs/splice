@@ -1,4 +1,4 @@
-// v0.4.0 spec section 13 on the anthropic-passthrough wire (the wire Kimi rides), through the real GatewayHead
+// v0.4.0 spec section 13 on the anthropic-passthrough wire (the wire Kimi rides), through the real HeadServer
 // and a real HTTP upstream: the project prompt and its per-head override land as trailing system blocks in the
 // order head, project, project-head, after the client's own blocks. The client's cache breakpoints stay on the
 // blocks that carried them, so the cached prefix is byte-identical from one turn to the next.
@@ -72,8 +72,8 @@ class HeadServerProjectPromptAnthropicTest {
     private val upstream: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private lateinit var project: Path
-    private lateinit var appending: GatewayHead
-    private lateinit var replacing: GatewayHead
+    private lateinit var appending: HeadServer
+    private lateinit var replacing: HeadServer
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
@@ -103,7 +103,7 @@ class HeadServerProjectPromptAnthropicTest {
 
     private fun projectHead() = mapOf(HEAD_KEY to ProjectHeadPrompt(systemPrompt = PROJECT_HEAD_RULES))
 
-    private fun headWith(tmp: Path, config: ProjectConfig): GatewayHead {
+    private fun headWith(tmp: Path, config: ProjectConfig): HeadServer {
         val provider = PassthroughProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = HEAD_KEY, label = "claude-kimi"),
@@ -124,8 +124,9 @@ class HeadServerProjectPromptAnthropicTest {
             projects = mapOf("\"$project\"" to config),
             headKey = HEAD_KEY,
         )
-        val server = GatewayHead(
+        val server = HeadServer(
             provider = provider,
+            listenPort = 0,
             deps = headDeps(
                 tmp = Files.createDirectories(tmp),
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),
@@ -142,7 +143,7 @@ class HeadServerProjectPromptAnthropicTest {
     }
 
     /** One turn's request exactly as the upstream received it. */
-    private suspend fun wire(head: GatewayHead, user: String): String {
+    private suspend fun wire(head: HeadServer, user: String): String {
         val before = received.size
         val reply = client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
@@ -157,7 +158,7 @@ class HeadServerProjectPromptAnthropicTest {
         return received.drop(before).single()
     }
 
-    private suspend fun turn(head: GatewayHead, user: String): JsonObject =
+    private suspend fun turn(head: HeadServer, user: String): JsonObject =
         Json.parseToJsonElement(wire(head, user)).jsonObject
 
     /** The system field as [wire] carries it, unparsed: reading it back as JSON would hide a changed escape. */

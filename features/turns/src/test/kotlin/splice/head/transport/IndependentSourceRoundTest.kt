@@ -46,7 +46,7 @@ import splice.core.turn.Usage
 import splice.core.turn.UsageOrigin
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.RecordingSink2
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -86,7 +86,7 @@ class IndependentSourceRoundTest {
         val provider = SourceProvider(base(upstream.url), interceptor)
         val gate = InflightGate({ 2 })
         val deps = headDeps(tmp, gate = gate)
-        val head = GatewayHead(provider, deps)
+        val head = HeadServer(provider, 0, deps)
         val client = HttpClient(CIO)
         head.start()
         try {
@@ -147,7 +147,7 @@ class IndependentSourceRoundTest {
             interceptor,
         )
         val gate = InflightGate({ 1 })
-        val head = GatewayHead(provider, headDeps(tmp, gate = gate))
+        val head = HeadServer(provider, 0, headDeps(tmp, gate = gate))
         val client = HttpClient(CIO)
         head.start()
         try {
@@ -195,7 +195,7 @@ class IndependentSourceRoundTest {
         )
         val gate = InflightGate({ 1 })
         val deps = headDeps(tmp, gate = gate)
-        val head = GatewayHead(provider, deps)
+        val head = HeadServer(provider, 0, deps)
         val client = HttpClient(CIO)
         head.start()
         try {
@@ -289,7 +289,7 @@ class IndependentSourceRoundTest {
             val upstream = GatedSourceServer()
             val provider = SourceProvider(base(upstream.url))
             val gate = InflightGate({ count })
-            val head = GatewayHead(provider, headDeps(tmp, gate = gate))
+            val head = HeadServer(provider, 0, headDeps(tmp, gate = gate))
             val client = HttpClient(CIO)
             head.start()
             try {
@@ -332,7 +332,7 @@ class IndependentSourceRoundTest {
         val provider = SourceProvider(base(upstream.url), interceptor)
         val gate = InflightGate({ 1 })
         val deps = headDeps(tmp, gate = gate)
-        val head = GatewayHead(provider, deps)
+        val head = HeadServer(provider, 0, deps)
         val client = HttpClient(CIO)
         head.start()
         try {

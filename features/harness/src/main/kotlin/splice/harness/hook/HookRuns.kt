@@ -170,7 +170,7 @@ internal class HookRuns(
     /** Wraps [inner] with [HookRounds] when [session] has any `on_stop` or `response` hooks, else returns [inner]. */
     fun wrapRounds(
         session: AgentSession?,
-        inner: splice.upstream.RoundInterceptor?,
+        inner: splice.harness.threads.AgentRounds?,
         ask: splice.harness.agent.AgentAsk,
     ): splice.upstream.RoundInterceptor? {
         val s = session ?: return inner

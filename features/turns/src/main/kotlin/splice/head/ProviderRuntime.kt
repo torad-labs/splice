@@ -13,7 +13,6 @@ package splice.head
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import splice.core.failure.HeadVoice
 import splice.core.failure.VoiceFacts
 import splice.core.head.CompactionHold
 import splice.core.head.GateHealth
@@ -45,11 +44,6 @@ public class ProviderRuntime(
     forwarded: ForwardHeaders = ForwardHeaders(emptyList()),
 ) : TurnRouteLifetime {
     private val turns = TurnRuntimeInputs(provider, assembled, voiceFacts, forwarded).forGateway()
-
-    /** The compaction replays this provider holds, and the voice its lines are said in, as a head's listener exposed
-     *  them to its own module. */
-    internal val compactionReplay get() = turns.compactionReplay
-    internal val voice: HeadVoice get() = turns.voice
 
     /** Only this provider's replies, not unrelated traffic on the gateway's shared listener. */
     private val calls = IngressCalls()

@@ -398,8 +398,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Which program each Desktop session runs on, in the desktop-harnesses.json disk page row.
     "features/desktop/src/main/kotlin/splice/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
-    // The ChatGPT (Splice) profile's Codex configuration, in the chatgpt-splice disk page row.
-    "features/desktop/src/main/kotlin/splice/desktop/chatgpt/ChatGptProfile.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
     "features/desktop/src/main/kotlin/splice/desktop/setup/ModAssets.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/steer/SteerJournal.kt" to mapOf("writeAtomic0600(" to 1),

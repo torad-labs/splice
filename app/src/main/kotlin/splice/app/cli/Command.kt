@@ -22,7 +22,6 @@ import splice.launch.plugin.PluginCommand
 import splice.mods.command.ModCommand
 import splice.server.command.ServerCommand
 import splice.sessions.command.SessionVerbs
-import splice.sessions.command.launch.DesktopApps
 import splice.sessions.list.LocalSessions
 import splice.sessions.list.SessionsCommand
 import splice.sessions.list.SessionsJson
@@ -91,10 +90,10 @@ public sealed class Command {
         override suspend fun run(): Int = setupVerbs.desktop(args)
     }
 
-    /** Launches Claude Code, Claude Desktop or the ChatGPT app side-by-side on Splice, beside the person's own. */
+    /** Launches Claude Code or Claude Desktop side-by-side on Splice without wrapping default `claude`. */
     public data class Launch(val args: List<String>) : Command() {
         override suspend fun run(): Int =
-            sessionVerbs.launch(args, DesktopApps(setupVerbs::launchDesktop, setupVerbs::launchChatGpt))
+            sessionVerbs.launch(args, setupVerbs::launchDesktop)
     }
 
     /** `splice session <list|read|screen|stop|resume>`: inspect and control seatd-backed Splice sessions. */

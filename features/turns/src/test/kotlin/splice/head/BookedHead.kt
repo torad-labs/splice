@@ -37,7 +37,7 @@ internal suspend fun withBookedHead(deps: HeadDeps, test: suspend BookedHead.() 
     val provider = ScriptedProvider(time)
     provider.start()
     provider.script(reply { responsesAnswer("Done.") })
-    val head = GatewayHead(
+    val head = HeadServer(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "booked", label = "booked"),
@@ -53,6 +53,7 @@ internal suspend fun withBookedHead(deps: HeadDeps, test: suspend BookedHead.() 
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
+        listenPort = 0,
         deps = deps,
     )
     try {

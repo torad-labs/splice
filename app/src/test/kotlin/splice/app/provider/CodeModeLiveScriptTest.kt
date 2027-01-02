@@ -40,7 +40,7 @@ import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.auth.Credentials
 import splice.core.turn.TurnMeta
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.headDeps
 import splice.upstream.Provider
 import splice.upstream.WsRound
@@ -94,8 +94,9 @@ class CodeModeLiveScriptTest {
         // The upstream waits for the first visible heartbeat before sending script deltas. The default 30 s
         // socket read races that heartbeat, so give both HTTP legs the scenario's budget.
         val scenarioMs = TimeUnit.SECONDS.toMillis(LIVE_TEST_SECONDS)
-        val head = GatewayHead(
+        val head = HeadServer(
             codexCodeModeProvider("live-script-test", upstream.url, bridge, log = { line -> logs += line }),
+            0,
             headDeps(
                 tmp,
                 upstream = UpstreamClient(totalTimeoutMs = scenarioMs),
@@ -156,7 +157,7 @@ class CodeModeLiveScriptTest {
         val folding = object : Provider by codex {
             override val wsRunner: WsRoundRunner = draft
         }
-        val head = GatewayHead(folding, headDeps(tmp, log = {}))
+        val head = HeadServer(folding, 0, headDeps(tmp, log = {}))
         val client = HttpClient(CIO)
         try {
             head.start()

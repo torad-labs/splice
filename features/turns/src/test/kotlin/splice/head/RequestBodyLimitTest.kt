@@ -48,7 +48,7 @@ class RequestBodyLimitTest {
         engine { requestTimeout = 0 }
         defaultRequest { bearerAuth("test-inference-token") }
     }
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
     private lateinit var tmp: Path
     private val port: Int get() = head.port
 
@@ -74,7 +74,7 @@ class RequestBodyLimitTest {
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
         // No policy argument: the default IS the subject.
-        head = GatewayHead(provider = provider, deps = headDeps(tmp = tmp))
+        head = HeadServer(provider = provider, listenPort = 0, deps = headDeps(tmp = tmp))
         head.start()
         awaitListening(port)
     }

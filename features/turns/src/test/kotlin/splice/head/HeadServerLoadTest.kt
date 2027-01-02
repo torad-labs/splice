@@ -1,5 +1,5 @@
 // NEW: the concurrency load gate — N SSE turns held OPEN SIMULTANEOUSLY through a real
-// GatewayHead (client -> Netty head -> UpstreamClient(CIO) -> holding mock). Every turn is a
+// HeadServer (client -> Netty head -> UpstreamClient(CIO) -> holding mock). Every turn is a
 // long-lived stream, so the whole chain's concurrency ceilings bind here: Netty runningLimit,
 // CIO maxConnections/maxConnectionsPerRoute, and any accidental serialization in the turn
 // pipeline. The mock parks each stream on a VIRTUAL thread after its first delta and releases
@@ -212,7 +212,7 @@ class HeadServerLoadTest {
     // mock upstream binds ServerSocket(0) inside it — and CI run 35881955038 failed that bind.
     private val port: Int get() = head.port
     private lateinit var mock: HoldingSseUpstream
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
     private val gate = InflightGate({ 0 })
 
     private val client = HttpClient(CIO) {
@@ -238,7 +238,7 @@ class HeadServerLoadTest {
             models = listOf(ModelEntry("gpt-5.6-sol", "Codex 5.6 Sol", contextWindow = 272000)),
             defaultContextWindow = 272000,
         )
-        head = GatewayHead(
+        head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -250,6 +250,7 @@ class HeadServerLoadTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 200_000),

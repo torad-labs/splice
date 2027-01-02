@@ -1,7 +1,7 @@
 // NEW: reporting only. A head whose current reading names a window fully used still lets its first turn
 // reach the upstream (V4-47's gate is unchanged): only a refused turn arms a hold, so the reading can never turn a week
 // that has just reset, or a plan the provider has since topped up, into a refusal splice invented. V4-452: the reading
-// is GatewayHead.quotaFull, and it is not a refusal, so providerResetForMs stays 0 beside it.
+// is HeadServer.quotaFull, and it is not a refusal, so providerResetForMs stays 0 beside it.
 package splice.head
 
 import io.ktor.client.HttpClient
@@ -45,7 +45,7 @@ class QuotaFullFirstTurnTest {
         engine { requestTimeout = 0 }
         defaultRequest { bearerAuth("test-inference-token") }
     }
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
     private lateinit var tmp: Path
 
     @BeforeAll
@@ -55,7 +55,7 @@ class QuotaFullFirstTurnTest {
         val week = QuotaWindow(100.0, now / 1_000L + SIX_DAYS_S, SEVEN_DAY_S)
         val quota = QuotaTracker(tmp.resolve("quota.json"))
         quota.record(QuotaSnapshot(sevenDay = week, plan = "plus", updatedAt = now))
-        head = GatewayHead(
+        head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -67,6 +67,7 @@ class QuotaFullFirstTurnTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(tmp = tmp).copy(quotaBundle = quotaFor(quota, null)),
         )
         head.start()

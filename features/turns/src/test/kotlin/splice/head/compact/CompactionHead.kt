@@ -13,8 +13,8 @@ import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
-import splice.head.GatewayHead
 import splice.head.HeadDeps
+import splice.head.HeadServer
 import splice.head.SignedInAuth
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -42,7 +42,7 @@ private const val LOOK_AGAIN_MS = 10L
 private const val MAX_LOOKS = 2_000
 
 /** One running head on [provider]: its own files in [dir], its elapsed time on [time], its answers in [recordings]. */
-internal class CompactionHead private constructor(private val server: GatewayHead, private val lines: List<String>) {
+internal class CompactionHead private constructor(private val server: HeadServer, private val lines: List<String>) {
     /** How many recordings its replay holds in memory. */
     val held: Int get() = server.compactionReplay.held().size
 
@@ -91,8 +91,9 @@ internal class CompactionHead private constructor(private val server: GatewayHea
                 seams = HeadDeps.HeadSeams(clock = time.elapsed),
             )
             val compaction = base.stores.compaction.copy(compactionRecordings = recordings)
-            val server = GatewayHead(
+            val server = HeadServer(
                 PassthroughProvider(tuning(provider.baseUrl), PassthroughQuirks("scripted")),
+                listenPort = 0,
                 deps = base.copy(
                     stores = base.stores.copy(compaction = compaction),
                     policy = base.policy.copy(stopDrainMs = 0),

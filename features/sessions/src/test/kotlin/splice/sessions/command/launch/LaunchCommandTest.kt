@@ -227,7 +227,7 @@ class LaunchCommandTest {
         val command = LaunchCommand(
             out = TerminalOutput(stdout::add),
             err = TerminalOutput(stderr::add),
-            desktop = DesktopApps({ error("this test launches no Desktop") }, { error("nor the ChatGPT app") }),
+            desktop = { error("this test launches no Desktop") },
             deps = deps,
         )
         return TestRig(command, stdout, stderr, sentBriefs)

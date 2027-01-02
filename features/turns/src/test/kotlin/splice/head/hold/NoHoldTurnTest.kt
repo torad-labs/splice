@@ -34,8 +34,8 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
-import splice.head.GatewayHead
 import splice.head.HeadDeps
+import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.quotaFor
 import splice.head.syntheticSuccessWire
@@ -216,7 +216,7 @@ private class NoHoldRig(
         policy = HeadDeps.HeadPolicy(forwardClientAuth = false),
         tokens = HeadDeps.HeadTokens({ "test-token" }, { "test-op" }),
     )
-    private val head = GatewayHead(
+    private val head = HeadServer(
         PassthroughProvider(
             ProviderTuning(
                 name = ProviderName(key = "synthetic", label = "synthetic"),
@@ -232,6 +232,7 @@ private class NoHoldRig(
             ),
             PassthroughQuirks(providerTag = "synthetic"),
         ),
+        listenPort = 0,
         deps = deps,
     )
     private val client = HttpClient(CIO) {

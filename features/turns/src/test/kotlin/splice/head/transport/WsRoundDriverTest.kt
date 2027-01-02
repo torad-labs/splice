@@ -2,7 +2,7 @@
 // flipping it changes the user-visible failure mode — a WS round answered with a failure terminal
 // would be served raw over the WebSocket, bypassing UpstreamClient's retry, its single-flight 401
 // refresh and the shared 429 cooldown. Nothing tested it. These are HTTP-level, through a real
-// GatewayHead, because "the SSE path is reached" is only observable at the upstream.
+// HeadServer, because "the SSE path is reached" is only observable at the upstream.
 //
 // The two cases are opposites and both matter:
 //   failure BEFORE any client frame -> abandon the WS round, SSE serves the turn (retry intact)
@@ -78,8 +78,8 @@ import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesReplies
-import splice.head.GatewayHead
 import splice.head.HeadDeps
+import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.NoopTerminal
 import splice.head.RecordingSink2
@@ -490,8 +490,9 @@ private class WsHeadRig(private val tmp: Path) : AutoCloseable {
         suffix: String = "-${++built}",
         upstream: UpstreamClient = UpstreamClient(totalTimeoutMs = 30_000),
         log: LogSink = LogSink { },
-    ): GatewayHead = GatewayHead(
+    ): HeadServer = HeadServer(
         provider = fixture.provider(runner, bridge),
+        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = upstream,
@@ -1659,7 +1660,7 @@ class WsRoundFailureTest(@TempDir tmp: Path) {
     @AfterAll
     fun close() = rig.close()
 
-    private fun head(runner: ScriptedRunner): GatewayHead = rig.head(runner, suffix = "-refusal")
+    private fun head(runner: ScriptedRunner): HeadServer = rig.head(runner, suffix = "-refusal")
 
     /** The same refusal end to end: one WebSocket attempt, no SSE request, and the client reads the
      *  bad-request class, which it does not re-send, in the head's line quoting the vendor's sentence. */

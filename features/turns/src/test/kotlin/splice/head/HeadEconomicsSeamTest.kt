@@ -52,7 +52,7 @@ private val IN_TOKENS_FIELD = Regex("\"in_tokens\":(\\d+)")
 private val OUT_TOKENS_FIELD = Regex("\"out_tokens\":(\\d+)")
 private val CACHE_WRITE_FIELD = Regex("\"cache_write_tokens\":(\\d+)")
 
-/** A real GatewayHead over the mock upstream, with the economics store the head writes. */
+/** A real HeadServer over the mock upstream, with the economics store the head writes. */
 private class EconomicsRig(tmp: Path) {
     val mock = MockChatGptUpstream()
     val client = HttpClient(CIO) {
@@ -62,7 +62,7 @@ private class EconomicsRig(tmp: Path) {
     val port: Int get() = head.port
     val perfFile: Path = tmp.resolve("perf.jsonl")
     val economics = EconomicsStore(tmp.resolve("economics.json"), TurnPrice(null))
-    val head = GatewayHead(
+    val head = HeadServer(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -75,6 +75,7 @@ private class EconomicsRig(tmp: Path) {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
+        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000),
@@ -114,7 +115,7 @@ private class EconomicsRig(tmp: Path) {
 }
 
 /** The economics seam ALONE: one TurnTelemetry, one EconomicsStore, one drive whose perf row
- *  already carries the counters — no upstream, no dialect, no GatewayHead.
+ *  already carries the counters — no upstream, no dialect, no HeadServer.
  *
  *  WHY THIS RIG AND NOT ANOTHER [EconomicsRig] ARM. The full-head rig speaks the responses dialect,
  *  and no OpenAI-responses wire reports a cache-creation bucket at all (ResponsesHarvest reads

@@ -4,7 +4,7 @@
 // call and propagates down, while ClientChannel.launchClientPinger records a MEASURED load test
 // where slots stayed pinned for the whole watchdog budget with no downstream writes flowing, and
 // collect() is by definition a path with no downstream writes flowing. Only an experiment could
-// tell them apart, so: a real GatewayHead, a real client socket closed mid-turn, an upstream
+// tell them apart, so: a real HeadServer, a real client socket closed mid-turn, an upstream
 // parked on SCENARIO:hold, and a watchdog budget so large that any slot release observed inside
 // the assertion window CANNOT be the watchdog.
 package splice.head
@@ -51,14 +51,14 @@ class HeadServerCollectDisconnectTest {
 
     private val mock = MockChatGptUpstream()
     private val port: Int get() = head.port
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
     private val gate = InflightGate({ 0 })
     private lateinit var tmp: java.nio.file.Path
 
     @BeforeAll
     fun setUp(@TempDir tempDir: Path) = runBlocking {
         tmp = tempDir
-        head = GatewayHead(
+        head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -72,6 +72,7 @@ class HeadServerCollectDisconnectTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(

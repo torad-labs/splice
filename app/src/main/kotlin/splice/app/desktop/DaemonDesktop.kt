@@ -51,8 +51,6 @@ import splice.desktop.catalog.GatewayModelPolicyStore
 import splice.desktop.catalog.LineupDrift
 import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
-import splice.desktop.chatgpt.ChatGptCaller
-import splice.desktop.chatgpt.ChatGptKey
 import splice.desktop.harness.DesktopHarnessFile
 import splice.desktop.harness.DesktopHarnesses
 import splice.desktop.harness.HarnessTarget
@@ -235,9 +233,7 @@ internal class DaemonDesktop(
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
         val desktopCaller = DesktopCaller(key, records, log, servers = { app.servers()?.names })
-        // The ChatGPT app opened by `splice launch chatgpt-desktop`, by a key of its own (ChatGptCaller).
-        val chatgpt = ChatGptCaller(ChatGptKey(statePaths.chatgptKeyFile, log))
-        val callers = listOf(desktopCaller, terminal, chatgpt)
+        val callers = listOf(desktopCaller, terminal)
         val xdgConfig = statePaths.envReader("XDG_CONFIG_HOME")
             ?.trim()
             ?.takeIf(String::isNotEmpty)

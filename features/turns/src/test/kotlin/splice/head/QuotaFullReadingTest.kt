@@ -1,7 +1,7 @@
 // NEW: a head reads the provider's own CURRENT quota reading when it names a window fully used, before
 // any turn has been refused. Claudex said nothing while its poll said the week was 100% with a
 // reset days out. V4-452 ruled what the reading IS: a reading, not a refusal. On Oct 1 claudex served 1,163 turns at a
-// week read 100%, so GatewayHead.quotaFull carries it beside a head that stays ready, and providerResetForMs, the one
+// week read 100%, so HeadServer.quotaFull carries it beside a head that stays ready, and providerResetForMs, the one
 // value any surface prints as out of quota, stays the held refusal's alone. A window that is not full, a reading
 // older than QuotaFreshness's 15 minutes and a window past its reset read nothing: a stale figure says nothing of now.
 package splice.head
@@ -71,7 +71,7 @@ class QuotaFullReadingTest {
     private fun tracker(tmp: Path, name: String, snapshot: QuotaSnapshot): QuotaTracker =
         QuotaTracker(tmp.resolve("$name.json"), clock, log = { }).also { it.record(snapshot) }
 
-    private fun head(tmp: Path, quota: HeadDeps.HeadQuota): GatewayHead = GatewayHead(
+    private fun head(tmp: Path, quota: HeadDeps.HeadQuota): HeadServer = HeadServer(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -83,6 +83,7 @@ class QuotaFullReadingTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
+        listenPort = 0,
         deps = headDeps(tmp = tmp).copy(quotaBundle = quota),
     )
 
@@ -104,7 +105,7 @@ class QuotaFullReadingTest {
         credentialPresent = credentialPresent,
     )
 
-    private fun pooled(tmp: Path, primary: QuotaSnapshot, backup: QuotaSnapshot, tag: String): GatewayHead {
+    private fun pooled(tmp: Path, primary: QuotaSnapshot, backup: QuotaSnapshot, tag: String): HeadServer {
         val first = tracker(tmp, "primary$tag", primary)
         val second = tracker(tmp, "backup$tag", backup)
         val pool = AccountPool(listOf(account("primary", true, first), account("backup", false, second)), clock)

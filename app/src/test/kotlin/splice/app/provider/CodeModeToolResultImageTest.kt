@@ -38,7 +38,7 @@ import splice.codemode.NativeCodeModeRuntime
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.headDeps
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -284,8 +284,9 @@ private class ImageRig(tmp: Path) {
             log = { line -> logs += line },
         ),
     )
-    val head = GatewayHead(
+    val head = HeadServer(
         codexCodeModeProvider("tool-result-image-test", upstream.url, bridge, log = { line -> logs += line }),
+        0,
         headDeps(tmp, log = { line -> logs += line }),
     )
     private val client = HttpClient(CIO) { engine { requestTimeout = TimeUnit.SECONDS.toMillis(REQUEST_SECONDS) } }

@@ -28,7 +28,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.quotaFor
 import splice.head.usage.QuotaTracker
@@ -119,7 +119,7 @@ private class NumbersRig(directory: Path, status: HttpStatusCode, headers: Map<S
     }
     private val providerClient = HttpClient(CIO)
     private val client = HttpClient(CIO)
-    private val head = GatewayHead(
+    private val head = HeadServer(
         PassthroughProvider(
             ProviderTuning(
                 name = ProviderName(key = "synthetic", label = "synthetic"),
@@ -135,6 +135,7 @@ private class NumbersRig(directory: Path, status: HttpStatusCode, headers: Map<S
             ),
             PassthroughQuirks(providerTag = "synthetic"),
         ),
+        listenPort = 0,
         deps = headDeps(
             tmp = Files.createDirectories(directory),
             upstream = UpstreamClient(

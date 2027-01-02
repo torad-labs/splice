@@ -27,7 +27,7 @@ import splice.core.usage.QuotaSnapshot
 import splice.core.util.WallClock
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.head.quotaFor
@@ -120,7 +120,7 @@ class NamedWeightsFallbackTest {
     )
 
     private val head by lazy {
-        GatewayHead(
+        HeadServer(
             provider = OpenAiChatProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "box", label = "box"),
@@ -137,6 +137,7 @@ class NamedWeightsFallbackTest {
                 quirks = ChatQuirks(providerTag = "box"),
                 stampsModel = true,
             ),
+            listenPort = 0,
             deps = headDeps(tmp).copy(quotaBundle = quotaFor(null, pool)),
         )
     }

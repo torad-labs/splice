@@ -25,7 +25,7 @@ import splice.core.client.CLIENT_WALL_HEADER
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -53,7 +53,7 @@ private class OneLoginHead(tmp: Path) {
     val provider = MockChatGptUpstream()
     val upstream = UpstreamClient(totalTimeoutMs = 30_000)
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head = GatewayHead(
+    private val head = HeadServer(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -66,6 +66,7 @@ private class OneLoginHead(tmp: Path) {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
+        listenPort = 0,
         deps = headDeps(tmp = tmp, upstream = upstream, gate = InflightGate(maxInflight = { 2 }), log = {}),
     )
 

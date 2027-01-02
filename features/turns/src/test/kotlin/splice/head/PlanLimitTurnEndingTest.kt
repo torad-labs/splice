@@ -104,11 +104,12 @@ private class LimitedHead(tmp: Path, upstreamBody: String, retryAfterSeconds: In
     val traceDir: Path = tmp.resolve("trace")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
     private val trace = codexDayStore(traceDir)
-    private val head = GatewayHead(
+    private val head = HeadServer(
         provider = claudexProvider(
             "http://127.0.0.1:${upstream.address.port}",
             replies = Replies(ResponsesReplies, SpentPlanBody),
         ),
+        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000),

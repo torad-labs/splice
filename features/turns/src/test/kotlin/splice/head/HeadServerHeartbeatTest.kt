@@ -1,7 +1,7 @@
 // NEW (2026-09-06): a silent wire carries ping EVENTS. Claude Code 2.1.257's async-agent stall
 // watchdog aborts a turn after 600 s with no yielded stream event; the SSE-comment keepalive never
 // reaches its parser, a ping event does (its query loop yields every one as progress). Driven
-// through the REAL production path: a real GatewayHead, a raw client socket, an upstream parked
+// through the REAL production path: a real HeadServer, a raw client socket, an upstream parked
 // after its first delta (SCENARIO:hold), and a ticker the test feeds, so the silent ticks are sent
 // rather than waited for (V4-139; it was paced at 10 ms of wall clock).
 package splice.head
@@ -58,12 +58,12 @@ class HeadServerHeartbeatTest {
 
     @Volatile
     private var statusLineOn = true
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
 
     @BeforeAll
     fun setUp(@TempDir dir: Path) = runBlocking {
         tmp = dir
-        head = GatewayHead(
+        head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -75,6 +75,7 @@ class HeadServerHeartbeatTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 900_000),

@@ -79,7 +79,7 @@ private data class Answer(val status: Int, val shouldRetry: String?, val body: S
 
 class HeadServerTurnStopTest {
 
-    /** A real GatewayHead over the mock upstream with its live turns wired to [routes] the way the
+    /** A real HeadServer over the mock upstream with its live turns wired to [routes] the way the
      *  control plane wires them. maxRetries = 1 so the held turn stays held rather than backing off. */
     private class Rig(
         private val tmp: Path,
@@ -92,7 +92,7 @@ class HeadServerTurnStopTest {
         val journal = CopyOnWriteArrayList<String>()
         val routes = codexLiveRoutes(turns)
         private val client = sessionClient()
-        val head = GatewayHead(
+        val head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -105,6 +105,7 @@ class HeadServerTurnStopTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 60_000),

@@ -69,23 +69,13 @@ internal class DesktopCommand(
     suspend fun run(args: List<String>): Int = when {
         args == listOf("code-pipe") -> codePipe()
         args.firstOrNull() == "acp" -> DesktopAcpCommand(env, host.err).run(args.drop(1))
-        args.firstOrNull() == "credential" -> credential(args)
+        args == listOf("credential") ->
+            DesktopCredential(out, host.err).run(TopologyStatePaths(env).current().desktopKeyFile)
         args.firstOrNull() == "launch" -> DesktopLaunch(env, host.err).run(args.drop(1))
         args.firstOrNull() == "wrapper" -> DesktopWrapper(env, out, host.err).run(args.drop(1))
         args.firstOrNull() == "on" -> on(args)
         args == listOf("off") -> off(args)
         else -> verbs.run(args)
-    }
-
-    /** `splice desktop credential`, Claude Desktop's key command, and `splice desktop credential chatgpt`, the
-     *  ChatGPT app's; any other word after it is answered as every unknown verb is. */
-    private fun credential(args: List<String>): Int {
-        val paths = TopologyStatePaths(env).current()
-        return when (args.drop(1)) {
-            emptyList<String>() -> DesktopCredential(out, host.err).run(paths.desktopKeyFile)
-            listOf("chatgpt") -> DesktopCredential(out, host.err).chatgpt(paths.chatgptKeyFile)
-            else -> verbs.run(args)
-        }
     }
 
     /** The laid launcher's slow path. Only the executable path goes to stdout. */

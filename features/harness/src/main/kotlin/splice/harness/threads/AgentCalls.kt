@@ -20,12 +20,11 @@ import splice.harness.capabilities.CapabilityRules
 import splice.head.port.HarnessRequest
 import splice.head.port.HarnessShape
 import splice.head.port.HarnessTurn
-import splice.upstream.RoundInterceptor
 
 /** What the agent's call makes of one request. */
 internal sealed class AgentEnd {
     /** The request goes as [sending] (null: as it was built), its rounds through [rounds] when it has any. */
-    data class Go(val sending: JsonObject? = null, val rounds: RoundInterceptor? = null) : AgentEnd()
+    data class Go(val sending: JsonObject? = null, val rounds: AgentRounds? = null) : AgentEnd()
 
     /** A result owed beside the client's refused the request. */
     data class Refused(val why: Decline) : AgentEnd()

@@ -1,6 +1,6 @@
 // NEW (2026-09-05): a compaction outlives its client. Claude Code aborts an auto-compaction at 600 s
 // of wall clock and retries the same bytes minutes later; before this, every abort cancelled a 600 s
-// upstream read. Driven through the REAL production path: a real GatewayHead, a raw client socket
+// upstream read. Driven through the REAL production path: a real HeadServer, a raw client socket
 // closed mid-turn (a real FIN, as in HeadServerCollectDisconnectTest), an upstream parked on
 // SCENARIO:hold, then the byte-identical retry served from the recording with no second upstream
 // turn — and the gate slot travelling with the detached drive, not with the dead call.
@@ -66,7 +66,7 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
     private val gate = InflightGate({ 0 })
     private val heap = HeapBudget(Long.MAX_VALUE, 64 * 1024 * 1024)
     private val lines = CopyOnWriteArrayList<String>()
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
 
     // CIO's own request timeout is 15 s, a second clock under the backstop: the in-flight retry's request stays open
     // while the test polls the log before it releases the hold, and a 23-minute loaded gate on Nov 3 took longer.
@@ -84,8 +84,8 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
 
     /** A head over [tmp]: a second one built after a stop is the next daemon process, a fresh
      *  replay over the same state root (V4-216). */
-    private fun buildHead(): GatewayHead =
-        GatewayHead(
+    private fun buildHead(): HeadServer =
+        HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -98,6 +98,7 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 900_000),
@@ -260,7 +261,7 @@ class HeadServerCompactionReplayTest(@param:TempDir private val tmp: Path) {
 
     /** V4-216, RED before the store: the answer lived only in the replay's memory, so a daemon restart
      *  between a detached compaction's answer and its retry lost the answer, and the retry paid for a
-     *  second upstream compaction. The head is replaced, not restarted: a new GatewayHead over the
+     *  second upstream compaction. The head is replaced, not restarted: a new HeadServer over the
      *  same state root is what the next daemon process builds. */
     @Test
     fun `a compaction answer kept before a restart is replayed by the next head over the same state`() = runBlocking {

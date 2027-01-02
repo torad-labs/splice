@@ -12,8 +12,6 @@
 //                                    for a server the daemon answers itself the small relay beside it, since Desktop
 //                                    keeps two of these running for each server
 //   <state dir>/desktop-mcp-relay    that relay (Dec 21, 2026)
-//   <state dir>/chatgpt-credential   what the ChatGPT app's provider entry names as its key command (ChatGPT
-//                                    (Splice)); runs `splice desktop credential chatgpt`, which prints that app's key
 //
 // Desktop runs them with its own environment. Absolute paths follow this installation, and key bytes never enter
 // the files. Each `on` and daemon restart refreshes them while Desktop is on the gateway.
@@ -62,9 +60,6 @@ public class DesktopPrograms(
 
     /** Where the MCP bridge is laid: the command `claude_desktop_config.json` names for a server reached at a URL. */
     public val mcp: Path = stateDir.resolve(MCP_FILE).toAbsolutePath()
-
-    /** Where the ChatGPT app's key command is laid. */
-    public val chatgptCredential: Path = stateDir.resolve(CHATGPT_CREDENTIAL_FILE).toAbsolutePath()
 
     /** Both programs laid for this process's Java and jar; the credential helper's absolute path, which splice's
      *  configuration names. */
@@ -125,18 +120,6 @@ public class DesktopPrograms(
             ownerOnlyExecutable,
         )
         return credential
-    }
-
-    /** The ChatGPT app's key command laid for this process's Java and jar where it does not already read so: what the
-     *  provider entry in the app's `config.toml` names (ChatGptConfigToml). It holds no key. */
-    public fun layChatGptCredential(): Path {
-        val text = spliceExecScript(
-            "# Laid by splice for the ChatGPT app. It holds no key: it runs `splice desktop credential chatgpt`,\n" +
-                "# which reads the app's key from splice's state folder.\n",
-            "desktop credential chatgpt",
-        )
-        layExecutable(chatgptCredential, text)
-        return chatgptCredential
     }
 
     /** Whether the laid launcher starts seats in the seatd group splice.toml names now, and in none where it names
@@ -243,7 +226,6 @@ internal val ownerOnlyExecutable = setOf(
 // The programs' names in the state folder.
 internal const val CREDENTIAL_FILE: String = "desktop-credential"
 private const val LAUNCH_FILE = "desktop-launch"
-private const val CHATGPT_CREDENTIAL_FILE = "chatgpt-credential"
 private const val MCP_FILE = "desktop-mcp"
 
 // why: the bridge moves lines between two pipes and one socket. Java's defaults size it for this machine's memory,

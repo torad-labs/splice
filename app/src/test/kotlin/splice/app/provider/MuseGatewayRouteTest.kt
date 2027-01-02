@@ -56,8 +56,8 @@ import splice.core.auth.RefreshAttempt
 import splice.core.turn.WatchdogBudget
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.head.GatewayHead
 import splice.head.HeadDeps
+import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.provider.muse.MuseHeaderWait
@@ -335,7 +335,7 @@ class MuseGatewayRouteTest {
      *  same at any length, so this head cuts at once. Its upstream client is the daemon's, with Meta's waits played on
      *  the head's clock inside its transport, and every wait splice makes before a retry ends at once, with Meta's
      *  address listening again if it had stopped. */
-    private suspend fun startHead(root: Path, gateway: MetaGatewayUpstream, scope: CoroutineScope): GatewayHead {
+    private suspend fun startHead(root: Path, gateway: MetaGatewayUpstream, scope: CoroutineScope): HeadServer {
         val transport = UpstreamTransport().defaultClient(UPSTREAM_TIMEOUT_MS)
         val engine = transport.engine.config
         check(engine is OkHttpConfig) { "the head's upstream client runs on OkHttp" }
@@ -348,8 +348,9 @@ class MuseGatewayRouteTest {
                 pacing = RetryPacing(waiter = Waiter { gateway.listen() }),
             ),
         )
-        val head = GatewayHead(
+        val head = HeadServer(
             provider = provider(root, gateway, scope),
+            listenPort = 0,
             deps = deps.copy(policy = HeadDeps.HeadPolicy(stopDrainMs = 0)),
         )
         head.start()
@@ -455,7 +456,7 @@ private class StreamingTurn(
 
 /** Starts a claude-muse head, as the daemon does on boot and again on a restart. */
 private fun interface HeadStart {
-    suspend fun start(): GatewayHead
+    suspend fun start(): HeadServer
 }
 
 /** A running claude-muse head, the gateway behind it, and a client that speaks to it the way Claude Code does. */
@@ -465,9 +466,9 @@ private class MuseRig(
     private val scope: CoroutineScope,
     private val heads: HeadStart,
 ) {
-    private var head: GatewayHead? = null
+    private var head: HeadServer? = null
 
-    private val running: GatewayHead get() = checkNotNull(head) { "no head is running" }
+    private val running: HeadServer get() = checkNotNull(head) { "no head is running" }
 
     suspend fun start() {
         head = heads.start()

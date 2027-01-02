@@ -56,7 +56,7 @@ class ClientWindowBetaTest {
         engine { requestTimeout = 0 }
         defaultRequest { bearerAuth("test-inference-token") }
     }
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
     private val windows = ClientWindows()
 
     @BeforeAll
@@ -83,7 +83,7 @@ class ClientWindowBetaTest {
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
         val deps = headDeps(tmp = tmp).let { it.copy(stores = it.stores.copy(clientWindows = windows)) }
-        head = GatewayHead(provider = provider, deps = deps)
+        head = HeadServer(provider = provider, listenPort = 0, deps = deps)
         head.start()
         awaitListening(head.port)
     }

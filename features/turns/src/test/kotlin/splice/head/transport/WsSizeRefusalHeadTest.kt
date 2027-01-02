@@ -29,8 +29,8 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
 import splice.head.HeadDeps
+import splice.head.HeadServer
 import splice.head.TestResponsesProvider
 import splice.head.admission.RequestMaterializationGate
 import splice.head.headDeps
@@ -119,8 +119,9 @@ class WsSizeRefusalHeadTest(@param:TempDir private val tmp: Path) {
     private data class Run(val status: Int, val body: String, val posts: Int)
 
     private fun turn(refuses: Boolean): Run {
-        val head = GatewayHead(
+        val head = HeadServer(
             provider = RefusingWsProvider(provider(), RefusingRunner(refuses)),
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

@@ -36,7 +36,7 @@ import splice.core.usage.QuotaWindow
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -148,8 +148,8 @@ class QuotaReadingOrderTest {
         history = QuotaHistory(file, "primary", LogSink { }),
     )
 
-    private suspend fun head(dir: Path, baseUrl: String, quota: QuotaTracker): GatewayHead {
-        val head = GatewayHead(
+    private suspend fun head(dir: Path, baseUrl: String, quota: QuotaTracker): HeadServer {
+        val head = HeadServer(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -165,6 +165,7 @@ class QuotaReadingOrderTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
+            listenPort = 0,
             deps = headDeps(tmp = Files.createDirectories(dir)).copy(quotaBundle = quotaFor(quota, null)),
         )
         head.start()
@@ -173,7 +174,7 @@ class QuotaReadingOrderTest {
     }
 
     /** One whole turn through [head]; the five-hour share its answer's headers name, read before the turn's own round. */
-    private suspend fun turn(head: GatewayHead): String? = withTimeout(WAIT_S.seconds) {
+    private suspend fun turn(head: HeadServer): String? = withTimeout(WAIT_S.seconds) {
         val response = client.post("http://127.0.0.1:${head.port}/v1/messages") {
             header("Content-Type", "application/json")
             setBody(MESSAGES_BODY)

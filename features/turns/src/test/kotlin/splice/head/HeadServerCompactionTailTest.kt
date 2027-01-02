@@ -1,4 +1,4 @@
-// v0.4.0 FEATURES.md §7 through the REAL production path — GatewayHead over HTTP to a mock upstream: the custom
+// v0.4.0 FEATURES.md §7 through the REAL production path — HeadServer over HTTP to a mock upstream: the custom
 // compaction text the operator configured reaches the upstream body of a compaction, and of nothing else. A head
 // with no custom text sends the client's own request, byte for byte as it would have without the feature.
 package splice.head
@@ -64,7 +64,7 @@ private class UnplaceableTailProvider(delegate: Provider) : Provider by delegate
 class HeadServerCompactionTailTest(@param:TempDir private val root: Path) {
 
     private val mock = MockChatGptUpstream()
-    private val heads = mutableListOf<GatewayHead>()
+    private val heads = mutableListOf<HeadServer>()
     private val client = HttpClient(CIO) {
         defaultRequest { bearerAuth("test-inference-token") }
     }
@@ -82,7 +82,7 @@ class HeadServerCompactionTailTest(@param:TempDir private val root: Path) {
         config: CompactionConfig,
         projectFor: SessionProjectLookup = SessionProjectLookup { null },
         wrap: (Provider) -> Provider = { it },
-    ): GatewayHead = runBlocking {
+    ): HeadServer = runBlocking {
         val dir = java.nio.file.Files.createDirectories(root.resolve(name))
         val tail = CompactionTail(CompactionInstructions(config, dir), projectFor = projectFor)
         val codex = TestResponsesProvider(
@@ -96,8 +96,9 @@ class HeadServerCompactionTailTest(@param:TempDir private val root: Path) {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
-        val server = GatewayHead(
+        val server = HeadServer(
             provider = wrap(codex),
+            listenPort = 0,
             deps = headDeps(
                 tmp = dir,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),
@@ -112,7 +113,7 @@ class HeadServerCompactionTailTest(@param:TempDir private val root: Path) {
 
     /** Posts a turn whose system prompt is [system] and returns the body the upstream received for it. */
     private suspend fun upstreamBodyFor(
-        head: GatewayHead,
+        head: HeadServer,
         system: String,
         marker: String,
         model: String = "claude-codex--gpt-5.6-sol",

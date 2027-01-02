@@ -105,8 +105,9 @@ class HeadServerDetachedStopOrderTest {
         val mock = MockChatGptUpstream()
         val gate = InflightGate({ 4 }, { 4 })
         val lines = CopyOnWriteArrayList<String>()
-        val head = GatewayHead(
+        val head = HeadServer(
             provider = provider(mock),
+            listenPort = 0,
             deps = deps(tmp, gate, lines),
         )
         try {

@@ -28,7 +28,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
@@ -89,8 +89,9 @@ class RetiredRowRemovalTest {
         leaveOneTurn(perfFile)
         val totals = SessionTotals(tmp.resolve("session-totals.json"), PRICE, WallClock { NOW })
         val mock = MockChatGptUpstream()
-        val head = GatewayHead(
+        val head = HeadServer(
             provider = provider(mock.baseUrl),
+            listenPort = 0,
             deps = headDeps(tmp).copy(stores = headStores(tmp).copy(perfStats = PerfStats(perfFile, totals = totals))),
         )
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }

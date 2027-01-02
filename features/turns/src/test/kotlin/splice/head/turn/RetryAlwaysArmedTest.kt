@@ -54,7 +54,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -110,7 +110,7 @@ class RetryAlwaysArmedTest {
     // The head binds port 0 and reports what it got, so no leased port can be taken before the bind.
     private val port: Int get() = head.port
 
-    private lateinit var head: GatewayHead
+    private lateinit var head: HeadServer
 
     // The engine waits a burst 429 out at 2, 4, 8 and 15 s (section 8), and holds a stated limit to its reset (slice 5),
     // in REAL time on a process waiter, which outlived this test client's request timeout. The sweep needs the ending
@@ -147,8 +147,9 @@ class RetryAlwaysArmedTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
-        head = GatewayHead(
+        head = HeadServer(
             provider = provider,
+            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = upstreamClient,

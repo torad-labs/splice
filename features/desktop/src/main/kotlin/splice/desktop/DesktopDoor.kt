@@ -192,7 +192,7 @@ public class DesktopDoor(
             voice.refuse(call, DOOR_REFUSAL_STATUS, NO_DOOR_KEY)
             return null
         }
-        val shut = caller.closed() ?: caller.notOverMessages ?: return caller
+        val shut = caller.closed() ?: return caller
         caller.voice.refuse(call, DOOR_REFUSAL_STATUS, shut)
         return null
     }

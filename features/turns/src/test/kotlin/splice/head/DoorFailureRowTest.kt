@@ -50,7 +50,7 @@ class DoorFailureRowTest {
             // Between the door and preparation's own boundary: the model roster's wait throws.
             deps.copy(traffic = deps.traffic.copy(models = HeadDeps.CurrentModels { error("roster wait broke") }))
         }
-        val head = GatewayHead(provider(), deps)
+        val head = HeadServer(provider(), 0, deps)
         head.start()
         val status = try {
             HttpClient(CIO).use { client ->

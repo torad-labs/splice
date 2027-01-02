@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.WallClock
-import splice.head.GatewayHead
+import splice.head.HeadServer
 import splice.head.SignedInAuth
 import splice.head.headDeps
 import splice.head.headStores
@@ -87,8 +87,9 @@ private class FailingHead(tmp: Path, status: Int, body: String, keepsCapture: Bo
         )
     }
     val recording = trace?.recording
-    private val head = GatewayHead(
+    private val head = HeadServer(
         provider = openAiProvider("http://127.0.0.1:${upstream.address.port}", auth = SignedInAuth(SENT_TOKEN)),
+        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             // The engine's waits are taken at once: a row is written for the ending a spent schedule leaves.

@@ -104,9 +104,12 @@ class PerfEvidenceRetainedWindowTest {
 private class RetainedEvidenceFixture(private val directory: Path) : AutoCloseable, PerfQuerySources {
     private var now = 60_000L
     private val clock = WallClock { now }
-    private val writer = RequestEvidenceFiles(directory, clock = clock, elapsed = ElapsedClock { now })
+    // Count the whole recorded population independent of worker speed. PerfEvidencePopulationTest exercises
+    // the scan deadline separately by advancing elapsed time during a read.
+    private val elapsed = ElapsedClock { now }
+    private val writer = RequestEvidenceFiles(directory, clock = clock, elapsed = elapsed)
     private val head = writer.forHead("test")
-    private val source = EvidenceFixture(directory, clock)
+    private val source = EvidenceFixture(directory, clock, elapsed)
     private val identity = PerfIdentity("boot", "build", "version", "config")
     private val scope = PerfScope(
         head = "test",

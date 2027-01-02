@@ -45,7 +45,7 @@ internal class PerfEvidenceStreamSource(
         return try {
             val settled = AsyncFileIo.awaitDirectory(directory)
             val read = proofs.read(query)
-            val segments = PerfEvidencePopulation(query, inventory, read.proof)
+            val segments = PerfEvidencePopulation(query, inventory, read.proof, elapsed)
             population = segments
             val scanned = PerfEvidenceStreamScan(query, segments, consumer)
             scan = scanned

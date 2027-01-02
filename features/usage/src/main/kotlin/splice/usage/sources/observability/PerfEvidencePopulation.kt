@@ -3,6 +3,7 @@ package splice.usage.sources.observability
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfSinkStatus
+import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.head.perf.RequestEvidenceFormat
 import splice.usage.perf.history.PerfEvidenceCoverageProof
@@ -27,8 +28,9 @@ internal class PerfEvidencePopulation(
     private val query: PerfEvidenceQuery,
     private val inventory: PerfEvidenceInventory,
     proof: PerfEvidenceCoverageProof?,
+    elapsed: ElapsedClock,
 ) : AutoCloseable {
-    val work = PerfCursorWork()
+    val work = PerfCursorWork(elapsed)
 
     /** The proof given, less what expired between its checkpoint and [open]. */
     var proof: PerfEvidenceCoverageProof? = proof

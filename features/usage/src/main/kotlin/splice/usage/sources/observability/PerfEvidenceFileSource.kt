@@ -34,7 +34,7 @@ internal class PerfEvidenceFileSource(
     private val coverage = coverage ?: PerfEvidenceCoverageFileSource(directory)
     private val proofs = PerfEvidenceProofs(this.coverage, "perf_evidence_source")
     private val inventory = PerfEvidenceInventory(directory)
-    private val cursors = PerfEvidenceCursors(directory, clock, costs)
+    private val cursors = PerfEvidenceCursors(directory, clock, costs, elapsed)
     private val reading = Semaphore(1)
 
     override fun page(request: PerfEvidenceCursorRequest): PerfEvidencePage = cursors.page(request)
@@ -100,7 +100,7 @@ internal class PerfEvidenceFileSource(
         return try {
             val settled = AsyncFileIo.awaitDirectory(directory)
             val receipt = proofs.read(query)
-            val segments = PerfEvidencePopulation(query, inventory, receipt.proof)
+            val segments = PerfEvidencePopulation(query, inventory, receipt.proof, elapsed)
             population = segments
             val scan = PerfEvidenceReadScan(query, segments)
             scanned = scan

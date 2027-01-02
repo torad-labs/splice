@@ -93,9 +93,8 @@ private class PoolRig(root: Path, val upstream: RejectingUpstream) {
         ),
         WallClock(AtomicLong(System.currentTimeMillis())::get),
     )
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = provider(),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000L),

@@ -33,8 +33,8 @@ import splice.core.auth.RefreshAttempt
 import splice.core.turn.WatchdogBudget
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.head.scripted.ProviderRequest
@@ -255,7 +255,7 @@ class ResponsesHeadsExtraHeadersTest {
 /** One head built from splice.toml as the daemon builds it, over a scripted backend. */
 private class HeadRig(
     private val backend: ScriptedProvider,
-    private val head: HeadServer,
+    private val head: GatewayHead,
     private val scope: CoroutineScope,
 ) {
     private val client = HttpClient(CIO)
@@ -316,9 +316,8 @@ private class HeadRig(
                     cfg = ConfigService(paths, envReader = { null }).getConfig(key),
                 ),
             ).provider
-            val head = HeadServer(
+            val head = GatewayHead(
                 provider = provider,
-                listenPort = 0,
                 deps = headDeps(tmp = root, upstream = UpstreamClient(totalTimeoutMs = 30_000L))
                     .copy(policy = HeadDeps.HeadPolicy(stopDrainMs = 0)),
             )

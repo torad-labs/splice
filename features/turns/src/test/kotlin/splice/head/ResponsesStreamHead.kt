@@ -1,4 +1,4 @@
-// NEW: a real HeadServer in front of a real HTTP Responses upstream whose event stream each test writes itself, for
+// NEW: a real GatewayHead in front of a real HTTP Responses upstream whose event stream each test writes itself, for
 // the bodies of a round that no MockChatGptUpstream scenario sends.
 package splice.head
 
@@ -77,7 +77,7 @@ internal class ResponsesStreamHead(
         install(HttpTimeout) { requestTimeoutMillis = 120_000 }
         defaultRequest { bearerAuth("test-inference-token") }
     }
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -90,7 +90,6 @@ internal class ResponsesStreamHead(
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             quirks = quirks,
         ),
-        listenPort = 0,
         deps = headDeps(tmp = tmp, log = { logs.add(it) }),
     )
 

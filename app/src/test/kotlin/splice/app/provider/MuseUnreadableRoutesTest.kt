@@ -23,7 +23,7 @@ import splice.app.provider.muse.MuseResponsesArm
 import splice.core.auth.RefreshAttempt
 import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.provider.muse.MuseKeyMintCall
@@ -71,7 +71,7 @@ class MuseUnreadableRoutesTest {
         val gateway = MetaGatewayUpstream()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val client = HttpClient(CIO)
-        val head = HeadServer(provider(root, paths, gateway, scope, log), listenPort = 0, deps = headDeps(root))
+        val head = GatewayHead(provider(root, paths, gateway, scope, log), deps = headDeps(root))
         try {
             head.start()
             awaitListening(head.port)

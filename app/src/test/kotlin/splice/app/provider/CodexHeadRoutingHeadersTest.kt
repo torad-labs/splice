@@ -48,8 +48,8 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
 import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonRestart
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.head.scripted.ProviderRequest
@@ -179,7 +179,7 @@ class CodexHeadRoutingHeadersTest {
 /** A codex head built from splice.toml as the daemon builds it, over a scripted backend. */
 private class CodexRig(
     private val backend: ScriptedProvider,
-    private val head: HeadServer,
+    private val head: GatewayHead,
     private val scope: CoroutineScope,
 ) {
     private val client = HttpClient(CIO)
@@ -220,9 +220,8 @@ private class CodexRig(
             )
             val topology = TopologyLoader.parse(setupTables(root, backend, authFile, quirks, extraHeaders))
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val head = HeadServer(
+            val head = GatewayHead(
                 provider = provider(root, topology, scope),
-                listenPort = 0,
                 deps = headDeps(tmp = root, upstream = UpstreamClient(totalTimeoutMs = 30_000L))
                     .copy(policy = HeadDeps.HeadPolicy(stopDrainMs = 0)),
             )

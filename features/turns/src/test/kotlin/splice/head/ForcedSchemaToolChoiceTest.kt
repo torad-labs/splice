@@ -59,7 +59,7 @@ class ForcedSchemaToolChoiceTest(@param:TempDir private val root: Path) {
 
     private suspend fun sentUpstream(): JsonObject {
         val upstream = MockChatGptUpstream()
-        val head = HeadServer(provider = provider(upstream.baseUrl), listenPort = 0, deps = headDeps(root))
+        val head = GatewayHead(provider = provider(upstream.baseUrl), deps = headDeps(root))
         val client = HttpClient(CIO)
         try {
             head.start()

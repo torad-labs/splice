@@ -1,4 +1,4 @@
-// NEW: V4-134 — a REAL HeadServer serving REAL turns reports each console fact through HeadEvents,
+// NEW: V4-134 — a REAL GatewayHead serving REAL turns reports each console fact through HeadEvents,
 // from the seam that already held it, with the values the rest of the daemon recorded for the same
 // turn.
 //
@@ -202,9 +202,8 @@ private class Rig(root: Path, private val credentialsPresent: Boolean = true) {
         ),
         WallClock(System::currentTimeMillis),
     )
-    val head = HeadServer(
+    val head = GatewayHead(
         provider = provider(),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000L),

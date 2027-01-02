@@ -22,8 +22,8 @@ import splice.core.auth.RefreshAttempt
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.LogSink
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.head.scripted.ScriptedProvider
@@ -49,9 +49,8 @@ internal object ResponsesSettingRig {
         val backend = ScriptedProvider(VirtualTime())
         backend.start()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = provider(root, scope, topology(root, backend, settings)),
-            listenPort = 0,
             deps = headDeps(tmp = root, upstream = UpstreamClient(totalTimeoutMs = 30_000L))
                 .copy(policy = HeadDeps.HeadPolicy(stopDrainMs = 0)),
         )

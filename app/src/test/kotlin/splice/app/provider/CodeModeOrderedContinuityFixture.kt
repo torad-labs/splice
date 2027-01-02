@@ -33,7 +33,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.headDeps
 import splice.provider.codex.CodexProvider
 import splice.upstream.ProviderLocations
@@ -288,7 +288,7 @@ internal class OrderedContinuityGateway(private val tmp: Path, private val upstr
         launch = HostLaunch(classpath = checkNotNull(System.getProperty("codeMode.testClasspath"))),
     )
 
-    private fun head(): HeadServer {
+    private fun head(): GatewayHead {
         val bridge = CodexCodeModeBridge(
             CodeModeBridgeConfig(
                 runtimes = { runtime },
@@ -315,7 +315,7 @@ internal class OrderedContinuityGateway(private val tmp: Path, private val upstr
             reasoning = ReasoningSettings(ReasoningDisplay.OFF, true, "high", "detailed"),
             codeMode = CodexCodeModeWiring(bridge, listOf(OrderedContinuityItems.MODEL)),
         )
-        return HeadServer(provider, 0, headDeps(tmp.resolve("head-$generation"), log = logs::record))
+        return GatewayHead(provider, headDeps(tmp.resolve("head-$generation"), log = logs::record))
     }
 
     private fun transcript(callback: JsonArray, echo: Boolean): List<JsonObject> {

@@ -23,7 +23,7 @@ import splice.core.perf.KeptHistory
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.MockChatGptUpstream
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
@@ -75,7 +75,7 @@ class EconomicsLongHistoryTest {
         assertTrue(Files.size(file) > OLD_CAP_BYTES, "the file the head wrote is ${Files.size(file)} bytes")
 
         val mock = MockChatGptUpstream()
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -92,7 +92,6 @@ class EconomicsLongHistoryTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = headDeps(tmp).copy(stores = headStores(tmp, economics = store(file))),
         )
         val client = HttpClient(CIO) { engine { requestTimeout = 0 } }

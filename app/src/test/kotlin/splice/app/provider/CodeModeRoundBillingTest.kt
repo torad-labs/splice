@@ -48,7 +48,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.HandledFailures
 import splice.dialect.responses.websocket.WsConnector
 import splice.dialect.responses.websocket.WsUpstream
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.headDeps
 import splice.provider.codex.CodexProvider
 import splice.upstream.Provider
@@ -113,7 +113,7 @@ class CodeModeRoundBillingTest {
                     state = CodeModeStateLocation(directory.resolve("records"), directory.resolve("legacy.json")),
                 ),
             )
-            val head = HeadServer(provider(upstream.url, bridge), 0, headDeps(directory))
+            val head = GatewayHead(provider(upstream.url, bridge), headDeps(directory))
             val client = HttpClient(CIO)
             try {
                 head.start()
@@ -159,7 +159,7 @@ class CodeModeRoundBillingTest {
                 state = CodeModeStateLocation(tmp.resolve("records"), tmp.resolve("legacy.json")),
             ),
         )
-        val head = HeadServer(provider(upstream.url, bridge), 0, headDeps(tmp))
+        val head = GatewayHead(provider(upstream.url, bridge), headDeps(tmp))
         val client = HttpClient(CIO) {
             engine { requestTimeout = TimeUnit.SECONDS.toMillis(BILLING_TEST_SECONDS) }
         }
@@ -231,7 +231,7 @@ class CodeModeFirstStepBillingTest {
         val stopped = object : Provider by delegate {
             override val watchdog = WatchdogBudget(120.seconds, 120.seconds, 120.seconds)
         }
-        val head = HeadServer(stopped, 0, headDeps(tmp))
+        val head = GatewayHead(stopped, headDeps(tmp))
         val client = HttpClient(CIO) {
             engine { requestTimeout = TimeUnit.SECONDS.toMillis(BILLING_TEST_SECONDS) }
         }
@@ -277,7 +277,7 @@ class CodeModeFirstStepBillingTest {
                 state = CodeModeStateLocation(tmp.resolve("records"), tmp.resolve("legacy.json")),
             ),
         )
-        val head = HeadServer(withWs(upstream.url, bridge, ws), 0, headDeps(tmp))
+        val head = GatewayHead(withWs(upstream.url, bridge, ws), headDeps(tmp))
         val client = HttpClient(CIO)
         try {
             head.start()

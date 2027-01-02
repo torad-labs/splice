@@ -6,7 +6,7 @@
 // A burst that more text follows is still spread over the window, for the V4-456 reason: a 31 KB thinking summary that
 // arrives in one read after a silence.
 //
-// Driven through the REAL production path: a real HeadServer on the anthropic-passthrough wire, a real HTTP upstream
+// Driven through the REAL production path: a real GatewayHead on the anthropic-passthrough wire, a real HTTP upstream
 // that writes a whole burst and what follows it at once, and a client that reads the response as it streams.
 package splice.head
 
@@ -188,11 +188,11 @@ private data class PacedRead(val read: List<PacedLine>, val lastByteNanos: Long)
 class HeadServerPacedReleaseTest {
     private val upstream = PacedUpstream()
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
-        head = HeadServer(
+        head = GatewayHead(
             provider = PassthroughProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "paced", label = "claude-paced"),
@@ -208,7 +208,6 @@ class HeadServerPacedReleaseTest {
                 ),
                 quirks = PassthroughQuirks(providerTag = "neutral"),
             ),
-            listenPort = 0,
             deps = headDeps(tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000)),
         )
         runBlocking { head.start() }

@@ -62,7 +62,7 @@ class HeadServerEndingsTest {
         engine { requestTimeout = 0 }
         defaultRequest { bearerAuth("test-inference-token") }
     }
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     private val catalog = ModelCatalog(
         discoveryPrefix = "claude-codex--",
@@ -85,9 +85,8 @@ class HeadServerEndingsTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(tmp = tmp, upstream = UpstreamClient(totalTimeoutMs = 10_000))
                 .copy(stores = headStores(tmp)),
         )

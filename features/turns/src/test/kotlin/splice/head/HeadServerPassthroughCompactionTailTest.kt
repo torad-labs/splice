@@ -1,4 +1,4 @@
-// v0.4.0 FEATURES.md §7 on the anthropic passthrough wire, through the REAL HeadServer and a real HTTP upstream: a
+// v0.4.0 FEATURES.md §7 on the anthropic passthrough wire, through the REAL GatewayHead and a real HTTP upstream: a
 // compaction carries the operator's text as one block after the client's own last user message, with everything the
 // client sent before it untouched, and an ordinary turn goes upstream as the client sent it.
 package splice.head
@@ -48,7 +48,7 @@ class HeadServerPassthroughCompactionTailTest {
     private val received = CopyOnWriteArrayList<String>()
     private val upstream: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
@@ -56,9 +56,8 @@ class HeadServerPassthroughCompactionTailTest {
         upstream.start()
         val provider = fableProvider(fableCatalog(), HeldKeyAuth(), "http://127.0.0.1:${upstream.address.port}")
         val tail = CompactionTail(CompactionInstructions(CompactionConfig(instructions = OPERATOR_TEXT), tmp))
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

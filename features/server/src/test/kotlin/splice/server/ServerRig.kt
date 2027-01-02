@@ -107,7 +107,9 @@ internal class ServerRig(
         val serverDir = state.resolve("server")
         ServerBackupStore(server.backup, serverDir, BackupRun(Dispatchers.IO, clock, waiter, log)).restoreIfEmpty(env)
         val key = TurnKey(MgmtKey(StatePaths(baseOverride = state)))
-        val reach = ServerReach(ServerRelay(AuthenticatedRelay(key)::open), board, env, gateway, mods = mods)
+        // A test that brings no door of its own gets one in front of the stand-ins it offers.
+        val door = gateway ?: StandInDoor(heads).takeIf { heads.isNotEmpty() }
+        val reach = ServerReach(ServerRelay(AuthenticatedRelay(key)::open), board, env, door, mods = mods)
         val opened = ServerMode(server, serverDir, Dispatchers.IO, log, clock, upstreams, waiter)
         mode = opened
         opened.open(ServerAddress("127.0.0.1", port), machine, reach, state, signinSecret)

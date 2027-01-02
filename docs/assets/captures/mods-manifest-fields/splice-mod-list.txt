@@ -1,0 +1,37 @@
+globalts 1.0.0: enabled; running; dropped events: 0; Bun 1.4.5
+  Mod globalts: turn handlers observe only; Register<"full"> is not served.
+  Runs as its own Bun process. Declared in <scratch home>/.splice/mods/globalts/.splice-mod/mod.json (mods folder).
+linked 1.0.0: enabled; Linked to <scratch home>/ts-XjC4bJ; not hash-checked. It reads that folder at each start.; running; dropped events: 0; Bun 1.4.5
+  Mod linked: turn handlers observe only; Register<"full"> is not served.
+  Runs as its own Bun process. Declared in <scratch home>/ts-XjC4bJ/.splice-mod/mod.json (linked).
+recorder 1.0.0: enabled; running; dropped events: 0; Bun 1.4.5
+  Mod recorder: turn handlers observe only; Register<"full"> is not served.
+  Runs as its own Bun process. Declared in <scratch home>/.splice/state/mods/installed/recorder/.splice-mod/mod.json (installed copy).
+support 1.0.0: enabled; running; dropped events: 0; Bun 1.4.5
+  Mod support: turn handlers observe only; Register<"full"> is not served.
+  Mod support: tools Splice answers are listed and not run yet: lookup_order, weekly_report.
+  Mod support: hook settings are listed and not applied yet: request.send, turn.complete.
+  Mod support: settings are listed and not read yet: orders_url, orders_key, refund_limit, open_weekends.
+  Runs as its own Bun process. Declared in <scratch home>/.splice/state/mods/installed/support/.splice-mod/mod.json (installed copy).
+ccdsession: mode (door); on
+  Runs as part of the Splice daemon, built in. Declared in splice.jar.
+dropnote: mode (mcp); on
+  Runs as part of the Splice daemon, loaded from a JAR. Declared in <scratch home>/.splice/mods/dropnote.jar (mods folder).
+gather: mode (door); off
+  Runs as part of the Splice daemon, built in. Declared in splice.jar.
+pinnote: mode (mcp); on
+  Runs as part of the Splice daemon, loaded from a JAR. Declared in [[mods.jar]] in <scratch home>/.config/splice/splice.toml (<scratch home>/pinnote.jar).
+tableapp: mode (mcp); off
+  Runs as part of the Splice daemon, built in. Declared in splice.jar.
+template: mode (door); off
+  Runs as part of the Splice daemon, built in. Declared in splice.jar.
+templateapp: mode (mcp); off
+  Runs as part of the Splice daemon, built in. Declared in splice.jar.
+visual: mode (mcp); on for Claude Desktop
+  Runs as part of the Splice daemon, built in. Declared in splice.jar.
+alphajar (project <scratch home>/alpha): mode (mcp); on
+  Runs as part of the Splice daemon, loaded from a JAR. Declared in <scratch home>/alpha/.splice/mods/probe.jar (project <scratch home>/alpha).
+ledger: capability; on for acme
+  Runs as an HTTP service Splice calls. Declared in [capabilities.ledger] in <scratch home>/.config/splice/splice.toml.
+brief: capability; off
+  Runs as a tool of an MCP server Splice calls. Declared in [capabilities.brief] in <scratch home>/.config/splice/splice.toml.

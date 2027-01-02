@@ -49,7 +49,10 @@ starts Claude Code in its gateway mode, the way Claude Code runs as a client of 
 - In `env`: `ANTHROPIC_BASE_URL` (the Splice gateway's address, `http://127.0.0.1:<control port>/desktop`, which
   speaks the Anthropic Messages format), `ANTHROPIC_AUTH_TOKEN` (the terminal key, a bearer, so no API-key approval
   prompt shows), `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` (so `/model` is filled from the gateway's
-  `/v1/models`, decision 4), `ANTHROPIC_MODEL` (the selector of the model a session starts on, so the session shows
+  `/v1/models`, decision 4), `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` (since Jan 2, 2027: the session says what each
+  request is in `x-claude-code-request-class`, which the gateway reads to tell a side request with no tools from a
+  conversation with every tool disabled; the gateway sends none of the hint headers on to a provider),
+  `ANTHROPIC_MODEL` (the selector of the model a session starts on, so the session shows
   the model it runs), `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (the declared window), `CLAUDE_CODE_AUTO_MODE_SERVER=0`,
   `DISABLE_LOGIN_COMMAND=1` and `DISABLE_LOGOUT_COMMAND=1`. Since Nov 23, 2026 (#791), also what a head's launch sets
   from the same code: the client's timers (`API_TIMEOUT_MS` from the longest wall of the providers and heads a turn

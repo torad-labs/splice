@@ -108,6 +108,12 @@ public sealed class Command {
         override suspend fun run(): Int = setupVerbs.claude(args)
     }
 
+    /** `splice harness [<name>]`: the coding harnesses other than Claude Code that run on the gateway
+     *  (docs/wiki/coding-harnesses.md). */
+    public data class Harness(val args: List<String>) : Command() {
+        override suspend fun run(): Int = setupVerbs.harness(args)
+    }
+
     /** `splice remote [<verb>]`: run commands another of the person's machines shares (docs/specs/lan-share.md). */
     public data class Remote(val args: List<String>) : Command() {
         override suspend fun run(): Int =

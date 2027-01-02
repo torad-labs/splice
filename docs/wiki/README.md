@@ -68,6 +68,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 | Use more than one account on a provider | [Providers and accounts](providers-and-accounts.md#account-pools) |
 | Run a local model (Ollama, LM Studio, vLLM) | [Providers and accounts](providers-and-accounts.md#local-models) |
 | Run splice beside my usual `claude` | [Door and launchers](door-and-launchers.md#run-claude-code-beside-your-usual-launch) |
+| Run OpenCode, Pi or Codex CLI on splice | [Other coding harnesses](coding-harnesses.md) |
 | Clear the old commands | [Door and launchers](door-and-launchers.md#clear-old-commands) |
 | Put Claude Desktop on splice | [Claude Desktop](claude-desktop.md) |
 | See usage, set a daily budget, compare models | [Console and sessions](console-and-sessions.md) |
@@ -161,6 +162,7 @@ flowchart LR
 | [Claude Desktop](claude-desktop.md) | Desktop on splice, the model catalog and reasoning picker, Desktop policy, the managed Code-tab wrapper, harnesses, Antigravity |
 | [Console and sessions](console-and-sessions.md) | Every page of the web console (Sessions, Accounts, Teams, Providers, Gateway, Activity, Server, Settings), projects and model comparison, plan usage, daily budgets, prices, the splice manager |
 | [MCP hub and sync](mcp-hub-and-sync.md) | Shared MCP hosting, the hub, MCP servers in Settings, import, sync to other harnesses, pruning |
+| [Other coding harnesses](coding-harnesses.md) | OpenCode, Pi and Codex CLI on the gateway: `splice harness`, what each needs in its own config, what is known not to work |
 | [Peers and harnesses](peers-and-harnesses.md) | Messaging channels, named peers, session launch and control, teams, Codex peers, the harness catalog, bundled skills |
 | [Team server mode](team-server-mode.md) | Server configuration by hand or from the console, keys per person, identity-provider sign-in, the team door, restarts that cut nothing, upstream pools, forward auth, audit, metrics, cost meters |
 | [Modes and extensions](modes-and-extensions.md) | Mods and modes, hook moments, MCP Apps, the mods that ship (including `gather`), request-lifecycle-only modes, capabilities, code mode for ChatGPT |

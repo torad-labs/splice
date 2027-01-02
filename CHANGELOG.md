@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **`splice harness` lists the other coding harnesses that run on the gateway.** OpenCode, Pi and Codex CLI: whether
+  each is installed, the API it speaks, where its own config lives, how that config names the gateway, and what is
+  known not to work. `--json` for a script. It only reads. See docs/wiki/coding-harnesses.md.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.

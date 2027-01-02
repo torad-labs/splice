@@ -1,7 +1,7 @@
 // NEW: 0.8.0 (a start leaves out only what is broken). Which part of splice.toml a finding belongs to, and the one
 // place that finds, blanks, comments out or removes statements of the file. A part is the smallest piece that means
-// something on its own: a provider, a head, a project's prompt, one switch of [daemon]. [server] and [share] are whole,
-// because any line of theirs can be a limit on who connects.
+// something on its own: a provider, a head, a project's prompt, one switch of [daemon]. [server] is whole, because any
+// line of it can be a limit on who connects.
 package splice.topology
 
 import kotlinx.serialization.json.JsonObject
@@ -156,8 +156,8 @@ public class ConfigParts(private val text: String) {
     }
 }
 
-/** The listeners other machines reach: any of their lines can be a limit on who connects. */
-private val LISTENERS = setOf(SERVER_TABLE, SHARE_TABLE)
+/** The listener other machines reach: any of its lines can be a limit on who connects. */
+private val LISTENERS = setOf(SERVER_TABLE)
 
 /** Without these nothing could find Splice, or it would start on empty keys and logins. */
 private val STOPS = setOf("daemon.control_port", "daemon.state_dir", "defaults.controlPort")

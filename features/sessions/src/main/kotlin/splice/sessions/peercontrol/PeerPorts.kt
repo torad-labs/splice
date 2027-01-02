@@ -9,7 +9,7 @@ package splice.sessions.peercontrol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonObject
 import splice.core.harness.HarnessCatalog
-import splice.core.topology.ShareConfig
+import splice.core.topology.SHARE_DEFAULT_PORT
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.journal.AcknowledgedMessage
@@ -142,7 +142,7 @@ public data class PeerServices(
     /** The daemon's one subscription to seatd's events, which every seat reader shares while it holds. */
     public val seats: SeatdSeatEvents? = null,
     /** `[share] port`, which a send to `<peer>@<machine>` posts to on the other machine (peers on the tailnet). */
-    public val sharePort: Int = ShareConfig().port,
+    public val sharePort: Int = SHARE_DEFAULT_PORT,
     /** `[share] enabled` as booted: whether the owner's other machines' sessions are listed and reached by name. */
     public val shareEnabled: Boolean = false,
     /** Where the stand-ins for the sessions on the owner's other machines live; null with `[share]` off. */

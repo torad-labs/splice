@@ -1,10 +1,10 @@
 [README](../../README.md) · [Wiki Home](README.md)
 
-# Peer Messaging, Multi-Harness Catalog & LAN Sharing
+# Peer Messaging & Multi-Harness Catalog
 
-Sessions on different models can message each other, and so can Codex threads, Antigravity sessions, scripts and bots you register as peers. This page covers which channel to use for what, how peers are named, delivered to and kept honest, how splice starts and controls sessions as `seatd` seats, how teams bind sessions to roles, the harness catalog Claude Desktop and MCP sync share, the bundled Splice skills, and sharing one machine's door with your others.
+Sessions on different models can message each other, and so can Codex threads, Antigravity sessions, scripts and bots you register as peers. This page covers which channel to use for what, how peers are named, delivered to and kept honest, how splice starts and controls sessions as `seatd` seats, how teams bind sessions to roles, the harness catalog Claude Desktop and MCP sync share, and the bundled Splice skills.
 
-[Channels](#which-channel-to-use) · [Heads that see each other](#heads-that-see-each-other) · [Identity](#peer-identity-and-addressing) · [Delivery](#how-a-message-is-delivered) · [Sender identity](#sender-identity-and-anti-spoofing) · [Retirement](#retirement-and-splice-peer-prune) · [Teams](#teams) · [Named peers](#named-peers) · [Codex threads](#a-codex-thread-as-a-peer) · [Seats](#sessions-as-seats-splice-session-and-splice-launch) · [Harness catalog](#the-harness-catalog) · [Harness peers](#harness-peers) · [Skills](#bundled-splice-skills-and-splice-plugin) · [LAN sharing](#share-a-door-on-your-lan)
+[Channels](#which-channel-to-use) · [Heads that see each other](#heads-that-see-each-other) · [Identity](#peer-identity-and-addressing) · [Delivery](#how-a-message-is-delivered) · [Sender identity](#sender-identity-and-anti-spoofing) · [Retirement](#retirement-and-splice-peer-prune) · [Teams](#teams) · [Named peers](#named-peers) · [Codex threads](#a-codex-thread-as-a-peer) · [Seats](#sessions-as-seats-splice-session-and-splice-launch) · [Harness catalog](#the-harness-catalog) · [Harness peers](#harness-peers) · [Skills](#bundled-splice-skills-and-splice-plugin)
 
 ## Which channel to use
 
@@ -289,8 +289,11 @@ Register options: `--cwd DIR` (the working directory the registry record shows; 
 
 ### Peers on other machines
 
-With `splice share on` on both, a session can message a session or peer on another of your machines over Tailscale as
-`<peer>@<machine>`, the machine being its Tailscale (MagicDNS) name:
+Share mode is removed. A machine on this build no longer answers peers from another machine, and peers between machines
+are not carried in this build. The sending side below is answered only by a machine on an older build that still shares.
+
+A session can address a session or peer on such a machine over Tailscale as `<peer>@<machine>`, the machine being its
+Tailscale (MagicDNS) name:
 
 ```bash
 splice peer send --as gary walk-a@build-box "is the build green?"   # arrives as gary@laptop
@@ -300,36 +303,15 @@ splice peer list --machine build-box                                # names, sea
 
 | Rule | Value |
 | --- | --- |
-| Who is answered | A node `tailscale whois` names as an untagged node of this machine's own Tailscale user, on the tailnet; everything else is 403 with the reason |
-| Sender a session sees | `<from>@<machine>`, or `shell@<machine>`; the machine is Tailscale's name for the caller, the peer name is that machine's claim |
 | Scope | A peer's `sendTo` must hold `*` or the whole `<peer>@<machine>` |
 | Rate and size | As a local send: 32,768 bytes; 20 at once, then 60 a minute per `<from>@<machine>` on the receiving side |
-| Replies | The frame names no reply socket: reply with `splice peer send <from>@<machine>` |
+| Replies | A reply cannot come back: this machine no longer takes messages from another |
 
-The full rules and the trust boundary are in [Message a session on another machine](../peers.md#message-a-session-on-another-machine).
+The details are in [Message a session on another machine](../peers.md#message-a-session-on-another-machine).
 
 ### Sessions on your other machines
 
-With `splice share on` on your machines, their sessions show up and are messaged as if they ran on the one you are at.
-`splice peer list`, `GET /api/peers` and `list_peers` list them under their plain names, and `splice peer send walk-b
-"…"` reaches `walk-b` on build-box when nothing on this machine is called `walk-b`. Claude Code's own `ListAgents`
-lists them too, and its `SendMessage` reaches them, through a stand-in the daemon keeps in the session registry. Plain
-Claude Code sessions, Claude Desktop's Code-tab sessions included, are listed and reached by their session names
-(`splice peer send "can we please check the storage" "…"`), and a message from one is shown by its session name.
-
-| Rule | Value |
-| --- | --- |
-| Machines asked | Online, untagged nodes of this machine's own Tailscale user, from `tailscale status --json`; each `GET /peers` in parallel, every 10 s at most, 1.5 s to answer; a silent machine adds nothing |
-| Sessions listed | Named peers and seats, and each live plain Claude Code session with an inbox socket of its own that none of them stands for, under its session name (spaces allowed; its short session id when it has none that can be shown) |
-| Names | Plain; `<name>@<machine>` only when the name is taken here or on two of the other machines; two plain sessions of one name on one machine are `<short id>@<machine>` |
-| On the wire | A plain session's row carries its `sessionId` and `"source": "session"`; a message to it names that id as `to`, from the CLI, the MCP tools or a stand-in |
-| A plain-name send | This machine first; then the one machine that has it; several is 409 with `choices`; none is 404 |
-| Sender a session sees | The sender's plain name, or `<name>@<machine>` when a session here has that name; a plain Claude Code session by its session name (it sends `from` with `fromSession`, its session id); a shell is `shell@<machine>` |
-| Replies | By the name shown, from the CLI, the MCP tools or Claude Code's `SendMessage`; the sender is listed here from the moment its message arrives |
-| A lost message | When a message is lost after this machine took it, its writer on the other machine gets one line that names the recipient, the reason and the message's id. The line comes from `shell@<machine>` and is never answered. A shell has no inbox and cannot be told |
-| Never | A machine lists only its own sessions in `GET /peers`: no other machine's, and no stand-in; never a socket, pid, path or working folder |
-
-The full rules are in [Sessions on your other machines](../peers.md#sessions-on-your-other-machines) and [When a message is lost](../peers.md#when-a-message-is-lost).
+Removed with share mode: sessions on your other machines are no longer listed here or reached by a plain name.
 
 ### Attach a harness or wrapper
 
@@ -492,7 +474,7 @@ Splice registers the Claude Code it launches as `cc-<pid>` against that process 
 
 When a Claude Code or Antigravity session sends through Splice, the recipient sees the session's own address, so a reply lands in that conversation, and receipts come back to a hidden return socket that `peer_status` and `splice peer status` read. Inside such a session, `splice peer send <to> <text>` acts as its peer without `--as`, because the session's process owns the registration.
 
-The registration belongs to the running process, not the catalog entry, and retires when the owner exits. The ACP inbox is also bound to the Desktop session ID and reports delivery when the prompt is admitted, not when the turn finishes. A message that comes during an answer waits for its end; what the person types goes first. To deliver outside the ACP inbox, use `command` with an absolute executable and argv in `deliver_cmd`, or `webhook` with an HTTP loopback `webhook_url`. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for the fields and the [peer messaging spec](../specs/peer-messaging.md#harness-peers) for delivery and receipt semantics.
+The registration belongs to the running process, not the catalog entry, and retires when the owner exits. The ACP inbox is also bound to the Desktop session ID and reports delivery when the prompt is admitted, not when the turn finishes. A message that comes during an answer waits for its end; what the person types goes first. To deliver outside the ACP inbox, use `command` with an absolute executable and argv in `deliver_cmd`, or `webhook` with an HTTP loopback `webhook_url`. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-remote-commands) for the fields and the [peer messaging spec](../specs/peer-messaging.md#harness-peers) for delivery and receipt semantics.
 
 Outside a turn, use `splice peer list --json` to find registrations, `splice peer send --as <name> --json <to> <text>` to send, and `splice peer status --as <name> --json <msgId>` to look up the outcome and any receipt.
 
@@ -534,35 +516,15 @@ splice plugin uninstall              # remove splice's managed files only
 
 The default targets are `~/.claude/skills/splice` (the whole plugin) and one standalone copy of each skill under `~/.agents/skills/` for other agent harnesses. splice never writes over files it did not lay: a target that is a link, or already holds files splice did not lay, is reported `user-owned` and skipped, and `uninstall` removes only splice's own files. After an install, run `/reload-plugins` in Claude Code or start a new session. `status` and `install` exit 1 when a target errors; `show` with an unknown skill exits 2 and lists the bundled ones. Every form is in the [CLI reference](cli-reference.md#plugin-commands).
 
-## Share a door on your LAN
-
-One machine can put its door on your LAN so your other machines run Claude Code on its logins. A machine shares its door **as a whole**: no single command, login or model list.
-
-```bash
-splice share on                          # on the machine with the logins: opens port 3097 (or --port N) and prints the add line
-splice remote add http://devbox.lan:3097 --as claude-remote # on another of your machines
-claude
-```
-
-| Fact | Detail |
-| --- | --- |
-| What the second machine keeps | One `[remote.claude]` line in its `splice.toml`; no login, key, token or copy of the models |
-| Who is answered | Private and link-local addresses, an IPv6 address on one of the machine's own /64s, and peers on its tailnet; the `Host` must name the machine, and browser pages are refused |
-| Encryption | None: prompts and replies cross the LAN unencrypted. Turn sharing on only on a network you trust |
-| Refused at add time | An address naming one command, or one with `?auth=` or `?models=` |
-| Beside a team server | A daemon runs share mode or [server mode](team-server-mode.md), never both |
-
-`splice share status` (or bare `splice share`) shows the sharing state and `splice share off` stops it. The full walkthrough, `--as`, `splice remote` and the first-build migration are on [Use one machine's door from another](door-and-launchers.md#use-one-machines-door-from-another). Design history: [`docs/specs/lan-share.md`](../specs/lan-share.md) (superseded by [`docs/specs/door-network.md`](../specs/door-network.md)).
-
 ## Related pages
 
-- [The Door, Launchers & Terminal Profiles](door-and-launchers.md): `splice launch`, door hooks and LAN sharing in full
+- [The Door, Launchers & Terminal Profiles](door-and-launchers.md): `splice launch`, door hooks and remote doors in full
 - [MCP hub and sync](mcp-hub-and-sync.md): syncing MCP servers to Codex, agy and Desktop
 - [Claude Desktop](claude-desktop.md): Desktop harness routing, Antigravity and installing `seatd`
-- [Team server mode](team-server-mode.md): serving a team by key instead of a LAN
+- [Team server mode](team-server-mode.md): serving a team, or your own other machines, by key
 - [Console and sessions](console-and-sessions.md): the Sessions and Teams pages
 - [Modes and extensions](modes-and-extensions.md): what the `splice-mods` skill helps you write
 - [CLI reference](cli-reference.md#peer-messaging): every `splice peer` verb
-- [Configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing)
+- [Configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-remote-commands)
 - [Disk and privacy](disk-and-privacy.md): where peer keys, journals and the plugin live
 - Specs: [`docs/peers.md`](../peers.md), [`docs/specs/peer-messaging.md`](../specs/peer-messaging.md)

@@ -19,7 +19,6 @@ import splice.core.topology.PEER_NAME_PATTERN
 import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
 import splice.core.topology.RetiredRelays
-import splice.core.topology.SHARE_PORT_OWNER
 import splice.core.topology.ServingSelection
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
@@ -112,7 +111,7 @@ internal class TopologyChecks(
             } +
             CustomProviderChecks(topology, configDir).findings() + DoorChecks(topology).findings() +
             LaunchProfileChecks(topology).findings() + GatewayMoveChecks(topology).findings() +
-            topology.harnessCatalog.findings
+            topology.harnessCatalog.findings + retiredShare()
 
     /** What is wrong between two parts that are each fine alone, said of the one that gives way. */
     fun conflicts(): List<TopologyFinding> = sharedPorts() + takenCommands() + LaunchProfileChecks(topology).shared()
@@ -245,16 +244,21 @@ internal class TopologyChecks(
         val invalid = topology.invalidPortHeads().map { (key, port) ->
             TopologyFinding("heads.$key.port", "port $port is outside $range; use a port in that range")
         }
-        val share = topology.share
-        val sharing = listOfNotNull(
-            TopologyFinding(SHARE_PORT_OWNER, "port ${share.port} is outside $range; use a port in that range")
-                .takeIf { share.enabled && share.port !in validPortRange },
-        )
-        return invalid + sharing
+        return invalid
     }
 
+    /** `[share]` in a file from before share mode was removed: said by key path with what replaces it, and left out
+     *  of the start. A table that had sharing on names something this machine did, so a restart and an upgrade ask
+     *  before they go on without it; one that had it off set nothing. */
+    private fun retiredShare(): List<TopologyFinding> = listOfNotNull(
+        topology.share?.let { share ->
+            val why = if (share.enabled) SHARE_REMOVED else SHARE_REMOVED_UNUSED
+            TopologyFinding(SHARE_TABLE, why, inert = !share.enabled)
+        },
+    )
+
     /** Each listener whose port another holds. The control port keeps its own, since Splice is found there; then the
-     *  heads in file order, the share and the server. */
+     *  heads in file order and the server. */
     private fun sharedPorts(): List<TopologyFinding> = topology.portCollisions().flatMap { (port, owners) ->
         owners.sortedByDescending { it == CONTROL_PLANE_OWNER }.drop(1).map { owner ->
             val at = if (owner in topology.heads) "heads.$owner.port" else owner
@@ -272,7 +276,7 @@ internal class TopologyChecks(
      *  wrapped `claude` then launches on the other machine's head. */
     private fun remotes(): List<TopologyFinding> = topology.remote.flatMap { (command, remote) ->
         val unread = (RemoteAddresses.read(remote.url) as? RemoteAddressRead.Refused)?.why
-        val copy = "copy the address `splice share status` prints on the machine that shares it"
+        val copy = "copy the address from the machine that serves it"
         val window = remote.window?.takeIf { it <= 0 }?.let {
             "window $it is not a positive number of tokens; " +
                 "`splice remote set $command --window server` gives it the server's"
@@ -289,7 +293,7 @@ internal class TopologyChecks(
         TopologyFinding(
             "heads.$key",
             "'$command' is the first LAN-share build's relay to another machine, which this build no longer runs; " +
-                "`splice remote add` with the address `splice share status` prints there replaces it",
+                "`splice remote add` with that machine's server address replaces it",
         )
     }
 
@@ -384,3 +388,13 @@ internal class TopologyChecks(
         ).toMap()
     }
 }
+
+// What a file that still turns share mode on is told. The other machine's half is said without naming a command, so
+// it is true of a key used with `splice login <server> --key-stdin` today and of `splice join` once it is there.
+private const val SHARE_REMOVED =
+    "share mode is removed, so this machine no longer answers another machine by its address; each of your other " +
+        "machines now uses this one's server listener with a device key made here (`splice server key create " +
+        "--person <owner> --device <name>`); then remove the [share] table"
+
+private const val SHARE_REMOVED_UNUSED =
+    "share mode is removed, and this table had it off, so it sets nothing; remove the [share] table"

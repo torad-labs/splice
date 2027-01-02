@@ -1,10 +1,7 @@
-// NEW: peers on the tailnet (docs/specs/door-network.md, "7. Peers on the tailnet", Dec 21, 2026). Who may send a
-// session on this machine a peer message from another machine: a process on a machine of this machine's own Tailscale
-// owner. The source must be a peer of this machine's tailnet (LanAdmission's rule for one), and Tailscale itself must
-// say who holds that address: a node that is not tagged, logged in by the same user as this machine. A LAN source,
-// another user's node shared into this tailnet, a tagged node, and a machine where Tailscale cannot be asked are all
-// refused, each in a sentence a person can act on. The machine name a message is labelled with is Tailscale's, never
-// the request's.
+// Peers on the tailnet (docs/specs/door-network.md, "7. Peers on the tailnet", Dec 21, 2026). Who this machine and the
+// machines it sends to are, as Tailscale says: a sender reads its own name and another machine's addresses here
+// (PeerDestinations, TailnetPeerClient). The check of who may send to this machine went with the share listener that
+// took those messages.
 package splice.share.server
 
 import kotlinx.serialization.json.JsonArray
@@ -118,61 +115,6 @@ public class TailnetIdentity(
 
     /** [name] lowercased, when it is one DNS label; null for anything else. */
     private fun machine(name: String?): String? = name?.lowercase()?.trimEnd('.')?.takeIf(machineName::matches)
-}
-
-/** Who a request to the peer routes comes from: a machine of this machine's owner, by its Tailscale name, or
- *  refused, with the reason. */
-public sealed class PeerCaller {
-    public data class Owner(val machine: String) : PeerCaller()
-
-    public data class Refused(val reason: String) : PeerCaller()
-}
-
-/** Decides who a source address is, for the peer routes. Blocking: the share listener asks it on its IO dispatcher. */
-public fun interface PeerCallers {
-    public fun caller(address: String): PeerCaller
-}
-
-/** The tailnet owner check: the source is a peer of this machine's tailnet, and Tailscale says it is an untagged node
- *  of the same user as this machine. */
-internal class TailnetOwnerCheck(
-    private val admission: LanAdmission,
-    private val identity: TailnetIdentity,
-) : PeerCallers {
-    override fun caller(address: String): PeerCaller {
-        val ip = IpLiterals.parse(address) ?: return PeerCaller.Refused("$address is not an address on the tailnet")
-        if (!admission.tailnetPeer(ip)) return PeerCaller.Refused(offTailnet(ip.hostAddress))
-        val self = when (val read = identity.self()) {
-            is TailnetRead.Failed -> return PeerCaller.Refused("this machine cannot tell who sent this: ${read.reason}")
-            is TailnetRead.Found -> read.node
-        }
-        val node = when (val read = identity.whois(ip)) {
-            is TailnetRead.Failed ->
-                return PeerCaller.Refused("Tailscale could not say who ${ip.hostAddress} is: ${read.reason}")
-            is TailnetRead.Found -> read.node
-        }
-        return verdict(node, self, ip.hostAddress)
-    }
-
-    private fun verdict(node: TailnetNode, self: TailnetNode, address: String): PeerCaller {
-        val who = node.machine ?: address
-        return when {
-            node.tagged -> PeerCaller.Refused(
-                "$who is a tagged Tailscale node; peer messages are taken only from machines this machine's owner " +
-                    "logged in, never from tagged ones",
-            )
-            node.userId == null || node.userId != self.userId -> PeerCaller.Refused(
-                "$who belongs to another Tailscale user; peer messages are taken only from this machine's owner's " +
-                    "own machines (a machine shared into this tailnet is not one)",
-            )
-            node.machine == null -> PeerCaller.Refused("Tailscale gives $address no machine name to label it with")
-            else -> PeerCaller.Owner(node.machine)
-        }
-    }
-
-    private fun offTailnet(address: String): String =
-        "peer messages are taken only from this machine's own tailnet, and $address is not on it (a LAN address is " +
-            "not enough): send from a machine on the same tailnet, by this machine's Tailscale name"
 }
 
 /** One DNS label, as MagicDNS names a machine: what a peer address's `@<machine>` must be. */

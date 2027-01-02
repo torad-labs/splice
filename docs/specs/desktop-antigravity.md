@@ -235,8 +235,7 @@ that module beside it, with the `--harness` command in `features/setup/.../acp/`
 Chat, Cowork and Projects use `/door/v1/messages` and `/door/v1/messages/count_tokens` with Desktop's
 key (`DesktopCaller`). The project host may run Claude Code but is not the Code tab.
 
-- **Gating (`DesktopDoor.desktopOnlyRoute`):** both messages and token counts require a Desktop caller, including
-  on the share listener. Desktop project Chat and Code can send `claude-cli/`, `x-app: cli` and tools such as
+- **Gating (`DesktopDoor.desktopOnlyRoute`):** both messages and token counts require a Desktop caller. Desktop project Chat and Code can send `claude-cli/`, `x-app: cli` and tools such as
   `Bash`, `Read` and `Edit`. Those are not credentials. Only an explicit `claude-desktop-3p` or
   `claude-desktop` Code entrypoint in the CLI User-Agent gets the managed-launcher diagnostic instead
   of ACP. Team Server Mode never routes desktop-only providers.

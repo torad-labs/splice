@@ -59,7 +59,6 @@ class ServerControlRoutesTest {
             val body = reply.json()
             assertFalse(body.getValue("enabled").jsonPrimitive.boolean)
             assertFalse(body.getValue("running").jsonPrimitive.boolean)
-            assertFalse(body.getValue("share_conflict").jsonPrimitive.boolean)
             assertEquals(rig.configPath.toString(), body["config_path"]?.jsonPrimitive?.content)
 
             val eligible = body["eligible_commands"]?.jsonArray.orEmpty().map { it.jsonObject }
@@ -171,23 +170,6 @@ class ServerControlRoutesTest {
         assertTrue(restarted.json()["started"]?.jsonPrimitive?.boolean == true)
         assertTrue(rig.get("/api/server/status").json()["running"]?.jsonPrimitive?.boolean == true)
     }
-
-    @Test
-    fun `share conflict is reported on status and blocks configure and start`(@TempDir tempDir: Path) =
-        withRig(tempDir, SHARE_CONFLICT_TOML) { rig ->
-            val status = rig.get("/api/server/status").json()
-            assertTrue(status["share_conflict"]?.jsonPrimitive?.boolean == true)
-
-            val cfgReply = rig.post(
-                "/api/server/configure",
-                """{"listen":"127.0.0.1:3443","commands":["claude-team"],"start":true}""",
-            )
-            assertEquals(HttpStatusCode.BadRequest, cfgReply.status)
-
-            val startReply = rig.post("/api/server/start", "{}")
-            assertEquals(HttpStatusCode.Conflict, startReply.status)
-            assertTrue(startReply.json()["share_conflict"]?.jsonPrimitive?.boolean == true)
-        }
 
     @Test
     fun `keys import accepts foreign prefix with team and device, and usage supports grouping by command`(
@@ -382,9 +364,3 @@ discovery_prefix = "claude-codex--"
 pinned_model = "gpt-5.4"
 """.trimIndent() + "\n"
 
-private val SHARE_CONFLICT_TOML = BASE_TOML + """
-
-[share]
-enabled = true
-port = 3098
-""".trimIndent() + "\n"

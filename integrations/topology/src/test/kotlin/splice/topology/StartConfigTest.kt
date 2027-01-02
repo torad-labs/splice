@@ -281,17 +281,19 @@ class StartConfigTest {
         assertTrue(open.server.declared, said(open))
     }
 
+    // Share mode is removed (1.0.0 is gateway mode only), so what is left of `[share]` is a finding. The rule this
+    // test held before, that a server beside an enabled share opened neither, went with it: the keyed listener opens.
     @Test
-    fun `a server beside an enabled share opens neither, and either alone opens`() {
+    fun `a share table that had sharing on is off, saying what replaces it, and the server beside it opens`() {
         val served = "[server]\nlisten = \"127.0.0.1:3199\"\ncommands = [\"demo\"]\n"
-        val shared = "[share]\nenabled = true\n"
-        val both = start(provider + served + shared)
-        assertFalse(both.server.declared)
-        assertFalse(both.share.enabled)
-        assertEquals(setOf("server", "share"), parts(both).toSet())
-
-        assertTrue(start(provider + served).server.declared)
-        assertTrue(start(provider + shared).share.enabled)
+        val both = start(provider + served + "[share]\nenabled = true\n")
+        assertTrue(both.server.declared)
+        assertNull(both.share, "nothing reads the table once it is left out")
+        val line = both.off.single()
+        assertEquals("share", line.part)
+        assertFalse(line.inert, "it ran until this build, so a restart or an upgrade asks before leaving it out")
+        val said = listOf("share is off (line ", "share mode is removed", "splice server key create")
+        assertTrue(said.all(line.text()::contains), line.text())
     }
 
     @Test

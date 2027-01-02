@@ -1,5 +1,13 @@
 # The door, served on the network
 
+> **Status: share mode is removed.** These parts of this spec no longer exist: the listener on port 3097,
+> admission by source address or `Host`, the `splice share` command, the `[share]` setting, and the door and the peer
+> routes answered on the share listener. What remains is the client side: `[remote.<command>]` (`splice remote`) and
+> its address grammar, with `splice desktop on --door`; both reach only a machine on an older build that still shares. `[share]` in `splice.toml` is now a `check-config` finding. Another machine presents a key
+> to the [server listener](server-mode.md).
+
+## Historical record
+
 One splice runs on a box. Its door answers on the network, the way Bedrock does, and any machine pointed at it gets
 every model of every account signed in on that box plus every local server it runs, with one command and no credential
 on the machine.

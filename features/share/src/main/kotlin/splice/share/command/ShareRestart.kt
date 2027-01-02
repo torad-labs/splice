@@ -1,7 +1,6 @@
-// NEW: LAN share (docs/specs/lan-share.md). The restart `splice share` and `splice remote` take once they changed
-// splice.toml, which the daemon reads only at its start: the share listener opens with it, and the commands another
-// machine serves are the ones it read then. A running daemon restarts once; one that is down follows the file when it
-// starts, and is said to.
+// NEW: LAN share (docs/specs/lan-share.md). The restart `splice remote` takes once it changed splice.toml, which the
+// daemon reads only at its start: the commands another machine serves are the ones it read then. A running daemon
+// restarts once; one that is down follows the file when it starts, and is said to.
 package splice.share.command
 
 import splice.core.terminal.CYAN

@@ -5,21 +5,21 @@
 package splice.share.client
 
 import splice.core.topology.DOOR_SEGMENT
-import splice.core.topology.ShareConfig
+import splice.core.topology.SHARE_DEFAULT_PORT
 import splice.core.util.HandledFailures
 import java.net.URI
 
 public class ShareAddress {
-    /** [text] as an address: trimmed, and over http when it names no scheme, as `splice share status` prints one. */
+    /** [text] as an address: trimmed, and over http when it names no scheme, as a machine prints its own. */
     public fun address(text: String): String = text.trim().let { if ("://" in it) it else "http://$it" }
 
     /** [server] (`http://devbox`) on the share port when it is over http and names no port, as a machine sharing its
-     *  commands and its door listens there (door-network); as it is otherwise. */
+     *  commands and its door listened there before share mode was removed (door-network); as it is otherwise. */
     public fun onSharePort(server: String): String = try {
         val uri = URI.create(server)
         val bare = uri.scheme.equals("http", ignoreCase = true) && uri.port == -1
         // An address may end in a colon and name no port after it (`http://devbox:`).
-        uri.rawAuthority?.takeIf { bare }?.let { "http://${it.removeSuffix(":")}:${ShareConfig().port}" } ?: server
+        uri.rawAuthority?.takeIf { bare }?.let { "http://${it.removeSuffix(":")}:$SHARE_DEFAULT_PORT" } ?: server
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("cli.remote_names.parse_share_url", failure)
         server

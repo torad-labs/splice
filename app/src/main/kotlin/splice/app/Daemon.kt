@@ -44,7 +44,7 @@ import splice.app.provider.AntigravityJoin
 import splice.app.provider.CredentialChanged
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
-import splice.app.share.DaemonShare
+import splice.app.share.DaemonRemotes
 import splice.auth.ProviderHoldMigration
 import splice.auth.claude.ClaudeAccountMigration
 import splice.auth.claude.ClaudeLoginLocations
@@ -223,8 +223,6 @@ public class Daemon internal constructor(
                 (startup.claudeLogins ?: ClaudeLoginLocations(statePaths)).read(topology),
                 clientScripts = topology.daemon.clientScripts != false,
             ),
-            sharePort = topology.share.port,
-            shareEnabled = topology.share.enabled,
         ),
         refreshCall,
         mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),
@@ -389,8 +387,8 @@ public class Daemon internal constructor(
         },
     )
 
-    /** LAN share: the commands this machine runs on another's heads, and the listener that offers its own. */
-    private val share = DaemonShare(topology, log, statePaths.stateDir, controlPlane.ownership::peers)
+    /** The commands this machine runs on another machine's splice (`[remote.<command>]`). */
+    private val remoteCommands = DaemonRemotes(topology, statePaths.stateDir)
 
     /** Server mode: a team's keys and the listener that answers them, when splice.toml has a `[server]`. */
     private val server = DaemonServer(
@@ -488,14 +486,10 @@ public class Daemon internal constructor(
             log,
             LocalWindowRefresh(controlPlane.buildInputs::refreshLocalModels),
         )
-        val remotes = share.remotes(
+        val remotes = remoteCommands.remotes(
             RemoteTrees(launchSpecFactory::remoteTrees),
             launchSpecFactory.remotePolicy(),
         )
-        // The share listener opens before the control plane too: `splice share on` restarts, waits for /health, and
-        // reads the share port at once.
-        // door-network: it answers the door too, which opens below, so a turn that comes first is told to wait.
-        share.open(desktop.network)
         // And the server listener, with its keys: `splice server key create` asks the control plane for them.
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         openDesktop(controlPort)
@@ -712,16 +706,14 @@ public class Daemon internal constructor(
         }
     }
 
-    /** Hand-over counterpart to [closeListeners]: closes LAN share and pauses an adopted team server listener without
-     *  draining behind the daemon lock (closing a self-bound one so the next daemon can bind it). */
+    /** Hand-over counterpart to [closeListeners]: pauses an adopted team server listener without draining behind the
+     *  daemon lock (closing a self-bound one so the next daemon can bind it). */
     private suspend fun retireListeners() {
-        share.close()
         server.retire()
     }
 
-    /** The two listeners that bring other machines' turns to the heads here: LAN share's and server mode's. */
+    /** The listener that brings other machines' turns to the heads here: server mode's. */
     private suspend fun closeListeners() {
-        share.close()
         server.close()
     }
 

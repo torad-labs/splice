@@ -5,7 +5,6 @@ package splice.app.daemon
 import splice.auth.claude.ClaudeLoginLocation
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
-import splice.core.topology.ShareConfig
 import splice.core.topology.SwitchedOff
 import splice.models.roster.DeclaredHeads
 import splice.topology.TopologySnapshot
@@ -29,12 +28,6 @@ internal data class BootedTopology(
     val reservedPeerNames: Set<String> = emptySet(),
     val launches: LaunchTopology = LaunchTopology(),
     val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
-    /** `[share] port` as booted: where this machine's share listener answers, and where a send to `<peer>@<machine>`
-     *  reaches the other machine's (docs/peers.md, "Message a session on another machine"). */
-    val sharePort: Int = ShareConfig().port,
-    /** `[share] enabled` as booted: whether this daemon keeps stand-ins for the sessions on the owner's other machines
-     *  (docs/peers.md, "Sessions on your other machines"). */
-    val shareEnabled: Boolean = false,
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }

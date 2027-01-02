@@ -39,7 +39,7 @@ OAuth logins live in `~/.config/splice/auth/`, API keys in `~/.config/splice/key
 
 | Pillar | What you get | Read more |
 | --- | --- | --- |
-| **One model list** | Every provider in `splice.toml` is served at the door as `claude-<provider>--<model id>`; Claude Code, Claude Desktop, a LAN door and a team server read the same catalog | [Door and launchers](docs/wiki/door-and-launchers.md) |
+| **One model list** | Every provider in `splice.toml` is served at the door as `claude-<provider>--<model id>`; Claude Code, Claude Desktop, and a team server read the same catalog | [Door and launchers](docs/wiki/door-and-launchers.md) |
 | **Your subscriptions** | ChatGPT, Grok, Kimi and Muse sign-ins, account pools with automatic switching, API keys shown as accounts | [Providers and accounts](docs/wiki/providers-and-accounts.md) |
 | **Claude Desktop** | Opt in with `splice desktop on` for an isolated **Claude (Splice)** app beside your regular Desktop (or `--replace-default` to run Chat, Cowork and the Code tab of your installed Desktop on splice), with the reasoning picker and Gemini through Antigravity | [Claude Desktop](docs/wiki/claude-desktop.md) |
 | **Models that work together** | Sessions on different models find each other with `ListAgents` and talk with `SendMessage`; Codex threads join as peers | [Peers and harnesses](docs/wiki/peers-and-harnesses.md) |
@@ -88,7 +88,7 @@ splice doctor           # check everything and print the fix for anything failin
 
 `splice setup` says what it finds on the machine, asks which plans to connect (a ChatGPT, Grok, Kimi or Muse sign-in, a DeepSeek or OpenRouter key), shows a summary and writes nothing until you confirm. Inside a session, `/model` lists every model the gateway serves and `/login` opens splice's Accounts page. `splice status` shows the daemon, ports and accounts; `splice console` opens the web console.
 
-Shortcuts alone do not connect a provider. If you already use Claude Code, your personal login stays separate. For a remote terminal, use the command printed by `splice share status` on the other machine. Check saved commands with `splice remote`; they do not change Claude Desktop's gateway.
+Shortcuts alone do not connect a provider. If you already use Claude Code, your personal login stays separate. To run a terminal against another machine's splice, give it a key made there ([your own other machine](docs/wiki/team-server-mode.md#a-key-for-your-own-other-machine)). Check saved commands with `splice remote`; they do not change Claude Desktop's gateway.
 
 ### API-key starter: OpenRouter
 
@@ -125,7 +125,7 @@ The [CLI reference](docs/wiki/cli-reference.md) lists every command and HTTP rou
 
 ## How it works
 
-A single Kotlin daemon (**spliced**) runs on your machine between Claude Code and the configured backends. It serves Anthropic's Messages API on loopback, translates each request into the chosen provider's wire dialect (OpenAI Responses, OpenAI chat completions or Anthropic passthrough) and streams the answer back; Claude Code remains the tool executor. The `splice-launch` shim asks the daemon for a launch recipe and starts the real `claude` against the gateway. Nothing listens beyond loopback unless you turn on a LAN door or a team server. [Architecture and troubleshooting](docs/wiki/architecture-and-troubleshooting.md) has the diagram, the module layout and how long sessions recover, and [Disk and privacy](docs/wiki/disk-and-privacy.md) lists every file splice writes.
+A single Kotlin daemon (**spliced**) runs on your machine between Claude Code and the configured backends. It serves Anthropic's Messages API on loopback, translates each request into the chosen provider's wire dialect (OpenAI Responses, OpenAI chat completions or Anthropic passthrough) and streams the answer back; Claude Code remains the tool executor. The `splice-launch` shim asks the daemon for a launch recipe and starts the real `claude` against the gateway. Nothing listens beyond loopback unless you turn on a team server. [Architecture and troubleshooting](docs/wiki/architecture-and-troubleshooting.md) has the diagram, the module layout and how long sessions recover, and [Disk and privacy](docs/wiki/disk-and-privacy.md) lists every file splice writes.
 
 ## Documentation
 
@@ -141,7 +141,7 @@ The full documentation lives in the [wiki](docs/wiki/README.md).
 | [Claude Desktop](docs/wiki/claude-desktop.md) | Desktop on splice, the model catalog, managed launcher, Antigravity |
 | [Console and sessions](docs/wiki/console-and-sessions.md) | The web console, plan usage, budgets, prices, the splice manager |
 | [MCP hub and sync](docs/wiki/mcp-hub-and-sync.md) | Shared MCP hosting, import, sync and pruning |
-| [Peers and harnesses](docs/wiki/peers-and-harnesses.md) | Sessions that message each other, Codex peers, LAN sharing |
+| [Peers and harnesses](docs/wiki/peers-and-harnesses.md) | Sessions that message each other, Codex peers |
 | [Team server mode](docs/wiki/team-server-mode.md) | Serving a team: keys, sign-in, audit, metrics |
 | [Modes and extensions](docs/wiki/modes-and-extensions.md) | Modes, door hooks, capabilities, code mode |
 | [Configuration reference](docs/wiki/configuration-reference.md) | Every `splice.toml` table and environment variable |

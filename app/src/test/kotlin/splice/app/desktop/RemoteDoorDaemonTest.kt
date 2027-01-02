@@ -45,9 +45,9 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 
-/** Another machine's door, as `splice share on` serves it: what a launch there starts on, its models, and turns,
- *  each turn's credential headers kept for the test to read. It also stands in for this machine's own provider,
- *  which lists one model at `/v1/models`. */
+/** Another machine's door, as a machine on a build that still shares serves it: what a launch there starts on, its
+ *  models, and turns, each turn's credential headers kept for the test to read. It also stands in for this machine's
+ *  own provider, which lists one model at `/v1/models`. */
 private class OtherMachineDoor {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val pool = Executors.newCachedThreadPool()

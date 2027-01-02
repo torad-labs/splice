@@ -1,10 +1,10 @@
-// LAN share's two tables in splice.toml (docs/specs/lan-share.md): `[share]` on the machine that offers its heads to
-// its other machines, and `[remote.<command>]` on a machine that runs one of them, holding nothing but the address.
+// What is left in splice.toml of LAN share (docs/specs/lan-share.md): `[share]`, which share mode's removal made a
+// finding, and `[remote.<command>]` on a machine that runs another machine's command, holding nothing but the address.
 // What each reads as, and what a start leaves out of them, by key path, before anything listens or launches.
 package splice.topology
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -49,21 +49,24 @@ class LanShareConfigTest {
         topology.off.map { it.part }
     }
 
+    // Share mode is removed. These two replace the tests of the port the share listener took: there is no listener,
+    // so a file that still turns sharing on starts without the table, and one that had it off holds no port.
     @Test
-    fun `a share table that only turns sharing on listens on 3097`() {
-        val share = boot("[share]\nenabled = true").getOrThrow().share
-        assertTrue(share.enabled)
-        assertEquals(3097, share.port)
-        assertFalse(boot("").getOrThrow().share.enabled, "sharing is off unless the file turns it on")
+    fun `a share table that turns sharing on is left out, whatever it says, with the head beside it serving`() {
+        assertEquals(listOf("share"), off("[share]\nenabled = true"))
+        assertEquals(listOf("share"), off("[share]\nenabled = true\nport = 3101\nhostnames = [\"devbox.lan\"]"))
+        assertNull(boot("[share]\nenabled = true").getOrThrow().share, "nothing reads the table once it is left out")
+        assertNull(boot("").getOrThrow().share)
     }
 
     @Test
-    fun `a share port outside the TCP range, or one a head here holds, keeps the share closed`() {
-        assertEquals(listOf("share"), off("[share]\nenabled = true\nport = 70000"))
-        assertEquals(listOf("share"), off("[share]\nenabled = true\nport = 3101"))
-        assertFalse(boot("[share]\nenabled = true\nport = 3101").getOrThrow().share.enabled)
-        val held = off("[share]\nenabled = false\nport = 3101")
-        assertEquals(emptyList<String>(), held, "a share that is off holds no port")
+    fun `a share table that is off takes no port from the head that holds it`() {
+        val started = boot("[share]\nenabled = false\nport = 3101").getOrThrow()
+        assertEquals(setOf("local"), started.heads.keys)
+        val line = started.off.single()
+        assertEquals("share", line.part)
+        assertTrue(line.inert, "an unused table is a line to remove, and switches nothing off")
+        assertTrue("remove the [share] table" in line.text(), line.text())
     }
 
     @Test

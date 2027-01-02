@@ -1,18 +1,5 @@
-// NEW: LAN share (docs/specs/lan-share.md). The share listener's own voice; the error shape and the type each status
-// takes are RefusalVoice's (splice.http), written once and shared with server mode.
+// What every error a share listener answered with started with. No build opens that listener any more; a machine on an
+// older build still answers a `[remote.<command>]` here with it, and the reason is said without it (ShareHttp).
 package splice.share.server
 
-import io.ktor.server.application.ApplicationCall
-import splice.http.RefusalVoice
-
-/** The share listener's own voice. */
-internal object ShareErrors {
-    val voice = RefusalVoice(SHARE_ERROR_PREFIX)
-
-    suspend fun refuse(call: ApplicationCall, status: Int, message: String) {
-        voice.refuse(call, status, message)
-    }
-}
-
-// What every error the share listener answers with starts with.
 internal const val SHARE_ERROR_PREFIX = "splice share: "

@@ -12,10 +12,9 @@ splice runs as one JVM process, the daemon (`splice daemon`; `splice start` star
 | --- | --- | --- | --- |
 | Control port | `127.0.0.1:3096` | `control_port` under `[daemon]`; the `SPLICE_CONTROL_PORT` variable wins over it | The control API (`/api/...`), the console, and the **door** at `/door` (the older `/desktop` path reaches the same routes). |
 | Head listeners (legacy) | `127.0.0.1:<port>` for each head | the required `port` on each `[heads.<key>]` | One provider and one model list per head command, such as `claudex` or `claude-grok`. Deprecated: see [Retire custom heads](#clear-old-commands). |
-| Share listener | `0.0.0.0:3097` | `[share]` (`enabled`, `port`), written by `splice share on` | The door only, to your LAN; see [Use one machine's door from another](#use-one-machines-door-from-another). |
 | Team server | the `listen` address | `[server]`; off without `listen` | A keyed door for other people; see [Team server mode](team-server-mode.md). |
 
-The control port, head ports, share port and server address share one port space: a collision leaves the losing listener off, giving priority to the control port and then heads in file order.
+The control port, head ports and server address share one port space: a collision leaves the losing listener off, giving priority to the control port and then heads in file order.
 
 The **door** is one listener with one model list for every provider splice serves. A head is a listener per provider, each with its own Claude Code folder and command. With the door, Claude Code talks to one address, and the model id on each request decides the provider:
 
@@ -74,7 +73,7 @@ For example, this is the tier map from the sample ChatGPT provider. Add the key 
 model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-luna", fable = "gpt-6-astra" }
 ```
 
-On an older configuration, `splice check-config` warns about head-only tier settings; `splice check-config --fix` offers to move them to the provider. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for door commands and selector aliases, and the [sample topology](../../app/src/main/resources/splice.example.toml) for complete provider definitions.
+On an older configuration, `splice check-config` warns about head-only tier settings; `splice check-config --fix` offers to move them to the provider. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-remote-commands) for door commands and selector aliases, and the [sample topology](../../app/src/main/resources/splice.example.toml) for complete provider definitions.
 
 ### Codex and other OpenAI Responses clients
 
@@ -335,7 +334,7 @@ splice launch claude --profile work
 | Key | Default | What it controls |
 | --- | --- | --- |
 | `dir` | `~/.splice/launch-profiles/<name>` | Destination Claude folder. An explicit path must be absolute after expanding `~/`; it cannot be the same as, contain, or live inside the usual Claude or Gemini directory, or resolve to another profile's folder. |
-| `claude_json` | Shell's `$CLAUDE_CONFIG_DIR/.claude.json` if eligible; otherwise `~/.claude.json` | Read-only source for the profile's `.claude.json` state, including MCP servers and project metadata. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for allowed paths. |
+| `claude_json` | Shell's `$CLAUDE_CONFIG_DIR/.claude.json` if eligible; otherwise `~/.claude.json` | Read-only source for the profile's `.claude.json` state, including MCP servers and project metadata. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-remote-commands) for allowed paths. |
 | `keep_hooks` | `"own"` | `"own"` keeps your settings hooks, `"all"` also permits kept plugins' hooks, and `"none"` keeps neither. |
 | `drop_hooks` | `[]` | Exact hook event names, or substrings in hook commands. |
 | `keep_plugins` | `[]` | Keep installed plugins by name or `name@marketplace`. |
@@ -361,14 +360,11 @@ Clearing an old command leaves its provider's `splice.toml` entry and credential
 
 ## Use one machine's door from another
 
-On the machine that holds the logins:
+Share mode is removed: a machine no longer opens its door to other machines without a key. To use one machine's
+logins from another of yours, turn on its [team server listener](team-server-mode.md) and make that machine a
+[device key](team-server-mode.md#a-key-for-your-own-other-machine); the other side is [the laptop side](team-server-mode.md#the-laptop-side).
 
-```bash
-splice share on        # opens port 3097 to this machine's LAN and prints the add command
-splice share status    # prints it again with the door's model count
-```
-
-While sharing is on, run the printed command on the other machine, then start Claude Code:
+A machine still on an older build that shares its door answers at port 3097, and this one can still link it:
 
 ```bash
 splice remote add http://devbox.lan:3097 --as claude-remote
@@ -377,19 +373,14 @@ claude-remote
 
 That links `claude-remote` on the second machine to the first machine's door with one URL in `[remote.claude-remote]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Pick a free name with `--as`. Plain `claude` stays personal unless already wrapped. `claude-splice` is reserved for the local launcher. A remote command is for the terminal; for Claude Desktop, see [below](#claude-splice-on-another-machines-door). `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts. `splice remote set <command> --window <tokens>` pins the context window that command's sessions hold on this machine, and `--window server` gives the choice back to the serving machine; `splice remote refresh <server>` is for [a team server](team-server-mode.md).
 
-The default share port is 3097; use `splice share on --port <port>` to change it. `splice share status` also prints the environment values for Claude Code clients without splice.
+Once that machine is upgraded, port 3097 no longer answers there.
 
-A machine shares its door as a whole. `splice remote add` refuses LAN addresses that name a single provider command or ask for a particular login or model list. An older `[remote.<command>]` entry for a per-command share still loads, but its launch tells you to re-add the server's door address. This is separate from [a keyed team server](team-server-mode.md).
-
-The share listener accepts local-network and tailnet clients only: private and link-local sources, IPv6 sources on one of the machine's own /64s, and peers on its tailnet. The request's `Host` must name the machine and requests from a browser page are refused. There is no join, token or certificate: any device on the admitted LAN can run turns, and prompts and replies cross the LAN unencrypted. **Share only on a network you trust.** Close the listener on the sharing machine when you're done:
-
-```bash
-splice share off
-```
+An older sharing machine shares its door as a whole. `splice remote add` refuses LAN addresses that name a single provider command or ask for a particular login or model list. An older `[remote.<command>]` entry for a per-command share still loads, but its launch tells you to re-add the server's door address. This is separate from [a keyed team server](team-server-mode.md).
 
 ### Claude (Splice) on another machine's door
 
-The isolated **Claude (Splice)** Desktop profile can use another machine's door. Your regular Claude Desktop stays on claude.ai:
+The isolated **Claude (Splice)** Desktop profile can use the door of a machine on an older build that still shares.
+Your regular Claude Desktop stays on claude.ai:
 
 ```bash
 splice desktop on --door devbox.lan       # or http://devbox.lan:3097, or http://devbox.lan:3097/door
@@ -414,9 +405,9 @@ The shim carries your shell's `ANTHROPIC_CUSTOM_HEADERS` to the client, replacin
 - [Getting started](getting-started.md#launch)
 - [Providers and accounts](providers-and-accounts.md)
 - [Claude Desktop and Antigravity](claude-desktop.md)
-- [Configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing)
-- [CLI and control plane API reference](cli-reference.md#accounts-launchers-sharing-and-remote-commands)
-- [Peers and harnesses](peers-and-harnesses.md): seats, peer messages and the LAN share in context
-- [Team server mode](team-server-mode.md): a keyed door for other people
+- [Configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-remote-commands)
+- [CLI and control plane API reference](cli-reference.md#accounts-launchers-and-remote-commands)
+- [Peers and harnesses](peers-and-harnesses.md): seats and peer messages
+- [Team server mode](team-server-mode.md): a keyed door for other people and your own other machines
 - [Interpretability and observability](interpretability-and-observability.md): perf rows, traces and `splice doctor`
 - [Disk and privacy](disk-and-privacy.md#what-splice-keeps-on-your-disk)

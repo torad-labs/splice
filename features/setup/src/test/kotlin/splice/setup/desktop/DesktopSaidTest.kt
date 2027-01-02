@@ -74,7 +74,7 @@ class DesktopSaidTest {
             listOf(
                 "Desktop: on: Claude (Splice) gateway mode on devbox's door at http://devbox.lan:3097/door",
                 "Door: http://devbox.lan:3097/door (devbox's), through this machine's relay",
-                "Models: what devbox's door serves; `splice share status` there lists them",
+                "Models: what devbox's door serves; `splice models` there lists them",
             ),
             lines,
         )

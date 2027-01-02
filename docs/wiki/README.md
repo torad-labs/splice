@@ -93,7 +93,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 
 ## Architecture at a glance
 
-One daemon, `spliced`, runs on your machine. Every client reaches it on loopback, and it speaks each provider's own wire format outward. Nothing listens beyond loopback until you turn on a LAN door or a team server.
+One daemon, `spliced`, runs on your machine. Every client reaches it on loopback, and it speaks each provider's own wire format outward. Nothing listens beyond loopback until you turn on a team server.
 
 ```mermaid
 flowchart LR
@@ -109,7 +109,7 @@ flowchart LR
             DOOR["the door<br/>one model list"]
             CP["control plane<br/>CLI · web console"]
             EXT["mods, modes and hooks"]
-            NET["LAN door · team server<br/>(off until you turn them on)"]
+            NET["team server<br/>(off until you turn it on)"]
         end
         HUB["MCP hub<br/>shared MCP servers"]
         PEER["peer messaging<br/>sessions find each other"]
@@ -145,7 +145,7 @@ flowchart LR
 | Mods, modes and hooks | Tools, pages and request-lifecycle hooks that splice answers itself | [Modes and extensions](modes-and-extensions.md) |
 | MCP hub | One copy of each stdio MCP server for every session, kept alive across daemon restarts | [MCP hub and sync](mcp-hub-and-sync.md) |
 | Peer messaging and seatd | Sessions discover and message each other; launched sessions run in seats you can read and stop | [Peers and harnesses](peers-and-harnesses.md) |
-| LAN door and team server | The same door for your other machines, or for a team with a key per person | [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another), [Team server mode](team-server-mode.md) |
+| Team server | A keyed door for a team, or for your own other machines | [Team server mode](team-server-mode.md) |
 | Records | Usage, traces, performance records, optional wire capture, metrics and telemetry | [Interpretability and observability](interpretability-and-observability.md), [Disk and privacy](disk-and-privacy.md) |
 
 [Architecture and troubleshooting](architecture-and-troubleshooting.md) follows a turn step by step and explains how long sessions survive restarts and compaction.
@@ -161,7 +161,7 @@ flowchart LR
 | [Claude Desktop](claude-desktop.md) | Desktop on splice, the model catalog and reasoning picker, Desktop policy, the managed Code-tab wrapper, harnesses, Antigravity |
 | [Console and sessions](console-and-sessions.md) | Every page of the web console (Sessions, Accounts, Teams, Providers, Gateway, Activity, Server, Settings), projects and model comparison, plan usage, daily budgets, prices, the splice manager |
 | [MCP hub and sync](mcp-hub-and-sync.md) | Shared MCP hosting, the hub, MCP servers in Settings, import, sync to other harnesses, pruning |
-| [Peers and harnesses](peers-and-harnesses.md) | Messaging channels, named peers, session launch and control, teams, Codex peers, the harness catalog, bundled skills, LAN sharing |
+| [Peers and harnesses](peers-and-harnesses.md) | Messaging channels, named peers, session launch and control, teams, Codex peers, the harness catalog, bundled skills |
 | [Team server mode](team-server-mode.md) | Server configuration by hand or from the console, keys per person, identity-provider sign-in, the team door, restarts that cut nothing, upstream pools, forward auth, audit, metrics, cost meters |
 | [Modes and extensions](modes-and-extensions.md) | Mods and modes, hook moments, MCP Apps, the mods that ship (including `gather`), request-lifecycle-only modes, capabilities, code mode for ChatGPT |
 | [Interpretability and observability](interpretability-and-observability.md) | Reasoning display and replay, honest errors, wire capture, traces, performance records, metrics, telemetry, doctor, troubleshooting playbooks |
@@ -194,7 +194,6 @@ Terms the pages use, each with the page that explains it.
 | **Old command** | What an earlier release linked for one provider (`claudex`, `claude-grok`): one command, one loopback port and one Claude Code folder. No longer supported; `claude` on the door replaces it. [Door and launchers](door-and-launchers.md#clear-old-commands) |
 | **Hold** | A mark that a login, or one model on it, cannot serve until a stated time. Holds are what move a session to another login. [Providers and accounts](providers-and-accounts.md#rate-limit-holds) |
 | **Hook** | A handler a mode declares for one of six moments in a request's life: `session_start`, `request`, `before_tool_call`, `after_tool_call`, `response`, `on_stop`. [Modes and extensions](modes-and-extensions.md#door-hooks) |
-| **LAN door** | The door served to your own network by `splice share on`, for your other machines. [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |
 | **Launch profile** | A `[launch.profiles.<name>]` table that filters which models and providers a launch sees. [Door and launchers](door-and-launchers.md#filtered-launch-profiles) |
 | **Launch shim** | `splice-launch`, the script every installed command links to. It starts the daemon when needed and then runs the real Claude Code against it. [Door and launchers](door-and-launchers.md#what-the-launcher-does) |
 | **Managed wrapper** | The `processWrapper` entry in Claude Code's managed settings that lets splice start each Desktop Code-tab session. It needs `parentSettingsBehavior` set to `merge` beside it. [Claude Desktop](claude-desktop.md#managed-code-tab-launcher) |

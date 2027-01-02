@@ -1,17 +1,9 @@
-// LAN share (docs/specs/lan-share.md). The daemon's two parts of it: the launch of a
-// command another machine serves (`[remote.*]`), which the launch service asks when no head here has the name, and the
-// listener that offers this machine's heads to its other machines (`[share]`), opened once the heads and the control
-// plane are up and closed first at stop. A listener that can't open (a port another program holds) is said in the log
-// and leaves the rest of the daemon serving.
-//
-// Dec 21, 2026 (peers on the tailnet): the listener also takes peer messages from this machine's owner's other
-// machines. It opens before the control plane builds the peer routes, so it reaches them through [DaemonShare.peers],
-// which waits for the control listener before dispatching this request once.
+// The daemon's part of a command another machine serves (`[remote.<command>]`): its launch, which the launch service
+// asks when no head here has the name. The listener that offered this machine's own door to other machines without a
+// key (`[share]`) is removed with share mode; another machine now presents a key to the server listener
+// (DaemonServer).
 package splice.app.share
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.app.control.ManagedHead
 import splice.client.ClaudePolicy
@@ -20,108 +12,32 @@ import splice.core.server.SharedHead
 import splice.core.server.SharedHeads
 import splice.core.server.SharedLaunchRead
 import splice.core.topology.Topology
-import splice.core.util.Cancellables
-import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
-import splice.core.wire.HttpStatus
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
 import splice.share.client.DoorMark
 import splice.share.client.RemoteLaunches
 import splice.share.client.RemoteTrees
 import splice.share.server.ServerLogins
-import splice.share.server.ShareDoor
-import splice.share.server.ShareListener
-import splice.share.server.ShareMachine
-import splice.share.server.SharePeerAnswer
-import splice.share.server.SharePeers
 import splice.share.server.SharedLaunches
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
-import java.nio.file.Files
 import java.nio.file.Path
 
-internal fun interface SharePeersSource {
-    suspend operator fun invoke(): SharePeers?
-}
-
-internal class DaemonShare(
+internal class DaemonRemotes(
     private val topology: Topology,
-    private val log: LogSink,
-    /** splice's state folder, where the first LAN-share build kept the machines that joined this one. */
-    private val stateDir: Path,
-    private val peers: SharePeersSource,
+    /** splice's state folder, which holds the keys this machine was given by the servers it launches on. */
+    stateDir: Path,
 ) {
     /** What `splice login <server>` keeps of the servers a command here launches on with a key (server mode, F2). */
     private val logins = ServerLogins(StatePaths(baseOverride = stateDir).serverLoginsDir)
-
-    @Volatile
-    private var listener: ShareListener? = null
 
     /** The commands this machine runs on another's heads, launched from [trees] under [policy]. */
     fun remotes(trees: RemoteTrees, policy: ClaudePolicy): RemoteCommands {
         val mark = DoorMark(LaunchMarker.here, LaunchMarker.SPLICE_LAUNCH_KEY)
         return RemoteLaunches(topology.remote, trees, policy, ProcessDispatchers().io(), logins, mark)
     }
-
-    /** Opens the listener when `[share]` turns it on, offering this machine's [door] (door-network) and its peers. */
-    fun open(door: ShareDoor? = null) {
-        forgetJoins()
-        if (!topology.share.enabled) return
-        val machine = ShareMachine(log).name()
-        val opened = ShareListener(topology.share, machine, ProcessDispatchers().io(), log, door, PeersWhenUp())
-        Cancellables.runCatchingBestEffort { opened.start() }
-            .onSuccess { listener = opened }
-            .onFailure { failure ->
-                val why = SafeFailureText.render(failure)
-                log("[share] not sharing: the listener on :${topology.share.port} did not open: $why\n")
-            }
-    }
-
-    fun close() {
-        listener?.stop()
-        listener = null
-    }
-
-    /** Read the current owner after the startup grace period, before sending anything. */
-    private inner class PeersWhenUp : SharePeers {
-        override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer =
-            peers()?.send(machine, body) ?: notUp()
-
-        override suspend fun list(machine: String): SharePeerAnswer = peers()?.list(machine) ?: notUp()
-
-        private fun notUp(): SharePeerAnswer {
-            val reason = "Peer routes did not open. No message was dispatched. Check splice status here."
-            return SharePeerAnswer(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                buildJsonObject {
-                    put("status", "unavailable")
-                    put("reason", reason)
-                    put("error", reason)
-                },
-            )
-        }
-    }
-
-    /** The first build's record of the machines that joined this one (`share/clients.json` and its lock), which no
-     *  part of this build reads: a machine now joins nothing. Removed once, said in the log. */
-    private fun forgetJoins() {
-        val folder = stateDir.resolve(SHARE_STATE)
-        val gone = listOf(CLIENTS_FILE, "$CLIENTS_FILE.lock").filter { name ->
-            Cancellables.runCatchingBestEffort { Files.deleteIfExists(folder.resolve(name)) }.getOrElse { failure ->
-                log("[share] could not remove the first build's $name: ${SafeFailureText.render(failure)}\n")
-                false
-            }
-        }
-        if (gone.isEmpty()) return
-        log("[share] removed the first build's record of joined machines: ${gone.joinToString()}\n")
-    }
 }
-
-// The first LAN-share build's folder under splice's state, and the record of joined machines it kept there.
-private const val SHARE_STATE = "share"
-private const val CLIENTS_FILE = "clients.json"
 
 /** The heads this machine offers: every head with a launch that serves only on logins it holds. A Claude head that
  *  takes the caller's own login is offered once every login in its pool is one it signed in itself (an added account,

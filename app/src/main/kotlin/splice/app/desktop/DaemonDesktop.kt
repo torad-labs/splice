@@ -38,9 +38,6 @@ import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
 import splice.desktop.DesktopService
 import splice.desktop.FailureSaidOnce
-import splice.desktop.NetworkCaller
-import splice.desktop.NetworkDoor
-import splice.desktop.PickerRows
 import splice.desktop.RemoteDoorRelay
 import splice.desktop.TeamDoor
 import splice.desktop.catalog.CatalogFile
@@ -145,9 +142,6 @@ internal class DaemonDesktop(
 
     /** The terminal's `claude` on this door. */
     val claude = TerminalDoor(topology, statePaths, log, turnKey)
-
-    /** The door as another machine reaches it through the share listener (door-network). */
-    val network = NetworkDoor()
 
     /** The door as a keyed team reaches it through the team listener (gateway-no-heads). */
     val team = TeamDoor()
@@ -271,7 +265,6 @@ internal class DaemonDesktop(
             helpers = steer.projects?.let { HelperGateway(it.coordinator, steerClock, projectOrigin) },
         )
         team.open(lineups, topology)
-        network.open(doorway, NetworkCaller(lane, machine), lane, PickerRows(claude::rows), machine)
         // desktop-remote-door: Claude (Splice) on another machine's door, through a relay that sends no key there.
         val speaker = RelaySpeaker(RefusalVoice(DESKTOP_ERROR_PREFIX), "desktop")
         val relay = AuthenticatedRelay(

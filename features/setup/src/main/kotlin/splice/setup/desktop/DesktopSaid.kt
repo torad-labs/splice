@@ -31,7 +31,7 @@ internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
     private fun otherDoor(remote: JsonObject) {
         val machine = text(remote, "machine")
         out.line("Door: ${text(remote, "url")} ($machine's), through this machine's relay")
-        out.line("Models: what $machine's door serves; `splice share status` there lists them")
+        out.line("Models: what $machine's door serves; `splice models` there lists them")
     }
 
     /** This machine's door: its address, the default model, the models, what is left out, the features, and the last

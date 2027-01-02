@@ -1,6 +1,6 @@
 // door-session-relaunch: a running session started on the door is relaunched as a head's session is, on the command
 // it was started with: a relaunch is never refused because the session "runs on no splice command". Here no terminal
-// holds either session, so neither can be ended and started again; each is refused for that, by name, as a head's is.
+// holds the session, so it cannot be ended and started again; it is refused for that, by name, as a head's is.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { type Splice, until } from "../server/lib/harness.ts";
@@ -11,12 +11,11 @@ setDefaultTimeout(300_000);
 
 let machines: Machines;
 let s: Splice;
-let n: Splice;
 let started: Started[];
 
 beforeAll(async () => {
   machines = await Machines.boot();
-  ({ s, n, started } = machines);
+  ({ s, started } = machines);
 }, 600_000);
 
 afterAll(async () => {
@@ -36,15 +35,6 @@ describe("door-session-relaunch", () => {
     const x = await start(s, "claude");
     started.push(x);
     const a = await relaunch(s, x);
-    expect(a.reason).not.toBe("head_unknown");
-    expect(a.error).not.toContain("runs on no splice command");
-    expect(a.error).toMatch(/\bclaude\b/);
-  });
-
-  test("a session on another machine's door is relaunched on its command here", async () => {
-    const x = await start(n, "claude");
-    started.push(x);
-    const a = await relaunch(n, x);
     expect(a.reason).not.toBe("head_unknown");
     expect(a.error).not.toContain("runs on no splice command");
     expect(a.error).toMatch(/\bclaude\b/);

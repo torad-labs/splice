@@ -61,8 +61,7 @@ You: `free` (run it), `ask` (person's yes first), `person` (the person runs it i
 | `setup` | Guided first-run flow; writes TOML, installs commands, may restart | none | no | yes | person, never you |
 | `init` | Writes the starter `splice.toml` if absent, and the MCP hub env file on Linux | none | no | no | ask |
 | `peer` | Named peers every Claude Code session can message: register, list, revoke, rotate, webhooks, per-peer send limits, send and read as one, and a Codex thread's hooks | `register <name>`, `list`, `revoke <name>`, `rotate <name>`, `webhook set\|clear\|test`, `limit <name> <per-minute> <burst>\|--default`, `send --as`, `inbox --as`, `status --as`, `codex attach\|detach` | yes | yes (`--as` verbs use the peer's own key file) | `list`: free. Every other verb: ask |
-| `share` | LAN share, the server's side: offers this machine's heads to the person's other machines. `on` and `off` write `[share]` in `splice.toml` and restart a running daemon; `status` prints each command's address | `on [--port N]`, `off`, `status` (no word is `status`) | no (`status` asks the running daemon; a running daemon is restarted) | no | `on`, `off`: ask (they restart); `status`: ask (read-only) |
-| `remote` | LAN share, a node's side: commands this machine runs on another machine's heads. `add` writes one `[remote.<command>]` line and links the command, `remove` takes both out, each restarting a running daemon; the bare verb lists them and whether each server answers | `[list]`, `add <address> [--as <command>]`, `remove <command>` | no (a running daemon is restarted) | no | `add`, `remove`: ask (they restart); `list`: ask (read-only) |
+| `remote` | Commands this machine runs on another machine's splice (a team server, or the door of a machine on an older build that still shares). `add` writes one `[remote.<command>]` line and links the command, `remove` takes both out, each restarting a running daemon; the bare verb lists them and whether each server answers | `[list]`, `add <address> [--as <command>]`, `remove <command>` | no (a running daemon is restarted) | no | `add`, `remove`: ask (they restart); `list`: ask (read-only) |
 | `install` | Link free commands and name conflicts | `[--all] [--replace <name>]...` | no | no | ask |
 | `uninstall` | Restore Claude and remove owned links and Linux user units | `[--all] [--keep-claude]` | no | no | ask |
 | `daemon` | Runs the daemon in the foreground (default with no verb) | none | is the daemon | no | never |
@@ -77,7 +76,7 @@ Source: the verb table in `CommandParser.kt`; flags are each verb's own parser:
 `app/.../cli/auth/KeyCommand.kt`. The "Daemon" and "Key" columns are read from each verb's code; `add`'s
 daemon use is the restart and probe it offers at the end (`AddCommand.kt`). `start` and `daemon` are in
 `Main.kt`, not in the verb table, so `splice start --help` is not a documented form (unverified beyond Main.kt).
-`app/.../cli/share/ShareCommand.kt` and `RemoteCommand.kt` (share, remote), `app/.../cli/auth/RotateKeyCommand.kt`,
+`features/share/.../command/RemoteCommand.kt` (remote), `app/.../cli/auth/RotateKeyCommand.kt`,
 `app/.../cli/sessions/SessionsRelaunchCommand.kt`, `features/sessions/.../list/SessionsJson.kt`, `app/.../cli/peer/PeerArgs.kt`
 (`PEER_USAGE`), `app/.../cli/mcp/McpServiceCommand.kt` (`MCP_SERVICE_USAGE`).
 
@@ -572,31 +571,25 @@ never exits, so do not run it in your pane.
 Source: `app/.../cli/peer/PeerCommand.kt`, `PeerArgs.kt` (`PEER_USAGE`), `app/.../control/mount/PeersMount.kt`,
 `docs/specs/peer-messaging.md`, `docs/peers.md`.
 
-### share and remote (one machine's door on another)
+### remote (commands on another machine's splice)
 
 ```
-splice share on [--port N]       # on the machine that holds the logins
-splice share status
-splice share off
 splice remote add http://devbox.lan:3097 [--as <command>]   # on the machine that runs them
 splice remote
 splice remote remove claude
 ```
 
-`splice share on` writes `[share] enabled = true` (and `port`, default 3097) into `splice.toml`, restarts a running daemon so
-its LAN listener opens, and prints the door: its address, how many models it serves, the one `splice remote add` line,
-and the variables a Claude Code without splice runs on it with. Anyone on that LAN can then run that door with no
-login, token or encryption, so it is the person's decision, and it refuses a port another program holds before it
-changes the file. `splice share off` turns it off the same way; `splice share status` asks the running daemon. On the
-other machine, `splice remote add <address>` checks the box's door, writes one `[remote.<command>] url = "..."` line
-naming the door, links the command like any head's and restarts a running daemon. A remote command holds the address
-and nothing else: no credential, no token, no copy of the server's models. A machine shares its door alone: an address
-naming one of its commands, or one that picks a login or a list of models, is refused with the door's add. `splice
-remote` lists them, each with whether the door answers now; `remove <command>` takes the line and the link out. All of
-these edit `splice.toml` and restart the daemon, which cuts turns in flight, so ask first and say so.
+Share mode is removed: there is no `splice share`, and a machine no longer opens its door without a key. Another of your
+machines reaches this one at its server listener (`splice server ...`) with a device key made there
+(`splice server key create --person <owner> --device <name>`). `splice remote add <address>` checks the address, writes
+one `[remote.<command>] url = "..."` line, links the command like any head's and restarts a running daemon. Without a
+key it reaches only the door of a machine on an older build that still shares, and an address naming one of that door's
+commands, or picking a login or a list of models, is refused with the door's add. `splice remote` lists them, each with
+whether the server answers now; `remove <command>` takes the line and the link out. `add` and `remove` edit
+`splice.toml` and restart the daemon, which cuts turns in flight, so ask first and say so.
 
-Source: `app/.../cli/share/ShareCommand.kt`, `RemoteCommand.kt`, `ShareRestart.kt`, `core/.../topology/LanShareConfig.kt`,
-`docs/specs/lan-share.md`, `app/src/main/resources/splice.example.toml` ("LAN share").
+Source: `features/share/.../command/RemoteCommand.kt`, `ShareRestart.kt`, `core/.../topology/LanShareConfig.kt`,
+`docs/specs/door-network.md`, `app/src/main/resources/splice.example.toml` ("another machine's splice").
 
 ### init
 
@@ -629,7 +622,7 @@ decision.
 | `splice setup` | With no terminal it takes every default and writes, installs commands, may restart and may wrap plain `claude`. A pane you drive is not a safe terminal for it |
 | `splice add ... --yes` | Skips every question and restarts the running daemon, which cuts turns in flight |
 | `splice restart`, `splice upgrade` without the person's yes | Cuts turns in flight, yours included |
-| `splice rotate-key`, `splice sessions relaunch`, `splice share on\|off`, `splice remote add\|remove`, `splice uninstall --all` | They replace a credential, end and resume sessions, open the LAN or restart or stop the daemon. Say what happens and wait for the person's yes; they run it in their own terminal |
+| `splice rotate-key`, `splice sessions relaunch`, `splice remote add\|remove`, `splice uninstall --all` | They replace a credential, end and resume sessions, restart or stop the daemon. Say what happens and wait for the person's yes; they run it in their own terminal |
 | `splice logs --follow` | Never exits; blocks your pane |
 | `splice daemon`, `splice start` | Runs or starts the daemon in your shell; a second daemon is refused, and a foreground one ties up the pane |
 | `splice trace --purge` | Deletes a head's trace files; not undoable |

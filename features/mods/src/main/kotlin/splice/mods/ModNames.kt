@@ -8,11 +8,15 @@ public object ModNames {
     public const val WORD_RULE: String = "1 to 40 characters of a-z, 0-9 and -"
 
     private val modName = Regex("[a-z][a-z0-9]{0,39}")
+    private val listedName = Regex("[a-z][a-z0-9]*(-[a-z0-9_-]+)?")
     private val toolName = Regex("[a-z][a-z0-9_]*")
     private val word = Regex("[a-z0-9-]{1,40}")
     private val legacyProjectName = Regex("[a-z][a-z0-9_]*-[0-9a-f]{8}")
 
     public fun isModName(name: String): Boolean = modName.matches(name)
+
+    /** A name the catalog can list a mod under: its own, or for a project's mod one the folder's name may follow. */
+    public fun isListedName(name: String): Boolean = listedName.matches(name)
 
     public fun isToolName(name: String): Boolean = toolName.matches(name) && "__" !in name
 

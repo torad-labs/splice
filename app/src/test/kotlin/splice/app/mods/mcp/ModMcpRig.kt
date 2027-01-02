@@ -88,6 +88,7 @@ internal class ModMcpRig(home: Path) {
 
     private val manifest = """
         {"name":"harbor","version":"1.0.0","description":"Harbor chart","tools":["show","close"],
+         "capabilities":["answer-tools","draw-ui"],
          "views":[{"uri":"ui://harbor/map","name":"Map","file":"map.html"},
                   {"uri":"ui://harbor/live","name":"Live"},
                   {"uri":"ui://harbor/error","name":"Error"}]}

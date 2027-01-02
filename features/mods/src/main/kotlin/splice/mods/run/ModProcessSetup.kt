@@ -38,6 +38,7 @@ internal class ModProcessSetup(
         val mod = boot.mod
         if (!records.supported) throw IOException("mods run on Linux and macOS only")
         val data = paths.modsDir.toAbsolutePath().normalize().resolve("data").resolve(mod.name)
+        catalog.beforeFirstRun()
         ModPrivateDir.create(data)
         val host = script.install(mod.generation != null).toAbsolutePath().normalize()
         val command = ModProcessGroup.isolate(

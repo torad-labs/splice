@@ -47,7 +47,15 @@
         "where": "installed",
         "path": "/home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json",
         "text": "/home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy)"
-      }
+      },
+      "granted": [
+        "watch-sessions",
+        "add-rows",
+        "draw-ui",
+        "answer-tools",
+        "run-commands"
+      ],
+      "missing": []
     },
     {
       "name": "campaignboard",
@@ -75,7 +83,9 @@
         "where": "linked",
         "path": "/home/you/dev/campaignboard/.splice-mod/mod.json",
         "text": "/home/you/dev/campaignboard/.splice-mod/mod.json (linked)"
-      }
+      },
+      "granted": [],
+      "missing": []
     },
     {
       "name": "gather",

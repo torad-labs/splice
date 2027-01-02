@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.mods.grant.ModWall
 import splice.mods.install.InstalledMod
 import splice.mods.install.InstalledMods
 import splice.mods.install.ModProject
@@ -28,6 +29,12 @@ internal class ModSurfaceCatalog(private val installed: InstalledMods) {
     public fun invalidateRows() {
         changes.incrementAndGet()
     }
+
+    /** Who ran here before the wall is settled before this Splice runs a mod of its own. */
+    public fun beforeFirstRun(): Unit = installed.grants.settle()
+
+    /** What [mod] may do now. */
+    public fun wall(mod: InstalledMod): ModWall = ModWall(installed.grants.of(mod))
 
     // Installation publishes a new record before notifying the runner, even for a same-version reinstall.
     public fun current(mod: InstalledMod): Boolean = mod.enabled && installed.find(mod.name)?.record === mod.record

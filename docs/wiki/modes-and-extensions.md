@@ -501,7 +501,7 @@ A TypeScript mod (Mods v2) is a folder you install with `splice mod install`. Sp
   tools/<name>.json, .md    optional: a tool's input schema and description (and <name>.meta.json for its _meta)
 ```
 
-`name` is `[a-z][a-z0-9]*`, at most 40 characters; `version` is a semantic version. `capabilities` (`watch-sessions`, `watch-turns`, `change-launch`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`, `read-bodies`, `splice-tools`, `use-secrets`) is shown to you at install as a description of what the mod says it does; it is not a wall, and splice serves a mod every event it registers for.
+`name` is `[a-z][a-z0-9]*`, at most 40 characters; `version` is a semantic version. `capabilities` (`watch-sessions`, `watch-turns`, `change-launch`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`, `read-bodies`, `splice-tools`, `use-secrets`) is shown to you at install, and installing is your yes to it. A mod that uses something beyond it still runs, without that one thing: splice says what is missing in the install output, `splice mod list`, `splice doctor` and the console, with the command that grants it. A mod that ran before splice had this wall keeps everything it had. [mods/README.md](../../mods/README.md#the-capability-wall) says what needs which capability.
 
 `mod.json` may also set limits for each event (`hooks`), settings for each tool (an object in `tools`) and the settings an administrator fills (`config`). splice checks them at install and lists them in the console and `GET /api/mods`. It does not act on them yet, and says so when such a mod loads. [mods/README.md](../../mods/README.md#tool-hook-and-config-settings) has every field.
 
@@ -516,6 +516,7 @@ Bun is required and does not ship with splice; mods run on Linux and macOS. `spl
 | `splice mod list` | One line per installed mod: version, enabled or disabled, its state and why, the last handler error, dropped events, and the Bun version; then its load notices. After the mods, one line for each mode and each capability of splice.toml; under every entry, how it runs and where it is declared |
 | `splice mod enable <name>` | Starts it again. A copied mod whose files changed since install is refused, naming the files |
 | `splice mod enable <name> --accept` | Accepts the files as they are now: re-reads `mod.json`, records new hashes and starts the mod |
+| `splice mod enable <name> --grant <capability>` | Grants the mod a capability it uses and did not declare; repeat `--grant` for several. A running mod has it at once, without a restart |
 | `splice mod disable <name>` | Stops the mod's process. It stays installed |
 | `splice mod remove <name>` | Stops the mod and deletes its installed copy (a linked mod's folder is left alone). Its store and log stay on disk, and the command prints their paths and a `trash` command to delete them |
 

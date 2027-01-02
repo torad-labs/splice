@@ -39,7 +39,13 @@ internal class ModEventsTestRig(
     val launches = ModLaunches(runner.paths.modsDir, LogSink {}, runner.mods, sessionEvents = sessions)
     private val turns = ModTurns(runner.runner.events, launches, sessions, text)
 
-    suspend fun install(client: HttpClient, name: String, filter: String = "", base: String = "") {
+    suspend fun install(
+        client: HttpClient,
+        name: String,
+        filter: String = "",
+        base: String = "",
+        capabilities: List<String> = modTestCapabilities,
+    ) {
         runner.install(
             client,
             runner.fixture(
@@ -57,6 +63,7 @@ internal class ModEventsTestRig(
               on("tool.call", $filter note("tool.call"));
             }
                 """.trimIndent(),
+                capabilities,
             ),
             base = base,
         )

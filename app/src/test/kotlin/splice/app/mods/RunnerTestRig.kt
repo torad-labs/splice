@@ -33,6 +33,9 @@ import java.nio.file.Path
 
 private const val LOG_POLL_MS = 25L // why: bound the wait for a short local pipe round trip without spinning
 
+internal val modTestCapabilities =
+    listOf("watch-sessions", "watch-turns", "answer-tools", "add-rows", "draw-ui", "run-commands")
+
 internal class RunnerTestRig(
     val home: Path,
     env: Map<String, String> = System.getenv(),
@@ -49,14 +52,16 @@ internal class RunnerTestRig(
     private val ports = FixturePorts().apply { this.mods = this@RunnerTestRig.mods }
     val mount = ModsMount(ports, ControlAuth(key, LogSink {}).guard())
 
-    fun fixture(name: String, register: String): Path {
+    /** A mod that may do everything a mod can, unless the test says what it declares. */
+    fun fixture(name: String, register: String, capabilities: List<String> = modTestCapabilities): Path {
+        val declared = capabilities.joinToString(",") { "\"$it\"" }
         val source = Files.createDirectory(home.resolve(name))
         val manifest = Files.createDirectory(source.resolve(".splice-mod")).resolve("mod.json")
         Files.writeString(
             manifest,
             """
             {"name":"$name","version":"1.0.0","description":"Record what the mod receives.",
-             "surfaces":["console"],"capabilities":["watch-sessions"]}
+             "surfaces":["console"],"capabilities":[$declared]}
             """.trimIndent(),
         )
         val hooks = Files.createDirectory(source.resolve("hooks"))

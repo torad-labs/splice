@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **A mod gets what it was granted.** A mod that uses something its `capabilities` do not cover still loads and the rest
+  of it works. Splice withholds that one thing, says what is missing at install, in `splice mod list`, `splice doctor`
+  and the console, and gives the command that grants it: `splice mod enable <name> --grant <capability>`. Mods already
+  installed keep everything they had and are asked nothing.
 - **`splice join <address> --key-stdin` joins the gateway on another of your machines** with the device key it issued.
   It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
   `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join

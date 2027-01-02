@@ -310,7 +310,7 @@ import type { Register } from "<splice>/mods/contract/index.ts";
 | `name` | `[a-z][a-z0-9]*`, at most 40 characters, the same rule a Splice mode's name follows. It names the mod's MCP server and prefixes its rows. |
 | `version`, `description` | Shown to the person at install. |
 | `author`, `surfaces` | Optional. `surfaces` names the apps the mod adds to; absent means every app. |
-| `capabilities` | Optional. What the mod says it does, shown to the person at install, from the list below. It is a description, not a wall: Splice serves a mod the events it registers for whatever this list says. |
+| `capabilities` | Optional. What the mod says it does, shown to the person at install, from the list below. Splice withholds what a mod uses and was not granted ([below](#the-capability-wall)). |
 | `tools` | Tools, each a name or an object with settings ([below](#tool-hook-and-config-settings)). A name matches `[a-z][a-z0-9_]*` and contains no `__`, the rule a mode's tools follow. The model is offered the tool as `mcp__<mod>__<tool>`, and that whole name is at most 64 characters, so a 40-character mod name leaves 17 for the tool. Each tool has its files under `tools/`. |
 | `hooks` | Optional. Each event's limits, by event name ([below](#tool-hook-and-config-settings)). **Listed, not applied yet.** |
 | `config` | Optional. The settings the administrator fills, by name ([below](#tool-hook-and-config-settings)). **Listed, not read yet.** |
@@ -336,6 +336,45 @@ The capabilities a mod may name, each shown to the person as one line:
 | `read-bodies` | reads what a request or a response says, not only its metadata |
 | `splice-tools` | gives the model tools that Splice answers inside the turn |
 | `use-secrets` | reads secrets the administrator names in the mod's settings |
+
+### The capability wall
+
+A mod gets what its capabilities cover. When it uses something they do not, the mod still loads and everything else in it
+works. Splice withholds that one thing, says so, and offers the grant:
+
+```
+recorder uses turn.start and turn.complete, which need the capability watch-turns. You have not granted it, so Splice withholds them and runs the rest.
+  To grant it: splice mod enable recorder --grant watch-turns
+```
+
+The same words are in the install output, `splice mod list`, `splice doctor`, the mod's log, the console's Splice Mods
+window, and the mod's row in `GET /api/mods` (`granted`, and `missing` with `capability`, `uses`, `text` and `command`).
+Nothing is granted until a person runs the command. The grant reaches the running process; it is not restarted.
+
+| used | needs |
+|---|---|
+| `session.start`, `session.end` | `watch-sessions` |
+| turn, request, stream and response events, a `tool.call` handler that only observes, `request.tagged` | `watch-turns`; `change-requests` or `read-bodies` also cover it |
+| a tool the harness calls | `answer-tools` |
+| `sessions.list` | `add-rows` |
+| `ui.render` | `draw-ui` |
+| `command.run` | `run-commands` |
+| a tool with `"answered_by": "splice"` | `splice-tools` |
+| a `config` setting of type `secret` | `use-secrets` |
+
+`mod.start`, `mod.stop` and a view's static `file` need nothing. `mod.start`'s `served` list names what Splice serves, not
+what this mod was granted.
+
+- **Installing** a mod shows what it declares and is the yes to that. So is `splice mod enable <name> --accept` after its
+  files changed.
+- **A linked mod** that later declares more is offered the addition; a plain `splice mod enable` does not grant it.
+- **A mod in a mods folder**, global or a project's, has what its manifest declares, because putting it there is the yes.
+- **A mod that ran before this version** keeps everything it had and is asked nothing. Installing it again, or accepting
+  changed files, puts it behind the wall.
+- **Removing** a mod forgets its grants. They are in `mods/grants.json` in Splice's state folder.
+
+Mods run as you, not in a sandbox. The wall decides what Splice hands a mod; it does not stop a mod's own code from
+reading a file or opening a connection.
 
 ### Tool, hook and config settings
 

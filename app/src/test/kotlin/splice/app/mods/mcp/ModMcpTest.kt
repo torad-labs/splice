@@ -296,7 +296,8 @@ class ModMcpTest {
         Files.createDirectories(manifestPath.parent)
         Files.writeString(
             manifestPath,
-            """{"name":"toolkit","version":"1.0.0","description":"Repo mod","surfaces":["mcp"],"tools":["ping"]}""",
+            """{"name":"toolkit","version":"1.0.0","description":"Repo mod","surfaces":["mcp"],"tools":["ping"],
+                "capabilities":["answer-tools"]}""",
         )
         val toolsDir = Files.createDirectory(modDir.resolve("tools"))
         Files.writeString(toolsDir.resolve("ping.json"), """{"type":"object"}""")

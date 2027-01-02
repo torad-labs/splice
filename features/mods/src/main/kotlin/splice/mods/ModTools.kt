@@ -20,4 +20,7 @@ internal class ModTools(manifest: JsonObject) {
 
     /** The tools the harness lists and calls on the mod's MCP server; a plain name is one. */
     val harness: Set<String> = entries.filterNot { it.second }.map { it.first }.toSet()
+
+    /** The tools Splice answers inside the turn. */
+    val splice: Set<String> = entries.filter { it.second }.map { it.first }.toSet()
 }

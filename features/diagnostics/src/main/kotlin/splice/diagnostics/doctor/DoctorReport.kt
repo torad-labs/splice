@@ -39,6 +39,8 @@ public data class DaemonAnswers(
     public val gateway: String? = null,
     /** The exact /api/claude answer; null until the gateway is open. */
     public val claude: String? = null,
+    /** The mods of GET /api/mods; null where the daemon holds none yet. */
+    public val mods: String? = null,
 )
 
 /** The authoritative roster was read, or its exact read failure, shared by doctor and status. */

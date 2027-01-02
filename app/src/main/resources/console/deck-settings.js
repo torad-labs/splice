@@ -388,7 +388,7 @@
   const settingNames = e => Object.entries(e.config || {}).map(([k, s]) => (s.type === 'secret' ? k + ' (secret)' : k));
   const extName = e => (e.extension === 'mode' ? S.modeDisplayName(e) : e.name);
   /** what of a catalog entry this page shows: the glass is drawn again only when one of these changes */
-  const extDigest = e => e && [e.id, e.runtime, e.runs, e.declared && e.declared.text, e.enabled, e.state, e.why, e.lastError, e.version, e.heads, e.on, e.callers];
+  const extDigest = e => e && [e.id, e.runtime, e.runs, e.declared && e.declared.text, e.enabled, e.state, e.why, e.lastError, e.version, e.heads, e.on, e.callers, e.missing];
   const extMatches = (e, q) => {
     if (!q) return true;
     const hay = [extName(e), e.name, e.description, e.summary, e.extension, e.kind, e.runs, RUNTIME_BADGE[e.runtime], e.declared && e.declared.text, e.project,
@@ -403,6 +403,7 @@
     if (e.extension === 'capability') return e.enabled ? { ...on, word: 'On' } : { ...off, word: 'Off' };
     if (e.failed) return { state: 'limit', color: 'var(--vermilion)', word: 'Failed', cls: 'is-blocked' };
     if (!e.enabled) return { ...off, word: 'Disabled' };
+    if (e.state === 'running' && e.missing?.length) return { state: 'next', color: 'var(--ormolu)', word: 'Needs a grant', cls: 'is-partial' };
     if (e.state === 'running') return { ...on, word: 'Running' };
     return { state: 'next', color: 'var(--ormolu)', word: e.state ? e.state[0].toUpperCase() + e.state.slice(1) : 'Enabled', cls: 'is-partial' };
   }
@@ -464,6 +465,7 @@
       fact('Splice tools', spliceTools.length ? spliceTools.join(', ') + ' · not run by this version' : '');
       fact('Hook settings', hookNames(e).length ? hookNames(e).join(', ') + ' · not applied by this version' : '');
       fact('Settings', settingNames(e).length ? settingNames(e).join(', ') + ' · not read by this version' : '');
+      fact('Granted', (e.granted || []).join(', '));
       fact('Pages', (e.pages || []).map(p => p.title || p.name).join(', '));
       fact('Commands', (e.commands || []).map(c => '/' + c.name).join(', '));
       fact('Last error', e.lastError);
@@ -472,6 +474,12 @@
       fact('Hooks', hookNames(e).join(', '));
     }
     if (facts.childElementCount) info.append(facts);
+    for (const need of e.missing || []) {
+      const offer = h('div', 'mod-callout', need.text + ' To grant it, run in a terminal:');
+      offer.dataset.missing = need.capability;
+      offer.append(h('code', 'mod-switch-cmd', need.command));
+      info.append(offer);
+    }
     const controls = h('div', 'mod-controls');
     const how = extSwitchWords(e), said = h('div', 'small mod-switch-words', how.words);
     if (how.command) said.append(h('code', 'mod-switch-cmd', how.command));

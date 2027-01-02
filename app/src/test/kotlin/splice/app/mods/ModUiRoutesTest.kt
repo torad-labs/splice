@@ -226,6 +226,7 @@ class ModUiRoutesTest {
         Files.writeString(
             source.resolve(".splice-mod/mod.json"),
             """{"name":"board","description":"Board","version":"1.0.0","surfaces":["console"],
+                "capabilities":["answer-tools","add-rows","draw-ui","run-commands"],
                 "tools":["resolve","model"],"pages":[{"name":"queue","title":"Queue"}],
                 "views":[{"uri":"ui://board/vote","name":"Vote"}],
                 "commands":[{"name":"names","description":"List sessions"}]}""",

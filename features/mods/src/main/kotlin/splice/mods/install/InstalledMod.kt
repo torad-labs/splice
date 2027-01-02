@@ -53,4 +53,9 @@ public class InstalledMod internal constructor(
 
 public data class ModInstall(public val source: Path, public val linked: Boolean, public val bunPath: String?)
 
-public data class ModSwitch(public val enabled: Boolean, public val accept: Boolean)
+public data class ModSwitch(
+    public val enabled: Boolean,
+    public val accept: Boolean,
+    /** Capabilities the person grants the mod, beside what it has. */
+    public val grant: Set<String> = emptySet(),
+)

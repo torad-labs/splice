@@ -37,6 +37,14 @@ internal object BudgetText {
         )
     }
 
+    /** Why a turn ends between two of its rounds: the day's spend with what the turn has billed so far, the limit it
+     *  reached, and how to go on (docs/specs/harness.md, decision 15). */
+    fun ended(head: String, spent: Double, limit: Double): String =
+        "head '$head' has run up ${ApiCostText.sentence(spent)} today with this turn, against its " +
+            "${ApiCostText.limit(limit)} daily budget, and the budget's action is block. To go on before midnight, " +
+            "local time, raise or remove its limit in budgets.json in the splice state directory, and ask the model " +
+            "to continue"
+
     /** The model may have no rate card, or the provider may not have said what the turn used: the count keeps no reason. */
     private fun uncounted(turns: Long): String = when (turns) {
         0L -> ""

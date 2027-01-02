@@ -2,7 +2,8 @@
 // (TurnRelay.servedTurn); once its row is written the head tells the listener how it went, from that row's own
 // numbers: the bill as the provider reported it (never scaled for the client's window), its price at the model's
 // rate card, the time to its first word, the server of the pool that took it, the speed a llama-server reported, and
-// the longest its answer fell silent after its first word (F6).
+// the longest its answer fell silent after its first word (F6), and what the turn was beyond one request: its rounds,
+// the calls of tools splice answers it worked, and their time (docs/specs/harness.md, decision 15).
 // A turn no listener relayed tells nobody anything.
 package splice.head.usage
 
@@ -10,9 +11,11 @@ import splice.core.model.TurnBill
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
+import splice.core.server.ServedSpend
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurn
 import splice.core.server.ServedTurns
+import splice.core.server.TurnLoop
 import splice.core.server.TurnPace
 import splice.core.server.TurnSpeed
 import splice.core.turn.TurnMeta
@@ -33,20 +36,36 @@ internal class ServedTurnReport(private val served: ServedTurns, private val pri
         val id = meta.route.relay.servedTurn ?: return
         val model = meta.route.upstreamModel
         val row = snap.counters
-        val total = TurnBill.total(row)
         val billed = BILLED_TOKENS.any(row::containsKey)
-        val tokens = ServedTokens(total.input + total.cacheRead + total.cacheWrite, total.cacheRead, total.output)
         val firstWord = snap.marks[PerfKeys.FIRST_DELTA]
         val turn = ServedTurn(
             model = model,
             upstream = way.upstream,
             outcome = outcome,
-            tokens = tokens.takeIf { billed },
+            tokens = tokens(row).takeIf { billed },
             costUsd = price.usd(model, row),
             pace = TurnPace(ttftMs = firstWord, stallMs = stall(row), timedOut = way.timedOut),
             speed = way.speed,
+            loop = TurnLoop(
+                rounds = TurnBill.requests(row),
+                toolCalls = row[PerfKeys.SPLICE_TOOL_CALLS] ?: 0L,
+                toolMs = row[PerfKeys.SPLICE_TOOL_MS] ?: 0L,
+            ),
         )
         served.ended(id, turn)
+    }
+
+    /** Why [meta]'s turn ends before its next round, having billed [row] so far, as the listener that relayed it says
+     *  (docs/specs/harness.md, decision 15); null while it may go on, and for a turn no listener relayed. */
+    fun endsAfter(meta: TurnMeta, row: Map<String, Long>): String? {
+        val id = meta.route.relay.servedTurn ?: return null
+        return served.ends(id, ServedSpend(tokens(row), price.usd(meta.route.upstreamModel, row)))
+    }
+
+    /** Every token [row] billed, as a ledger row counts them: the prompt's with both cache buckets in it. */
+    private fun tokens(row: Map<String, Long>): ServedTokens {
+        val total = TurnBill.total(row)
+        return ServedTokens(total.input + total.cacheRead + total.cacheWrite, total.cacheRead, total.output)
     }
 
     /** The longest silence between the words the turn streamed to its client, after its first; 0 when none was

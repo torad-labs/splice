@@ -13,6 +13,7 @@ import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicTurnBody
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurnBoard
+import splice.core.server.TurnLoop
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.core.turn.WatchdogBudget
@@ -77,6 +78,31 @@ class ServedEarlierRoundsTest {
             val turn = ended.get(30, TimeUnit.SECONDS)
             assertEquals(2, provider.requests.size)
             assertEquals(ServedTokens(prompt = 12, cached = 0, completion = 0), turn.tokens)
+        } finally {
+            head.stop()
+            provider.stop()
+            time.close()
+        }
+    }
+
+    @Test
+    fun `a relayed turn that asked its provider twice is told both bills and that it was two rounds`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        provider.start()
+        provider.script(reply { answer(NAMED_TOKENS) }, reply { answer(NAMED_TOKENS) })
+        val ended = board.expect(RELAYED_TURN)
+        val head = head(headDeps(tmp, seams = HeadDeps.HeadSeams(reports = HeadDeps.HeadReports(served = board))))
+        try {
+            head.start()
+            awaitListening(head.port)
+            ClientReader(head.port, "claude-relayed--$RELAYED_MODEL").use { client ->
+                val answer = client.send(ClientRequest(headers = mapOf(SERVED_TURN_HEADER to RELAYED_TURN)))
+                assertTrue(answer.completed, answer.describe())
+            }
+            val turn = ended.get(30, TimeUnit.SECONDS)
+            assertEquals(ServedTokens(prompt = 24, cached = 0, completion = 0), turn.tokens)
+            assertEquals(TurnLoop(rounds = 2), turn.loop)
         } finally {
             head.stop()
             provider.stop()

@@ -283,6 +283,16 @@ public object PerfKeys {
      *  billed upstream and never reported here. Written only when the turn cut one, so an absent key reads as none. */
     public const val CUT_SOURCE_ROUNDS: String = "cut_source_rounds"
 
+    /** The calls of tools splice answers that a turn's model made and splice worked (docs/specs/harness.md, decision
+     *  15): the ones answered while the turn was held, and the ones started beside a client's own calls. Written only
+     *  on a turn that had one, so an absent key reads as none. */
+    public const val SPLICE_TOOL_CALLS: String = "splice_tool_calls"
+
+    /** How long a turn was held while the calls [SPLICE_TOOL_CALLS] counts were worked, in milliseconds: each round's
+     *  calls run at once, so a round counts the time its slowest call took. A call worked beside a client's own adds
+     *  none, since the turn does not wait for it. Written with [SPLICE_TOOL_CALLS]. */
+    public const val SPLICE_TOOL_MS: String = "splice_tool_ms"
+
     /** The upstream tries made by the turn that posted a code-mode script's source, on the row of a later client
      *  step that source's reset ended. That step made no try of its own, so its [ATTEMPTS] stays 0 and this says
      *  the stream it waited on reset after this many. Written only on such a step, so an absent key reads as none. */

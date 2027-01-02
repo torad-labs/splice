@@ -8,9 +8,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.turn.HeadStopSignal
 import splice.head.HeadDeps
+import splice.head.usage.RoundSpend
+import splice.head.usage.ServedTurnReport
 import splice.head.wire.Heartbeat
 import splice.head.wire.LostClient
 import splice.upstream.Provider
@@ -39,6 +42,7 @@ internal class TurnOneDrive(
         deps.seams.session.sessionProject,
         deps.traffic.liveTurns,
         deps.traffic.upstream.retryWall,
+        RoundSpend(ServedTurnReport(deps.seams.reports.served, TurnPrice(provider.catalog)), deps.quotaBundle.budget),
     )
 
     /** Stop unfinished child turns before the engine closes their client sockets. */

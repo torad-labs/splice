@@ -6,6 +6,7 @@ package splice.server.ledger
 
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurn
+import splice.core.server.TurnLoop
 import splice.core.server.TurnSpeed
 import splice.core.wire.HttpStatus
 import java.time.Instant
@@ -18,6 +19,7 @@ private data class Heard(
     val ttftMs: Long?,
     val upstream: String?,
     val costUsd: Double?,
+    val loop: TurnLoop,
 )
 
 /** How a turn ended: the [status] it was answered with, how long it took, and what its head said of it. */
@@ -48,6 +50,9 @@ internal class LedgerRows(private val parts: LedgerParts) {
             prefillTps = heard.speed?.prefillTps,
             decodeTps = heard.speed?.decodeTps,
             costUsd = heard.costUsd,
+            rounds = heard.loop.rounds,
+            toolCalls = heard.loop.toolCalls,
+            toolMs = heard.loop.toolMs,
         )
     }
 
@@ -70,7 +75,15 @@ internal class LedgerRows(private val parts: LedgerParts) {
     }
 
     private fun fromHead(served: ServedTurn): Heard =
-        Heard(served.model, served.tokens, served.speed, served.pace.ttftMs, served.upstream, served.costUsd)
+        Heard(
+            served.model,
+            served.tokens,
+            served.speed,
+            served.pace.ttftMs,
+            served.upstream,
+            served.costUsd,
+            served.loop,
+        )
 
     /** An OpenAI-style turn as the dialect read it, priced at its command's rate card; for a turn that never reached a
      *  provider's server, only the model it asked for. */
@@ -80,7 +93,9 @@ internal class LedgerRows(private val parts: LedgerParts) {
         val model = reading?.model ?: chat?.model
         val tokens = reading?.tokens
         val ttft = reading?.spokeAtMs?.let(turn::since)
-        return Heard(model, tokens, reading?.speed, ttft, upstream = null, costUsd = price(turn, model, tokens))
+        // An OpenAI-style turn is the one request that went to its provider's server, when one went.
+        val loop = TurnLoop(rounds = if (chat == null) 0L else 1L)
+        return Heard(model, tokens, reading?.speed, ttft, upstream = null, costUsd = price(turn, model, tokens), loop)
     }
 
     /** An OpenAI-style turn's price at its command's rate card; null when it billed nothing or the model has no card. */

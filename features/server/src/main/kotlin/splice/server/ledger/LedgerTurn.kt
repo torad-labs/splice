@@ -5,6 +5,7 @@ package splice.server.ledger
 
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
+import splice.core.server.RoundGate
 import splice.core.server.ServedTurn
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.server.caller.TurnPrincipal
@@ -34,6 +35,11 @@ internal class LedgerTurn(
     /** What its head will say of it, once it was handed to one. */
     @Volatile
     var served: CompletableFuture<ServedTurn>? = null
+
+    /** What answers for it between its rounds, once it was admitted: its person's budgets and token cap, read with
+     *  what it has billed so far (docs/specs/harness.md, decision 15). */
+    @Volatile
+    var between: RoundGate? = null
 
     /** The OpenAI-style request as it went to the provider's server, once it went. */
     @Volatile

@@ -35,8 +35,13 @@ internal class BudgetGate(
     /** Whether any budget holds [person]: one of their own, the default, or their team's. */
     fun holds(person: String): Boolean = budgetsOf(person).isNotEmpty()
 
-    /** Why [person]'s next turn is refused, naming the budget it would pass; null while none of theirs blocks. */
-    fun refusal(person: String): String? = budgetsOf(person).map(::reading).firstOrNull { it.blocks }?.let(::why)
+    /** Why [person]'s next turn is refused, naming the budget it would pass; null while none of theirs blocks.
+     *  [more] is what a turn of theirs has billed so far and the ledger does not hold yet: a turn asked between its
+     *  rounds is read with it (docs/specs/harness.md, decision 15). */
+    fun refusal(person: String, more: Double = 0.0): String? = budgetsOf(person).map(::reading)
+        .map { it.copy(spentToday = it.spentToday + more, spentMonth = it.spentMonth + more) }
+        .firstOrNull { it.blocks }
+        ?.let(::why)
 
     /** The budgets [person] is held to now: their own or the default, then their team's. */
     private fun budgetsOf(person: String): List<BudgetSetting> {

@@ -3,6 +3,8 @@
 // estimate that never becomes a quota-burning turn, takes NO turn-gate slot, and stays bounded by
 // the fast-fail materialization lease plus maxRequestBytes. Split out (HD-24), deliberately NOT
 // merged into HeadAdmission: it is not a turn, and that is the point.
+// The estimate counts what splice adds to the request before it sends it too (GatewayAdds; docs/specs/harness.md,
+// decision 15): still local, and nothing is called or held for it.
 package splice.head
 
 import io.ktor.http.ContentType
@@ -36,6 +38,9 @@ internal class CountTokens(
 ) {
     private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
 
+    /** What splice adds to a request before it sends it, which the estimate counts beside the client's own bytes. */
+    private val adds = GatewayAdds(deps.seams.session.harness, deps.seams.session.sessionProject)
+
     suspend fun handleCountTokens(call: ApplicationCall) {
         // NO turn-gate slot here: count_tokens is a purely LOCAL estimate (no upstream stream),
         // and queueing it on maxInflight let a saturated head stall or 529 Claude Code's
@@ -60,7 +65,8 @@ internal class CountTokens(
                         bodyParse.parse(read.body.text, GatewayTurns.of(call)?.read?.request).map { body ->
                             val ask = counted(call, body)
                             other = others?.claim(ask)
-                            scaled(call, ask, PromptTokenEstimate.forRequest(readBytes, body.typed))
+                            val added = if (other == null) adds.bytes(call, body, ask.session, named(ask)) else 0L
+                            scaled(call, ask, PromptTokenEstimate.forRequest(readBytes + added, body.typed))
                         },
                     )
                 }
@@ -82,6 +88,9 @@ internal class CountTokens(
             ContentType.Application.Json,
         )
     }
+
+    /** The model [ask] names as the head's catalog spells it, which a capability's rule reads. */
+    private fun named(ask: OtherAsk): String = provider.catalog.stripSuffixes(ask.model)
 
     private fun scaled(call: ApplicationCall, ask: OtherAsk, estimate: Long): Long {
         return clientWindow.sizing(call, provider.catalog, ask.model, ask.session).scale(estimate)

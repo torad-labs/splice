@@ -1222,7 +1222,8 @@ Exit codes, shared with `splice peer` and `splice mod` ([ControlAsk.kt](../../in
       "device": "laptop-a1b2c3", "command": "claude-team", "model": "claude-opus-4-5",
       "route": "messages", "upstream": "gpu-1", "status": 200, "outcome": "ok",
       "prompt_tokens": 1200, "cached_tokens": 800, "completion_tokens": 300,
-      "ttft_ms": 410, "duration_ms": 5200, "prefill_tps": null, "decode_tps": 61.5, "cost_usd": 0.0123
+      "ttft_ms": 410, "duration_ms": 5200, "prefill_tps": null, "decode_tps": 61.5, "cost_usd": 0.0123,
+      "rounds": 1, "tool_calls": 0, "tool_ms": 0
     }
   ]
 }
@@ -1233,6 +1234,7 @@ Notes on the row fields:
 - `route` is `messages` or `chat_completions`.
 - `outcome` is `ok`, `upstream_error`, `client_gone`, `refused`, `cut_off` or `splice_error`.
 - These fields can be `null`: `team`, `model`, `upstream`, `ttft_ms`, `prefill_tps`, `decode_tps` and `cost_usd`.
+- `rounds` is how many requests Splice sent the provider for this one: 1 for an ordinary turn, more when Splice answered a tool inside it, 0 when none was sent. The tokens and the cost are the sum of all of them. `tool_calls` is the calls Splice answered and `tool_ms` how long the turn waited for them. All three are `null` on a row written before they were recorded.
 
 `usage report --format json`:
 

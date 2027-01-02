@@ -91,10 +91,23 @@ export function toolId(): string {
   return s;
 }
 
-/** One message the scripted model answers with. */
+/** What the provider bills one request, as the Messages API reports it: `input` is the uncached input alone, beside
+ *  what was read from the prompt cache and what was written to it. */
+export interface Bill {
+  input: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  output: number;
+}
+
+/** What every request is billed when its reply names no bill of its own. */
+export const USUAL_BILL: Bill = { input: 12, output: 4 };
+
+/** One message the scripted model answers with, and what the provider bills its request (USUAL_BILL when absent). */
 export interface Reply {
   blocks: Block[];
   stop: "end_turn" | "tool_use";
+  bill?: Bill;
 }
 
 /** The model's message that calls the advisor: `before` first, then the call. */
@@ -193,7 +206,8 @@ export class AgentProvider {
     }
     this.turns.push(seen);
     const r = this.next(raw);
-    const usage = { input_tokens: 12, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 4 };
+    const bill = r.bill ?? USUAL_BILL;
+    const usage = { input_tokens: bill.input, cache_creation_input_tokens: bill.cacheWrite ?? 0, cache_read_input_tokens: bill.cacheRead ?? 0, output_tokens: bill.output };
     const id = `msg_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
     if (body.stream !== true) {
       return Response.json({ id, type: "message", role: "assistant", model: body.model, content: r.blocks, stop_reason: r.stop, stop_sequence: null, usage });
@@ -203,7 +217,7 @@ export class AgentProvider {
       { type: "ping" },
     ];
     r.blocks.forEach((b, index) => frames.push(...blockFrames(b, index)));
-    frames.push({ type: "message_delta", delta: { stop_reason: r.stop, stop_sequence: null }, usage: { output_tokens: 4 } }, { type: "message_stop" });
+    frames.push({ type: "message_delta", delta: { stop_reason: r.stop, stop_sequence: null }, usage: { output_tokens: bill.output } }, { type: "message_stop" });
     const sse = frames.map((f) => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`).join("");
     return new Response(sse, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
   }

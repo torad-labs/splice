@@ -438,6 +438,58 @@ off, as any other finding in that table does.
   the answers of the tools it calls until it ends.
 
 
+### 15. What a turn costs
+
+A turn whose model calls a tool splice answers (decision 12) is one request of the client's and several of splice's
+to the provider. Its cost is every one of them, and it is bounded while it runs, not only before it starts.
+
+- **One row, every round.** A client request leaves one row in the server's ledger (server-mode.md, F5) however
+  many requests splice made for it. The row's tokens and its cost are the sum of every request's bill, each priced
+  as a request of its own: the first round's input is billed once, and so is the input the second round sent again.
+  The response's own `usage` does not change: it is the last request's input and cache counts with every round's
+  output, because the client reads it as the size of its context.
+- **Three fields say what the turn was.** `rounds` is the requests to the provider the row's bill is the sum of: 1
+  for an ordinary turn, one more for each round splice asked after it answered a call (and for any other request
+  splice makes inside a turn), 0 for a request that reached no provider. `tool_calls` is the calls of tools splice
+  answers that the turn worked: every call it gave a result to, a refused one among them, and a call started beside
+  the client's own (decision 12, Beside the client's calls). A call left unrun at a limit is not one. `tool_ms` is
+  how long the turn waited for those calls, in all; a call beside the client's adds none, since the turn does not
+  wait for it. The turn's own record (decision 10) carries the last two as `splice_tool_calls` and `splice_tool_ms`.
+  A turn with no tool of splice's has the row it always had, with `rounds` 1 and the other two 0. A row written
+  before these fields has none of them, and reads as null: not recorded, never 0.
+- **Asked between rounds.** Budgets and caps are read before a turn, and a turn that loops could spend without
+  bound past them. So each time a round ends on calls splice is to answer, before any of them is run, the turn is
+  asked whether it may go on, with what its rounds have billed so far. Three things answer: its person's budget and
+  their team's on a server (server-mode.md, F3; only one whose action is `block`), the tokens its person may use in
+  a minute (F12), and the head's own daily budget where it blocks. Each is read as it stands, with this turn's
+  spend so far added: the ledger does not hold the turn yet. Another turn of the same person still in flight is not
+  in that reading; it is asked for itself. Rounds are not turns: they count toward no turns a minute, and the turn
+  keeps the place it holds.
+- **A turn that runs out ends as an answer.** The calls are not run, the provider is not asked again, and the turn
+  ends with `end_turn`: what the model wrote before the calls, then a line from splice, `[splice: this turn ended
+  here and the model's last tool calls were not run: <why>.]`, where `<why>` names the budget or the cap, what was
+  spent against it, and what to do. The stream is whole: it ends once, with no error event and no call the client
+  never saw a result for. The row records what was spent, with status 200 and outcome `ok`, and the person's next
+  turn is refused as an over-budget turn always was. A round already asked for is never cut, so a turn can pass a
+  limit by one round's bill. A budget that warns ends nothing.
+- **The token cap ends the turn too.** What the turn's own rounds billed in the last minute counts with the
+  person's turns that ended in it. At the cap the turn ends as above and says so; it does not wait inside the turn
+  for the minute to pass. A first round larger than the cap by itself ends a turn that calls a tool of splice's
+  after that round.
+- **`count_tokens` counts what splice adds.** The estimate is of the request as splice would send it now: the
+  client's bytes, the tools of the capabilities and modes offered after the client's own, a mode's text at the end
+  of the system text, the calls splice answered earlier in the session put back where the model made them, and the
+  texts the thread's capabilities placed. It stays local: nothing is called, held or waited for. Two things are not
+  known before they run and are not in it: the text a capability called by rule has yet to place on a thread's
+  first turn, and what a mode's request hook rewrites.
+- **A tool's own cost is not counted.** A tool may call a paid API, rent a machine or run a model of its own.
+  splice is not told what that costs and does not guess: the row's cost is the provider's bill for the turn's
+  rounds and nothing else. `tool_calls` and `tool_ms` say how much a turn leaned on its tools. A gatherer's own
+  requests (decision 9) are turns with rows of their own.
+- **Where the vendor's agent owns the loop** (the ACP transport) there are no rounds of splice's to ask between,
+  and these fields say nothing of the agent's own tool calls.
+
+
 ## Not in this change
 
 - Switching a capability on per model or per session.

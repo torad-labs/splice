@@ -8,6 +8,11 @@
 // the answer has ended; the head, when its turn's row is written, ends the id on the board. Both run in one JVM, so the
 // board is a map. An id nobody expects (a head reached some other way) is dropped, so nothing accumulates.
 //
+// A turn can be several requests to its provider: when its model calls a tool splice answers, the head works the call
+// and asks the provider again inside the same turn (docs/specs/harness.md, decision 12). Before each such round the
+// head asks the board whether the turn may go on, saying what it has billed so far (RoundGate): the listener that
+// relayed it answers from the budgets and the token cap its person is held to (server-mode.md, F3 and F12).
+//
 // A row can be written long after its answer ended: code mode returns a turn while the round that writes its script
 // still streams, and that round's bill lands on the turn's row only once it settles (SourceRowHold). The head says so
 // as the turn ends (held), and the listener then waits for the row instead of recording a request that billed nothing.
@@ -27,7 +32,8 @@ public data class TurnSpeed(val prefillTps: Double?, val decodeTps: Double?)
 public data class TurnPace(val ttftMs: Long?, val stallMs: Long? = null, val timedOut: Boolean = false)
 
 /** One served turn as its head saw it end. [outcome] is the head's outcome tag (splice.core.perf.OutcomeTag), tokens
- *  are null when the provider billed none, and [costUsd] is null when the model has no rate card. */
+ *  are null when the provider billed none, and [costUsd] is null when the model has no rate card. [tokens] and
+ *  [costUsd] are every request's the turn made to its provider, and [loop] says how many those were. */
 public data class ServedTurn(
     val model: String,
     val upstream: String?,
@@ -36,7 +42,23 @@ public data class ServedTurn(
     val costUsd: Double?,
     val pace: TurnPace,
     val speed: TurnSpeed?,
+    val loop: TurnLoop = TurnLoop(),
 )
+
+/** What one turn was beyond a single request (docs/specs/harness.md, decision 15): the [rounds] its bill is the sum
+ *  of (requests to its provider: 1 for an ordinary turn, 0 for one that reached none), the calls of tools splice
+ *  answers that it worked ([toolCalls]), and how long the turn was held while they worked ([toolMs]). */
+public data class TurnLoop(val rounds: Long = 0, val toolCalls: Long = 0, val toolMs: Long = 0)
+
+/** What a turn has billed so far, asked between its rounds: its tokens as its row will count them, and their price at
+ *  the model's rate card, null where the model has none. */
+public data class ServedSpend(val tokens: ServedTokens, val costUsd: Double?)
+
+/** Whether a served turn may go on to another round, asked by its head before it works the calls that lead to one. */
+public fun interface RoundGate {
+    /** Why the turn ends here having spent [soFar], in words its person reads; null while it may go on. */
+    public fun ends(soFar: ServedSpend): String?
+}
 
 /** The tokens one turn billed: every prompt token, the share of them read from the prompt cache, and the answer's. */
 public data class ServedTokens(val prompt: Long, val cached: Long, val completion: Long)
@@ -48,6 +70,10 @@ public interface ServedTurns {
     /** [id]'s row waits on a round its turn left streaming, so its head ends it later than its answer ended: once that
      *  round settles, or when the head stops. */
     public fun held(id: String)
+
+    /** Why turn [id] ends here, between two of its rounds, having spent [soFar]; null while it may go on, and for a
+     *  turn nobody gates. */
+    public fun ends(id: String, soFar: ServedSpend): String? = null
 }
 
 /** The daemon's one board between its heads and its server listener. */
@@ -57,8 +83,17 @@ public class ServedTurnBoard : ServedTurns {
     // The expected turns whose heads said their rows come later than their answers.
     private val late: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** The turn [id] will be, once its head ends it. Call before the turn is relayed and [forget] it after. */
-    public fun expect(id: String): CompletableFuture<ServedTurn> = waiting.computeIfAbsent(id) { CompletableFuture() }
+    // The expected turns whose listeners answer for them between rounds.
+    private val gates = ConcurrentHashMap<String, RoundGate>()
+
+    /** The turn [id] will be, once its head ends it. Call before the turn is relayed and [forget] it after. [gate],
+     *  when given, answers for the turn between its rounds. */
+    public fun expect(id: String, gate: RoundGate? = null): CompletableFuture<ServedTurn> {
+        if (gate != null) gates[id] = gate
+        return waiting.computeIfAbsent(id) { CompletableFuture() }
+    }
+
+    override fun ends(id: String, soFar: ServedSpend): String? = gates[id]?.ends(soFar)
 
     override fun ended(id: String, turn: ServedTurn) {
         waiting[id]?.complete(turn)
@@ -76,5 +111,6 @@ public class ServedTurnBoard : ServedTurns {
     public fun forget(id: String) {
         waiting.remove(id)
         late.remove(id)
+        gates.remove(id)
     }
 }

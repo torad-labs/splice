@@ -99,9 +99,10 @@ internal class TurnLedger(
         return Cancellables.runCatchingCancellable { sink.delegated(delegated, turn.id, turn.command.name) }.isSuccess
     }
 
-    /** The header that names [turn] to its head, which from now on is expected to say how it went. */
+    /** The header that names [turn] to its head, which from now on is expected to say how it went, and is answered
+     *  between the turn's rounds by what the turn was admitted under. */
     fun named(turn: LedgerTurn): Pair<String, String> {
-        turn.served = parts.board.expect(turn.id)
+        turn.served = parts.board.expect(turn.id, turn.between)
         return turn.header
     }
 

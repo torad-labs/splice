@@ -1,7 +1,7 @@
 // NEW: server mode (docs/specs/server-mode.md, F3, F4 and F12). What a turn passes before it is relayed, on either
 // route the listener serves one on: the Messages route Claude Code speaks, and the chat completions an OpenAI-style client
 // asks. The caps are a person's, not a route's, so both take their slots here, and each refuses in its own client's
-// error shape (decision 6): a turn whose provider has no server up is a 503 naming its upstreams, which counts toward
+// error shape (decision 6). An admitted turn is asked again between its rounds (BetweenRounds): a turn whose provider has no server up is a 503 naming its upstreams, which counts toward
 // no cap; a turn of a person whose budget, or whose team's, is spent and blocks is a 400 naming that budget (F5), the
 // way a head refuses its own spent budget; and a turn past a cap (its person's turns in flight, turns a minute, or
 // tokens a minute, F12) is a 429 with `Retry-After`. Before all of them, while splice cannot write its usage ledger,
@@ -105,6 +105,7 @@ internal class TurnAdmission(
             val prepared = relay.prepare() ?: return
             val refused = slot.reserve(turn.command, prepared.model, turn.id) ?: parts.limits.charge(turn.person)
             if (!refusesLimit(call, refused)) {
+                turn.between = BetweenRounds(parts, turn.person)
                 turn.gone = watched.turn(call, slot) { relay.relay(turn) }
             }
         } finally {

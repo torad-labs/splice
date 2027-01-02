@@ -1,8 +1,8 @@
 package splice.usage.sources.observability.cursor
 
 import splice.core.util.Cancellables
+import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
-import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
@@ -22,6 +22,7 @@ internal class PerfEvidenceCursors(
     private val directory: Path,
     private val clock: WallClock,
     private val costs: PerfSourceCosts,
+    private val elapsed: ElapsedClock,
 ) {
     private val inventory = PerfEvidenceInventory(directory)
     private val files = PerfCursorFiles(directory.resolveSibling("${directory.fileName}-cursors"))
@@ -43,8 +44,8 @@ internal class PerfEvidenceCursors(
     }
 
     private fun execute(request: PerfEvidenceCursorRequest, lease: PerfWorkBudget.Lease): PerfEvidencePage {
-        val work = PerfCursorWork()
-        val started = MonoClock.nowMs()
+        val work = PerfCursorWork(elapsed)
+        val started = elapsed()
         costs.begin(request.cursor == null)
         var retained = false
         var scanned = 0L
@@ -69,7 +70,7 @@ internal class PerfEvidenceCursors(
             failure(request, "invalid", "cursor_invalid_or_changed")
         } finally {
             if (!retained) lease.close()
-            costs.end(scanned, work.bytes, (MonoClock.nowMs() - started).coerceAtLeast(0L))
+            costs.end(scanned, work.bytes, (elapsed() - started).coerceAtLeast(0L))
             queries.release()
         }
     }

@@ -13,7 +13,7 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.turn.noRequestUsage
-import splice.core.wire.ServedModel
+import splice.core.wire.ServedWeights
 import splice.head.perf.PerfHeld
 import splice.head.perf.SourceRowHold
 import splice.head.pipeline.TurnPipeline
@@ -73,7 +73,7 @@ internal data class TurnDrive(
 
         @Volatile var speed: TurnSpeed? = null
 
-        @Volatile var served: ServedModel = ServedModel.Unknown
+        @Volatile var served: ServedWeights = ServedWeights.Unknown
 
         @Volatile var turnId: String? = inputs.trace?.turnId
             private set
@@ -205,9 +205,9 @@ internal data class TurnDrive(
     }
 
     /** The weights the turn's latest answer reported. */
-    internal val served: ServedModel get() = progress.served
+    internal val served: ServedWeights get() = progress.served
 
-    internal fun recordServed(served: ServedModel) {
+    internal fun recordServed(served: ServedWeights) {
         progress.served = served
     }
 

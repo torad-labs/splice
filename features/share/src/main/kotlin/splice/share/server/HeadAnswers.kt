@@ -60,7 +60,7 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.core.wire.ModelStamps
 import splice.core.wire.SERVED_MODEL_HEADER
-import splice.core.wire.ServedModel
+import splice.core.wire.ServedWeights
 import splice.core.wire.StampRule
 import splice.core.wire.Unproven
 import splice.http.SseChannelResponse
@@ -119,7 +119,7 @@ internal class HeadAnswers(
     suspend fun given(call: ApplicationCall, sent: Sent, wait: ClientWait) {
         val answered = when (sent) {
             is Sent.Silent -> {
-                unproven(call, ServedModel.Unknown, wait, completed = false)
+                unproven(call, ServedWeights.Unknown, wait, completed = false)
                 return errors.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, sent.why)
             }
             is Sent.Answered -> sent
@@ -127,7 +127,7 @@ internal class HeadAnswers(
         val response = answered.response
         if (!typeOf(response).match(ContentType.Text.EventStream)) return unstreamed(call, answered, wait)
         val completed = HttpStatusCode.fromValue(response.statusCode()).isSuccess()
-        val served = if (wait.stamps == null) ServedModel.Unknown else first(answered)
+        val served = if (wait.stamps == null) ServedWeights.Unknown else first(answered)
         unproven(call, served, wait, completed)?.let { return withheld(call, answered, it) }
         returned(call, response, wait)
         call.response.status(HttpStatusCode.fromValue(response.statusCode()))
@@ -146,7 +146,7 @@ internal class HeadAnswers(
     }
 
     /** The weights the first event of [answered]'s stream reports. What is read for it is still relayed. */
-    private suspend fun first(answered: Sent.Answered): ServedModel {
+    private suspend fun first(answered: Sent.Answered): ServedWeights {
         val event = FirstEvent()
         answered.response.body().readAhead(event::completedBy)
         return event.served
@@ -154,7 +154,7 @@ internal class HeadAnswers(
 
     /** Tells [call]'s client which weights were [served], and says why an answer the server [completed] is withheld.
      *  One it refused is no answer of any weights, and goes back as the server gave it. */
-    private fun unproven(call: ApplicationCall, served: ServedModel, wait: ClientWait, completed: Boolean): Unproven? {
+    private fun unproven(call: ApplicationCall, served: ServedWeights, wait: ClientWait, completed: Boolean): Unproven? {
         val rule = wait.stamps ?: return null
         call.response.headers.append(SERVED_MODEL_HEADER, served.header)
         if (rule.pin != null) log("[${speaker.tag}] ${rule.line(served)}\n")
@@ -173,7 +173,7 @@ internal class HeadAnswers(
         val response = answered.response
         val whole = whole(answered)
         val status = HttpStatusCode.fromValue(response.statusCode())
-        val served = if (whole == null || wait.stamps == null) ServedModel.Unknown else stamps.served(String(whole))
+        val served = if (whole == null || wait.stamps == null) ServedWeights.Unknown else stamps.served(String(whole))
         val why = unproven(call, served, wait, status.isSuccess())
         if (whole == null) return errors.refuse(call, HttpStatus.BAD_GATEWAY, answered.cut)
         if (why != null) return withheld(call, answered, why)
@@ -191,7 +191,7 @@ internal class HeadAnswers(
      *  events, or a refusal or a silence as the stream's error event. */
     suspend fun early(call: ApplicationCall, sending: Deferred<Sent>, wait: ClientWait) {
         // The headers go out before anyone has answered, so they can name no weights.
-        unproven(call, ServedModel.Unknown, wait, completed = false)
+        unproven(call, ServedWeights.Unknown, wait, completed = false)
         call.respond(
             SseChannelResponse { out ->
                 val wire = quiet(out, wait)

@@ -11,7 +11,7 @@ import splice.core.failure.Position
 import splice.core.turn.TurnOutcome
 import splice.core.util.LogSink
 import splice.core.wire.ModelStamps
-import splice.core.wire.ServedModel
+import splice.core.wire.ServedWeights
 import splice.core.wire.StampRule
 import splice.core.wire.Unproven
 import splice.head.turn.TurnDrive
@@ -35,7 +35,7 @@ internal class StampWatch(private val rule: StampRule, private val drive: TurnDr
 
     /** The stream ended. One that carried no event proved nothing. */
     fun ended() {
-        if (!settled) settle(ServedModel.Unknown)
+        if (!settled) settle(ServedWeights.Unknown)
     }
 
     /** What the turn ends with where the answer is withheld, or null. */
@@ -47,7 +47,7 @@ internal class StampWatch(private val rule: StampRule, private val drive: TurnDr
         )
     }
 
-    private fun settle(served: ServedModel) {
+    private fun settle(served: ServedWeights) {
         settled = true
         withheld = rule.unproven(served)
         drive.recordServed(served)

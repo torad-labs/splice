@@ -29,15 +29,15 @@ public sealed class ModelPin {
 }
 
 /** The weights one answer reported. */
-public sealed class ServedModel {
+public sealed class ServedWeights {
     /** As [SERVED_MODEL_HEADER] says it. */
     public abstract val header: String
 
-    public data class Reported(val digest: String, val instance: String, val generation: Long) : ServedModel() {
+    public data class Reported(val digest: String, val instance: String, val generation: Long) : ServedWeights() {
         override val header: String get() = digest
     }
 
-    public data object Unknown : ServedModel() {
+    public data object Unknown : ServedWeights() {
         override val header: String get() = "unknown"
     }
 }
@@ -54,15 +54,15 @@ public enum class Unproven(public val code: String) {
 /** The check on the answers of a provider whose servers stamp them, for a call that names [pin], or none. */
 public data class StampRule(val pin: String?) {
     /** Why an answer that reported [served] is withheld; null when the call named no weights or these. */
-    public fun unproven(served: ServedModel): Unproven? = when {
+    public fun unproven(served: ServedWeights): Unproven? = when {
         pin == null -> null
-        served is ServedModel.Reported -> Unproven.MISMATCH.takeIf { served.digest != pin }
+        served is ServedWeights.Reported -> Unproven.MISMATCH.takeIf { served.digest != pin }
         else -> Unproven.UNKNOWN
     }
 
     /** The log's account of one answer: what was asked and what was reported, apart. */
-    public fun line(served: ServedModel): String {
-        val source = (served as? ServedModel.Reported)
+    public fun line(served: ServedWeights): String {
+        val source = (served as? ServedWeights.Reported)
             ?.let { " instance=${it.instance} generation=${it.generation}" }.orEmpty()
         val outcome = unproven(served)?.code ?: "ok"
         return "model requested=${pin ?: "any"} served=${served.header} outcome=$outcome$source"
@@ -85,13 +85,13 @@ public class ModelStamps {
     }
 
     /** The weights [payload] reports: a whole JSON answer, or the data of a stream's first event. */
-    public fun served(payload: String): ServedModel =
-        JsonScalars.strictObjectOrNull(Json, payload)?.let { read(it[STAMP]) } ?: ServedModel.Unknown
+    public fun served(payload: String): ServedWeights =
+        JsonScalars.strictObjectOrNull(Json, payload)?.let { read(it[STAMP]) } ?: ServedWeights.Unknown
 
     /** What a later event's [payload] says of the weights again; null when it says nothing of them. */
-    public fun restated(payload: String): ServedModel? {
+    public fun restated(payload: String): ServedWeights? {
         if (STAMP !in payload) return null
-        val event = JsonScalars.strictObjectOrNull(Json, payload) ?: return ServedModel.Unknown
+        val event = JsonScalars.strictObjectOrNull(Json, payload) ?: return ServedWeights.Unknown
         return event[STAMP]?.let(::read)
     }
 
@@ -100,17 +100,17 @@ public class ModelStamps {
         .joinToString("\n") { it.removePrefix(DATA_FIELD).trim() }
         .ifBlank { null }
 
-    private fun read(element: JsonElement?): ServedModel {
-        val stamp = (element as? JsonObject)?.takeIf { it.keys == fields } ?: return ServedModel.Unknown
+    private fun read(element: JsonElement?): ServedWeights {
+        val stamp = (element as? JsonObject)?.takeIf { it.keys == fields } ?: return ServedWeights.Unknown
         val generation = (stamp["generation"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
         val stated = text(stamp, "execution") in executions && text(stamp, "weakest_basis") in bases
         val named = name.matches(text(stamp, "instance")) && digest.matches(text(stamp, "attestation"))
         val model = text(stamp, "model").takeIf(digest::matches)
-        if (model == null || generation == null || generation < 0) return ServedModel.Unknown
+        if (model == null || generation == null || generation < 0) return ServedWeights.Unknown
         return if (stated && named) {
-            ServedModel.Reported(model, text(stamp, "instance"), generation)
+            ServedWeights.Reported(model, text(stamp, "instance"), generation)
         } else {
-            ServedModel.Unknown
+            ServedWeights.Unknown
         }
     }
 

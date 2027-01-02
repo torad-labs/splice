@@ -7,7 +7,7 @@ import splice.core.server.StreamEdit
 import splice.core.server.StreamRefusal
 import splice.core.wire.HttpStatus
 import splice.core.wire.ModelStamps
-import splice.core.wire.ServedModel
+import splice.core.wire.ServedWeights
 import splice.core.wire.StampRule
 import splice.core.wire.Unproven
 import splice.http.RefusalVoice
@@ -17,7 +17,7 @@ internal class FirstEvent {
     private val held = HeldEvents()
     private val stamps = ModelStamps()
 
-    var served: ServedModel = ServedModel.Unknown
+    var served: ServedWeights = ServedWeights.Unknown
         private set
 
     /** True once [piece] completed that event. */

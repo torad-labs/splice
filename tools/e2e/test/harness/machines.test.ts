@@ -4,7 +4,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Providers } from "../../src/machines/providers.ts";
+import { CLAUDE_MODEL, ClaudeStandIn } from "../../src/machines/claude.ts";
+import { Providers, type Seen } from "../../src/machines/providers.ts";
 import { type Receipt, RECEIPT_KIND, RECEIPT_SCHEMA, writeReceipt } from "../../src/machines/receipt.ts";
 import { type Assets, type Candidate, parseSums, ReleaseServer, sha256 } from "../../src/machines/releases.ts";
 import { nextPatch, stamp } from "../../src/machines/stamp.ts";
@@ -193,6 +194,48 @@ test("a turn reaches the provider only with the key seeded on the machine, and e
     expect(providers.turns().map((seen) => `${seen.provider} ${seen.model} ${seen.status}`)).toEqual(["chat mock-chat 200", "chat mock-chat 401"]);
   } finally {
     providers.stop();
+  }
+});
+
+test("the Claude stand-in answers only the row's login, under Claude's own name, and a renewal ends the tokens it replaces", async () => {
+  const login = ClaudeStandIn.login();
+  const seen: Seen[] = [];
+  const standIn = ClaudeStandIn.start(login, (request) => seen.push(request));
+  // A client that is told Claude's name is this computer, and trusts the authority the row made: what a row's machine is.
+  const ask = (path: string, token?: string, body?: unknown, trusted = true) => fetch(`https://127.0.0.1:${standIn.port}${path}`, {
+    method: body ? "POST" : "GET", headers: token ? { authorization: `Bearer ${token}` } : {}, ...(body ? { body: JSON.stringify(body) } : {}),
+    tls: { serverName: "api.anthropic.com", ...(trusted ? { ca: standIn.ca } : {}) },
+  } as RequestInit);
+  const turn = { model: CLAUDE_MODEL, stream: false, messages: [{ role: "user", content: "Count." }] };
+  try {
+    expect((await ask("/v1/messages", undefined, turn)).status).toBe(401);
+    expect((await ask("/v1/messages", "a-token-from-somewhere-else", turn)).status).toBe(401);
+    const answered = await ask("/v1/messages", login.access, turn);
+    expect(answered.status).toBe(200);
+    expect(await answered.text()).toContain("END");
+    expect(await (await ask("/v1/messages", login.access, { ...turn, stream: true })).text()).toContain("event: message_stop");
+    // Nothing that does not trust the row's own authority takes the stand-in for Claude.
+    expect(ask("/v1/models", login.access, undefined, false)).rejects.toThrow();
+
+    // The login's hour is up. Its refresh token renews it once, and both old tokens are dead from then on.
+    standIn.expire();
+    expect((await ask("/v1/messages", login.access, turn)).status).toBe(401);
+    const renewed = await ask("/v1/oauth/token", undefined, { grant_type: "refresh_token", refresh_token: login.refresh });
+    expect(renewed.status).toBe(200);
+    const tokens = await renewed.json() as { access_token: string; refresh_token: string };
+    expect((await ask("/v1/messages", tokens.access_token, turn)).status).toBe(200);
+    expect((await ask("/v1/messages", login.access, turn)).status).toBe(401);
+    expect((await ask("/v1/oauth/token", undefined, { grant_type: "refresh_token", refresh_token: login.refresh })).status).toBe(400);
+    expect(standIn.renewals.length).toBe(1);
+
+    // The record says what each turn was signed with, and holds no token.
+    expect(seen.filter((request) => request.path === "/v1/messages").map((request) => `${request.status} ${request.auth}`)).toEqual([
+      "401 none", "401 other", "200 login", "200 login", "401 stale", "200 login", "401 stale",
+    ]);
+    for (const secret of standIn.secrets) expect(JSON.stringify(seen)).not.toContain(secret);
+    expect(standIn.secrets).toContain(tokens.refresh_token);
+  } finally {
+    standIn.stop();
   }
 });
 

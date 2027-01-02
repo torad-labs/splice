@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CLAUDE_MODEL, ClaudeStandIn, signIn } from "./claude.ts";
 import type { Host } from "./host.ts";
 import type { Golden } from "./image.ts";
 import { inventory } from "./inventory.ts";
@@ -13,7 +14,7 @@ import { Machine } from "./machine.ts";
 import {
   CLAUDE, CONFIGS, historyOf, idOf, NETWORKS, ORDERS, PLATFORMS, QUESTIONS, ROOTS, type Row, RUNNING, seesOf, SHAPES, type ShapeId, worksOf,
 } from "./matrix.ts";
-import { Providers } from "./providers.ts";
+import { Providers, type Seen } from "./providers.ts";
 import { type Assertion, type Build, type Inventory, plain, type Receipt, RECEIPT_KIND, RECEIPT_SCHEMA, verdictOf, writeReceipt } from "./receipt.ts";
 import { type Assets, type Candidate, ReleaseServer } from "./releases.ts";
 import { Scene } from "./scene.ts";
@@ -34,6 +35,7 @@ export interface Bench {
 /** Loopback ports on the machine that reach the harness: the release server and the chat provider. */
 const RELEASES = 39000;
 const CHAT = 39001;
+const CLAUDE_PORT = 39002;
 const OLD_TABLES = /^(heads|share|remote|server|door)(\.|$)/;
 /** What `splice upgrade` prints when it has put a version in place; `{to}` is that version. */
 const ACTIVATED = ["activated\\s+{to}", "daemon\\s+restarted, serving {to}"];
@@ -50,6 +52,8 @@ interface Stage {
   readonly scene: Scene;
   /** The key the row made for its provider stand-in. */
   readonly key: string;
+  /** Claude Code is signed in on the machine, and the person has Claude in Splice on that sign-in. */
+  readonly claude: boolean;
   readonly fail: (what: string, output: string) => never;
 }
 
@@ -66,11 +70,16 @@ context_window = 200000
 
 /** How each install shape is laid down on a machine that has just had the old release installed. */
 const LAYS: { readonly [S in ShapeId]?: (stage: Stage) => Promise<Laid> } = {
-  "gateway": async ({ machine, scene, key, fail }) => {
+  "gateway": async ({ machine, scene, key, claude, fail }) => {
     scene.during("set up a gateway with one provider on an API key");
     await machine.put("person", "/home/person/.config/splice/splice.toml", gatewayConfig);
     const stored = await machine.run("person", "splice key set ACME_API_KEY --stdin", { input: key });
     if (stored.code !== 0) fail("splice key set failed", stored.out + stored.err);
+    if (claude) {
+      // The person's own command for Claude: a provider on their Claude Code sign-in, and no account added to Splice.
+      const added = await scene.person(machine, "splice add claude --yes");
+      if (added.code !== 0) fail("splice add claude failed", added.out);
+    }
     const started = await scene.person(machine, "splice restart");
     if (started.code !== 0) fail("the old daemon did not start", started.out);
     return { model: "claude-acme--mock-chat" };
@@ -92,7 +101,7 @@ export function unbuilt(row: Row): string[] {
   if (row.order !== "once") value("order", row.order, ORDERS[row.order].is);
   if (row.network !== "none") value("network", row.network, NETWORKS[row.network].is);
   if (row.question !== "none") value("question", row.question, QUESTIONS[row.question].is);
-  if (row.claude !== "none") value("Claude Code login", row.claude, CLAUDE[row.claude].is);
+  if (row.claude === "login-and-account") value("Claude Code login", row.claude, CLAUDE[row.claude].is);
   return not;
 }
 
@@ -115,6 +124,20 @@ function claimsOf(row: Row): Map<string, Pick<Assertion, "about" | "claim">> {
   for (const claim of worksOf(row)) claims.set(claim.id, { about: "works", claim: claim.claim });
   return claims;
 }
+
+/** What a row needs of the Claude stand-in: the stand-in, and every request any stand-in has seen so far. */
+interface ClaudeSide {
+  readonly standIn: ClaudeStandIn;
+  readonly seen: readonly Seen[];
+}
+
+/** Whether Claude answered a turn signed with the machine's login, among the requests seen since `from`. */
+function onLogin(side: ClaudeSide, from: number): boolean {
+  return side.seen.slice(from).some((seen) => seen.provider === "claude" && seen.path === "/v1/messages" && seen.status === 200 && seen.auth === "login");
+}
+
+/** Words that send a person to sign in to Claude. */
+const SIGN_IN = /\/login\b|splice login|sign in to claude|log in to claude|not (?:signed|logged) in|claude\.ai\/oauth|oauth\/authorize/i;
 
 function missing(before: readonly string[], after: readonly string[], what: string): string[] {
   return before.filter((item) => !after.includes(item)).map((item) => `${what} ${item} is gone`);
@@ -143,7 +166,7 @@ function reportOf(output: string): Report | undefined {
   }
 }
 
-async function scenario(row: Row, scene: Scene, machine: Machine, key: string, to: Candidate, mount: string): Promise<{ before: Inventory; after: Inventory }> {
+async function scenario(row: Row, scene: Scene, machine: Machine, key: string, to: Candidate, mount: string, claude?: ClaudeSide): Promise<{ before: Inventory; after: Inventory }> {
   const base = (name: string) => `SPLICE_RELEASE_BASE_URL=http://127.0.0.1:${RELEASES}/${name}`;
   const fail = (what: string, output: string): never => {
     throw new Error(`${what}: ${plain(output).trim().split("\n").slice(-6).join(" | ")}`);
@@ -153,13 +176,26 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
   const installed = await scene.person(machine, `curl -fsSL http://127.0.0.1:${RELEASES}/${row.from}/install.sh | ${base(row.from)} bash`, { timeoutS: 900 });
   if (installed.code !== 0) fail(`the ${row.from} installer exited ${installed.code}`, installed.out);
 
-  const { model } = await LAYS[row.shape]!({ machine, scene, key, fail });
+  const { model } = await LAYS[row.shape]!({ machine, scene, key, claude: claude !== undefined, fail });
 
   scene.during("use it: two sessions, one turn each");
   const sessions = [randomUUID(), randomUUID()];
   await machine.run("person", "mkdir -p ~/work");
   for (const session of sessions) {
     if (!await scene.turn(machine, { model, session })) fail("a turn on the old install was not answered", scene.shown.at(-1)!.output);
+  }
+
+  // What Claude was on this machine before the upgrade: Claude Code's own turn, and a Claude model through Splice
+  // where the old release answers one on the machine's login. 0.7.3 never did, and that is not held against it.
+  const ownSession = randomUUID();
+  const claudeSession = randomUUID();
+  let claudeBefore = false;
+  if (claude) {
+    scene.during("use Claude: plain claude, then a Claude model through Splice");
+    if (!await scene.turn(machine, { own: true, model: CLAUDE_MODEL, session: ownSession })) fail("plain claude was not answered on the login the row signed it in with", scene.shown.at(-1)!.output);
+    const from = claude.seen.length;
+    claudeBefore = await scene.turn(machine, { model: CLAUDE_MODEL, session: claudeSession }) && onLogin(claude, from);
+    scene.say(`  ${row.from} ${claudeBefore ? "answered" : "did not answer"} a Claude model through claude-splice on the machine's login`);
   }
 
   scene.during("look at the machine before the upgrade");
@@ -222,6 +258,31 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
   scene.check("models-kept", [...missing(before.models, after.models, "model"), ...(fresh ? [] : [`${model} did not answer a new session`])]);
   scene.check("sessions-resume", resumed ? [] : ["the resumed turn was not answered"]);
 
+  const ownProblems: string[] = [];
+  if (claude) {
+    scene.during("use Claude after the upgrade");
+    const from = claude.seen.length;
+    const answered = await scene.turn(machine, { model: CLAUDE_MODEL, session: randomUUID() });
+    const byClaude = onLogin(claude, from);
+    const again = claude.seen.length;
+    const resumedClaude = !claudeBefore || (await scene.turn(machine, { model: CLAUDE_MODEL, session: claudeSession, resume: true }) && onLogin(claude, again));
+    scene.check("claude-on-machine-login", [
+      ...(answered ? [] : [`${CLAUDE_MODEL} was not answered through claude-splice`]),
+      ...(answered && !byClaude ? ["the turn was answered, but not by Claude on the machine's login"] : []),
+      ...(resumedClaude ? [] : ["the Claude session from before the upgrade did not resume on the machine's login"]),
+    ]);
+    if (!await scene.turn(machine, { own: true, model: CLAUDE_MODEL, session: ownSession, resume: true })) ownProblems.push("plain claude was not answered after the upgrade");
+    // The login's hour passes. Whoever renews it, Splice or Claude Code, the other must still be signed in.
+    scene.during("use Claude once the login's token has run out");
+    claude.standIn.expire();
+    const late = claude.seen.length;
+    const lateAnswered = await scene.turn(machine, { model: CLAUDE_MODEL, session: randomUUID() }) && onLogin(claude, late);
+    scene.say(`  with the token run out, claude-splice ${lateAnswered ? "was answered" : "was not answered"}; the login had been renewed ${claude.standIn.renewals.length} time(s)`);
+    if (!await scene.turn(machine, { own: true, model: CLAUDE_MODEL, session: randomUUID() })) {
+      ownProblems.push(`plain claude was not answered once the login's token had run out (renewed ${claude.standIn.renewals.length} time(s))`);
+    }
+  }
+
   scene.during("reboot the machine");
   const unit = (await machine.run("person", "systemctl --user is-active splice.service")).out.trim();
   await machine.reboot();
@@ -258,6 +319,15 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
     ...missing(before.commands, back.commands, "command"), ...changed(before.secrets, back.secrets, "file"),
     ...(oldTurn ? [] : ["the old version did not answer a turn"]),
   ]);
+
+  if (claude) {
+    scene.during("use plain claude after the rollback");
+    if (!await scene.turn(machine, { own: true, model: CLAUDE_MODEL, session: randomUUID() })) ownProblems.push("plain claude was not answered after the rollback");
+    scene.check("claude-code-login-intact", ownProblems);
+    const asked = scene.shown.filter((shown) => shown.step === "upgrade" || shown.step.startsWith("use Claude after") || shown.step.startsWith("use Claude once"))
+      .filter((shown) => SIGN_IN.test(shown.output) && !shown.command.includes("timeout 170 claude --"));
+    scene.check("sees-no-claude-sign-in", asked.map((shown) => `"${shown.step}" printed: ${shown.output.split("\n").find((line) => SIGN_IN.test(line))?.trim().slice(0, 160)}`));
+  }
 
   const quiet = ["install", "look at the machine", "upgrade", "reboot the machine", "run the upgrade again", "roll back"];
   const unasked = scene.providerTurns.filter((turn) => quiet.some((step) => turn.during === step || turn.during.startsWith(`${step} `)));
@@ -309,6 +379,9 @@ export async function runRow(row: Row, bench: Bench): Promise<Receipt> {
   // The one credential on the machine. It is made here, opens only the stand-in, and must appear in nothing kept.
   const key = `canary-${randomUUID()}`;
   const providers = await Providers.start(key);
+  // The one login on the machine, where the row has Claude Code signed in: made here, and it opens only the stand-in.
+  const login = row.claude === "none" ? undefined : ClaudeStandIn.login();
+  const standIn = login && ClaudeStandIn.start(login, (seen) => providers.seen.push(seen));
   const releases = new ReleaseServer();
   releases.mount(row.from, from);
   releases.mount("candidate", to);
@@ -320,8 +393,15 @@ export async function runRow(row: Row, bench: Bench): Promise<Receipt> {
   try {
     scene.during("boot a clean machine");
     machine = await Machine.boot(host, golden, "solo", dir);
-    await machine.expose({ guest: RELEASES, host: releases.port }, { guest: CHAT, host: providers.ports.chat! });
-    looked = await scenario(row, scene, machine, key, to, "candidate");
+    await machine.expose(
+      { guest: RELEASES, host: releases.port }, { guest: CHAT, host: providers.ports.chat! },
+      ...(standIn ? [{ guest: CLAUDE_PORT, host: standIn.port }] : []),
+    );
+    if (standIn && login) {
+      scene.during("sign in to Claude Code, before Splice is there");
+      await signIn(machine, standIn, login, CLAUDE_PORT);
+    }
+    looked = await scenario(row, scene, machine, key, to, "candidate", standIn && { standIn, seen: providers.seen });
   } catch (error) {
     aborted = error instanceof Error ? error.message : String(error);
     say(`cut short: ${aborted}`);
@@ -334,15 +414,19 @@ export async function runRow(row: Row, bench: Bench): Promise<Receipt> {
       await machine.discard();
     }
     providers.stop();
+    standIn?.stop();
     releases.stop();
   }
   const kept = { shown: scene.shown, log, served: releases.served };
-  const spilled = ["shown", "log", "served"].filter((name) => JSON.stringify(kept[name as keyof typeof kept]).includes(key));
-  scene.check("no-secret-leaks", spilled.map((name) => `the key is in ${name === "shown" ? "what the person was shown" : name === "log" ? "the daemon log" : "a release request"}`));
+  // The key, and every token the Claude stand-in accepted or gave out.
+  const secrets = [key, ...(standIn?.secrets ?? [])];
+  const spilled = ["shown", "log", "served"].filter((name) => secrets.some((secret) => JSON.stringify(kept[name as keyof typeof kept]).includes(secret)));
+  scene.check("no-secret-leaks", spilled.map((name) => `a key or a token is in ${name === "shown" ? "what the person was shown" : name === "log" ? "the daemon log" : "a release request"}`));
   scene.settle(aborted ? "not reached: the row was cut short" : NOT_CHECKED);
   // What is kept never holds the key, even when the assertion above has just failed because something printed it.
-  const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll(key, "<the seeded key>")) as T;
-  writeFileSync(join(dir, "daemon.log"), log.replaceAll(key, "<the seeded key>"));
+  const scrub = (text: string): string => secrets.reduce((kept, secret) => kept.replaceAll(secret, "<a seeded secret>"), text);
+  const clean = <T>(value: T): T => JSON.parse(scrub(JSON.stringify(value))) as T;
+  writeFileSync(join(dir, "daemon.log"), scrub(log));
   return finish({
     build: build(needsStamp ? to.version : undefined), from: { release: row.from, origin: from.origin ?? "" },
     host: {

@@ -1,5 +1,6 @@
 // What a row does is written as a person would do it: they run a command and see what it prints. A scene keeps
 // both, so the receipt can show everything the person was shown, and it keeps the row's assertions.
+import { CA_PATH } from "./claude.ts";
 import type { Machine } from "./machine.ts";
 import type { Providers } from "./providers.ts";
 import { type Assertion, plain, type Shown } from "./receipt.ts";
@@ -15,6 +16,8 @@ export interface Turn {
   /** Start a session under this id, or continue the one that has it. */
   readonly session: string;
   readonly resume?: boolean;
+  /** Plain `claude`, outside Splice, on Claude Code's own login. */
+  readonly own?: boolean;
 }
 
 export class Scene {
@@ -30,7 +33,7 @@ export class Scene {
    */
   constructor(
     private readonly providers: Providers,
-    private readonly say: (line: string) => void,
+    readonly say: (line: string) => void,
     private readonly claims: ReadonlyMap<string, Pick<Assertion, "about" | "claim">>,
   ) {}
 
@@ -67,12 +70,17 @@ export class Scene {
     return ran;
   }
 
-  /** One turn from real Claude Code through `claude-splice`, in the person's work folder. True when it was answered. */
+  /**
+   * One turn from real Claude Code in the person's work folder: through `claude-splice`, or with plain `claude`
+   * when the turn is Claude Code's own. True when it was answered.
+   */
   async turn(machine: Machine, turn: Turn): Promise<boolean> {
     const session = turn.resume ? `--resume ${turn.session}` : `--session-id ${turn.session}`;
+    // Plain Claude Code keeps its own list of authorities; the row's is named to it as a company's would be.
+    const command = turn.own ? `NODE_EXTRA_CA_CERTS=${CA_PATH} timeout 170 claude` : "timeout 170 claude-splice";
     const ran = await this.person(
       machine,
-      `cd ~/work && timeout 170 claude-splice --model ${turn.model} ${session} -p "Count from 1 to 3 then say ${ANSWERED}." --output-format text`,
+      `cd ~/work && ${command} --model ${turn.model} ${session} -p "Count from 1 to 3 then say ${ANSWERED}." --output-format text`,
       { timeoutS: 180, env: QUIET },
     );
     return ran.code === 0 && ran.out.includes(ANSWERED);

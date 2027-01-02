@@ -13,6 +13,8 @@ export interface Seen {
   /** The model a turn named, when the request was a turn. */
   readonly model?: string;
   readonly status: number;
+  /** What the request was signed with, where a stand-in knows a login: the login as it is now, one that has been replaced, something else, or nothing. */
+  readonly auth?: "login" | "stale" | "other" | "none";
 }
 
 /** The key the chat stand-in accepts. It opens nothing but the stand-in. */

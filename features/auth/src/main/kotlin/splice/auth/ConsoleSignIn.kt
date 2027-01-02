@@ -3,6 +3,7 @@ package splice.auth
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import splice.accounts.signin.LoginFailure
+import splice.accounts.status.CommandLoginCatalog
 import splice.core.auth.COMMAND_NOT_SIGNED_IN
 import splice.core.auth.CommandCredentialState
 import splice.core.auth.CommandCredentials
@@ -17,9 +18,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** Resolve browser and device flows with the same provider specs as the terminal. */
-public class ConsoleLoginFlow(private val specs: OAuthLoginSpecs) : LoginFlow {
+public class ConsoleLoginFlow(
+    private val specs: OAuthLoginSpecs,
+    private val catalog: CommandLoginCatalog? = null,
+) : LoginFlow {
     override suspend fun run(attempt: LoginAttempt, observer: LoginObserver): SignInResult {
-        val channel = ConsoleSignIn(observer, ProcessDispatchers().io(), specs)
+        val channel = ConsoleSignIn(observer, ProcessDispatchers().io(), specs, catalog)
         return SignInService(channel).signIn(attempt)
     }
 }
@@ -28,6 +32,7 @@ internal class ConsoleSignIn(
     override val observer: LoginObserver,
     private val io: CoroutineDispatcher,
     override val specs: OAuthLoginSpecs,
+    private val catalog: CommandLoginCatalog? = null,
 ) : SignInChannel {
     override val output = TerminalOutput { }
 
@@ -43,7 +48,9 @@ internal class ConsoleSignIn(
         val credential = attempt.provider.auth.credentialCommand
             ?: return SignInResult.Failed(LoginFailure.CONFIG, NO_CREDENTIAL_COMMAND)
         val credentials = CommandCredentials.of(attempt.providerKey, credential, CredentialCommands(io))
-        return when (val state = credentials.renewNow()) {
+        val state = credentials.renewNow()
+        catalog?.publishLoginChanges()
+        return when (state) {
             is CommandCredentialState.Held -> SignInResult.SignedIn()
             is CommandCredentialState.Failed -> SignInResult.Failed(
                 LoginFailure.NOT_COMPLETED,

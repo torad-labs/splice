@@ -5,8 +5,8 @@ package splice.app
 
 import splice.app.provider.ProviderLoginSpecs
 import splice.auth.AddSignInSessions
-import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginAttempt
+import splice.auth.LoginFlow
 import splice.auth.LoginSessions
 import splice.auth.SignInResult
 import splice.core.terminal.TerminalOutput
@@ -73,10 +73,10 @@ internal object AddWiring {
 
     /** V4-220 item 3: `splice add` as the console runs it — its own sign-in sessions, its lines in the daemon log, and
      *  this process's environment, the one the gateway reads its providers' keys and files through. */
-    fun console(log: LogSink): AddConsole {
+    fun console(log: LogSink, flow: LoginFlow): AddConsole {
         val lines = TerminalOutput { line -> log("[control] add: ${LogSafe.str(line)}\n") }
         return AddConsole(
-            signIn = AddSignInSessions(LoginSessions(log = log, flow = ConsoleLoginFlow(ProviderLoginSpecs()))),
+            signIn = AddSignInSessions(LoginSessions(log = log, flow = flow)),
             env = EnvReader(System::getenv),
             output = lines,
             localRows = RuntimeRows(),

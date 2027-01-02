@@ -61,7 +61,7 @@ internal class AccountsMount(
     private val adapter = AccountHeadAdapter(daemonRestart)
     private val accountHeads = adapter.adapt(heads)
     private val accountResolver = adapter.resolver(resolver)
-    private val authStatusRoutes = AuthStatusRoutes(accountHeads, accountResolver)
+    private val authStatusRoutes = AuthStatusRoutes(accountHeads, accountResolver, ports.desktop)
 
     // A sign-in is matched by the key its route's name reaches, as every other route resolves it. An exact key is
     // already its own name. A command must resolve uniquely before it can submit a code.

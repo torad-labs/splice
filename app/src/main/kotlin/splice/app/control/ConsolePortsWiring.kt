@@ -1,5 +1,6 @@
 package splice.app.control
 
+import splice.accounts.status.CommandLoginCatalog
 import splice.app.AddWiring
 import splice.app.DoctorWiring
 import splice.app.LifecycleWiring
@@ -28,9 +29,12 @@ internal class ConsolePortsWiring(
     private val discovered: HeadDiscoveredModels,
     private val configBackups: Path,
     private val log: LogSink,
+    catalog: CommandLoginCatalog?,
 ) {
+    private val loginFlow = ConsoleLoginFlow(ProviderLoginSpecs(), catalog)
+
     fun accounts() = ConsoleAccountsImpl(
-        LoginSessions(log = log, flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+        LoginSessions(log = log, flow = loginFlow),
         topologies = splice.auth.ConsoleAccountsTopology {
             topology.snapshot?.read() ?: splice.core.topology.Topology()
         },
@@ -59,7 +63,7 @@ internal class ConsolePortsWiring(
         return SetupPortsWiring(
             doctor = DoctorReport(DoctorWiring::consoleJson),
             doctorFixes = DoctorWiring.fixes(),
-            add = AddWiring.console(log),
+            add = AddWiring.console(log, loginFlow),
             topology = writer,
             wrapperBin = null,
             playground = playground,

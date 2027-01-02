@@ -76,7 +76,7 @@ class NamedWeightsDaemonTest {
         auth = { kind = "api-key", file = "$keyFile" }
 
         [[providers.box.models]]
-        id = "$ALIAS"
+        id = "$SHARED_ALIAS"
         context_window = 131072
 
         [[providers.box.upstreams]]
@@ -91,7 +91,7 @@ class NamedWeightsDaemonTest {
         provider = "box"
         port = ${TestPorts.reserve()}
         discovery_prefix = "claude-box--"
-        pinned_model = "$ALIAS"
+        pinned_model = "$SHARED_ALIAS"
         [heads.box.claude]
         command = "claude-team"
 
@@ -102,14 +102,14 @@ class NamedWeightsDaemonTest {
         auth = { kind = "api-key", file = "$keyFile" }
 
         [[providers.plain.models]]
-        id = "$ALIAS"
+        id = "$SHARED_ALIAS"
         context_window = 131072
 
         [heads.plain]
         provider = "plain"
         port = ${TestPorts.reserve()}
         discovery_prefix = "claude-plain--"
-        pinned_model = "$ALIAS"
+        pinned_model = "$SHARED_ALIAS"
         [heads.plain.claude]
         command = "claude-plain"
     """.trimIndent() + "\n"
@@ -146,13 +146,13 @@ class NamedWeightsDaemonTest {
 
     private fun request(way: Way, pins: List<String>, command: String, session: String?): HttpRequest {
         val words = """"stream":${way.streamed},"messages":[{"role":"user","content":"hi"}]"""
-        val body = """{"model":"$ALIAS",${if (way.turn) "\"max_tokens\":64," else ""}$words}"""
+        val body = """{"model":"$SHARED_ALIAS",${if (way.turn) "\"max_tokens\":64," else ""}$words}"""
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/$command/v1/${way.path}"))
             .timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer $key")
             .header("X-Request-Id", "same-for-every-call")
-            .apply { pins.forEach { header(PIN, it) } }
+            .apply { pins.forEach { header(PIN_HEADER, it) } }
             .apply { session?.let { header("x-claude-code-session-id", it) } }
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
@@ -169,7 +169,7 @@ class NamedWeightsDaemonTest {
     private fun ask(way: Way, vararg pins: String, command: String = "claude-team", session: String? = null) =
         later(way, *pins, command = command, session = session).get(30, TimeUnit.SECONDS)
 
-    private fun served(answer: HttpResponse<*>): List<String> = answer.headers().allValues(SERVED)
+    private fun served(answer: HttpResponse<*>): List<String> = answer.headers().allValues(SERVED_HEADER)
 
     private fun assertWithheld(answer: HttpResponse<String>, code: String, served: String, about: String) {
         assertEquals(502, answer.statusCode(), "$about: ${answer.body()}")
@@ -189,7 +189,7 @@ class NamedWeightsDaemonTest {
         assertTrue(SECRET_WORD in answer.body(), "$way: ${answer.body()}")
         val asked = a.asked.single()
         assertEquals(listOf(D), asked.pins, "$way")
-        assertEquals("\"$ALIAS\"", Json.parseToJsonElement(asked.body).jsonObject["model"].toString())
+        assertEquals("\"$SHARED_ALIAS\"", Json.parseToJsonElement(asked.body).jsonObject["model"].toString())
         if (!way.turn) assertTrue(a.stamp!! in answer.body(), "the stamp goes on unchanged: ${answer.body()}")
     }
 
@@ -288,7 +288,7 @@ class NamedWeightsDaemonTest {
     @Test
     fun `comments and split pieces before the stamp are read through`() = each(STREAMS) { way ->
         val first = a.first()
-        a.pieces = listOf(": hello\n\n", first.take(40), first.substring(40, 90), first.drop(90), WORD, END)
+        a.pieces = listOf(": hello\n\n", first.take(40), first.substring(40, 90), first.drop(90), WORD_PIECE, END_PIECE)
         val answer = ask(way, D)
         assertEquals(200, answer.statusCode(), "$way: ${answer.body()}")
         assertTrue(SECRET_WORD in answer.body(), "$way")
@@ -298,9 +298,9 @@ class NamedWeightsDaemonTest {
     fun `a stream whose first event proves nothing, or that ends before one, is unknown`() = each(STREAMS) { way ->
         val late = a.first()
         val streams = listOf(
-            listOf("data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\"}\n\n", late, WORD, END),
-            listOf("data: not json\n\n", late, WORD, END),
-            listOf(WORD, late, END),
+            listOf("data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\"}\n\n", late, WORD_PIECE, END_PIECE),
+            listOf("data: not json\n\n", late, WORD_PIECE, END_PIECE),
+            listOf(WORD_PIECE, late, END_PIECE),
             listOf("data: [DONE]\n\n"),
             listOf(": only a comment\n\n"),
             emptyList(),
@@ -315,7 +315,7 @@ class NamedWeightsDaemonTest {
     fun `a stream that takes its word back ends with an error and no ending of its own`() = each(STREAMS) { way ->
         listOf(stampOf(E, "gpu-a") to "model_mismatch", "null" to "model_unknown").forEach { (stamp, code) ->
             val changed = """data: {"stamp":$stamp,"choices":[{"index":0,"delta":{"content":"after"}}]}""" + "\n\n"
-            a.pieces = listOf(a.first(), WORD, changed, END)
+            a.pieces = listOf(a.first(), WORD_PIECE, changed, END_PIECE)
             val answer = ask(way, D)
             assertEquals(200, answer.statusCode(), "$way")
             assertTrue(code in answer.body(), "$way: ${answer.body()}")
@@ -328,7 +328,7 @@ class NamedWeightsDaemonTest {
     fun `nothing goes out while the weights are unproved, not even a keepalive`() = each(STREAMS) { way ->
         val gate = CountDownLatch(1).also { a.gate = it }
         a.stamp = stampOf(E, "gpu-a")
-        a.pieces = listOf(": waiting\n\n", a.first(), WORD, END)
+        a.pieces = listOf(": waiting\n\n", a.first(), WORD_PIECE, END_PIECE)
         val headers = http.sendAsync(
             request(way, listOf(D), "claude-team", null),
             HttpResponse.BodyHandlers.ofInputStream(),
@@ -347,7 +347,7 @@ class NamedWeightsDaemonTest {
     @Test
     fun `calls that run together keep their own evidence, though they share a request id`() = each(STREAMS) { way ->
         val gate = CountDownLatch(1).also { a.gate = it }
-        a.pieces = listOf(": waiting\n\n", a.first(), WORD, END)
+        a.pieces = listOf(": waiting\n\n", a.first(), WORD_PIECE, END_PIECE)
         val right = later(way, D)
         runBlocking { withTimeout(10_000) { while (a.asked.isEmpty()) delay(20) } }
         val wrong = later(way, E)
@@ -359,10 +359,10 @@ class NamedWeightsDaemonTest {
 
     @Test
     fun `a count of tokens, which splice makes itself, is refused to a call that names its weights`() {
-        val body = """{"model":"$ALIAS","messages":[{"role":"user","content":"hi"}]}"""
+        val body = """{"model":"$SHARED_ALIAS","messages":[{"role":"user","content":"hi"}]}"""
         val count = HttpRequest.newBuilder(
             URI.create("http://127.0.0.1:$listen/claude-team/v1/messages/count_tokens"),
-        ).header("Authorization", "Bearer $key").header("Content-Type", "application/json").header(PIN, D)
+        ).header("Authorization", "Bearer $key").header("Content-Type", "application/json").header(PIN_HEADER, D)
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()
         assertEquals(400, http.send(count, HttpResponse.BodyHandlers.ofString()).statusCode())
     }

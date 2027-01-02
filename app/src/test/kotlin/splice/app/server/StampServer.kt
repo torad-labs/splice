@@ -53,21 +53,21 @@ internal class StampServer(val name: String, val port: Int, digest: String) {
 
     private fun answer(call: HttpExchange) {
         val body = call.requestBody.use { String(it.readBytes()) }
-        asked += StampAsked(call.requestHeaders[PIN].orEmpty().toList(), body)
+        asked += StampAsked(call.requestHeaders[PIN_HEADER].orEmpty().toList(), body)
         // Headers are no evidence, whatever they say.
-        call.responseHeaders.add(SERVED, ECHO)
+        call.responseHeaders.add(SERVED_HEADER, ECHOED_DIGEST)
         val refused = refuses
         when {
             refused != null -> whole(call, refused.first, refused.second)
             "\"stream\":true" in body -> stream(call)
-            else -> whole(call, 200, """{${field()}"model":"$ALIAS","choices":[$SAID],$USAGE}""")
+            else -> whole(call, 200, """{${field()}"model":"$SHARED_ALIAS","choices":[$SAID],$USAGE}""")
         }
     }
 
     private fun stream(call: HttpExchange) {
         call.responseHeaders.add("Content-Type", "text/event-stream")
         call.sendResponseHeaders(200, 0)
-        (pieces ?: listOf(first(), WORD, END)).forEachIndexed { at, piece ->
+        (pieces ?: listOf(first(), WORD_PIECE, END_PIECE)).forEachIndexed { at, piece ->
             if (at == 1) gate?.await(GATE_SECONDS, TimeUnit.SECONDS)
             call.responseBody.write(piece.toByteArray())
             call.responseBody.flush()
@@ -77,7 +77,7 @@ internal class StampServer(val name: String, val port: Int, digest: String) {
     private fun field(): String = stamp?.let { "\"stamp\":$it," }.orEmpty()
 
     /** The ordinary stream's first event. */
-    fun first(): String = """data: {${field()}"model":"$ALIAS","choices":[{"index":0,"delta":{"role":"assistant"}}]}""" +
+    fun first(): String = """data: {${field()}"model":"$SHARED_ALIAS","choices":[{"index":0,"delta":{"role":"assistant"}}]}""" +
         "\n\n"
 
     private fun whole(call: HttpExchange, status: Int, json: String) {
@@ -92,16 +92,16 @@ internal fun stampOf(digest: String, instance: String, execution: String = "rehe
     """{"execution":"$execution","model":"$digest","instance":"$instance","generation":3,""" +
         """"weakest_basis":"load","attestation":"${"c".repeat(64)}"}"""
 
-internal const val PIN = "X-Torad-Requested-Model-SHA256"
-internal const val SERVED = "X-Torad-Served-Model-SHA256"
-internal const val ALIAS = "team-model"
+internal const val PIN_HEADER = "X-Torad-Requested-Model-SHA256"
+internal const val SERVED_HEADER = "X-Torad-Served-Model-SHA256"
+internal const val SHARED_ALIAS = "team-model"
 internal const val SECRET_WORD = "invented-words"
-internal val ECHO = "d".repeat(64)
-internal const val WORD =
+internal val ECHOED_DIGEST = "d".repeat(64)
+internal const val WORD_PIECE =
     "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"$SECRET_WORD\"}}]}\n\n"
-internal const val END = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+internal const val END_PIECE = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
 private const val SAID =
     "{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"$SECRET_WORD\"},\"finish_reason\":\"stop\"}"
 private const val USAGE = "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}"
-private const val MODELS = """{"object":"list","data":[{"id":"$ALIAS","object":"model"}]}"""
+private const val MODELS = """{"object":"list","data":[{"id":"$SHARED_ALIAS","object":"model"}]}"""
 private const val GATE_SECONDS = 20L

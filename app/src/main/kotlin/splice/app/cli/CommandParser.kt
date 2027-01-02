@@ -318,6 +318,8 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         splice.share.command.REMOTE_USAGE,
         CommandFactory { a -> Command.Remote(a.drop(1)) },
     ),
+    // Jan 2, 2027: the gateway on another of the person's machines, with a device key (JoinCommand).
+    "join" to CommandRegistration(splice.share.command.JOIN_USAGE, CommandFactory { a -> Command.Join(a.drop(1)) }),
 )
 
 /** argv -> Command. Was `Command.parse` on the type's own static block — the shape the same

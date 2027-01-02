@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **`splice join <address> --key-stdin` joins the gateway on another of your machines** with the device key it issued.
+  It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
+  `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join
+  --leave <name>` undoes it. The gateway's models are not listed on the joined machine yet.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
@@ -29,8 +33,8 @@
   nothing listens on the share port (3097), so the door, the model list and the peer messages it answered there have
   stopped. A `[share]` table still in `splice.toml` is a `splice check-config` finding that says so: the start
   leaves the table out, and a restart or an upgrade asks first when it had sharing on. Another machine now presents a
-  device key at this machine's server listener (`splice server key create --person <owner> --device <name>`). A
-  `[server]` beside an old `[share]` now opens, where before neither did.
+  device key at this machine's server listener (`splice server key create --person <owner> --device <name>`),
+  joined there with `splice join`. A `[server]` beside an old `[share]` now opens, where before neither did.
 - **Peers no longer reach another machine through Tailscale.** `splice peer send <peer>@<machine>` is answered as
   unavailable, `splice peer list --machine` is gone, and Splice no longer runs the `tailscale` command for peers.
   Peers on one machine are unchanged.

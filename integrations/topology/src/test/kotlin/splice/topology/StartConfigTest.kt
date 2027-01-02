@@ -292,7 +292,7 @@ class StartConfigTest {
         val line = both.off.single()
         assertEquals("share", line.part)
         assertFalse(line.inert, "it ran until this build, so a restart or an upgrade asks before leaving it out")
-        val said = listOf("share is off (line ", "share mode is removed", "splice server key create")
+        val said = listOf("share is off (line ", "share mode is removed", "splice server key create", "splice join")
         assertTrue(said.all(line.text()::contains), line.text())
     }
 

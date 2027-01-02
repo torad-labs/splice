@@ -104,6 +104,8 @@ heads.*.system_prompt_file
 heads.*.system_prompt_mode	append,replace,strip
 heads.*.system_prompt_strip	
 heads.*.system_prompt_strip_file	
+join	
+join.*.url	
 launch	
 launch.profiles	
 launch.profiles.*.claude_json	

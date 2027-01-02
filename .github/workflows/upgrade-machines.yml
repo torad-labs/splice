@@ -23,6 +23,8 @@ on:
     paths:
       - 'tools/e2e/src/machines/**'
       - 'tools/e2e/src/commands/machines.ts'
+      - 'features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/**'
+      - 'install.sh'
       - '.github/workflows/upgrade-machines.yml'
 
 permissions:

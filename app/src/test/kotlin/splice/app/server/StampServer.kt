@@ -77,7 +77,8 @@ internal class StampServer(val name: String, val port: Int, digest: String) {
     private fun field(): String = stamp?.let { "\"stamp\":$it," }.orEmpty()
 
     /** The ordinary stream's first event. */
-    fun first(): String = """data: {${field()}"model":"$SHARED_ALIAS","choices":[{"index":0,"delta":{"role":"assistant"}}]}""" +
+    fun first(): String =
+        """data: {${field()}"model":"$SHARED_ALIAS","choices":[{"index":0,"delta":{"role":"assistant"}}]}""" +
         "\n\n"
 
     private fun whole(call: HttpExchange, status: Int, json: String) {
@@ -99,7 +100,8 @@ internal const val SECRET_WORD = "invented-words"
 internal val ECHOED_DIGEST = "d".repeat(64)
 internal const val WORD_PIECE =
     "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"$SECRET_WORD\"}}]}\n\n"
-internal const val END_PIECE = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+internal const val END_PIECE =
+    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
 private const val SAID =
     "{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"$SECRET_WORD\"},\"finish_reason\":\"stop\"}"
 private const val USAGE = "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}"

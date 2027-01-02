@@ -73,9 +73,9 @@ class CapabilityConfigProcessTest {
         val clean = check(root, stamped)
         assertEquals(0, clean.exit, clean.said)
         val claude = stamped.replace("openai-chat", "anthropic-passthrough")
-        check(root, claude).said.let { assertTrue("providers.demo.model_stamp" in it, it) }
+        check(root, claude).said.let { assertTrue("off: providers.demo (line 7): model_stamp goes only with dialect" in it, it) }
         val pinned = stamped.replace("model_stamp = true", "model_stamp = true\nquirks = { slot_affinity = true }")
-        check(root, pinned).said.let { assertTrue("providers.demo.model_stamp" in it, it) }
+        check(root, pinned).said.let { assertTrue("model_stamp does not go with quirks.slot_affinity" in it, it) }
     }
 
     @Test

@@ -29,34 +29,38 @@ import java.util.Collections
  *  lines is one separator, so the paragraph after it does not begin with a stray newline that would
  *  unhook every `^`-anchored pattern (V4-172). */
 private val PARAGRAPH_BREAK = Regex("\\R(?:[ \\t]*\\R)+")
+private val LINE_BREAK = Regex("\\R")
 private const val COMMENT = "#"
+private const val LINE_PREFIX = "line:"
 
 // why: far more strip layers than a topology configures, so a configured layer stays compiled while the lists a
 // person tries in a prompt preview, or edits out of the config, are dropped.
 private const val PATTERN_LISTS_KEPT = 64
 
+private data class CompiledStrip(val paragraphs: List<Regex>, val lines: List<Regex>)
+
 /** Compiled pattern lists, keyed by the layer text that declared them, the least recently used going first. A layer
  *  is configured once and read on every turn at every seam, so without this each turn recompiled the whole list on
  *  the request path (V4-172). */
-private val COMPILED: MutableMap<String, List<Regex>> = Collections.synchronizedMap(
-    object : LinkedHashMap<String, List<Regex>>(LruSizing.INITIAL_CAPACITY, LruSizing.LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Regex>>?): Boolean =
+private val COMPILED: MutableMap<String, CompiledStrip> = Collections.synchronizedMap(
+    object : LinkedHashMap<String, CompiledStrip>(LruSizing.INITIAL_CAPACITY, LruSizing.LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CompiledStrip>?): Boolean =
             size > PATTERN_LISTS_KEPT
     },
 )
 
-/** The result of one strip: [text] with [removed] paragraphs gone. When [removed] is 0, [text] is the
+/** The result of one strip: [text] with [removed] paragraphs or lines gone. When [removed] is 0, [text] is the
  *  SAME INSTANCE that went in, so a seam can leave the wire's bytes untouched by identity. */
 public data class Stripped(val text: String, val removed: Int)
 
-/** [text] is a layer's pattern list; [source] names the layer in the load error. */
+/** [text] is a layer's pattern list; [source] names the layer in the load error. Lines prefixed with `line:` delete
+ *  only matching lines inside a kept paragraph; every other non-comment line deletes the whole paragraph. */
 public class ParagraphStrip(text: String, source: String) {
 
-    private val patterns: List<Regex> = COMPILED.computeIfAbsent(text) { parse(it, source) }
+    private val rules: CompiledStrip = COMPILED.computeIfAbsent(text) { parse(it, source) }
 
-    /** [text] with every paragraph any pattern matches (a find, not a full match) removed, and the
-     *  count of those paragraphs. Kept paragraphs and the separators between them are re-emitted
-     *  verbatim. */
+    /** [text] with every paragraph any paragraph pattern matches (a find, not a full match) and every line any
+     *  `line:` pattern matches removed, plus the count removed. Kept text and separators are re-emitted verbatim. */
     public fun strip(text: String): Stripped {
         val breaks = PARAGRAPH_BREAK.findAll(text).toList()
         if (breaks.isEmpty()) return oneParagraph(text)
@@ -65,39 +69,84 @@ public class ParagraphStrip(text: String, source: String) {
         var pending: String? = null
         var start = 0
         for (edge in breaks) {
-            val next = keep(kept, text.substring(start, edge.range.first), pending, edge.value)
-            if (next == null) removed += 1
-            pending = next ?: pending
+            val step = keep(kept, text.substring(start, edge.range.first), pending, edge.value)
+            removed += step.removed
+            pending = step.next ?: pending
             start = edge.range.last + 1
         }
-        if (keep(kept, text.substring(start), pending, "") == null) removed += 1
+        removed += keep(kept, text.substring(start), pending, "").removed
         return if (removed == 0) Stripped(text, 0) else Stripped(kept.toString(), removed)
     }
 
-    /** Appends [paragraph] to [kept] behind [pending] — the separator that followed the previous kept
-     *  paragraph (null while none is kept), so a removed paragraph takes exactly one separator with it
-     *  and never leaves a double gap — and returns [next], the separator to hold for the paragraph
-     *  after this one. Null when a pattern matched and the paragraph is dropped instead. */
-    private fun keep(kept: StringBuilder, paragraph: String, pending: String?, next: String): String? {
-        if (patterns.any { it.containsMatchIn(paragraph) }) return null
-        kept.append(pending.orEmpty()).append(paragraph)
-        return next
+    /** Appends [paragraph] (or its surviving lines) to [kept] behind [pending], returning the separator to hold for
+     *  the next paragraph (null when the whole paragraph went) and how many items were removed. */
+    private fun keep(kept: StringBuilder, paragraph: String, pending: String?, next: String): KeepStep {
+        if (rules.paragraphs.any { it.containsMatchIn(paragraph) }) return KeepStep(null, 1)
+        val after = stripLines(paragraph)
+        if (after.removed > 0 && after.text.isEmpty()) return KeepStep(null, after.removed)
+        kept.append(pending.orEmpty()).append(after.text)
+        return KeepStep(next, after.removed)
     }
 
-    /** A text with no blank line is one paragraph: all of it, or none of it. */
-    private fun oneParagraph(text: String): Stripped =
-        if (patterns.any { it.containsMatchIn(text) }) Stripped("", 1) else Stripped(text, 0)
+    private fun oneParagraph(text: String): Stripped {
+        if (rules.paragraphs.any { it.containsMatchIn(text) }) return Stripped("", 1)
+        val after = stripLines(text)
+        return if (after.removed == 0) Stripped(text, 0) else after
+    }
 
-    private fun parse(text: String, source: String): List<Regex> {
-        val lines = text.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith(COMMENT) }
-        require(lines.isNotEmpty()) { "$source strip layer names no pattern: every line is blank or a # comment" }
-        return lines.map { line ->
-            Cancellables.runCatchingCancellable { Regex(line) }.getOrElse { failure ->
-                throw IllegalArgumentException(
-                    "$source strip pattern is not a regex: `$line` (${SafeFailureText.render(failure)})",
-                    failure,
-                )
+    private fun stripLines(paragraph: String): Stripped {
+        if (rules.lines.isEmpty()) return Stripped(paragraph, 0)
+        val breaks = LINE_BREAK.findAll(paragraph).toList()
+        if (breaks.isEmpty()) {
+            return if (rules.lines.any { it.containsMatchIn(paragraph) }) Stripped("", 1) else Stripped(paragraph, 0)
+        }
+        val kept = StringBuilder()
+        var removed = 0
+        var pending: String? = null
+        var start = 0
+        for (edge in breaks) {
+            val line = paragraph.substring(start, edge.range.first)
+            if (rules.lines.any { it.containsMatchIn(line) }) {
+                removed += 1
+            } else {
+                kept.append(pending.orEmpty()).append(line)
+                pending = edge.value
+            }
+            start = edge.range.last + 1
+        }
+        val tail = paragraph.substring(start)
+        if (rules.lines.any { it.containsMatchIn(tail) }) {
+            removed += 1
+        } else {
+            kept.append(pending.orEmpty()).append(tail)
+        }
+        return if (removed == 0) Stripped(paragraph, 0) else Stripped(kept.toString(), removed)
+    }
+
+    private fun parse(text: String, source: String): CompiledStrip {
+        val entries = text.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith(COMMENT) }
+        require(entries.isNotEmpty()) { "$source strip layer names no pattern: every line is blank or a # comment" }
+        val paragraphs = mutableListOf<Regex>()
+        val lines = mutableListOf<Regex>()
+        for (entry in entries) {
+            if (entry.startsWith(LINE_PREFIX)) {
+                val body = entry.removePrefix(LINE_PREFIX).trim()
+                require(body.isNotEmpty()) { "$source strip pattern is not a regex: `$entry` (empty line pattern)" }
+                lines += compile(body, entry, source)
+            } else {
+                paragraphs += compile(entry, entry, source)
             }
         }
+        return CompiledStrip(paragraphs, lines)
     }
+
+    private fun compile(pattern: String, raw: String, source: String): Regex =
+        Cancellables.runCatchingCancellable { Regex(pattern) }.getOrElse { failure ->
+            throw IllegalArgumentException(
+                "$source strip pattern is not a regex: `$raw` (${SafeFailureText.render(failure)})",
+                failure,
+            )
+        }
 }
+
+private data class KeepStep(val next: String?, val removed: Int)

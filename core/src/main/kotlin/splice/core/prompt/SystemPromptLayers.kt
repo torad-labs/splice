@@ -42,7 +42,10 @@ public class SystemPromptLayers(
     },
     /** The head's strip key, applied before [head]'s layer (see the header); null when it sets none. */
     strip: HeadSystemPrompt? = null,
+    /** The daemon-wide strip key, applied before [strip] on every route; null when `[daemon]` sets none. */
+    daemonStrip: HeadSystemPrompt? = null,
 ) {
+    private val daemonStripLayer: EffectiveSystemPrompt? = daemonStrip?.resolve()
     private val stripLayer: EffectiveSystemPrompt? = strip?.resolve()
     private val headLayer: EffectiveSystemPrompt? = head.resolve()
 
@@ -60,7 +63,7 @@ public class SystemPromptLayers(
     public fun resolve(cwd: Path?): List<EffectiveSystemPrompt> {
         val dir = cwd?.normalize()
         val project = dir?.let { path -> roots.firstOrNull { path.startsWith(it.root) } }
-        val stack = listOfNotNull(stripLayer, headLayer, project?.project, project?.projectHead)
+        val stack = listOfNotNull(daemonStripLayer, stripLayer, headLayer, project?.project, project?.projectHead)
         return stack.fold(emptyList()) { kept, layer ->
             if (layer.mode == SystemPromptMode.REPLACE) listOf(layer) else kept + layer
         }

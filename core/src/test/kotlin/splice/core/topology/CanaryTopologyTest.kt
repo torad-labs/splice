@@ -84,6 +84,8 @@ class CanaryTopologyTest {
             alertCommand = listOf("sh", "-c", "echo SECRET_COMMAND"),
             refreshPrices = true,
             antigravity = true,
+            systemPromptStrip = "SECRET_STRIP",
+            systemPromptStripFile = "/home/user/SECRET_STRIP",
         ),
         defaults = mapOf(
             "historyRetentionDays" to "35",
@@ -125,6 +127,8 @@ class CanaryTopologyTest {
         assertNull(sanitized.heads.getValue("demo").systemPromptMode)
         assertNull(sanitized.heads.getValue("demo").systemPromptStrip)
         assertNull(sanitized.heads.getValue("demo").systemPromptStripFile)
+        assertNull(sanitized.daemon.systemPromptStrip)
+        assertNull(sanitized.daemon.systemPromptStripFile)
         assertEquals(ClaudeWrapperConfig(), sanitized.heads.getValue("demo").claude)
         // A head with no scratch port of its own would listen on the live one.
         assertThrows(NoSuchElementException::class.java) { CanaryTopology(topology).sanitized(41000, emptyMap()) }

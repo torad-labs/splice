@@ -38,6 +38,17 @@ class ParagraphStripTest {
             ParagraphStrip("DROP", source = "test").strip("\n\nkeep\n\nDROP"),
             "the blank line a text opens with is kept when a later paragraph goes",
         )
+        val bullets = "## Sessions\n- Keep one.\n- Merge them only if the user tells you to.\n- Keep two.\n\nNext."
+        assertEquals(
+            Stripped("## Sessions\n- Keep one.\n- Keep two.\n\nNext.", 1),
+            ParagraphStrip("line: ^- Merge them only if the user", source = "test").strip(bullets),
+            "a line: rule deletes only the matched bullet inside a multi-line paragraph",
+        )
+        assertEquals(
+            Stripped("Next.", 2),
+            ParagraphStrip("line: ^Drop", source = "test").strip("Drop 1\nDrop 2\n\nNext."),
+            "a paragraph whose every line matched is dropped with its blank-line separator",
+        )
     }
 
     @Test
@@ -65,6 +76,10 @@ class ParagraphStripTest {
 
         assertTrue(failure.message!!.contains("`(unclosed`"), failure.message)
         assertTrue(failure.message!!.contains("head:boreal"), failure.message)
+        val emptyLine = assertThrows(IllegalArgumentException::class.java) {
+            ParagraphStrip("line:   ", source = "daemon")
+        }
+        assertTrue(emptyLine.message!!.contains("daemon"), emptyLine.message)
     }
 
     // ── V4-172: the repairs both adversarial reviews asked for ──
@@ -77,6 +92,11 @@ class ParagraphStripTest {
 
         assertEquals(1, after.removed)
         assertEquals("House rules.\r\n\r\nBe kind.", after.text, "kept paragraphs keep their CRLF separators verbatim")
+        val crlfLines = "1. Act now.\r\n2. Ask first.\r\n3. Finish.\r\n\r\nDone."
+        assertEquals(
+            Stripped("1. Act now.\r\n3. Finish.\r\n\r\nDone.", 1),
+            ParagraphStrip("line: ^2\\. Ask first\\.", source = "test").strip(crlfLines),
+        )
     }
 
     @Test

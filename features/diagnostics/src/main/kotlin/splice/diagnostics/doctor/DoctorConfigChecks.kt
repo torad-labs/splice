@@ -223,13 +223,18 @@ internal class DoctorConfigChecks(
      *  `system_prompt_mode = "strip"` does, on a provider (the gateway and every head on it that sets none) or on a
      *  head, so it gets the same disclosure row (V4-171) wherever it is written. */
     private fun stripKeyChecks(topology: Topology): List<DoctorCheck> {
+        val daemon = listOfNotNull(
+            ("the daemon" to "daemon").takeIf {
+                topology.daemon.systemPromptStrip != null || topology.daemon.systemPromptStripFile != null
+            },
+        )
         val providers = topology.providers
             .filterValues { it.systemPromptStrip != null || it.systemPromptStripFile != null }
             .keys.map { "provider '$it'" to "providers.$it" }
         val heads = topology.heads
             .filterValues { it.systemPromptStrip != null || it.systemPromptStripFile != null }
             .keys.map { "head '$it'" to "heads.$it" }
-        return (providers + heads).map { (table, id) ->
+        return (daemon + providers + heads).map { (table, id) ->
             DoctorCheck(
                 "system-prompt-strip:$id",
                 CheckStatus.INFO,

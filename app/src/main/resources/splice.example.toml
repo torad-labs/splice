@@ -69,6 +69,10 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # Peer names no peer may register, on top of the built-in ones (docs/peers.md): an inbox or a role of your own setup
 # that a peer must not be able to pose as. Each must be a peer name, or boot refuses. Read at the daemon's start.
 # reserved_peer_names = ["inbox"]
+# Daemon-wide system prompt strip list (inline or file, never both): removes matching blank-line-separated paragraphs
+# (or individual lines prefixed with `line:`) from the client's system prompt on every provider and head, before any
+# provider-specific strip or standing prompt runs.
+# system_prompt_strip_file = "~/.config/splice/prompts/everyone.strip"
 # Antigravity (absent reads as on). At its start the daemon asks Google's `agy`, when it is installed and signed in,
 # which models it offers, so Claude Desktop lists them in Chat and the Code tab. false never runs agy and leaves
 # Antigravity out of Desktop's lists. Read at the daemon's start. The console's switch (Settings, Desktop harnesses),

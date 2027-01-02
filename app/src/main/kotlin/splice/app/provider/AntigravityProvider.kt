@@ -14,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
+import splice.core.prompt.ParagraphStrip
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
@@ -65,6 +66,7 @@ internal class AntigravityJoin(
     private val declared: Boolean = false,
     private val modes: DirectModes? = null,
     private val limitWaits: List<Duration> = doorLimitWaits,
+    private val systemStrip: ParagraphStrip? = null,
 ) : ServingProviders {
     private val stateLock = Any()
     private var readers: LifecycleScope? = null
@@ -188,6 +190,7 @@ internal class AntigravityJoin(
                 home = home,
                 started = AgentStarted { agent -> AgentScope(log).adopt(agent) },
                 limitWaits = limitWaits,
+                systemStrip = systemStrip,
             )
                 .also { doorEngine = it }
             joined = AntigravityProvider(catalog, config, engine, policies, modes)

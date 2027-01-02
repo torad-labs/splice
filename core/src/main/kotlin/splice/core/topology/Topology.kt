@@ -24,6 +24,8 @@ import splice.core.model.ModelRates
 import splice.core.model.ModelTierSuffix
 import splice.core.model.PublishedRates
 import splice.core.model.WindowRule
+import splice.core.prompt.HeadSystemPrompt
+import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.topology.catalog.FirstModelSelection
@@ -33,6 +35,7 @@ import splice.core.topology.catalog.RuntimeListedWindow
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.telemetry.TelemetryConfig
 import splice.core.topology.toml.TomlKeys
+import java.nio.file.Path
 
 @Serializable
 public data class Topology(
@@ -231,7 +234,30 @@ public data class DaemonConfig(
     // through a mod splice loads into them. Absent reads as on; false, and in every other client, splice carries each
     // script's calls across the session's requests. Read when the daemon boots, and as Desktop's launcher is laid.
     @SerialName("client_scripts") val clientScripts: Boolean? = null,
-)
+    // A daemon-wide strip pattern list (inline, or a file, never both) applied on every route in front of any
+    // provider or head strip and standing prompt, so universal strip rules live once instead of per provider.
+    @SerialName("system_prompt_strip") val systemPromptStrip: String? = null,
+    @SerialName("system_prompt_strip_file") val systemPromptStripFile: String? = null,
+) {
+    public fun systemPromptStripFor(
+        configDir: Path,
+        readFile: SystemPromptFileRead = SystemPromptFileRead {
+            throw IllegalStateException("a prompt file reader is required")
+        },
+    ): HeadSystemPrompt? =
+        if (systemPromptStrip == null && systemPromptStripFile == null) {
+            null
+        } else {
+            HeadSystemPrompt(
+                text = systemPromptStrip,
+                file = systemPromptStripFile,
+                mode = SystemPromptMode.STRIP,
+                configDir = configDir,
+                readFile = readFile,
+                source = "daemon",
+            )
+        }
+}
 
 @Serializable
 public data class ProviderConfig(

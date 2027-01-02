@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import splice.core.prompt.ParagraphStrip
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_PROMPT_TOO_LONG_PREFIX
@@ -91,6 +92,7 @@ public class AntigravityDoorEngine(
     home: Path? = null,
     private val started: AgentStarted = AgentStarted {},
     private val limitWaits: List<Duration> = doorLimitWaits,
+    private val systemStrip: ParagraphStrip? = null,
 ) : AutoCloseable {
     private val summaries = DoorSummary()
     private val poolLock = Any()
@@ -172,7 +174,7 @@ public class AntigravityDoorEngine(
         turn: DoorTurnScope = DoorTurnScope(),
         respond: DoorAgyResponder<T>,
     ): T {
-        val ask = DoorAgyRequestParser.read(request, upstreamModel, turn)
+        val ask = DoorAgyRequestParser.read(request, upstreamModel, turn, systemStrip)
             ?: return respond(
                 DoorAgyDispatch.Ready {
                     DoorAgyTurnResult.Failed("Expected message content in messages[].content.", invalidRequest = true)

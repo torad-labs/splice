@@ -34,10 +34,18 @@ public object DaemonProbe {
 
     /** What listens on [port], as its /health says. Unlike AdminSupport.daemonUp this accepts a STALE
      *  daemon: restart must be able to stop one. */
-    public fun healthProbe(port: Int): HealthProbe =
-        Cancellables.runCatchingCancellable {
-            val connection = DaemonConnection.open("http://127.0.0.1:$port/health", PROBE_TIMEOUT_MS)
+    public fun healthProbe(port: Int): HealthProbe = readHealth(port, DaemonConnection.LIVENESS_TIMEOUT_MS)
+
+    /** Status needs the health document itself, including the daemon's configuration findings. */
+    public fun statusHealth(port: Int): HealthProbe = readHealth(port, DaemonConnection.STATUS_TIMEOUT_MS)
+
+    private fun readHealth(port: Int, readTimeoutMs: Int): HealthProbe {
+        var waitingMs = DaemonConnection.LIVENESS_TIMEOUT_MS
+        return Cancellables.runCatchingCancellable {
+            val connection = DaemonConnection.open("http://127.0.0.1:$port/health", readTimeoutMs)
             try {
+                connection.connect()
+                waitingMs = readTimeoutMs
                 val status = connection.responseCode
                 healthAnswer(status, if (status in ControlPlaneClient.OK_RANGE) body(connection) else "")
             } finally {
@@ -46,10 +54,11 @@ public object DaemonProbe {
         }.getOrElse { failure ->
             when (failure) {
                 is ConnectException -> HealthProbe.Down
-                is SocketTimeoutException -> HealthProbe.Slow(PROBE_TIMEOUT_MS)
+                is SocketTimeoutException -> HealthProbe.Slow(waitingMs)
                 else -> HealthProbe.Odd(SafeFailureText.render(failure))
             }
         }
+    }
 
     /** Classifies an answer already received; the HTTP path alone owns the probe's timing window. */
     internal fun healthAnswer(status: Int, body: String): HealthProbe =
@@ -99,7 +108,11 @@ public object DaemonProbe {
      *  no file-sourced list can. */
     public fun headPorts(port: Int, bearer: String): Reading<List<Int>> =
         Unanswered.readOrRefused {
-            request("http://127.0.0.1:$port/api/heads", bearer = bearer) { connection ->
+            request(
+                "http://127.0.0.1:$port/api/heads",
+                bearer = bearer,
+                readTimeoutMs = DaemonConnection.STATUS_TIMEOUT_MS,
+            ) { connection ->
                 val obj = json.parseToJsonElement(body(connection)).jsonObject
                 val heads = requireNotNull(obj["heads"] as? JsonArray) { "no list of heads" }
                 heads.map { requireNotNull(JsonScalars.int(it as? JsonObject, "port")) { "a head with no port" } }
@@ -120,13 +133,12 @@ public object DaemonProbe {
 
     internal fun <T> request(
         url: String,
-        method: String = "GET",
+        readTimeoutMs: Int = DaemonConnection.LIVENESS_TIMEOUT_MS,
         bearer: String? = null,
         read: ControlPlaneClient.Answer<T>,
     ): T? {
-        val connection = DaemonConnection.open(url, PROBE_TIMEOUT_MS, method, bearer)
+        val connection = DaemonConnection.open(url, readTimeoutMs, bearer = bearer)
         return try {
-            // 2xx (the shutdown endpoint answers 202 Accepted); anything else is a miss.
             if (connection.responseCode in ControlPlaneClient.OK_RANGE) read(connection) else null
         } finally {
             connection.disconnect()
@@ -160,5 +172,3 @@ public class TraceConfigProbe {
         return HeadTrace(enabled)
     }
 }
-
-private const val PROBE_TIMEOUT_MS = 400

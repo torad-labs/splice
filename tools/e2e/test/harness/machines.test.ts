@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Providers } from "../../src/machines/providers.ts";
-import type { Receipt } from "../../src/machines/receipt.ts";
+import { type Receipt, RECEIPT_KIND, RECEIPT_SCHEMA, writeReceipt } from "../../src/machines/receipt.ts";
 import { type Assets, type Candidate, parseSums, ReleaseServer, sha256 } from "../../src/machines/releases.ts";
 import { nextPatch, stamp } from "../../src/machines/stamp.ts";
 import { Scene } from "./scene.ts";
@@ -200,4 +200,65 @@ test("a stamped build says the next patch version in its classes, its launcher a
   expect(readFileSync(join(dir, "splice-launch"), "utf8")).toBe('#!/bin/sh\nSPLICE_SHIM_VERSION="shim-45"\nSPLICE_GATEWAY_VERSION="0.9.1"\necho "since 0.9.0"\n');
   const manifest = parseSums(readFileSync(join(dir, "sha256sums.txt"), "utf8"));
   for (const name of ["splice.jar", "splice-launch", "install.sh"]) expect(manifest.get(name)).toBe(sha256(readFileSync(join(dir, name))));
+});
+
+test("a run leaves a page with the whole matrix against its receipts: the row it ran, and every row that has none", async () => {
+  using scene = new Scene();
+  const jar = scene.write("app.jar", "not a jar: this row starts nothing that would open it");
+  const shim = join(import.meta.dir, "../../../../app/src/main/dist/bin/splice-launch");
+  const out = scene.path("receipts");
+  await scene.run(["machines", "--row", "linux-0.9.0-heads", "--jar", jar, "--shim", shim, "--out", out]);
+  const page = readFileSync(join(out, "summary.md"), "utf8");
+  expect(page).toContain(`jar \`${sha256(readFileSync(jar)).slice(0, 12)}\``);
+  expect(page).toMatch(/\*\*0 of (\d+) rows pass\.\*\* 1 fail and \d+ have no receipt for this build\./);
+  expect(page).toContain("This build is not proven: a release needs a passing receipt for every row.");
+  expect(page).toMatch(/^\| `linux-0\.9\.0-heads` \| v0\.9\.0 \| Heads only .* \| \*\*fail\*\*, not run \| not run: the harness cannot lay down shape "heads"/m);
+  expect(page).toMatch(/^\| `linux-0\.9\.0-gateway` \| v0\.9\.0 \| A gateway already, with no heads \| \*\*no receipt\*\* \| \|$/m);
+  // A row that began on an older release says the way it came.
+  expect(page).toMatch(/^\| `linux-0\.9\.0-share-client-remote` \| v0\.6\.4 → v0\.9\.0 \|/m);
+  const again = await scene.run(["machines", "--summary", "--out", out]);
+  expect(again.text).toContain(page.trim());
+  expect(again.code).toBe(1);
+});
+
+test("only receipts for the one build count: every row passing on it is proven, and a row proven on another build is not", async () => {
+  using scene = new Scene();
+  const out = scene.path("receipts");
+  const rows = (await scene.run(["machines", "--list"])).text.trim().split("\n").map((line) => line.split("\t")[0]!);
+  const receipt = (row: string, build: { tree: string; jarSha256: string; dirty?: string[] }, at: string): Receipt => ({
+    kind: RECEIPT_KIND, schema: RECEIPT_SCHEMA, row, scenario: {}, at, seconds: 1,
+    build: { commit: "c0ffee", version: "1.0.0", dirty: [], ...build },
+    from: { release: "v0.9.0", origin: "" }, before: {}, after: {}, shown: [], providerTurns: [],
+    assertions: [{ id: "upgraded", about: "works", claim: "The upgrade finishes", verdict: "pass", detail: "" }], verdict: "pass",
+  });
+  const release = { tree: "aaaa1111", jarSha256: "bbbb2222" };
+  for (const row of rows) writeReceipt(join(out, row, "receipt.json"), receipt(row, release, "2027-01-02T10:00:00.000Z"));
+  const proven = await scene.run(["machines", "--summary", "--out", out]);
+  expect(proven.text).toContain(`**${rows.length} of ${rows.length} rows pass.**`);
+  expect(proven.text).toContain("Every row of the matrix is proven on this build.");
+  expect(proven.code).toBe(0);
+
+  // One row is run again on a later build. Asked about the release build, its older receipt still counts for it.
+  writeReceipt(join(out, "later", rows[0]!, "receipt.json"), receipt(rows[0]!, { tree: "cccc3333", jarSha256: "dddd4444" }, "2027-01-02T11:00:00.000Z"));
+  const newest = await scene.run(["machines", "--summary", "--out", out]);
+  expect(newest.text).toContain(`**1 of ${rows.length} rows pass.** 0 fail and ${rows.length - 1} have no receipt for this build.`);
+  expect(newest.text).toContain(`${rows.length} receipt(s) here are for other builds and are left out.`);
+  expect(newest.code).toBe(1);
+  const named = await scene.run(["machines", "--summary", "--build", "bbbb", "--out", out]);
+  expect(named.text).toContain("Every row of the matrix is proven on this build.");
+  expect(named.code).toBe(0);
+
+  // A build with uncommitted files proves nothing for a release, whatever its rows say.
+  const edited = scene.path("edited");
+  for (const row of rows) writeReceipt(join(edited, row, "receipt.json"), receipt(row, { ...release, dirty: [" M install.sh"] }, "2027-01-02T10:00:00.000Z"));
+  const dirty = await scene.run(["machines", "--summary", "--out", edited]);
+  expect(dirty.text).toContain("The build had 1 uncommitted file(s) when it was staged, so these receipts do not count for a release.");
+  expect(dirty.code).toBe(1);
+
+  // A file that is named like a receipt and is not one is said, and proves nothing.
+  writeFileSync(join(out, rows[1]!, "receipt.json"), JSON.stringify({ ...receipt(rows[1]!, release, "2027-01-02T12:00:00.000Z"), verdict: "pass", assertions: [] }));
+  const forged = await scene.run(["machines", "--summary", "--build", "bbbb", "--out", out]);
+  expect(forged.text).toContain("the verdict does not follow from the assertions");
+  expect(forged.text).toMatch(new RegExp(`^\\| \`${rows[1]!.replaceAll(".", "\\.")}\` .* \\*\\*no receipt\\*\\* \\| \\|$`, "m"));
+  expect(forged.code).toBe(1);
 });

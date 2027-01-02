@@ -190,16 +190,41 @@ export class Splice {
 
   /** Every process whose environment names this home's state directory, this test process aside. */
   private pids(): number[] {
+    const named = `SPLICE_STATE_DIR=${this.state}`;
+    if (process.platform !== "linux") return this.pidsFromPs(named);
     return readdirSync("/proc")
       .filter((d) => {
         if (!/^\d+$/.test(d) || Number(d) === process.pid) return false;
         try {
-          return readFileSync(`/proc/${d}/environ`, "latin1").split("\0").includes(`SPLICE_STATE_DIR=${this.state}`);
+          return readFileSync(`/proc/${d}/environ`, "latin1").split("\0").includes(named);
         } catch {
           return false;
         }
       })
       .map(Number);
+  }
+
+  /** The same answer where there is no /proc (macOS): `ps -E` prints each of this user's processes with its
+   *  environment after its command. macOS hides the environment of its own binaries (/bin/sh, /bin/sleep), so a
+   *  process started by one that names this home counts too, whatever `ps` shows of it. */
+  private pidsFromPs(named: string): number[] {
+    const r = spawnSync("ps", ["-axEww", "-o", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`ps could not list the processes: ${r.error?.message ?? r.stderr}`);
+    const parents = new Map<number, number>();
+    const owners = new Set<number>();
+    for (const line of r.stdout.split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+      if (m === null) continue;
+      const pid = Number(m[1]);
+      if (pid === process.pid || pid === r.pid) continue;
+      parents.set(pid, Number(m[2]));
+      if (` ${m[3]} `.includes(` ${named} `)) owners.add(pid);
+    }
+    const owned = (pid: number): boolean => {
+      for (let at: number | undefined = pid, hops = 0; at !== undefined && hops < 64; at = parents.get(at), hops++) if (owners.has(at)) return true;
+      return false;
+    };
+    return [...parents.keys()].filter(owned);
   }
 
   private signalAll(sig: NodeJS.Signals): void {

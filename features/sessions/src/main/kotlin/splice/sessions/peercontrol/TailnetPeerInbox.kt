@@ -262,7 +262,8 @@ public class TailnetPeerInbox(
         SharePeerAnswer(answer.status.value, answer.body, answer.retryAfter)
 }
 
-private const val REPEAT_FIELD = "unconfirmed"
+// The field a message that may have arrived before carries all but its sender under.
+internal const val REPEAT_FIELD: String = "unconfirmed"
 
 // why: the sender a session sees for a message from a machine's shell, with no registered peer behind it.
 private const val SHELL_SENDER = "shell"

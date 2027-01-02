@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import splice.app.control.ManagedHead
 import splice.app.control.ServerLifecycleOutcome
 import splice.app.control.ServerModeSource
+import splice.core.server.GatewayPeers
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.server.UpstreamStateReading
@@ -98,16 +99,17 @@ internal class DaemonServer(
 
     /** Captures runtime attachments and opens server mode when `[server]` names an address, serving [heads], which say
      *  how each turn went on [served]. [gateway] serves a team's turns at `/door` on the providers, with no head,
-     *  [mods] the modes that answer key holders under `/server/mod/<name>/...`, and [adopted] the listening socket
-     *  handed over by a socket manager. */
+     *  [mods] the modes that answer key holders under `/server/mod/<name>/...`, [adopted] the listening socket
+     *  handed over by a socket manager, and [peers] the peer routes a device key reaches under `/gateway/peers`. */
     fun open(
         heads: Map<String, ManagedHead>,
         served: ServedTurnBoard,
         gateway: TeamGateway? = null,
         mods: ServerModRoutes? = null,
         adopted: AdoptedBootstrap? = null,
+        peers: GatewayPeers? = null,
     ) {
-        val captured = ServerAttachments(heads, served, gateway, mods, policyResolver, lifecycleSource)
+        val captured = ServerAttachments(heads, served, gateway, mods, policyResolver, lifecycleSource, peers)
         attachments = captured
         val address = currentTopology.server.address ?: return
         if (adopted != null) adoptedListener = AdoptedListener(address, adopted)

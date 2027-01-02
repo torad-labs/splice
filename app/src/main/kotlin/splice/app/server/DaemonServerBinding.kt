@@ -2,6 +2,7 @@ package splice.app.server
 
 import splice.app.control.ManagedHead
 import splice.app.share.ManagedSharedHeads
+import splice.core.server.GatewayPeers
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.topology.ServerAddress
@@ -34,6 +35,7 @@ internal data class ServerAttachments(
     val mods: ServerModRoutes?,
     val policyResolver: splice.modeshost.ModePolicyResolver?,
     val lifecycleSource: splice.modeshost.ModeLifecycleSource?,
+    val peers: GatewayPeers? = null,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */
@@ -58,7 +60,7 @@ internal class DaemonServerBinding(
         val env = EnvReader(System::getenv)
         val io = ProcessDispatchers().io()
         val relay = ServerRelay(AuthenticatedRelay(turnKey)::open)
-        val reach = ServerReach(relay, attached.served, env, attached.gateway, attached.mods, adopted)
+        val reach = ServerReach(relay, attached.served, env, attached.gateway, attached.mods, adopted, attached.peers)
         ServerBackupStore(
             topology.server.backup,
             folder,

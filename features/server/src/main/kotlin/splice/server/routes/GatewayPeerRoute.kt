@@ -1,0 +1,87 @@
+// NEW: peers through the gateway. `/gateway/peers/...` on the keyed listener: peer messaging between the machines of
+// the gateway's owner. Only a device key opens it. That key is issued on the gateway's own machine for one machine of
+// the owner's (`splice server key create --person <owner-id> --device <name>`), so the device a message is said to
+// come from is the name on the key it arrived with and never a claim in its body. A member's key is refused with a
+// 403 that names the key that would open it, and a request with no live key never reaches here: the listener answers
+// it 401 first (KeyAdmission).
+//
+//   GET  /gateway/peers        the sessions the caller's machine may address
+//   POST /gateway/peers/send   one message from a session on the caller's machine
+//
+// A refusal of this listener's own is in its voice, as every other route's is. What the peer routes answer, a
+// delivery's outcome or their own refusal, is passed on as they said it (GatewayPeers).
+package splice.server.routes
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.httpMethod
+import io.ktor.server.response.header
+import io.ktor.server.response.respondText
+import splice.core.json.SpliceJson
+import splice.core.server.GATEWAY_PEERS_SEGMENT
+import splice.core.server.GATEWAY_ROOT
+import splice.core.server.GatewayPeerAnswer
+import splice.core.server.GatewayPeers
+import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
+import splice.core.wire.HttpStatus
+import splice.http.CappedBodies
+import splice.http.RefusalVoice
+import splice.server.profile.ServerKey
+
+/** The peer routes the listener hands `/gateway/peers/...` to ([peers]; null where the daemon runs none), refusing in
+ *  [voice]. */
+internal class GatewayPeerRoute(private val peers: GatewayPeers?, private val voice: RefusalVoice) {
+    private val bodies = CappedBodies(voice)
+    private val root = listOf(GATEWAY_ROOT, GATEWAY_PEERS_SEGMENT)
+
+    /** Whether [path] is under `/gateway/peers`. */
+    fun asks(path: List<String>): Boolean = path.take(root.size) == root
+
+    /** [path], under `/gateway/peers`, asked with the live [key]: answered for a device key alone. */
+    suspend fun answer(call: ApplicationCall, key: ServerKey, path: List<String>) {
+        val device = key.device?.takeIf { key.ownersDevice }
+            ?: return voice.refuse(call, HttpStatus.FORBIDDEN, MEMBER_KEY_REFUSAL)
+        val routes = peers
+            ?: return voice.refuse(call, HttpStatus.NOT_FOUND, "this gateway's daemon runs no peer routes")
+        val rest = path.drop(root.size)
+        val method = call.request.httpMethod
+        when {
+            method == HttpMethod.Get && rest.isEmpty() -> reply(call, routes.list(device))
+            method == HttpMethod.Post && rest == listOf(SEND_SEGMENT) -> send(call, routes, device)
+            else -> voice.refuse(call, HttpStatus.NOT_FOUND, "no such path among the gateway's peer routes")
+        }
+    }
+
+    /** A message's body read under [GATEWAY_PEER_BODY_MAX_BYTES] and handed to [routes] as from [device]. A body that
+     *  is no JSON object is theirs to refuse, in the words a local send is refused in. */
+    private suspend fun send(call: ApplicationCall, routes: GatewayPeers, device: String) {
+        val bytes = bodies.read(call, GATEWAY_PEER_BODY_MAX_BYTES, GATEWAY_PEER_BODY_READ_MS) ?: return
+        val body = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, bytes.decodeToString())
+        reply(call, routes.send(device, body))
+    }
+
+    private suspend fun reply(call: ApplicationCall, answer: GatewayPeerAnswer) {
+        answer.retryAfter?.let { call.response.header(HttpHeaders.RetryAfter, it.toString()) }
+        val status = HttpStatusCode.fromValue(answer.status)
+        call.respondText(JsonWire.string(answer.body), ContentType.Application.Json, status)
+    }
+}
+
+// The segment after `/gateway/peers` a message is posted to.
+private const val SEND_SEGMENT = "send"
+
+private const val MEMBER_KEY_REFUSAL =
+    "the gateway's peer routes are for its owner's own machines, and this key is a member's: a device key opens " +
+        "them, issued on the gateway's machine with `splice server key create --person <owner-id> --device <name>`"
+
+// why: a peer's text is at most 32 KiB; JSON can escape each of its bytes to six, so 256 KiB holds every message that
+// can be sent and bounds what one key holder can make this machine read.
+private const val GATEWAY_PEER_BODY_MAX_BYTES = 256 * 1024
+
+// why: the thirty seconds the listener's other small bodies are given, so a slow link is not cut short and a stalled
+// one does not hold a connection open for long.
+private const val GATEWAY_PEER_BODY_READ_MS = 30_000L

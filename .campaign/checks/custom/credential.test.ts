@@ -61,7 +61,10 @@ describe("cp-credential", () => {
       return ((await response.json()) as { ok: boolean }).ok;
     };
     const providers = async () => {
-      const response = await s.api("/api/models");
+      const response = await fetch(`http://127.0.0.1:${s.controlPort}/api/models`, {
+        headers: { authorization: `Bearer ${s.mgmtKey()}` },
+        redirect: "error",
+      });
       expect(response.status).toBe(200);
       const catalog = (await response.json()) as { models?: { provider: string }[] };
       return (catalog.models ?? []).map((row) => row.provider);

@@ -104,6 +104,7 @@ class PerfEvidenceRetainedWindowTest {
 private class RetainedEvidenceFixture(private val directory: Path) : AutoCloseable, PerfQuerySources {
     private var now = 60_000L
     private val clock = WallClock { now }
+
     // Count the whole recorded population independent of worker speed. PerfEvidencePopulationTest exercises
     // the scan deadline separately by advancing elapsed time during a read.
     private val elapsed = ElapsedClock { now }

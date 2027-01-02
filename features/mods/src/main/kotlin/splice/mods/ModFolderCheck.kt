@@ -4,6 +4,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.TOOL_NAME_MAX_LENGTH
@@ -26,10 +27,12 @@ private val topKeys = setOf(
     "author",
     "surfaces",
     "capabilities",
-    "tools",
+    MOD_TOOLS_FIELD,
     "pages",
     "commands",
     "views",
+    MOD_HOOK_SETTINGS_FIELD,
+    MOD_CONFIG_FIELD,
 )
 private const val VERSION_NUMBER = """(?:0|[1-9][0-9]*)"""
 private const val PRE_RELEASE_PART = """(?:$VERSION_NUMBER|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"""
@@ -59,6 +62,7 @@ internal class ModFolderCheck(private val root: Path) {
         keys.strings("surfaces")
         keys.strings("capabilities").forEach(::checkCapability)
         ModDeclaredRead(this, faults, keys).check(name)
+        ModSettingsRead(obj, faults).check()
         hooks()
         return ModRead(obj.takeUnless { faults.any() }, faults.list)
     }
@@ -163,10 +167,18 @@ private class ModDeclaredRead(
     private val keys: ModKeys,
 ) {
     fun check(mod: String?) {
-        keys.strings("tools").forEach { tool(it, mod) }
+        keys.entries(MOD_TOOLS_FIELD).forEach { (place, entry) -> named(place, entry)?.let { tool(it, mod) } }
         keys.objects("pages").forEach { (place, obj) -> word(place, obj, "pages", "title") }
         keys.objects("commands").forEach { (place, obj) -> word(place, obj, "commands", MOD_DESCRIPTION_FIELD) }
         keys.objects("views").forEach { (place, obj) -> view(place, obj) }
+    }
+
+    /** The name of a tool written as a name or as an object that has one. */
+    private fun named(place: Int, entry: JsonElement): String? {
+        val where = "$MOD_TOOLS_FIELD entry $place"
+        if (entry is JsonObject) return ModKeys(entry, faults, where).string("name")
+        return (entry as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: null.also { faults.add("$where is neither a tool's name nor an object") }
     }
 
     private fun tool(name: String, mod: String?) {

@@ -3,12 +3,16 @@
 ## Unreleased
 
 ### Added
-- **`splice harness` lists the other coding harnesses that run on the gateway.** OpenCode, Pi and Codex CLI: whether
-  each is installed, the API it speaks, where its own config lives, how that config names the gateway, and what is
-  known not to work. `--json` for a script. It only reads. See docs/wiki/coding-harnesses.md.
+- **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
+  written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
+  them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod
+  written for 0.9 loads unchanged.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
+- **`splice harness` lists the other coding harnesses that run on the gateway.** OpenCode, Pi and Codex CLI: whether
+  each is installed, the API it speaks, where its own config lives, how that config names the gateway, and what is
+  known not to work. `--json` for a script. It only reads. See docs/wiki/coding-harnesses.md.
 - **A call can name the exact weights it needs.** On a provider with `model_stamp = true`, an answer that does not prove
   the digest in `X-Torad-Requested-Model-SHA256` is withheld as `model_mismatch` or `model_unknown`. Off by default.
 - **The gateway answers OpenAI Responses clients.** `POST /gateway/v1/responses` sends a Responses request to the

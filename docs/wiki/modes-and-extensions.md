@@ -501,7 +501,9 @@ A TypeScript mod (Mods v2) is a folder you install with `splice mod install`. Sp
   tools/<name>.json, .md    optional: a tool's input schema and description (and <name>.meta.json for its _meta)
 ```
 
-`name` is `[a-z][a-z0-9]*`, at most 40 characters; `version` is a semantic version. `capabilities` (`watch-sessions`, `watch-turns`, `change-launch`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`) is shown to you at install as a description of what the mod says it does; it is not a wall, and splice serves a mod every event it registers for.
+`name` is `[a-z][a-z0-9]*`, at most 40 characters; `version` is a semantic version. `capabilities` (`watch-sessions`, `watch-turns`, `change-launch`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`, `read-bodies`, `splice-tools`, `use-secrets`) is shown to you at install as a description of what the mod says it does; it is not a wall, and splice serves a mod every event it registers for.
+
+`mod.json` may also set limits for each event (`hooks`), settings for each tool (an object in `tools`) and the settings an administrator fills (`config`). splice checks them at install and lists them in the console and `GET /api/mods`. It does not act on them yet, and says so when such a mod loads. [mods/README.md](../../mods/README.md#tool-hook-and-config-settings) has every field.
 
 ### Install and manage a mod
 

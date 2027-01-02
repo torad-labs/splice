@@ -17,8 +17,28 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class DaemonClientTest {
+
+    @Test
+    fun `restart reads both bound ports when the daemon answers after the liveness window`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = CompletableFuture.delayedExecutor(750, TimeUnit.MILLISECONDS)
+        server.createContext("/api/heads") { exchange ->
+            val bytes = """{"heads":[{"port":3097},{"port":3098}]}""".toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val ports = DaemonProbe.headPorts(server.address.port, "synthetic-key")
+            assertEquals(Reading.Answered(listOf(3097, 3098)), ports)
+        } finally {
+            server.stop(0)
+        }
+    }
 
     @Test
     fun `offline reads use the selected environment without creating a topology`(@TempDir tmp: Path) {

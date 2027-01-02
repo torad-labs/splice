@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- **A call can name the exact weights it needs.** On a provider with `model_stamp = true`, an answer that does not prove
+  the digest in `X-Torad-Requested-Model-SHA256` is withheld as `model_mismatch` or `model_unknown`. Off by default.
 - **A message to a sleeping Project thread no longer waits for Claude Desktop to be opened.** With Desktop closed, the
   signed phone command in the Project mod (`desktoppeers.jar`) starts the thread's own session in a seatd seat for one
   turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.

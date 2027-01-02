@@ -30,7 +30,8 @@ internal class TearAwareEvents(
 ) {
     /** What reads the weights one attempt of [drive] reports, or null where its provider's servers report none. */
     fun stamps(drive: TurnDrive): StampWatch? =
-        StampWatch(StampRule(drive.meta.route.relay.modelPin), drive, log).takeIf { provider.stampsModel }
+        StampWatch(StampRule(drive.meta.route.relay.modelPin), drive) { log("[${provider.key}] $it") }
+            .takeIf { provider.stampsModel }
 
     /** The upstream SSE event flow with instrumentation + the G5 pre-frame tear: a transport tear BEFORE any
      *  client frame must reach the reissue machinery in UpstreamClient. The translators swallow IOException into the

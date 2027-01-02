@@ -27,6 +27,8 @@ import splice.core.server.OutwardHeaders
 import splice.core.server.OutwardServer
 import splice.core.server.OutwardWay
 import splice.core.topology.SHARE_NODE_TOKEN
+import splice.core.wire.HttpStatus
+import splice.core.wire.REQUESTED_MODEL_HEADER
 import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.record.DesktopRecords
 import splice.http.CappedBodies
@@ -50,6 +52,8 @@ public class RemoteDoorRelay(
         if (!caller.presents(presented)) return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, NO_DOOR_KEY)
         caller.closed()?.let { return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, it) }
         val remote = records.get().remoteDoor ?: return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, NOT_REMOTE)
+        // The other machine's splice may be too old to check the weights, and nothing here could tell.
+        if (REQUESTED_MODEL_HEADER in headers) return caller.voice.refuse(call, HttpStatus.BAD_REQUEST, NO_PIN)
         if (app.app(headers[APP_MODE_HEADER])) caller.appSeen(headers[CONFIG_REVISION_HEADER])
         val body = if (call.request.httpMethod == HttpMethod.Post) {
             // Knob defaults, as a provider reads a body under them: the other machine applies its own limits too.
@@ -79,6 +83,8 @@ private class OneDoor(private val door: OutwardServer) : OutwardWay {
 
 /** Where the relay to another machine's door is answered on the control port. */
 public const val REMOTE_DOOR_PATH: String = "/remote-door"
+
+private const val NO_PIN = "another machine's door cannot be asked for an answer by named weights"
 
 // What the relay says while Claude (Splice) is on this machine's own door.
 private const val NOT_REMOTE = "Claude (Splice) is on this machine's own door, not another machine's; " +

@@ -192,6 +192,27 @@ keepalive_seconds = 10
   when it asked. The models are the command's provider's rows of the catalog the door serves, by the IDs a
   completion sends on (Dec 15, 2026; before, the route relayed the provider server's own list).
 
+#### Named weights
+
+Two servers can offer one model name with different weights. A call that needs one exact set sends
+`X-Torad-Requested-Model-SHA256`: the SHA-256 of its ModelRef, once, as 64 lowercase hex digits. The provider has to
+set `model_stamp = true`, which says that its servers put the training platform's `stamp` in every answer: on the top
+level of a JSON answer, or in a stream's first event with data.
+
+- The model name still picks the server. The digest goes to it unchanged in the same header.
+- `X-Torad-Served-Model-SHA256` on the answer is the digest the stamp reports, or `unknown`. The name, the request, the
+  server's own headers and earlier answers never fill it in.
+- Nothing of the answer, no status and no keepalive, goes out before its stamp is read. Other weights are a 502
+  `model_mismatch`. A missing, null, malformed or repeated stamp is a 502 `model_unknown`. A stream that changes its
+  word later ends with an error event.
+- A malformed or repeated header, or a provider without `model_stamp`, is a 400 and nothing is sent. So is
+  `count_tokens`, which splice answers itself.
+- A named turn on the Messages route never moves to another model, and no kept answer is replayed for it. Its error line
+  ends with the code in brackets, since an Anthropic error has no field for one. A refusal by the server keeps the
+  status that route gives it without a named digest.
+- A match says that the server reported the digest. It does not say that the run was live or that the attestation holds:
+  the stamp goes on unchanged on the Chat route for the caller to check.
+
 To serve native Chat without a head, name the OpenAI Chat provider itself:
 
 ```toml

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.ErrorType
 import splice.core.util.LocalTimeText
+import splice.core.wire.Unproven
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -229,7 +230,7 @@ private fun Random.spliceCause(now: Instant, said: ProviderWords?): FailureCause
     2 -> FailureCause.Splice.Declined(decline(now))
     3 -> FailureCause.Splice.TurnBudgetSpent(pick(listOf(900_000L, 1_800_000L, 45_000L)), nextBoolean())
     4 -> FailureCause.Splice.HoldOutlasted(pick(Outlast.entries), providerCause(now, said), maybeReset(now))
-    else -> spliceStop(nextInt(4))
+    else -> spliceStop(nextInt(5))
 }
 
 /** A next stated reset, or none. */
@@ -241,6 +242,7 @@ private fun Random.spliceStop(which: Int): FailureCause.Splice = when (which) {
     0 -> FailureCause.Splice.CompactionUnfinished
     1 -> FailureCause.Splice.Stopped(pick(StoppedBy.entries))
     2 -> FailureCause.Splice.Protocol(pick(ProtocolFault.entries))
+    3 -> FailureCause.Splice.WeightsUnproven(pick(Unproven.entries))
     else -> FailureCause.Splice.Internal(nextBoolean(), nextBoolean())
 }
 
@@ -316,7 +318,7 @@ private fun resendableSplice(cause: FailureCause.Splice): Boolean = when (cause)
     is FailureCause.Splice.Declined -> cause.why == Decline.HeapBusy || cause.why == Decline.ReadTimeout
     is FailureCause.Splice.Stopped -> cause.by == StoppedBy.RESTART || cause.by == StoppedBy.HEAD_STOPPING
     is FailureCause.Splice.Protocol -> cause.fault == ProtocolFault.CODE_MODE_START
-    is FailureCause.Splice.NoLogin -> false
+    is FailureCause.Splice.NoLogin, is FailureCause.Splice.WeightsUnproven -> false
     is FailureCause.Splice.AtCapacity, is FailureCause.Splice.TurnBudgetSpent, is FailureCause.Splice.HoldOutlasted,
     FailureCause.Splice.CompactionUnfinished, is FailureCause.Splice.Internal,
     -> true

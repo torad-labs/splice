@@ -29,7 +29,7 @@ internal class StampWatch(private val rule: StampRule, private val drive: TurnDr
         if (!settled) return settle(ModelStamps.served(payload))
         if (rule.pin == null || withheld != null) return
         val again = ModelStamps.restated(payload) ?: return
-        withheld = rule.unproven(again)?.also { log("[${drive.meta.route.upstreamModel}] ${rule.line(again)}\n") }
+        withheld = rule.unproven(again)?.also { log("${rule.line(again)}\n") }
     }
 
     /** The stream ended. One that carried no event proved nothing. */
@@ -51,7 +51,7 @@ internal class StampWatch(private val rule: StampRule, private val drive: TurnDr
         withheld = rule.unproven(served)
         drive.recordServed(served)
         if (rule.pin == null) return
-        log("[${drive.meta.route.upstreamModel}] ${rule.line(served)}\n")
+        log("${rule.line(served)}\n")
         if (withheld == null) drive.channel.statusGate?.proved()
     }
 }

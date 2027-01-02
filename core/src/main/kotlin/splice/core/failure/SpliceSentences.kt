@@ -63,8 +63,8 @@ internal class SpliceSentences(private val spoken: Spoken) {
     /** The code stands in the line because an Anthropic error has no field for one. */
     private fun withheld(why: Unproven, head: String): Said = Said(
         when (why) {
-            Unproven.MISMATCH -> "${why.code}: $head answered with other weights than this request names"
-            Unproven.UNKNOWN -> "${why.code}: $head did not say which weights answered this request"
+            Unproven.MISMATCH -> "$head answered with other weights than this request names (${why.code})"
+            Unproven.UNKNOWN -> "$head did not say which weights answered this request (${why.code})"
         },
         next = Next.Then("The answer was withheld."),
     )

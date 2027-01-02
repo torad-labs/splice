@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.mods.ModNames
+import splice.mods.ModTools
 import splice.mods.install.ModRefusal
 import splice.mods.run.ModSurface
 
@@ -39,8 +40,9 @@ public class ModApp(private val mod: ModSurface) {
     /** Discovery and invocation use the same declared, answered tools for the caller's visibility. */
     public fun tools(caller: String): List<JsonObject> {
         if ("tool.call" !in mod.events) return emptyList()
-        val declared = (mod.manifest["tools"] as? JsonArray).orEmpty().toSet()
-        return mod.tools.filterIsInstance<JsonObject>().filter { it["name"] in declared && visible(it, caller) }
+        val declared = ModTools(mod.manifest).harness
+        return mod.tools.filterIsInstance<JsonObject>()
+            .filter { JsonScalars.strIfString(it["name"]) in declared && visible(it, caller) }
     }
 
     private fun visible(definition: JsonObject, caller: String): Boolean {

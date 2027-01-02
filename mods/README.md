@@ -133,7 +133,8 @@ administrator's alone.
   served too.
 - **Answered when asked:** `tool.call` for the mod's own tools, `sessions.list` (rows), `ui.render` (pages, rows' views
   and dynamic views) and `command.run`.
-- **Declarations in `mod.json`:** `tools`, `views`, `pages` and `commands`.
+- **Declarations in `mod.json`:** `tools`, `views`, `pages` and `commands`. Tools Splice answers, `hooks` and
+  `config` are checked and listed, and not acted on yet.
 - **The handle `$`:** `$.store`, `$.clock`, `$.log`, `$.sessions.list()`, `$.sessions.invalidate()` and
   `$.ui.respond()`.
 
@@ -310,7 +311,9 @@ import type { Register } from "<splice>/mods/contract/index.ts";
 | `version`, `description` | Shown to the person at install. |
 | `author`, `surfaces` | Optional. `surfaces` names the apps the mod adds to; absent means every app. |
 | `capabilities` | Optional. What the mod says it does, shown to the person at install, from the list below. It is a description, not a wall: Splice serves a mod the events it registers for whatever this list says. |
-| `tools` | Tool names. Each matches `[a-z][a-z0-9_]*` and contains no `__`, the rule a mode's tools follow. The model is offered the tool as `mcp__<mod>__<tool>`, and that whole name is at most 64 characters, so a 40-character mod name leaves 17 for the tool. Each tool has its files under `tools/`. |
+| `tools` | Tools, each a name or an object with settings ([below](#tool-hook-and-config-settings)). A name matches `[a-z][a-z0-9_]*` and contains no `__`, the rule a mode's tools follow. The model is offered the tool as `mcp__<mod>__<tool>`, and that whole name is at most 64 characters, so a 40-character mod name leaves 17 for the tool. Each tool has its files under `tools/`. |
+| `hooks` | Optional. Each event's limits, by event name ([below](#tool-hook-and-config-settings)). **Listed, not applied yet.** |
+| `config` | Optional. The settings the administrator fills, by name ([below](#tool-hook-and-config-settings)). **Listed, not read yet.** |
 | `pages` | `{ name, title }`: a page an app opens. `name` is 1–40 characters of `a–z`, `0–9` and `-`; `title` is shown before the mod answers. The mod draws it by answering `ui.render`. |
 | `commands` | `{ name, description }`: a command a person runs. `name` is 1–40 characters of `a–z`, `0–9` and `-`. The mod answers `command.run`. |
 | `views` | `{ uri, name, mimeType?, file? }`: a `ui://` view a tool's answer may return. `mimeType` defaults to `text/html;profile=mcp-app`. With `file`, the view is that static HTML, relative to the mod's root. Without it, the mod answers `ui.render` for that uri. |
@@ -330,6 +333,49 @@ The capabilities a mod may name, each shown to the person as one line:
 | `draw-ui` | draws pages, rows' views or tool views |
 | `run-commands` | answers commands a person runs |
 | `serve-http` | answers HTTP requests under its own path |
+| `read-bodies` | reads what a request or a response says, not only its metadata |
+| `splice-tools` | gives the model tools that Splice answers inside the turn |
+| `use-secrets` | reads secrets the administrator names in the mod's settings |
+
+### Tool, hook and config settings
+
+Splice checks these fields at install, names every wrong one in one answer, and shows them in `GET /api/mods` and the
+console. **This version does not act on them yet**: it runs no tool with `"answered_by": "splice"`, applies no hook
+setting and reads no `config` value. A mod that uses them is told so at load, in the install output and in
+`splice mod list`, and the rest of it works. [`contract/examples/support`](contract/examples/support/) uses every field.
+
+A tool is a name, or an object. `{ "name": "x" }` means the same as `"x"`: a tool the harness lists and calls on the
+mod's own MCP server. Both forms need the tool's files under `tools/`. With `"answered_by": "splice"` Splice will answer
+the tool inside the turn, and only such a tool takes the other fields:
+
+| tool field | value |
+|---|---|
+| `name` | The tool's name. |
+| `answered_by` | `"harness"` (the default) or `"splice"`. |
+| `shown` | `"named"` (the default) or `"unnamed"`: how the client is told the tool ran. |
+| `flow` | `"pause"` (the default) holds the turn until the tool answers, `"background"` lets it go on, `"return"` makes the result the end of the reply. |
+| `timeout_s` | Whole seconds, or `"cache"`: until just before the provider's cached copy of the conversation goes cold. |
+| `on_timeout` | `"fail"` (the default) tells the model, `"refuse"` refuses the turn, `"background"` delivers the result later. |
+| `keep_warm` | `true`, `false` or `{ before_s, max }`: keep the provider's cache warm while the tool holds the turn. |
+| `progress` | `true` or `false`: whether the tool reports progress. |
+| `worker` | What answers in place of code in the mod; see below. |
+
+`hooks` is an object keyed by event name. This is `mod.json`'s field; `hooks/hooks.json` still lists the modules.
+
+| hook field | value |
+|---|---|
+| `timeout_s` | Whole seconds a handler may take. |
+| `on_failure` | `"open"` goes on without the mod, `"closed"` refuses the turn. |
+| `order` | A whole number; lowest runs first. |
+| `worker` | What answers the event in place of code in the mod. |
+
+A `worker` is `{ "kind": "http", "url", "auth" }` or `{ "kind": "mcp", "server", "tool" }`. `url` may use
+`${config.<name>}`. `auth` is optional and is always `${config.<name>}` naming a `secret` setting, because a key written
+in a manifest would travel with the mod.
+
+`config` is an object keyed by setting name (1 to 40 characters of `a-z`, `0-9` and `_`, starting with a letter). Each
+setting has a `type` (`"string"`, `"number"`, `"boolean"` or `"secret"`) and may have a `description` and, unless it is a
+secret, a `default` of its type.
 
 ### Declared, never registered
 

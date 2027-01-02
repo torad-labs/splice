@@ -273,7 +273,20 @@ class Surfaces {
   readonly tools: ToolDefinition[];
 
   constructor(readonly manifest: ModManifest, private readonly files: ModFiles) {
-    this.tools = (manifest.tools ?? []).map(name => this.#tool(name));
+    this.tools = (manifest.tools ?? []).filter(tool => typeof tool === "string" || tool.answered_by !== "splice")
+      .map(tool => this.#tool(typeof tool === "string" ? tool : tool.name));
+  }
+
+  /** What the manifest asks for that this version checks and lists, and does not act on. */
+  get unserved(): string[] {
+    const { name, tools = [], hooks = {}, config = {} } = this.manifest;
+    const splice = tools.flatMap(tool => typeof tool !== "string" && tool.answered_by === "splice" ? [tool.name] : []);
+    const said = (names: string[], what: string) => names.length ? [`Mod ${name}: ${what}: ${names.join(", ")}.`] : [];
+    return [
+      ...said(splice, "tools Splice answers are listed and not run yet"),
+      ...said(Object.keys(hooks), "hook settings are listed and not applied yet"),
+      ...said(Object.keys(config), "settings are listed and not read yet"),
+    ];
   }
 
   #tool(name: string): ToolDefinition {
@@ -599,7 +612,7 @@ class Host {
       const notice = `Mod ${this.name}: turn handlers observe only; Register<"full"> is not served.`;
       const refused = [...hooks.refused];
       if (!this.#pipe.send({
-        type: "ready", events: hooks.events, observing: hooks.observing, notice, refused, declared_not_served: [],
+        type: "ready", events: hooks.events, observing: hooks.observing, notice, refused, declared_not_served: surfaces.unserved,
         version: Bun.version, tools: hooks.tools,
       })) throw new Error(`Mod ${this.name}: could not send declarations (256 KiB maximum).`);
       const lifecycle = { mod: this.name, version: manifest.version } satisfies ModLifecycle;

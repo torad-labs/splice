@@ -42,6 +42,7 @@ import splice.app.head.ServedProviderAssembly
 import splice.app.head.books.QuotaPollSeams
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.CredentialChanged
+import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.server.GatewayPeersWhenUp
@@ -84,6 +85,8 @@ import splice.mods.events.ModSecretSources
 import splice.oauth.codex.CodexRefresh
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.client.RemoteTrees
+import splice.share.server.JoinedProviders
+import splice.share.server.ServerLogins
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.compaction.SessionProject
 import splice.storage.config.MgmtKey
@@ -113,7 +116,8 @@ internal data class DaemonStartup(
 )
 
 public class Daemon internal constructor(
-    private val topology: Topology,
+    /** What splice.toml says, less the parts a start left out. */
+    topology: Topology,
     private val statePaths: StatePaths,
     private val log: LogSink = LogSink { System.err.print(it) },
     private val shutdownDaemon: ShutdownDaemon = ShutdownDaemon {},
@@ -126,11 +130,16 @@ public class Daemon internal constructor(
 ) {
     internal val adopted get() = startup.adopted
 
+    private val declared = startup.declared ?: topology
+
+    /** What this daemon runs: splice.toml's topology, and each gateway it joins as one more provider. */
+    private val running: Topology = JoinedProviders(ServerLogins(statePaths.serverLoginsDir)).with(topology)
+
     private fun modesFor(stores: ControlStores): DaemonModes? = startup.modeBoot?.let { boot ->
         DaemonModes(
             boot.fixed,
-            topology.modes,
-            topology.providers.keys.toList(),
+            running.modes,
+            running.providers.keys.toList(),
             statePaths.stateDir,
             stores.personMcpNames,
             boot.externalSources,
@@ -140,7 +149,7 @@ public class Daemon internal constructor(
     }
 
     /** `[server] drain_seconds` as booted, so [DaemonRun] scales its stop and handover deadlines to match (#885). */
-    internal val serverDrainSeconds: Int get() = topology.server.drainSeconds
+    internal val serverDrainSeconds: Int get() = running.server.drainSeconds
 
     internal val modes: DaemonModes? get() = controlPlane.modes
 
@@ -149,12 +158,11 @@ public class Daemon internal constructor(
     // [heads.<key>.overrides] rides the per-head layer: heads share ONE ConfigService (one JVM,
     // unlike the Node lineage's process-per-head), so without this a knob tuned for one upstream
     // hit all of them — e.g. kimi's 40-min upstreamTimeoutMs also gave codex a 40-min ceiling.
-    private val config = TopologyStatePaths(statePaths.envReader).settings(topology, statePaths)
+    private val config = TopologyStatePaths(statePaths.envReader).settings(running, statePaths)
         .also { it.observeSnapshots(splice.upstream.memory.JvmHeap.budget) }
     private val mgmtKey = MgmtKey(statePaths)
     private val clientVersions = ClientVersionTracker()
 
-    private val declared = startup.declared ?: topology
     private val snapshot = topologyPath?.let {
         TopologySnapshot(it, TopologyLoader.LoadedTopology(topology, topologyDigest, declared = declared))
     }
@@ -173,7 +181,7 @@ public class Daemon internal constructor(
      *  would agree with this one only by luck. Constructed once and handed to both [compactionTail]
      *  and [controlPlane], so there is no second instance to drift. */
     private val compactionInstructions =
-        CompactionInstructions(topology.compaction, topologyDir, log = log)
+        CompactionInstructions(running.compaction, topologyDir, log = log)
 
     /** V4-162: the context windows splice.toml declares, re-read while the daemon runs, and the
      *  version the control plane publishes as running. Hoisted above [controlPlane], which reports
@@ -195,11 +203,11 @@ public class Daemon internal constructor(
         },
         log,
         snapshot = snapshot,
-        bootOff = topology.off,
+        bootOff = running.off,
         compaction = compactionInstructions,
     )
 
-    private val poolCatalogKeys = BooksKeys(topology).poolCatalogKeys()
+    private val poolCatalogKeys = BooksKeys(running).poolCatalogKeys()
     private val controlPlane = ControlPlane(
         DaemonEnvironment(statePaths, config, mgmtKey, log),
         shutdownDaemon,
@@ -213,35 +221,35 @@ public class Daemon internal constructor(
             snapshot = snapshot,
             path = topologyPath,
             models = BootedModelSources(
-                ModelsWiring.declaredHeads(topology),
-                poolCatalogKeys.filterValues { topology.providers[it]?.discovery?.disabledByExclude != true },
+                ModelsWiring.declaredHeads(running),
+                poolCatalogKeys.filterValues { running.providers[it]?.discovery?.disabledByExclude != true },
             ),
             running = topologyWindows,
-            alertCommand = topology.daemon.alertCommand.orEmpty(),
-            reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
+            alertCommand = running.daemon.alertCommand.orEmpty(),
+            reservedPeerNames = running.daemon.reservedPeerNames.orEmpty().toSet(),
             launches = LaunchTopology(
-                topology.remote,
-                topology.harnessCatalog,
-                (startup.claudeLogins ?: ClaudeLoginLocations(statePaths)).read(topology),
-                clientScripts = topology.daemon.clientScripts != false,
+                running.remote,
+                running.harnessCatalog,
+                (startup.claudeLogins ?: ClaudeLoginLocations(statePaths)).read(running),
+                clientScripts = running.daemon.clientScripts != false,
             ),
-            extensions = DeclaredExtensions(topologyPath, topology.capabilities),
+            extensions = DeclaredExtensions(topologyPath, running.capabilities),
         ),
         refreshCall,
-        mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),
+        mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(running.daemon),
         clientVersions = clientVersions,
         compactionInstructions = compactionInstructions,
-        performanceHeads = BooksKeys(topology).read(),
+        performanceHeads = BooksKeys(running).read(),
         modeFactory = ControlModes(::modesFor),
-        modSecrets = ModSecretSources(statePaths.envReader, providers = topology.providers),
+        modSecrets = ModSecretSources(statePaths.envReader, providers = running.providers),
         rosterChanged = CredentialChanged { republishDesktop() },
     ).also {
         // `[server.probe]` and `[server.upstreams.<provider>]`: set before any head (and so any pool) is built.
         // Assigned rather than passed: every constructor between here and the pools is at its width ceiling.
         it.providerAssembly.upstreamPools.configure(
-            topology.server.probe,
+            running.server.probe,
             topologyDir,
-            topology.server.upstreams.keys,
+            running.server.upstreams.keys,
         )
     }
 
@@ -264,7 +272,7 @@ public class Daemon internal constructor(
     // The directory a relative `file =` / `system_prompt_file =` resolves against: the topology's
     // own directory, so a config kept beside its text files moves as one unit.
     private val launchSpecFactory = LaunchSpecFactory(
-        topology,
+        running,
         controlPlane.signInPlanner,
         mgmtKey,
         controlPlane.buildInputs,
@@ -281,7 +289,7 @@ public class Daemon internal constructor(
 
     /** Claude Desktop's Code tab (docs/specs/desktop-door.md): its door on the control port, and `splice desktop`. */
     private val desktop = DaemonDesktop(
-        topology,
+        running,
         statePaths,
         log,
         DesktopAppLibrary(
@@ -313,7 +321,7 @@ public class Daemon internal constructor(
         antigravity.refresh(controlPlane.probeScope)
     }
 
-    private val daemonStrip = topology.daemon.systemPromptStripFor(
+    private val daemonStrip = running.daemon.systemPromptStripFor(
         topologyDir,
         readFile = splice.core.prompt.SystemPromptFileRead { Files.readString(it) },
     )
@@ -325,7 +333,7 @@ public class Daemon internal constructor(
             log,
             compactionTail,
             clientVersions,
-            HeadPromptInputs(topologyDir, topology.projects, sessionProject, daemonStrip),
+            HeadPromptInputs(topologyDir, running.projects, sessionProject, daemonStrip),
             // V4-134: the control plane's publisher, so every head reports to the stores the console reads.
             console = controlPlane.console,
             adopted = adopted,
@@ -338,7 +346,7 @@ public class Daemon internal constructor(
             sentCredentials = controlPlane.sentCredentials,
             performance = performance,
             capabilities = HeadCapabilities(
-                topology.capabilities,
+                running.capabilities,
                 statePaths.headsDir,
                 controlPlane.gatherers,
                 HeadMcpServers(launchSpecFactory.headConfigDirs(), statePaths),
@@ -369,33 +377,35 @@ public class Daemon internal constructor(
         perfSources = controlPlane.perfRows,
         sessionFallbacks = controlPlane.sessionFallbacks,
         traceStores = startup.traceStores ?: splice.app.head.HeadTraceStores(statePaths),
-        keepsFiles = topology.off.isNotEmpty(),
+        keepsFiles = running.off.isNotEmpty(),
     )
 
     // #525 (Nov 13, 2026): the heads in splice.toml's order whatever order they were assembled in, and safe to read
     // while a later head is still being added, since a head now serves before the last one is assembled.
-    private val headOrder = topology.heads.keys.withIndex().associate { (index, key) -> key to index }
+    private val headOrder = running.heads.keys.withIndex().associate { (index, key) -> key to index }
     private val heads = ConcurrentSkipListMap<String, ManagedHead>(
         compareBy<String> { headOrder[it] ?: Int.MAX_VALUE }.thenBy { it },
     )
 
     /** Every provider in splice.toml, served by the gateway on its own, with no head (gateway-no-heads). */
     private val providers = ServedProviderAssembly(
-        topology,
+        running,
         buildInputs,
         managedHeadFactory,
         log,
         FollowedWindows { ctx, provider ->
+            // A joined gateway is no provider of splice.toml's: its windows are the ones it lists.
+            if (ctx.providerCfg.joined) return@FollowedWindows LiveRosterCatalog(ctx).attached()
             topologyWindows.attach(ctx, legacyKnobsGovern = false, servedAs = "$PROVIDER_LAYER_PREFIX$provider")
         },
     )
 
     /** The commands this machine runs on another machine's splice (`[remote.<command>]`). */
-    private val remoteCommands = DaemonRemotes(topology, statePaths.stateDir)
+    private val remoteCommands = DaemonRemotes(running, statePaths.stateDir)
 
     /** Server mode: a team's keys and the listener that answers them, when splice.toml has a `[server]`. */
     private val server = DaemonServer(
-        topology,
+        running,
         config,
         TurnKey(mgmtKey),
         log,
@@ -413,7 +423,7 @@ public class Daemon internal constructor(
         config,
         log,
         enabled = desktop.harnesses.boot(),
-        declared = topology.declaresProvider(ANTIGRAVITY_KEY),
+        declared = running.declaresProvider(ANTIGRAVITY_KEY),
         policies = controlPlane.modePolicies.desktop(),
         modes = controlPlane.modes?.let { modes ->
             val inputs = HarnessInputs(
@@ -434,8 +444,8 @@ public class Daemon internal constructor(
     private var retired = false
 
     private suspend fun startRosters(legacySolo: Set<String>) {
-        ClaudeAccountMigration(statePaths.stateDir, log).beforeDiscovery(topology)
-        ProviderHoldMigration(statePaths, log).beforePools(topology)
+        ClaudeAccountMigration(statePaths.stateDir, log).beforeDiscovery(running)
+        ProviderHoldMigration(statePaths, log).beforePools(running)
         val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
         controlPlane.modelRosters.resolve(rosterProviders)
         controlPlane.modelRosters.start(
@@ -464,16 +474,16 @@ public class Daemon internal constructor(
         // DR-80: the legacy single-head knobs may govern only the sole head of their kind — for
         // two-plus same-kind heads nothing was seeded, and the unconditional overwrite handed
         // every sibling the first head's (or the default) port/model/base.
-        val legacySolo = TopologyKnobLayer(topology).soleLegacyHeadKeys()
+        val legacySolo = TopologyKnobLayer(running).soleLegacyHeadKeys()
         // V4-260: a head removed from splice.toml leaves no compaction answers, code-mode state or
         // trace days behind; this start is the first moment it is known to be gone.
         // A command removed from Models is recorded as retired and keeps everything it wrote.
         val retiredHeads = RetiredHeads(statePaths.stateDir)
         // A command added back is no longer retired: its history joins it again, once.
-        retiredHeads.all().filter { it.key in topology.heads }.forEach { retiredHeads.rejoin(it.key) }
+        retiredHeads.all().filter { it.key in running.heads }.forEach { retiredHeads.rejoin(it.key) }
         val retired = retiredHeads.all().map { it.key }
         // The providers a gateway turn runs on keep their state under their own keys, which no head of that name held.
-        val traces = HeadKeptFiles(statePaths, log, keeps = topology.off.isNotEmpty()).ofRemovedHeads(topology, retired)
+        val traces = HeadKeptFiles(statePaths, log, keeps = running.off.isNotEmpty()).ofRemovedHeads(running, retired)
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
@@ -484,7 +494,7 @@ public class Daemon internal constructor(
         // that head's port; controlPlane.start below binds the control port, so it must run after.
         val failed = assembleHeads(controlPort, legacySolo, traces)
         headProbes.startRuntimeWatch(
-            topology,
+            running,
             controlPlane.probeScope,
             log,
             LocalWindowRefresh(controlPlane.buildInputs::refreshLocalModels),
@@ -512,7 +522,7 @@ public class Daemon internal constructor(
 
                 override fun reasons(): Map<String, String> = failed.toMap()
             },
-            headCount = topology.heads.size,
+            headCount = running.heads.size,
             probes = headProbes,
             sessions = sessions,
             services = ControlStart(adopted, startup.handOver, providers, remotes, server, desktop, startup.accounts),
@@ -542,7 +552,7 @@ public class Daemon internal constructor(
         controlPlane.probeScope.launch(ProcessDispatchers().io()) {
             controlPlane.ownMcp.publishChanges(DesktopRosterRefresh { desktop.publishAgain() }, initial = openingMods)
         }
-        if (topology.server.upstreams.isNotEmpty()) {
+        if (running.server.upstreams.isNotEmpty()) {
             controlPlane.probeScope.launch {
                 // Do not miss a change during open; the publisher always reads the current snapshot.
                 changes.dropWhile { it == openingRevision }.collect { desktop.republish() }
@@ -565,8 +575,8 @@ public class Daemon internal constructor(
     /** Every endpoint asked what it serves: each head's provider by head key, and each provider the gateway serves with
      *  no head by the key its books live under. */
     private fun rosterProviders(legacySolo: Set<String>): Map<String, ProviderConfig> =
-        topology.heads.mapNotNull { (key, head) ->
-            val declared = topology.providers[head.provider] ?: return@mapNotNull null
+        running.heads.mapNotNull { (key, head) ->
+            val declared = running.providers[head.provider] ?: return@mapNotNull null
             // The provider the head's turns dial, the legacy knob remap applied as its build applies it, so discovery
             // asks the endpoint the head will actually use.
             val effective = if (key in legacySolo) {
@@ -583,8 +593,8 @@ public class Daemon internal constructor(
             }
         }
 
-    private fun firstModels(): Set<String> = providers.firstModels() + topology.heads.mapNotNull { (key, head) ->
-        val provider = topology.providers[head.provider] ?: return@mapNotNull null
+    private fun firstModels(): Set<String> = providers.firstModels() + running.heads.mapNotNull { (key, head) ->
+        val provider = running.providers[head.provider] ?: return@mapNotNull null
         key.takeIf { head.servedOn(provider).selectsFirstModel }
     }
 
@@ -599,7 +609,7 @@ public class Daemon internal constructor(
     ): Map<String, String> {
         topologyWindows.assembling = true
         try {
-            return headBoot.assembleDaemonHeads(topology, statePaths, heads, log) { key, head, providerCfg ->
+            return headBoot.assembleDaemonHeads(running, statePaths, heads, log) { key, head, providerCfg ->
                 val legacy = key in legacySolo
                 val ctx = buildInputs.providerContext(key, head, providerCfg, legacyKnobsGovern = legacy)
                 // V4-162: attached before assembly, so every holder of the catalog (provider, launch spec,
@@ -699,7 +709,7 @@ public class Daemon internal constructor(
             // stderr to /dev/null.
             headProbes.closeStarts()
             val routes = heads.values.map { it.head } + providers.running()
-            val headBudgetMs = if (topology.server.drainSeconds > 0 && !retired) {
+            val headBudgetMs = if (running.server.drainSeconds > 0 && !retired) {
                 HEAD_STOP_BUDGET_MS
             } else {
                 (HEAD_STOP_BUDGET_MS - listenersMs).coerceAtLeast(0L)

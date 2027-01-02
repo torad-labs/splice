@@ -143,7 +143,7 @@ public class DesktopDoor(
     /** [asked], a request [caller] made on [call], sent to the provider the model it names picks: the way every
      *  turn of the door takes, whichever API its client spoke it in. */
     private suspend fun turn(call: ApplicationCall, caller: DoorCaller, asked: DoorRequest, counting: Boolean) {
-        val lineup = asked.lineup
+        val seen = asked.lineup
         val request = asked.request
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
         val headers = call.request.headers
@@ -159,8 +159,8 @@ public class DesktopDoor(
             subagent = intent.child,
         )
         caller.asked(ask)
-        val default = caller.default(lineup)
-        val route = routing.of(lineup, ask, default, caller.runsNamedModels, caller.owner)
+        val (lineup, found) = placed(seen, caller, ask)
+        val route = found
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
         val cli = if (intent.main) projects.session(headers, ask) else null
@@ -170,6 +170,23 @@ public class DesktopDoor(
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         if (intent.main) routing.remember(caller.owner, ask, route)
         toProvider.send(call, caller, route, resolved, counting, intent)
+    }
+
+    private fun routed(lineup: DesktopLineup, caller: DoorCaller, ask: DoorAsk): DoorRoute? =
+        routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels, caller.owner)
+
+    /** Where [ask] runs and the door it was found on: [seen], or the one the joined gateways' newer lists make. */
+    private suspend fun placed(seen: DesktopLineup, caller: DoorCaller, ask: DoorAsk): Pair<DesktopLineup, DoorRoute?> {
+        routed(seen, caller, ask)?.let { return seen to it }
+        val lineup = afterMiss(seen, ask)
+        return lineup to routed(lineup, caller, ask)
+    }
+
+    /** The door once the gateways this machine joined were asked again for the models they list, since [ask] names one
+     *  no list here holds; [seen] when that brought nothing new. */
+    private suspend fun afterMiss(seen: DesktopLineup, ask: DoorAsk): DesktopLineup {
+        if (seen.findDesktopOnly(ask.model) != null) return seen
+        return providers.afterMiss(seen) ?: seen
     }
 
     private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String?): Boolean {

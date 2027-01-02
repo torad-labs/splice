@@ -48,6 +48,7 @@ import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.DoorPoolModels
 import splice.desktop.catalog.GatewayModelPolicySource
 import splice.desktop.catalog.GatewayModelPolicyStore
+import splice.desktop.catalog.JoinedRosters
 import splice.desktop.catalog.LineupDrift
 import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
@@ -214,6 +215,7 @@ internal class DaemonDesktop(
             GatewayModelPolicySource(modelPolicies::get),
             pools,
             LineupDrift { _, _ -> drifted() },
+            JoinedRosters { rosters.resolveJoined() },
         )
         withContext(io) { harnesses.publish() }
         val door = "http://127.0.0.1:$controlPort$DOOR_PATH"

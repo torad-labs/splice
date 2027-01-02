@@ -77,7 +77,9 @@ public class SignInPlanner {
         // token gets the in-session path; one that cannot is told to run `<command> login` in a
         // terminal. Neither spawns anything, because a detached api-key login has no TTY.
         // (ONE PROVIDER AT A TIME applies to CAPTURE patterns — not to whether /login exists.)
-        val fix = "splice key set $env"
+        // A joined gateway (`[join.<name>]`) takes a new device key through the command that joined it.
+        val joined = providerCfg.baseUrl.removeSuffix("/door").takeIf { providerCfg.joined }
+        val fix = joined?.let { "splice join $it --key-stdin" } ?: "splice key set $env"
         return SignInPlan(command, label, tokenCapture = capture, credentialFix = fix)
     }
 }

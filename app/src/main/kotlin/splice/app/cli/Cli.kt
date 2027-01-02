@@ -79,7 +79,8 @@ private const val VERBS_USAGE =
         "  wire <head> [--last N] [--json]|peer <verb>|server <key|person> <verb>|\n" +
         "  share [on|off|status]|remote [add|remove]|desktop [on|off|rotate-key]|\n" +
         "  join <address> --key-stdin|claude [door]|harness [<name>]|\n" +
-        "  restart [--wait|--now] [--leave-out-broken]|console [<action>]|check-config [--fix]|\n" +
+        "  restart [--wait|--now] [--leave-out-broken]|console [<action>]|\n" +
+        "  check-config [--fix]|\n" +
         "  trace <provider> [--last N] [--session S] [--turn ID] [--json] [--purge]|\n" +
         "  login [--no-browser | <provider> [--label <name> [--discard]]]|\n" +
         "  key <set|list|unset>|rotate-key|logs [--provider <key>] [--tail N] [--follow]|\n" +

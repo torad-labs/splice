@@ -28,7 +28,12 @@ public data class DoorModel(
     public val full: QuotaFull? = null,
     /** Whether the provider found it on its endpoint's own list rather than splice.toml declaring it. */
     public val discovered: Boolean = false,
-)
+    /** What a joined gateway's model is listed as (JoinedNames); null for a provider of this machine's. */
+    public val listedAs: String? = null,
+) {
+    /** Whether the plain name was another provider's already, so this row is listed with `@<gateway>`. */
+    public val besideAnother: Boolean get() = listedAs != null && listedAs != upstream
+}
 
 /** A provider that is not in the door, and why, in words that say what to do about it. */
 public data class LeftOut(
@@ -210,6 +215,11 @@ public fun interface ProviderSelection {
     public operator fun invoke(provider: DoorProvider): Boolean
 }
 
+/** Asks each joined gateway for its model list again; false when they were asked moments ago. */
+public fun interface JoinedRosters {
+    public suspend fun askAgain(): Boolean
+}
+
 /** The door's providers, read from the [serving] providers at each use, and the model catalog [published] for them:
  *  built from the providers signed in at the daemon's start and again when a provider's credential changes
  *  ([publish]), never at a request. [aliases] reads an old selector as a provider's. [desktopOnly] are the providers
@@ -222,7 +232,15 @@ public class DesktopProviders(
     private val modelPolicy: GatewayModelPolicySource = GatewayModelPolicySource { GatewayModelPolicy() },
     private val poolModels: DoorPoolModels? = null,
     private val drifted: LineupDrift = LineupDrift { _, _ -> },
+    private val joinedRosters: JoinedRosters = JoinedRosters { false },
 ) {
+    /** The door after the joined gateways were asked again what they list, for a model [seen] does not serve; null when
+     *  none is joined or none was asked. */
+    public suspend fun afterMiss(seen: DesktopLineup): DesktopLineup? {
+        val joined = seen.providers.any { it.joined } || seen.leftOut.any { it.served.joined }
+        return if (joined && joinedRosters.askAgain()) lineup() else null
+    }
+
     /** Only a caller's allowed, configured provider can say that lack of model evidence is transient. */
     public fun waiting(
         lineup: DesktopLineup,
@@ -290,13 +308,14 @@ public class DesktopProviders(
             }
         }
         val desktop = desktopOnly()
-        return DesktopLineup(
+        val lineup = DesktopLineup(
             providers,
             models,
             leftOut,
             aliases,
             exclusive = DesktopOnly(desktop, desktop.flatMap(::modelsOf)),
         )
+        return if (providers.any { it.joined }) JoinedNames(lineup).settled() else lineup
     }
 
     private fun drift(signedIn: List<DoorProvider>, before: CatalogBaseline) {

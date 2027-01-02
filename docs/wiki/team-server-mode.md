@@ -1029,8 +1029,11 @@ splice join https://gateway.example:3443 --key-stdin
 Splice checks that the gateway answers and takes the key before it writes anything. Then `splice.toml` names the
 gateway's address in `[join.<name>]`, and the key is kept apart in an owner-only file. `splice join`,
 `splice status` and `splice doctor` say whether the gateway still answers and takes the key. `splice join --leave
-<name>` removes both; revoke the key here as well if the machine is gone. This build does not list the gateway's
-models on the joined machine yet. See
+<name>` removes both; revoke the key here as well if the machine is gone.
+
+The gateway's models are then in `/model` on that machine, under the names they have here. Where the machine has a
+provider of its own with the same model, its own keeps the name and this gateway's is `<model>@<name>`. Its sessions
+talk only to its own gateway, which holds the key. See
 [Join another machine's gateway](cli-reference.md#join-another-machines-gateway).
 
 | Exit | Meaning |

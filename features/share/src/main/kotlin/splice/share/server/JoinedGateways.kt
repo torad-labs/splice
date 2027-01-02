@@ -3,22 +3,28 @@
 // the same words by each.
 package splice.share.server
 
+import kotlinx.coroutines.asExecutor
 import splice.core.server.JoinedGatewayReading
 import splice.core.server.RemoteAnswer
 import splice.core.topology.Topology
-import splice.core.util.EnvReader
 import splice.upstream.codemode.ProcessDispatchers
+import java.util.concurrent.CompletableFuture
 
-public class JoinedGateways(env: EnvReader) {
-    private val logins = LaptopLogins(env).logins
-    private val profiles = ServerProfiles(ProcessDispatchers().io())
+public class JoinedGateways(private val logins: ServerLogins) {
+    private val io = ProcessDispatchers().io()
+    private val profiles = ServerProfiles(io)
 
-    /** Every gateway [topology] joins, asked now, in splice.toml's order. */
-    public fun readings(topology: Topology): List<JoinedGatewayReading> = topology.join.map { (name, join) ->
-        when (val read = profile(join.url)) {
-            is RemoteAnswer.Had -> JoinedGatewayReading(name, join.url, read.value, refusal = null)
-            is RemoteAnswer.Refused -> JoinedGatewayReading(name, join.url, person = null, refusal = read.why)
-        }
+    /** Every gateway [topology] joins, in splice.toml's order. They are asked side by side: a machine away from all
+     *  of them waits as long as for one. */
+    public fun readings(topology: Topology): List<JoinedGatewayReading> {
+        val side = io.asExecutor()
+        return topology.join.map { (name, join) -> CompletableFuture.supplyAsync({ reading(name, join.url) }, side) }
+            .map { it.join() }
+    }
+
+    private fun reading(name: String, url: String): JoinedGatewayReading = when (val read = profile(url)) {
+        is RemoteAnswer.Had -> JoinedGatewayReading(name, url, read.value, refusal = null)
+        is RemoteAnswer.Refused -> JoinedGatewayReading(name, url, person = null, refusal = read.why)
     }
 
     /** Whose key the gateway at [url] takes from this machine. */

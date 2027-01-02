@@ -26,7 +26,7 @@ internal class DoorModelAliases(
         val candidates = buildList {
             add(rawSelector)
             lineup.aliases.prefixesFor(model.provider.key).forEach { add(it + base) }
-            model.claude?.let { claude ->
+            model.claude?.takeUnless { model.provider.joined }?.let { claude ->
                 add("claude--$claude")
                 add("claude-anthropic--$claude")
                 add("claude-claude--$claude")

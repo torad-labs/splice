@@ -6,7 +6,11 @@
 - **`splice join <address> --key-stdin` joins the gateway on another of your machines** with the device key it issued.
   It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
   `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join
-  --leave <name>` undoes it. The gateway's models are not listed on the joined machine yet.
+  --leave <name>` undoes it.
+- **A joined gateway's models are in `/model` on this machine** under the names that gateway gives them. One this
+  machine serves itself keeps its name, and the joined one is listed as `<model>@<name>`. Sessions talk only to the
+  local gateway and never hold the key or the other machine's address. A gateway that is off or refuses the key is
+  named, with why, as a session starts.
 - **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
   written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
   them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod

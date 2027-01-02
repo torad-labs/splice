@@ -26,6 +26,7 @@ import splice.diagnostics.probe.LocalProbeInputs
 import splice.setup.capability.CapabilityLook
 import splice.setup.capability.CapabilityTools
 import splice.share.server.JoinedGateways
+import splice.share.server.ServerLogins
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.availability.CodeModeAvailability
 import splice.upstream.transport.JdkLocalHttp
@@ -67,7 +68,9 @@ internal object DoctorWiring {
                 CapabilityTools(CapabilityLook(env).read(topology, askSeatd = true)).readings()
             },
             codeModeHost = codeModeHost,
-            joined = JoinedGatewaysRead { topology, env -> JoinedGateways(env).readings(topology) },
+            joined = JoinedGatewaysRead { topology, env ->
+                JoinedGateways(ServerLogins(TopologyStatePaths(env).of(topology).serverLoginsDir)).readings(topology)
+            },
         ),
     )
 

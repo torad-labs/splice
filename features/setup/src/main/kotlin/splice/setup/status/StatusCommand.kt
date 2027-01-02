@@ -29,6 +29,7 @@ import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.probe.LocalRuntimeReach
 import splice.launch.install.InstallCommand
 import splice.share.server.JoinedGateways
+import splice.share.server.ServerLogins
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
 import splice.topology.HeldBack
@@ -110,10 +111,12 @@ internal class StatusCommand(
     internal fun clientVersionWarning(health: HealthView?): String? = health?.client?.versionWarning
 
     /** Each gateway this machine joined, asked now: one that is off or refuses the key is said with why. */
-    private fun joined(topology: Topology, envReader: EnvReader, palette: CliPalette) =
-        JoinedGateways(envReader).readings(topology).forEach {
+    private fun joined(topology: Topology, envReader: EnvReader, palette: CliPalette) {
+        val logins = ServerLogins(TopologyStatePaths(envReader).of(topology).serverLoginsDir)
+        JoinedGateways(logins).readings(topology).forEach {
             out.line("  " + palette.paint(if (it.refusal == null) palette.quiet else palette.strain, it.said()))
         }
+    }
 
     /** What the gateway serves is the daemon's to say: where it can't, status says so and [why] rather than reading
      *  splice.toml and credential files as if they were the answer. */

@@ -35,6 +35,8 @@ internal class ServedProviderRoute(
 
     override val booksKey: String get() = ctx.key
 
+    override val joined: Boolean get() = ctx.providerCfg.joined
+
     override val authKind: String? get() = ctx.providerCfg.auth.kind
 
     override val localRuntimeUrl: String? get() = ctx.providerCfg.takeIf { it.isLocal }?.baseUrl

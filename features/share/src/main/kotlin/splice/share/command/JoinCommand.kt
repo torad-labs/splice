@@ -104,7 +104,7 @@ public class JoinCommand(
         logins.signedIn(origin, device, accepted.signedIn())
         val until = holder.expiresAt?.let { ", until ${it.substringBefore('T')}" }.orEmpty()
         out.line("$GREEN✓$RESET joined $CYAN$name$RESET at $origin with ${holder.person}'s key ${holder.prefix}$until")
-        out.line("  this build checks the gateway in splice status and doctor; it does not list its models here yet")
+        out.line("  its models are in /model here; one this machine serves too is listed as <model>@$name")
         out.line("  leave it with: ${CYAN}splice join $LEAVE_FLAG $name$RESET")
         // A new key for a gateway already joined is read from its file, so nothing restarts for it.
         return if (plan.renewed || restart.followed(wanted)) VerbExit.DONE else VerbExit.REFUSED
@@ -161,7 +161,7 @@ public class JoinCommand(
             out.line("  on the gateway: ${CYAN}splice server key create --person <you> --device <this machine>$RESET")
             out.line("  then here: ${CYAN}splice join <address> --key-stdin$RESET")
         }
-        JoinedGateways(env).readings(topology).forEach { out.line("  ${it.said()}") }
+        JoinedGateways(logins).readings(topology).forEach { out.line("  ${it.said()}") }
         return VerbExit.DONE
     }
 

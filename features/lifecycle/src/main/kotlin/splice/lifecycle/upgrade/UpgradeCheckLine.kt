@@ -12,12 +12,20 @@ internal class UpgradeCheckLine(
     private val env: EnvReader,
     private val channel: AutoUpdateSettings,
 ) {
+    /** The release this machine is on. */
+    fun installed(): String = UpgradeLayout(env).installedVersion()
+
+    /** The newest published release, or null when it could not be read. */
+    fun latest(): String? = newest().latest
+
+    private fun newest(): UpgradeSnapshot = when (val checked = UpgradeChecks(env, settings = channel).check()) {
+        is UpgradeCheckOutcome.Done -> checked.snapshot
+    }
+
     /** One line saying what is installed and what is newest; false when the newest release could not be read. */
     fun answer(): Boolean {
-        val installed = UpgradeLayout(env).installedVersion()
-        val snapshot = when (val checked = UpgradeChecks(env, settings = channel).check()) {
-            is UpgradeCheckOutcome.Done -> checked.snapshot
-        }
+        val installed = installed()
+        val snapshot = newest()
         val latest = snapshot.latest
         if (latest == null) {
             output.line("splice upgrade --check: the newest release was not read (${snapshot.reason})")

@@ -7,6 +7,10 @@
   It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
   `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join
   --leave <name>` undoes it. The gateway's models are not listed on the joined machine yet.
+- **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
+  written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
+  them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod
+  written for 0.9 loads unchanged.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
@@ -27,6 +31,11 @@
   turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.
   It runs without Desktop's own tools and approves nothing. A caller asks for this with `--seat`; see
   tools/cowork/README.md.
+
+- **An upgrade says what it changed on the machine and keeps a report.** Once the new release serves, `splice upgrade`
+  prints each change, each finding in `splice.toml` it left to you, and where the report is kept;
+  `splice upgrade --report` prints it again. `splice upgrade --check` prints the same as a plan before anything
+  changes. Both take `--json`. The upgrade moves nothing in `splice.toml` by itself yet.
 
 ### Removed
 - **Share mode is removed.** `splice share` is gone, and a machine no longer answers another machine by its address:

@@ -15,7 +15,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice uninstall` | Unlink `splice` and every old command an earlier release linked (also retires systemd units, Splice's `/login`, managed plugin files, and Desktop 3P config; leaves jar, `splice.toml`, and state). |
 | `splice check-config [--fix]` | Run boot validation against `splice.toml` without starting the daemon (`--fix` opens an interactive fix session). |
 | `splice restart [--wait\|--now]` | Restart daemon (under systemd, hands over active streams with zero-cut drain; `--wait` waits for compactions; `--now` skips compaction waits). |
-| `splice upgrade [--check\|--to vX.Y.Z\|--rollback] [--wait\|--now]` | Check for, install, or roll back a release and run post-upgrade aftercare. |
+| `splice upgrade [--check\|--report\|--to vX.Y.Z\|--rollback] [--wait\|--now]` | Check for, install, or roll back a release and run post-upgrade aftercare. `--check` also prints what upgrading would change; `--report` prints what the last upgrade changed. Both take `--json`. |
 | `splice plugin install [--dir <path>]` | Offline. Install/refresh the bundled Splice Claude Code plugin (`~/.claude/skills/splice`) and standalone skills (`~/.agents/skills/{splice,splice-peer,splice-mods,splice-desktop-policy}`). |
 | `splice plugin uninstall [--dir <path>]` | Offline. Remove Splice-managed plugin and skill files (never touches user-authored files). |
 | `splice plugin status` / `splice plugin show [skill]` | Offline. Show install status or print a bundled skill (`splice`, `splice-peer`, `splice-mods`, `splice-desktop-policy`). |

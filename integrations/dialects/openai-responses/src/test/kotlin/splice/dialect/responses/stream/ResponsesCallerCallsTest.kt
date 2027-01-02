@@ -76,7 +76,7 @@ class ResponsesCallerCallsTest {
 
     private suspend fun drive(events: List<JsonObject>): RecordingSink {
         val sink = RecordingSink()
-        val outcome = ResponsesCallerTranslator(ResponsesStreamTranslator(ctx())).driveTurn(events.asFlow(), sink)
+        val outcome = ResponsesStreamTranslator(ctx(), throughCaller = true).driveTurn(events.asFlow(), sink)
         assertTrue((outcome as TurnOutcome.Success).hasToolUse, "$outcome")
         return sink
     }

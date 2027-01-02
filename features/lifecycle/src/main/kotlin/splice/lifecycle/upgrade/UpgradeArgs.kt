@@ -70,7 +70,8 @@ internal class UpgradeArgParser(private val output: TerminalOutput) {
     }
 
     fun usage(): Int {
-        output.line("usage: splice upgrade [--to vX.Y.Z] [--wait] [--now] [--rollback] | splice upgrade --check")
+        output.line("usage: splice upgrade [--to vX.Y.Z] [--wait] [--now] [--rollback]")
+        output.line("       splice upgrade --check [--json] | splice upgrade --report [--json]")
         output.line("  " + UpgradeOption.entries.joinToString(" ") { "[${it.flag}]" })
         return 1
     }

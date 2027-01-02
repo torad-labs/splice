@@ -31,8 +31,9 @@ Full TypeScript declarations are bundled beside this file in [contract.ts](contr
 - `description`: shown at install.
 - `author`, `surfaces`: optional metadata.
 - `capabilities`: optional install-time disclosure list (shown to the user, **not** enforced as a permission wall):
-  `watch-sessions`, `change-launch`, `watch-turns`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`.
-- `tools`: tool names, `[a-z][a-z0-9_]*` with no `__`; the model is offered `mcp__<mod>__<tool>`, at most 64 characters. Each needs `tools/<name>.json` and `tools/<name>.md`.
+  `watch-sessions`, `change-launch`, `watch-turns`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`, `read-bodies`, `splice-tools`, `use-secrets`.
+- `tools`: tool names, `[a-z][a-z0-9_]*` with no `__`; the model is offered `mcp__<mod>__<tool>`, at most 64 characters. Each needs `tools/<name>.json` and `tools/<name>.md`. An entry may be an object: `{ name, answered_by: "harness" }` is the same as the name; `{ name, answered_by: "splice", shown, flow, timeout_s, on_timeout, keep_warm, progress, worker }` is **checked and listed, not run yet**.
+- `hooks` (by event: `{ timeout_s, on_failure, order, worker }`) and `config` (by setting: `{ type: "string" | "number" | "boolean" | "secret", description, default }`): **checked and listed, not acted on yet**. The types are in [contract.ts](contract.ts).
 - `pages` (`{ name, title }`), `commands` (`{ name, description }`), `views` (`{ uri, name, mimeType?, file? }`): served, and listed in `GET /api/mods` from the manifest without running the mod. A view's `mimeType` defaults to `text/html;profile=mcp-app`; with `file` it is that static HTML, without it the mod answers `ui.render` for the uri.
 
 ## 3. Served Events & Exact Payload Shapes

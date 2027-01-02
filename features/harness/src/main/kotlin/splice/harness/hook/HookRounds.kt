@@ -1,6 +1,8 @@
 // NEW: modes hooks Phase 2 (modes/README.md, "Hooks"): round-level interceptor for `response` and `on_stop` hooks.
 // Composes cleanly with an inner RoundInterceptor (AgentRounds) when both are active on a turn, and is attached ONLY
-// when the session has at least one `response` or `on_stop` hook (zero overhead otherwise).
+// when the session has at least one `response` or `on_stop` hook (zero overhead otherwise). Where splice answered calls
+// on the way, both hooks are told every round's blocks the client would be sent and none of those calls, and a continue
+// carries the calls and their results (docs/specs/harness.md, decision 12, Hooks around the answered calls).
 package splice.harness.hook
 
 import kotlinx.serialization.json.JsonObject
@@ -10,6 +12,8 @@ import splice.core.turn.TurnOutcome
 import splice.harness.agent.AgentAsk
 import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentWire
+import splice.harness.threads.AgentPass
+import splice.harness.threads.AgentRounds
 import splice.harness.threads.AgentTyped
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.RedirectableRoundPost
@@ -27,7 +31,7 @@ private const val MAX_ON_STOP_CONTINUES = 8
 internal class HookRounds(
     private val session: AgentSession,
     private val hooks: HookRuns,
-    private val inner: RoundInterceptor?,
+    private val inner: AgentRounds?,
     next: AgentAsk,
 ) : RoundInterceptor, RoundBodyInterceptor {
     private val wire = AgentWire()
@@ -49,7 +53,9 @@ internal class HookRounds(
 
     private suspend fun stepRound(state: LoopState, sink: WireSink, postRound: InterceptedRoundPost): Step {
         val buffer = HookBufferSink()
-        val posted = invokeInner(state.current, AgentTyped(buffer, buffer.message), postRound)
+        val typed = AgentTyped(buffer, buffer.message)
+        val pass = inner?.pass(state.current, typed, postRound, state.produced.toList())
+        val posted = pass?.result ?: postDirectly(postRound, state.current, typed)
         val outcome = (posted as? RoundResult.Outcome)?.outcome as? TurnOutcome.Success
         if (outcome == null) {
             buffer.replayInto(sink)
@@ -61,24 +67,25 @@ internal class HookRounds(
             buffer.replayInto(sink)
             return Step.Done(RoundResult.Outcome(finalOutcome))
         }
-        return applyDecision(decide(buffer.message.blocks(), state.continues), state, buffer, sink, finalOutcome)
+        val heard = Heard(buffer, pass)
+        return applyDecision(decide(heard, state.continues), state, heard, sink, finalOutcome)
     }
 
     private suspend fun applyDecision(
         decision: RoundDecision,
         state: LoopState,
-        buffer: HookBufferSink,
+        heard: Heard,
         sink: WireSink,
         outcome: TurnOutcome.Success,
     ): Step = when (decision) {
         is RoundDecision.Refuse -> Step.Done(refused(decision.mode, decision.reason))
         is RoundDecision.Continue -> {
             state.continues++
-            val nextBody = cont.build(state.current, state.produced, decision.blocks, decision.text)
+            val nextBody = cont.build(state.current, state.produced, heard.messages(decision.blocks), decision.text)
             if (nextBody != null) {
                 Step.Again(nextBody)
             } else {
-                buffer.replayInto(sink)
+                heard.buffer.replayInto(sink)
                 Step.Done(RoundResult.Outcome(outcome))
             }
         }
@@ -91,17 +98,10 @@ internal class HookRounds(
             Step.Done(RoundResult.Outcome(outcome))
         }
         RoundDecision.Pass -> {
-            buffer.replayInto(sink)
+            heard.buffer.replayInto(sink)
             Step.Done(RoundResult.Outcome(outcome))
         }
     }
-
-    private suspend fun invokeInner(body: RoundBody, sink: WireSink, postRound: InterceptedRoundPost): RoundResult =
-        when (inner) {
-            is RoundBodyInterceptor -> inner.intercept(body, sink, postRound)
-            null -> postDirectly(postRound, body, sink)
-            else -> inner.intercept(body.text, sink, postRound)
-        }
 
     private suspend fun postDirectly(post: InterceptedRoundPost, body: RoundBody, sink: WireSink): RoundResult =
         when (post) {
@@ -110,12 +110,14 @@ internal class HookRounds(
             else -> post(body.text)
         }
 
-    private suspend fun decide(blocks: List<JsonObject>, continues: Int): RoundDecision {
+    private suspend fun decide(heard: Heard, continues: Int): RoundDecision {
+        val blocks = heard.blocks
         val resp = hooks.phaseTwo.response(session, blocks)
         if (resp is HookRuns.ResponseDecision.Refused) return RoundDecision.Refuse(resp.mode, resp.reason)
         val rewritten = (resp as? HookRuns.ResponseDecision.Rewritten)?.body?.let(emit::blocksOf)
         val currentBlocks = rewritten ?: blocks
-        val stopDecision = if (currentBlocks.none(wire::isCall)) checkStop(currentBlocks, continues) else null
+        val stopped = !heard.limited && currentBlocks.none(wire::isCall)
+        val stopDecision = if (stopped) checkStop(currentBlocks, continues) else null
         return stopDecision ?: rewritten?.let(RoundDecision::Rewrite) ?: RoundDecision.Pass
     }
 
@@ -130,6 +132,19 @@ internal class HookRounds(
 
     private fun refused(mode: String, reason: String): RoundResult =
         RoundResult.Ended(TurnDeclined(FailureCause.Splice.Declined(Decline.ModeRefused(mode, reason))))
+
+    /** One pass as the hooks hear it: its writes held in [buffer], and what [pass] says of it where the turn's rounds
+     *  answer calls. */
+    private inner class Heard(val buffer: HookBufferSink, private val pass: AgentPass?) {
+        /** What the client would be sent. */
+        val blocks: List<JsonObject> = pass?.shown ?: buffer.message.blocks()
+
+        /** splice ended the turn at a limit: the model did not stop, and nothing continues it. */
+        val limited: Boolean get() = pass?.limited == true
+
+        fun messages(answer: List<JsonObject>): List<JsonObject> =
+            pass?.messages(answer) ?: listOf(wire.message(wire.assistant, answer))
+    }
 
     private data class LoopState(
         var current: RoundBody,

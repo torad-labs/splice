@@ -93,11 +93,16 @@ export interface ModManifest {
   /** What the mod says it does, shown to the person at install. Not a wall: Splice serves a mod the
    *  events it registers for whatever this list says. */
   readonly capabilities?: readonly Capability[];
-  /** Tool names, each `[a-z][a-z0-9_]*` with no `__`, read the way a mode's tools are read: the
+  /** Tools, each a name or an object (`ToolDeclaration`). A name is `[a-z][a-z0-9_]*` with no `__`, read the way a mode's tools are read: the
    *  model is offered `mcp__<mod>__<tool>`, at most 64 characters in all. Each has `tools/<name>.json` (input schema) and `tools/<name>.md` (description),
    *  and may have `tools/<name>.meta.json` (its `_meta`). Splice offers them to a session on the
    *  mod's own MCP server. */
-  readonly tools?: readonly string[];
+  readonly tools?: readonly (string | ToolDeclaration)[];
+  /** Each event's limits. Checked and listed; no event is run by them yet. */
+  readonly hooks?: { readonly [E in EventName]?: HookSettings };
+  /** The settings the administrator fills, by name: 1–40 characters of a–z, 0–9 and `_`, starting with a letter.
+   *  Checked and listed; no value is read yet. */
+  readonly config?: { readonly [name: string]: ConfigSetting };
   /** Pages an app opens. The mod answers `ui.render` with `slot: { kind: "page", page: name }`. */
   readonly pages?: readonly PageDeclaration[];
   /** Commands a person runs. The mod answers `command.run` with the command's name. */
@@ -194,7 +199,69 @@ export type Capability =
   | "add-rows" // adds or changes rows in the session list
   | "draw-ui" // draws pages, rows' views or tool views
   | "run-commands" // answers commands a person runs
-  | "serve-http"; // answers HTTP requests under its own path
+  | "serve-http" // answers HTTP requests under its own path
+  | "read-bodies" // reads what a request or a response says, not only its metadata
+  | "splice-tools" // gives the model tools that Splice answers inside the turn
+  | "use-secrets"; // reads secrets the administrator names in the mod's settings
+
+/** One event's limits. NOT ACTED ON yet: Splice checks and lists them. */
+export interface HookSettings {
+  /** Whole seconds a handler may take. */
+  readonly timeout_s?: number;
+  /** What happens to the turn when the handler fails or runs out of time: `open` goes on without the mod, `closed`
+   *  refuses the turn. */
+  readonly on_failure?: "open" | "closed";
+  /** A whole number. Mods run lowest first. */
+  readonly order?: number;
+  /** What answers the event in place of code in the mod. */
+  readonly worker?: ModWorker;
+}
+
+/** A tool with its settings. `{ "name": "x" }` means the same as `"x"`. */
+export type ToolDeclaration = HarnessToolDeclaration | SpliceToolDeclaration;
+
+/** A tool the harness lists and calls on the mod's own MCP server. */
+export interface HarnessToolDeclaration {
+  readonly name: string;
+  readonly answered_by?: "harness";
+}
+
+/** A tool Splice answers inside the turn. NOT RUN yet: Splice checks and lists it, and offers it to no model. */
+export interface SpliceToolDeclaration {
+  readonly name: string;
+  readonly answered_by: "splice";
+  /** How the client is told the tool ran: with its name (the default), or without it. */
+  readonly shown?: "named" | "unnamed";
+  /** `pause` (the default) holds the turn until the tool answers, `background` lets it go on, and `return` makes the
+   *  tool's result the end of the reply. */
+  readonly flow?: "pause" | "background" | "return";
+  /** Whole seconds, or `cache`: until just before the provider's cached copy of the conversation goes cold. */
+  readonly timeout_s?: number | "cache";
+  /** `fail` (the default) tells the model the tool ran out of time, `refuse` refuses the turn, and `background` lets
+   *  the turn go on and delivers the result later. */
+  readonly on_timeout?: "fail" | "refuse" | "background";
+  /** Keep the provider's cache warm while the tool holds the turn: nudge `before_s` seconds before it goes cold, at
+   *  most `max` times. */
+  readonly keep_warm?: boolean | { readonly before_s?: number; readonly max?: number };
+  /** Whether the tool reports progress while it runs. */
+  readonly progress?: boolean;
+  /** What answers the tool in place of code in the mod. */
+  readonly worker?: ModWorker;
+}
+
+/** A service that answers in place of code in the mod. `${config.<name>}` in `url` stands for a setting, and `auth`
+ *  is always one: the name of a `secret` setting, never a key written in the manifest. */
+export type ModWorker =
+  | { readonly kind: "http"; readonly url: string; readonly auth?: `\${config.${string}}` }
+  | { readonly kind: "mcp"; readonly server: string; readonly tool: string };
+
+/** A setting the administrator fills. One without a `default` has to be filled; a secret never has a default. */
+export type ConfigSetting = { readonly description?: string } & (
+  | { readonly type: "string"; readonly default?: string }
+  | { readonly type: "number"; readonly default?: number }
+  | { readonly type: "boolean"; readonly default?: boolean }
+  | { readonly type: "secret"; readonly default?: never }
+);
 
 export interface PageDeclaration {
   /** 1–40 characters of a–z, 0–9 and `-`. */

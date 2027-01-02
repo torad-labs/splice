@@ -372,6 +372,21 @@ agent's call.
   provider's, showed the tool in the script's manual and failed the script's call with
   `tools.<name> is not a function`; `harness-code-mode` holds the turn that answers it.
 
+- **Hooks around the answered calls.** A mode's `response` and `on_stop` hooks wrap the whole answer, every round of
+  it, and run once it has ended.
+  - *What they see.* The blocks the client would be sent, of every round in order: the text before an answered call,
+    then the answer's. A call splice answered, and its result, are not among them, also where it was made beside the
+    client's own. `on_stop`'s `text` is the text of all those blocks joined. A `rewrite` or a `replace` stands for
+    all of them. It is the same on every dialect.
+  - *When `on_stop` is asked.* When those blocks hold no call, which is a call of the client's, however many calls
+    splice answered on the way. A turn splice ended at a limit (decisions 14 and 15) is not asked: its model did not
+    stop, and a continue would ask the provider again past the limit. Its `response` hooks still run.
+  - *What a continue carries.* The request the pass began with, then the model's messages and the results of its calls
+    as the provider produced and was sent them, then the answer (as a `response` hook left it, if one rewrote it), then
+    the hook's text as the person's next message. Every later request of the turn holds the same messages, on every
+    dialect. The client is sent only the answer that ends the turn, and a later request of the session holds what the
+    client was sent and the calls of that last pass: an earlier pass is not put back.
+
 ### 13. The MCP worker
 
 `worker = { kind = "mcp", server = "<a server the MCP hub runs>", tool = "<its tool>" }` calls that tool through the

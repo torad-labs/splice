@@ -68,6 +68,7 @@ internal class ResponsesStreamTranslator(
     /** The client's stop strings (TurnRoute.stopSequences). Responses has no stop parameter, so the answer is cut
      *  at them here, on its way to the client. */
     private val stopSequences: List<String> = emptyList(),
+    private val throughCaller: Boolean = false,
 ) : StreamTranslator {
 
     private val bufferBudget = ResponsesBufferBudget()
@@ -139,7 +140,8 @@ internal class ResponsesStreamTranslator(
                 }
             },
         ) {
-            upstream
+            val events = if (throughCaller) ResponsesCallerCalls().translate(upstream, bufferBudget) else upstream
+            events
                 .takeWhile { bufferBudget.within(state, reasoningFold.pendingChars) }
                 .firstOrNull { evt ->
                     reducer.onEvent(evt, orderedSink)

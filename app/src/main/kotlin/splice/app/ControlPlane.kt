@@ -401,7 +401,13 @@ internal class ControlPlane(
         bound: ControlMcp,
         controlPort: Int,
     ): LiveConsoleWiring {
-        val wiring = ConsolePortsWiring(topology, modelRosters, statePaths.configBackupsDir, log)
+        val wiring = ConsolePortsWiring(
+            topology,
+            modelRosters,
+            statePaths.configBackupsDir,
+            log,
+            services.desktop?.commandLoginCatalog,
+        )
         val generic = services.accounts ?: wiring.accounts()
         return LiveConsoleWiring(
             mod = ModPortsWiring(installedMods, modRunner, modLaunches, modes?.projectCalls),

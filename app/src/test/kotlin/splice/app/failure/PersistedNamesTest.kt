@@ -137,9 +137,10 @@ class PersistedNamesTest {
     fun `a restart writes no cause`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatText("running"); hold(); chatEnd() })
-            val head = listeners.localChat()
+            val head = localChat()
             val stream = head.client.open()
             stream.awaitText("running")
+            // The daemon's restart: the runtime that carries the turn stops, and the next one opens (gap 6).
             head.restart()
             stream.finish()
 

@@ -9,6 +9,7 @@ import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginSessions
+import splice.core.model.DesktopRosterRefresh
 import splice.core.model.HeadDiscoveredModels
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -28,9 +29,12 @@ internal class ConsolePortsWiring(
     private val discovered: HeadDiscoveredModels,
     private val configBackups: Path,
     private val log: LogSink,
+    catalog: DesktopRosterRefresh?,
 ) {
+    private val loginFlow = ConsoleLoginFlow(ProviderLoginSpecs(), catalog)
+
     fun accounts() = ConsoleAccountsImpl(
-        LoginSessions(log = log, flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+        LoginSessions(log = log, flow = loginFlow),
         topologies = splice.auth.ConsoleAccountsTopology {
             topology.snapshot?.read() ?: splice.core.topology.Topology()
         },
@@ -59,7 +63,7 @@ internal class ConsolePortsWiring(
         return SetupPortsWiring(
             doctor = DoctorReport(DoctorWiring::consoleJson),
             doctorFixes = DoctorWiring.fixes(),
-            add = AddWiring.console(log),
+            add = AddWiring.console(log, loginFlow),
             topology = writer,
             wrapperBin = null,
             playground = playground,

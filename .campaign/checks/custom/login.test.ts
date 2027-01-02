@@ -82,11 +82,18 @@ describe("cp-login", () => {
 
   test("Sign in on the control plane runs the login command in the daemon and reports it as every sign-in does", async () => {
     cli.signOut();
+    const refresh = await s.api("/api/auth/acme/refresh", { method: "POST" });
+    expect((await refresh.json() as { ok: boolean }).ok).toBe(false);
     cli.loginTakes(3);
     const first = await start();
     expect(first.id).toBeTruthy();
     await until("the sign-in shows the address the command printed", async () => (await poll(first.id)).browser_url === SSO, 20_000);
     await until("the sign-in finishes", async () => (await poll(first.id)).state === "signed_in", 30_000);
+    // A completed console login must already be visible without launching a new session.
+    const response = await s.api("/api/models");
+    expect(response.status).toBe(200);
+    const catalog = (await response.json()) as { models?: { provider: string }[] };
+    expect((catalog.models ?? []).map((row) => row.provider)).toContain("acme");
     expect(cli.signedIn()).toBe(true);
     expect((await auth()).present).toBe(true);
   });

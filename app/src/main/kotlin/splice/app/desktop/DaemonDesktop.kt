@@ -281,6 +281,12 @@ internal class DaemonDesktop(
         opened = DesktopService(doorway, switch, lane, remote, lineups, records, steer)
     }
 
+    /** Command credentials live in memory. No login file change will publish them before the next list read.
+     *  Join any in-flight publication and recheck under its lock, without querying upstream model endpoints. */
+    val commandLoginCatalog = DesktopRosterRefresh {
+        failures.said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { republishIfDrifted() })
+    }
+
     suspend fun checkLogins() {
         val source = publication?.lineups ?: return
         failures.said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { source.check() })

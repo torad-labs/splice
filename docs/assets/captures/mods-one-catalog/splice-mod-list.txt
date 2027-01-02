@@ -1,9 +1,9 @@
 globalts 1.0.0: enabled; running; dropped events: 0; Bun 1.4.5
   Mod globalts: turn handlers observe only; Register<"full"> is not served.
   Runs as its own Bun process. Declared in <scratch home>/.splice/mods/globalts/.splice-mod/mod.json (mods folder).
-linked 1.0.0: enabled; Linked to <scratch home>/ts-0QJrvm; not hash-checked. It reads that folder at each start.; running; dropped events: 0; Bun 1.4.5
+linked 1.0.0: enabled; Linked to <scratch home>/ts-6YmNef; not hash-checked. It reads that folder at each start.; running; dropped events: 0; Bun 1.4.5
   Mod linked: turn handlers observe only; Register<"full"> is not served.
-  Runs as its own Bun process. Declared in <scratch home>/ts-0QJrvm/.splice-mod/mod.json (linked).
+  Runs as its own Bun process. Declared in <scratch home>/ts-6YmNef/.splice-mod/mod.json (linked).
 recorder 1.0.0: enabled; running; dropped events: 0; Bun 1.4.5
   Mod recorder: turn handlers observe only; Register<"full"> is not served.
   Runs as its own Bun process. Declared in <scratch home>/.splice/state/mods/installed/recorder/.splice-mod/mod.json (installed copy).

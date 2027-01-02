@@ -11,7 +11,13 @@
 - **The gateway answers OpenAI Responses clients.** `POST /gateway/v1/responses` sends a Responses request to the
   provider of the model it names and returns that provider's own answer, a stream or the whole response, for a
   ChatGPT sign-in and for OpenAI-compatible API providers. `GET /gateway/v1/models?client_version=` lists those
-  models in the shape Codex reads. Splice does not set Codex or the ChatGPT app up to use them yet.
+  models in the shape Codex reads. Splice does not set Codex up to use them yet.
+- **`splice launch chatgpt-desktop` opens the ChatGPT desktop app on the gateway, beside your own.** The app gets a
+  Codex home and a profile of its own under `chatgpt-splice`, a key of its own, and a `config.toml` that names the
+  local gateway, so its model picker lists the gateway's models. Your own ChatGPT app, `~/.codex` and your sign-in
+  are not read or changed. The launch says which app and Codex version it found, and says so when the app did not
+  open on the profile it was given. That copy runs with the app's own updater off: an app that updates itself
+  opens again as your own ChatGPT app. The app still updates when you run it yourself.
 - **A message to a sleeping Project thread no longer waits for Claude Desktop to be opened.** With Desktop closed, the
   signed phone command in the Project mod (`desktoppeers.jar`) starts the thread's own session in a seatd seat for one
   turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.

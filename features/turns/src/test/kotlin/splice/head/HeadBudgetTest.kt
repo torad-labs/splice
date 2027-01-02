@@ -1,4 +1,4 @@
-// NEW: V4-133 review — a REAL HeadServer serving REAL turns consults its budget before each one and
+// NEW: V4-133 review — a REAL GatewayHead serving REAL turns consults its budget before each one and
 // reports each served turn's spend after its perf row.
 //
 // The failing state the review named: `PUT /api/budgets {"budgets":[{"head":"h","daily_usd":0.01,
@@ -217,9 +217,8 @@ private class BudgetRig(root: Path, val budget: RecordingBudget) {
     private val mock = MockChatGptUpstream()
     private val perfFile = tmp.resolve("perf.jsonl")
     private val auth = BudgetRigAuth()
-    val head = HeadServer(
+    val head = GatewayHead(
         provider = provider(),
-        listenPort = 0,
         deps = headDeps(tmp = tmp).copy(quotaBundle = quotaFor(null, null, budget = budget)),
         voiceFacts = VoiceFacts(zone = ZoneId.of("America/Chicago")),
     )

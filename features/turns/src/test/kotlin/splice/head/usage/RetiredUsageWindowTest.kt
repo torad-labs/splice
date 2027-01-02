@@ -27,7 +27,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.MockChatGptUpstream
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
@@ -81,11 +81,10 @@ class RetiredUsageWindowTest {
         val clock = HeldClock()
         val mock = MockChatGptUpstream()
         val base = headDeps(tmp, gate = InflightGate(maxInflight = { 4 }, maxQueued = { 4 }))
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = object : Provider by responses(mock.baseUrl) {
                 override val finishesTurnsWhenRetired: Boolean get() = true
             },
-            listenPort = 0,
             deps = base.copy(stores = base.stores.copy(usageStore = UsageStore(usageFile, rateLimitFile, clock))),
         )
         val client = HttpClient(CIO) {

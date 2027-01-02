@@ -18,7 +18,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -130,7 +130,7 @@ class UnreadAnswerNotHeldTest {
         assertTrue(check(), "$failure: $lines")
     }
 
-    private fun head(tmp: Path, log: LogSink): HeadServer = HeadServer(
+    private fun head(tmp: Path, log: LogSink): GatewayHead = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "synthetic", label = "Synthetic"),
@@ -146,7 +146,6 @@ class UnreadAnswerNotHeldTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
-        listenPort = 0,
         deps = headDeps(tmp, log = log),
     )
 }

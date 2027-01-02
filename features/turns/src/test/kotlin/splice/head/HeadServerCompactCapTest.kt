@@ -1,4 +1,4 @@
-// The compact-turn watchdog budget, driven through the REAL production path — HeadServer over HTTP,
+// The compact-turn watchdog budget, driven through the REAL production path — GatewayHead over HTTP,
 // TurnDriveFactory wiring the budget, the idlepre mock acknowledging and then going silent — because
 // a direct test of WatchdogBudget.forCompact proves the arithmetic while nothing proves the factory
 // ever calls it (the shape of gap DR-7's acceptance wall exists to close).
@@ -93,9 +93,9 @@ class HeadServerCompactCapTest(@param:TempDir private val root: Path) {
         mock.stop()
     }
 
-    private fun head(watchdog: WatchdogBudget, log: LogSink): HeadServer {
+    private fun head(watchdog: WatchdogBudget, log: LogSink): GatewayHead {
         val tmp = Files.createDirectory(root.resolve("head-${built++}"))
-        return HeadServer(
+        return GatewayHead(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -108,7 +108,6 @@ class HeadServerCompactCapTest(@param:TempDir private val root: Path) {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

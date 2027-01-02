@@ -99,7 +99,8 @@ private const val GATEWAY_ERROR_PREFIX: String = "splice gateway: "
 internal const val CODEX_CLIENT_VERSION: String = "client_version"
 
 private const val NO_GATEWAY_KEY =
-    "this request's key is not one the Splice gateway holds: it takes the terminal's key and Claude Desktop's"
+    "this request's key is not one the Splice gateway holds: it takes the ChatGPT app's key, the terminal's and " +
+        "Claude Desktop's; `splice launch chatgpt-desktop` gives the app its own"
 
 private const val NO_RESPONSES_PROVIDER =
     "no signed-in provider takes OpenAI Responses requests; `splice status` lists the providers and their logins"

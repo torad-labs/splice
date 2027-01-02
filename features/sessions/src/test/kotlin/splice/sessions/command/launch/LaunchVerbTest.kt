@@ -88,7 +88,8 @@ class LaunchVerbTest {
             val out = mutableListOf<String>()
             val err = mutableListOf<String>()
             val verbs = SessionVerbs(EnvReader { vars[it] }, TerminalOutput(out::add), TerminalOutput(err::add))
-            val code = verbs.launch(words.toList()) { error("this test launches no Desktop") }
+            val none = DesktopBeside { error("this test launches no desktop app") }
+            val code = verbs.launch(words.toList(), DesktopApps(none, none))
             Ran(code, out, err)
         } finally {
             daemon.stop(0)

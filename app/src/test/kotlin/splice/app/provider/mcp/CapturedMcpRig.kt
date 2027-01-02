@@ -25,7 +25,7 @@ import splice.codemode.NativeCodeModeRuntime
 import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.headDeps
 import splice.provider.codex.CodexProvider
 import splice.storage.mcp.McpToolResultStore
@@ -49,7 +49,7 @@ internal class CapturedMcpRig(tmp: Path, store: McpToolResultStore) {
             log = { logs += it },
         ),
     )
-    private val head = HeadServer(provider(), 0, headDeps(tmp, log = { logs += it }))
+    private val head = GatewayHead(provider(), headDeps(tmp, log = { logs += it }))
     private val client = HttpClient(CIO) { engine { requestTimeout = TimeUnit.SECONDS.toMillis(60) } }
 
     suspend fun start() = head.start()

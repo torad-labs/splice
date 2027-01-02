@@ -289,6 +289,9 @@ public class StatePaths(
      *  `claude` is on (the choice `splice claude door` or `head` made, the model a session starts on, its window). */
     public val terminalKeyFile: Path = stateDir.resolve("terminal-key")
 
+    /** ChatGPT (Splice): the key the ChatGPT app opened by `splice launch chatgpt-desktop` presents, owner-only. */
+    public val chatgptKeyFile: Path = stateDir.resolve("chatgpt-key")
+
     public val claudeLaneFile: Path = stateDir.resolve("claude-lane.json")
 
     /** The Claude Desktop policy values the person set in the console (Settings, Desktop policy), owner-only: laid

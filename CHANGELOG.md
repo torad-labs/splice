@@ -32,6 +32,9 @@
   prints each change, each finding in `splice.toml` it left to you, and where the report is kept;
   `splice upgrade --report` prints it again. `splice upgrade --check` prints the same as a plan before anything
   changes. Both take `--json`. The upgrade moves nothing in `splice.toml` by itself yet.
+- **The installer can say what a release would change before you install it.**
+  `curl -fsSL https://splice.torad.ai/download/install.sh | bash -s -- --check` downloads and checks the release, asks
+  it for its plan on this machine, and installs nothing. Add `--json` for the plan as data.
 
 ### Removed
 - **Share mode is removed.** `splice share` is gone, and a machine no longer answers another machine by its address:

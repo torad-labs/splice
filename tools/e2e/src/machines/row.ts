@@ -123,7 +123,7 @@ function changed(before: Readonly<Record<string, string>>, after: Readonly<Recor
     after[name] === undefined ? [`${what} ${name} is gone`] : after[name] === sum ? [] : [`${what} ${name} changed`]);
 }
 
-/** The plan `--check --json` prints and the report `--report --json` prints have one shape: where it is kept, and each change with the line the person is shown for it. */
+/** The plan the new release's installer prints for `--check --json` and the report `--report --json` prints have one shape: where it is kept, and each change with the line the person is shown for it. */
 interface Report {
   readonly path?: string;
   readonly changes: readonly { readonly says?: string }[];
@@ -162,7 +162,10 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
 
   scene.during("look at the machine before the upgrade");
   const before = await inventory(machine);
-  const planned = await scene.person(machine, `${base(mount)} splice upgrade --check --json`);
+  // The release that is installed cannot print the plan of one it has never seen, so the plan is asked of the new
+  // release, the way a person can before upgrading: its installer with --check, which installs nothing.
+  const planned = await scene.person(machine, `curl -fsSL http://127.0.0.1:${RELEASES}/${mount}/install.sh | ${base(mount)} bash -s -- --check --json`, { timeoutS: 900 });
+  const untouched = await inventory(machine);
 
   scene.during("upgrade");
   const upgraded = await scene.person(machine, `${base(mount)} splice upgrade --to v${to.version}`, { timeoutS: 900 });
@@ -196,7 +199,9 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
   const plan = reportOf(planned.out);
   const report = reportOf(reported.out);
   scene.check("plan-and-report", [
-    ...(planned.code === 0 && plan !== undefined ? [] : [`--check --json gave no plan (exit ${planned.code})`]),
+    ...(planned.code === 0 && plan !== undefined ? [] : [`the installer's --check --json gave no plan (exit ${planned.code})`]),
+    ...(untouched.cli === before.cli && untouched.daemon === before.daemon && untouched.config.sha256 === before.config.sha256 ? [] : ["asking for the plan changed the machine"]),
+    ...missing(before.commands, untouched.commands, "command"), ...missing(untouched.commands, before.commands, "new command"),
     ...(reported.code === 0 && report !== undefined ? [] : [`--report --json gave no report (exit ${reported.code})`]),
     ...(plan !== undefined && report !== undefined && JSON.stringify(plan.changes) !== JSON.stringify(report.changes) ? ["the report differs from the plan"] : []),
   ]);

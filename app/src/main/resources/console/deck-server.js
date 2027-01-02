@@ -314,7 +314,7 @@
       const acts = h('div', 'srv-actions');
       const startBtn = h('button', 'btn primary press', busy ? 'Starting…' : 'Start Server');
       startBtn.type = 'button';
-      startBtn.disabled = busy || !!st.share_conflict;
+      startBtn.disabled = busy;
       startBtn.addEventListener('click', startServerNow);
       acts.append(startBtn);
       top.append(acts);
@@ -339,24 +339,17 @@
     const st = state.status || {};
     const grid = h('div', 'srv-ready-grid');
 
-    // Card 1: Share conflict check
-    const shareCard = h('section', 'srv-ready-card');
-    const shareHead = h('div', 'srv-ready-title');
-    shareHead.append(Deck.lamp(st.share_conflict ? 'stalled' : 'ready'), h('span', '', 'Share mode check'));
-    shareCard.append(shareHead);
-    if (st.share_conflict) {
-      const p = h('p', 'srv-ready-body');
-      p.append('LAN share mode (', h('code', '', '[share]'), ') is enabled. Share mode answers anyone on the LAN, while Team Server Mode requires personal keys. Run ', h('code', '', 'splice share off'), ' before starting.');
-      shareCard.append(p);
-    } else {
-      const p = h('p', 'srv-ready-body', 'LAN share is off — no listener conflict. This daemon can bind a Team Server Mode listener.');
-      shareCard.append(p);
-    }
+    // Card 1: the file the listener is read from
+    const configCard = h('section', 'srv-ready-card');
+    const configHead = h('div', 'srv-ready-title');
+    configHead.append(Deck.lamp(st.config_error ? 'stalled' : 'ready'), h('span', '', 'Configuration file'));
+    configCard.append(configHead);
+    configCard.append(h('p', 'srv-ready-body', 'The listener is read from splice.toml and admits callers by personal key only.'));
     if (st.config_path) {
-      shareCard.append(h('div', 'srv-row-sub', `Config: ${st.config_path}`));
-      if (st.config_error) shareCard.append(h('p', 'srv-ready-body', `splice.toml could not be read, so splice runs on what it read before: ${st.config_error}`));
+      configCard.append(h('div', 'srv-row-sub', `Config: ${st.config_path}`));
+      if (st.config_error) configCard.append(h('p', 'srv-ready-body', `splice.toml could not be read, so splice runs on what it read before: ${st.config_error}`));
     }
-    grid.append(shareCard);
+    grid.append(configCard);
 
     // Card 2: Eligible & ineligible providers/commands
     const elig = st.eligible_commands || [];
@@ -521,7 +514,7 @@
     const acts = h('div', 'srv-actions');
     const go = h('button', 'btn primary press', busy ? 'Configuring…' : 'Configure & Start Server');
     go.type = 'button';
-    go.disabled = busy || !!st.share_conflict;
+    go.disabled = busy;
     go.addEventListener('click', () => configureServer(true));
 
     const saveOnly = h('button', 'btn quiet press', 'Save config only');
@@ -533,7 +526,7 @@
     if (state.enabled) {
       const startOnly = h('button', 'btn press', 'Start Server');
       startOnly.type = 'button';
-      startOnly.disabled = busy || !!st.share_conflict;
+      startOnly.disabled = busy;
       startOnly.addEventListener('click', startServerNow);
       acts.append(startOnly);
     }

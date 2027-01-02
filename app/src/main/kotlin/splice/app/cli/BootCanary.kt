@@ -112,7 +112,6 @@ internal class BootCanary(
     private fun declaredPorts(topology: Topology): Set<Int> = buildSet {
         topology.daemon.controlPort?.let(::add)
         topology.heads.values.forEach { add(it.port) }
-        if (topology.share.enabled) add(topology.share.port)
         topology.server.address?.let { add(it.port) }
     }
 }

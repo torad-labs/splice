@@ -2,7 +2,7 @@
 //
 //   GET  /api/server/status     always 200 (even when server mode is off): config, readiness, eligible commands, state
 //   POST /api/server/configure  validates with ServerChecks, writes [server] atomically to splice.toml, starts live
-//   POST /api/server/start      starts the configured [server] live in-process (refuses share conflict / invalid config)
+//   POST /api/server/start      starts the configured [server] live in-process (refuses an invalid config)
 //   POST /api/server/stop       stops the running server mode live in-process
 package splice.app.control.server
 
@@ -95,7 +95,6 @@ internal class ServerLifecycleRoutes(
             loaded.readError != null ->
                 ServerLifecycleBodies.error(HttpStatusCode.InternalServerError, loaded.readError).send(call)
             off != null -> ServerLifecycleBodies.error(HttpStatusCode.UnprocessableEntity, off.text()).send(call)
-            topology.share.enabled -> ServerLifecycleBodies.shareConflict(SHARE_CONFLICT_MESSAGE).send(call)
             !topology.server.declared || topology.server.address == null ->
                 ServerLifecycleBodies.error(HttpStatusCode.BadRequest, NO_LISTEN_CONFIGURED).send(call)
             else -> runStart(call, topology)
@@ -168,7 +167,6 @@ internal class ServerLifecycleRoutes(
         running -> null
         readError != null -> readError
         topology.switchedOff(SERVER_SECTION) != null -> topology.switchedOff(SERVER_SECTION)?.text()
-        topology.share.enabled -> SHARE_CONFLICT_MESSAGE
         topology.server.declared -> absent?.takeIf(String::isNotBlank) ?: CONFIGURED_BUT_STOPPED
         else -> NOT_CONFIGURED_REASON
     }
@@ -185,6 +183,3 @@ private const val RESTART_TO_START = "restart splice to start team server mode"
 private const val CONFIGURED_BUT_STOPPED = "Team server mode is configured in splice.toml but currently stopped."
 private const val NOT_CONFIGURED_REASON =
     "Team server mode is not configured yet. Choose a listen address and one or more servable commands to start."
-private const val SHARE_CONFLICT_MESSAGE =
-    "[server] cannot run beside an enabled [share]: share mode answers anyone on the LAN and server mode answers " +
-        "only keys; turn sharing off (`splice share off`) first."

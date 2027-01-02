@@ -26,8 +26,8 @@ public class DaemonModes(
     private val stateDir: Path,
     /** The names of the person's own MCP servers; none where null. */
     private val theirs: McpNames? = null,
-    /** The names of modes loaded from external mod archives. */
-    private val externalNames: Set<String> = emptySet(),
+    /** The modes loaded from the archives `[[mods.jar]]` pins, by name, each with its archive. */
+    private val pinned: Map<String, Path> = emptyMap(),
     public val folder: FolderModes? = null,
     internal val projects: ProjectTools? = null,
 ) {
@@ -82,7 +82,10 @@ public class DaemonModes(
         mode.manifest.kind == ModeKind.MCP && theirs?.names()?.contains(mode.manifest.server) == true
 
     /** Whether [mode] was loaded from an external mod archive rather than built into splice. */
-    public fun isExternal(mode: FoundMode): Boolean = mode.name in externalNames || folder?.discovered(mode) == true
+    public fun isExternal(mode: FoundMode): Boolean = mode.name in pinned || folder?.discovered(mode) == true
+
+    /** The archive `[[mods.jar]]` pins [mode] in, or null when that is not where it came from. */
+    public fun pinnedArchive(mode: FoundMode): Path? = pinned[mode.name]
 
     public fun store(mode: String): ModeStore = stores.computeIfAbsent(mode) { FileModeStore(stateDir, it) }
 }

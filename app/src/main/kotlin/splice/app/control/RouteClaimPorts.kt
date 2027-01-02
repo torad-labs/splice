@@ -59,6 +59,7 @@ internal class RouteClaimPorts(codeMode: HeadCodeModeControls? = null) : Console
     override val desktop: splice.app.desktop.DaemonDesktop? = null
     override val gatewayBooks: GatewayBooksSource? = null
     override val modes: splice.modeshost.DaemonModes? = null
+    override val declaredExtensions: splice.modeshost.DeclaredExtensions? = null
     override val quotaReadFailures: QuotaReadFailureSource? = null
     override val sessionFallbacks: SessionFallbackStore? = null
     override val budgets: BudgetStore? = null

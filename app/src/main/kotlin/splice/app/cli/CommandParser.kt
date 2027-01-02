@@ -296,8 +296,6 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         splice.server.command.SERVER_USAGE,
         CommandFactory { a -> Command.Server(a.drop(1)) },
     ),
-    // Oct 24, 2026: LAN share (docs/specs/lan-share.md); each verb's own words are its command's to parse.
-    "share" to CommandRegistration(splice.share.command.SHARE_USAGE, CommandFactory { a -> Command.Share(a.drop(1)) }),
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md); its verbs are its command's to parse.
     "desktop" to CommandRegistration(
         splice.setup.desktop.DESKTOP_USAGE,

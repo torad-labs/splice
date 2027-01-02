@@ -109,16 +109,79 @@ export interface ModManifest {
 // App discovery uses the installed manifest, not a running hook.
 export const MOD_CATALOG_PATH = "/api/mods";
 
-/** `GET /api/mods`: the installed mods, including disabled and failed ones. */
+/**
+ * `GET /api/mods`: every extension this Splice has, whatever runs it. The installed TypeScript mods come first,
+ * disabled and failed ones included; after them the modes, a served project's archives and the capabilities of
+ * splice.toml. An app that shows mods alone keeps the entries whose `runtime` is `"ts"`.
+ */
 export interface ModCatalogResponse {
-  readonly mods: readonly ModCatalogEntry[];
+  readonly mods: readonly CatalogEntry[];
 }
 
-/** The app-facing fields of a catalog entry. The runner may also supply operational diagnostics. */
-export interface ModCatalogEntry extends ModManifest {
+export type CatalogEntry = ModCatalogEntry | ModeCatalogEntry | CapabilityCatalogEntry;
+
+/** How an extension runs: its own Bun process, inside the daemon (built in, or from a JAR), or a worker Splice calls. */
+export type ExtensionRuntime = "ts" | "builtin" | "jar" | "http" | "mcp";
+
+/** Where an extension is declared. `text` says it in one line; the other fields are its parts, where it has them. */
+export interface ExtensionDeclared {
+  readonly where: "installed" | "linked" | "mods-folder" | "project" | "splice.jar" | "splice.toml";
+  /** The manifest, archive or configuration file. */
+  readonly path?: string;
+  /** The table of splice.toml, e.g. `capabilities.ledger` or `mods.jar`. */
+  readonly table?: string;
+  /** The project folder whose sessions it serves. */
+  readonly project?: string;
+  readonly text: string;
+}
+
+/** What every entry says of itself, whatever kind of extension it is. */
+export interface ExtensionFields {
+  /** Unique in the list: the kind, a colon, and the name the kind knows it by. */
+  readonly id: string;
+  readonly extension: "mod" | "mode" | "capability";
+  readonly runtime: ExtensionRuntime;
+  /** Words that complete "Runs as …". */
+  readonly runs: string;
+  readonly declared: ExtensionDeclared;
+}
+
+/** The app-facing fields of a TypeScript mod's entry. The runner may also supply operational diagnostics. */
+export interface ModCatalogEntry extends ModManifest, ExtensionFields {
+  readonly extension: "mod";
   readonly runtime: "ts";
   readonly enabled: boolean;
   readonly state: "starting" | "running" | "restarting" | "stuck" | "failed" | "disabled";
+}
+
+/**
+ * A mode: tools and hooks that run inside the daemon. The entry is the mode's row of `GET /api/modes` with the shared
+ * fields added; only the fields an app needs to name it are declared here. `project` is present on an archive of a
+ * trusted project, which serves that project's sessions alone.
+ */
+export interface ModeCatalogEntry extends ExtensionFields {
+  readonly extension: "mode";
+  readonly runtime: "builtin" | "jar";
+  readonly name: string;
+  readonly display_name: string;
+  readonly summary: string;
+  readonly kind: "door" | "mcp";
+  readonly project?: string;
+}
+
+/** A capability of splice.toml: a worker Splice calls around a turn, or offers to the model as a tool. */
+export interface CapabilityCatalogEntry extends ExtensionFields {
+  readonly extension: "capability";
+  readonly runtime: "http" | "mcp" | "builtin";
+  readonly name: string;
+  /** Whether it is on for any provider. */
+  readonly enabled: boolean;
+  /** The providers it is on for. */
+  readonly heads: readonly string[];
+  readonly worker:
+    | { readonly kind: "http"; readonly url: string }
+    | { readonly kind: "mcp"; readonly server: string; readonly tool: string }
+    | { readonly kind: "builtin"; readonly name: string };
 }
 
 /** What a mod may say it does, each shown to the person at install as one line. */

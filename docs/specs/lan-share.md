@@ -1,5 +1,13 @@
 # LAN share: Claude Code on one machine, running on another machine's heads
 
+> **Status: share mode is removed.** These parts of this spec no longer exist: the listener on port 3097,
+> admission by source address or `Host`, the `splice share` command, the `[share]` setting, and the door and the peer
+> routes answered on the share listener. What remains is the client side: `[remote.<command>]` (`splice remote`) and
+> its address grammar. `[share]` in `splice.toml` is now a `check-config` finding. Another machine presents a key
+> to the [server listener](server-mode.md).
+
+## Historical record
+
 - Status: **superseded by `docs/specs/door-network.md` (2026-11-19).** A machine that shares now offers its door
   alone: the per-command share below is gone from the listener, and an address naming one command is refused with the
   door's add. The address grammar still loads, so files written before this change boot. What remains here is the

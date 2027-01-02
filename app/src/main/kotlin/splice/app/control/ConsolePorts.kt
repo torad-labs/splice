@@ -157,6 +157,9 @@ internal interface GatewayPorts {
     val modes: splice.modeshost.DaemonModes?
     val desktop: splice.app.desktop.DaemonDesktop?
     val serverMode: ServerModeSource?
+
+    /** What the booted splice.toml declares of extensions beside the modes: what GET /api/mods lists after them. */
+    val declaredExtensions: splice.modeshost.DeclaredExtensions?
 }
 
 internal data class GatewayPortsWiring(
@@ -165,6 +168,7 @@ internal data class GatewayPortsWiring(
     override val modes: splice.modeshost.DaemonModes?,
     override val desktop: splice.app.desktop.DaemonDesktop?,
     override val serverMode: ServerModeSource?,
+    override val declaredExtensions: splice.modeshost.DeclaredExtensions? = null,
 ) : GatewayPorts
 
 internal class LiveConsoleWiring(

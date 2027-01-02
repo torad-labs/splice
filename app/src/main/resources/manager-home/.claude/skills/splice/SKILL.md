@@ -96,10 +96,10 @@ answer to ask for. `splice <verb> --help` prints usage and runs nothing, though 
 An upgrade or rollback that exits 4 needs a decision. Show what would change and ask before using the named `--set-aside`, `--unchecked` or `--leave-out-broken` option.
 
 **Ask first, and wait for a yes.** Editing `splice.toml`, and running `splice restart`, `upgrade`, `install`,
-`uninstall`, `init`, `add`, `setup`, `sessions relaunch`, `share`, `remote`, bare
+`uninstall`, `init`, `add`, `setup`, `sessions relaunch`, `remote`, bare
 `console`, `trace` or `wire`. Anything that deletes, signs
-out, kills a process or spends money. `splice add`, `splice share` and `splice remote` write
-splice.toml themselves, and the last two restart the daemon. A
+out, kills a process or spends money. `splice add` and `splice remote` write
+splice.toml themselves, and `splice remote` restarts the daemon. A
 `splice console` tap, fill, select or key press that deletes, signs out, restarts, spends money, changes a
 setting or touches a running session: say what you will press and why first.
 

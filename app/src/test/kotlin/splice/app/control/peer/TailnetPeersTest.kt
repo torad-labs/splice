@@ -68,9 +68,6 @@ import splice.share.client.PeerDestinations
 import splice.share.client.RemotePeer
 import splice.share.client.TailnetPeerReply
 import splice.share.server.SharePeerAnswer
-import splice.share.server.TailnetIdentity
-import splice.share.server.TailscaleCommand
-import splice.share.server.TailscaleReply
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.nio.file.Files
@@ -113,7 +110,7 @@ private class OtherMachine(
     val posted = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
     private val listed = ConcurrentLinkedQueue(sessions)
     private val destinations =
-        PeerDestinations(TailnetIdentity(TailscaleCommand { TailscaleReply.Failed("no Tailscale here") }), "laptop")
+        PeerDestinations("laptop")
 
     override suspend fun destination(to: String): PeerDestination = destinations.route(to)
 

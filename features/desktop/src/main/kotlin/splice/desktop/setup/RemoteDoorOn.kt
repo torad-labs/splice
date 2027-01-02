@@ -115,4 +115,4 @@ private const val OWN_DOOR = "that address is this machine's own door; run `spli
 private const val SIGN_IN_THERE = "sign an account in there with `splice console`"
 
 // Where the models another machine's door serves are listed.
-private const val LISTED_THERE = "`splice share status` there lists the models it serves"
+private const val LISTED_THERE = "`splice models` there lists the models it serves"

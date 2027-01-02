@@ -1,5 +1,5 @@
-// NEW: LAN share (docs/specs/lan-share.md). What a sharing machine offers, as its `GET /` answers it: the commands
-// `splice share status` prints on the server, and `splice remote` checks an address against and lists on a node. A
+// NEW: LAN share (docs/specs/lan-share.md). What a machine that serves commands offers, as its `GET /` answers it: the
+// commands `splice remote` checks an address against and lists on a node. A
 // server-mode server (docs/specs/server-mode.md) offers the same to a key holder, so the ask carries this laptop's key
 // for it when `splice login` signed in there.
 package splice.share.server

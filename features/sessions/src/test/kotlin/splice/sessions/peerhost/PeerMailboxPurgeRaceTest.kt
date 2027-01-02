@@ -30,6 +30,7 @@ import splice.sessions.peer.store.PeerIoGuard
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.PeerHelpers
 import splice.sessions.peercontrol.PeerManagementRoutes
 import splice.sessions.peercontrol.PeerParts
@@ -37,7 +38,6 @@ import splice.sessions.peercontrol.PeerSendRate
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peercontrol.RunningHelper
-import splice.sessions.peercontrol.ShareTailnetSends
 import splice.sessions.peercontrol.TailnetPeerRows
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
@@ -73,7 +73,7 @@ class PeerMailboxPurgeRaceTest {
         }
         val services = PeerServices(helpers, mail)
         val parts = PeerParts(store, registry, null, PeerServiceSource { services }, LogSink {})
-        val rows = TailnetPeerRows(parts, ShareTailnetSends(parts))
+        val rows = TailnetPeerRows(parts, LocalPeerSends(parts))
         val manage = PeerManagementRoutes(parts, PeerSendRate(), PeerLimits(store), rows)
         application {
             routing {

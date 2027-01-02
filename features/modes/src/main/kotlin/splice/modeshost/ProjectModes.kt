@@ -51,6 +51,9 @@ public class ProjectModes(
     public fun store(root: Path, name: String): String =
         folders[projects.projectRoot(root)]?.project?.key(name) ?: name
 
+    /** The archive of [root]'s `.splice/mods` that [mode] was loaded from, or null when it is not one of [root]'s. */
+    public fun source(root: Path, mode: FoundMode): Path? = folders[root]?.modes?.source(mode)
+
     /** Every served project's modes, for routes no session names. */
     public fun served(): List<Pair<Path, FoundMode>> {
         val active = projects.active()

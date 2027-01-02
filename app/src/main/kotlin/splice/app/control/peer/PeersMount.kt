@@ -3,16 +3,17 @@
 // peer, behind that peer's own key (Door.PEER): they send under its name, and read and acknowledge its journal.
 // Nothing a request carries names the sender: it is the principal the key opened, and the socket its helper runs on.
 //
-// Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): the same routes, reached from the share
-// listener, take a message from a machine of this machine's Tailscale owner (TailnetPeerInbox), and a send to
-// `<peer>@<machine>` goes to that machine's share listener (PeerSendRoute, TailnetPeerSends).
+// Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): the same routes take a message from another
+// machine of this machine's owner (TailnetPeerInbox), and a send to `<peer>@<machine>` goes to that machine
+// (PeerSendRoute, TailnetPeerSends). Share mode carried both and is removed (Jan 2, 2027): no listener brings such a
+// message in, and the seam that sends one reaches no machine (LocalPeerSends).
 //
 // Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): the lists show the sessions on the owner's other
 // machines as if local (TailnetPeerRows), a plain name nothing here answers to is sent there, and `POST
 // /api/peers/locate` tells a shell's `splice peer send` where a plain name is.
 //
-// Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): the share listener's GET /peers also
-// lists this machine's plain Claude Code sessions (TailnetSessionRows), and such a session on another machine is sent
+// Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): the list another machine reads also
+// holds this machine's plain Claude Code sessions (TailnetSessionRows), and such a session on another machine is sent
 // to by its session id and shows its senders by their session names.
 //
 // Jan 2, 2027 (peers through the gateway): the same delivery, reached from the keyed listener for a device key
@@ -33,6 +34,7 @@ import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchCaller
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peercontrol.GatewayPeerInbox
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
 import splice.sessions.peercontrol.PEER_MCP_RELAY_ENDPOINT
 import splice.sessions.peercontrol.PEER_MCP_SESSION_ENDPOINT
@@ -48,7 +50,6 @@ import splice.sessions.peercontrol.PeerSelfRoutes
 import splice.sessions.peercontrol.PeerSendRate
 import splice.sessions.peercontrol.PeerSendRoute
 import splice.sessions.peercontrol.PeerWebhookRoutes
-import splice.sessions.peercontrol.ShareTailnetSends
 import splice.sessions.peercontrol.TailnetPeerInbox
 import splice.sessions.peercontrol.TailnetPeerSends
 import splice.sessions.peercontrol.TailnetStandIns
@@ -62,8 +63,8 @@ internal class PeersMount(
     val parts: PeerParts,
     private val guard: ControlGuard,
     policies: splice.control.mcp.McpPolicyLookup? = null,
-    /** Where a send to `<peer>@<machine>` goes: the other machine's share listener; tests name a stand-in. */
-    tailnet: TailnetPeerSends = ShareTailnetSends(parts),
+    /** Where a send to `<peer>@<machine>` goes: no machine in this build; tests name a stand-in for one. */
+    tailnet: TailnetPeerSends = LocalPeerSends(parts),
     desktopDiscovery: DesktopProjectChatDiscovery? = null,
 ) {
     private val rate = PeerSendRate()
@@ -82,7 +83,7 @@ internal class PeersMount(
     private val session = PeerMcpSession(parts.store, tools)
     private val relay = PeerMcpRelay(parts.store.root.parent, StdioMgmtKey(guard::mintKey))
 
-    /** Peer messaging as the share listener reaches it: messages from this machine's owner's other machines. */
+    /** Peer messaging as another machine of this machine's owner reaches it: its messages, delivered here. */
     val sharePeers: SharePeers get() = tailnetInbox
 
     /** Peer messaging as the gateway's keyed listener reaches it: messages a device key brought from another of the
@@ -90,7 +91,7 @@ internal class PeersMount(
     val gatewayPeers: GatewayPeers by lazy { GatewayPeerInbox(tailnetInbox, ShareMachine(parts.log).name()) }
 
     /** Starts keeping the stand-ins for the sessions on the owner's other machines, in the daemon's scope; nothing
-     *  with `[share]` off. */
+     *  while the services hold no places for them. */
     fun startStandIns() {
         val places = standInPlaces ?: return
         places.scope.launch { standIns.run(places) }

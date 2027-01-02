@@ -12,6 +12,8 @@ private const val SESSION_NOTICE = "No session.start is replayed; new sessions a
 
 /** Operator-facing words for the management answers. No installed code runs to print them. */
 internal class ModLines {
+    private val others = ExtensionLines()
+
     public fun install(row: JsonObject): String = buildString {
         val name = name(row)
         appendLine("Installed $name ${value(row, "version")}. ${value(row, "description")}")
@@ -33,11 +35,19 @@ internal class ModLines {
     public fun list(body: JsonObject): String = buildString {
         val rosterNote = value(body, "rosterError").takeIf(String::isNotBlank)
         if (rosterNote != null) appendLine("Warning: $rosterNote")
-        val mods = (body["mods"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        if (mods.isEmpty()) {
+        // One catalog: every kind of extension the daemon lists, each with how it runs and where it is declared.
+        val listed = (body["mods"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        if (listed.isEmpty()) {
             append("No mods installed. Use splice mod install <folder|tarball> to add one.")
         } else {
-            append(mods.joinToString("\n", transform = ::line))
+            append(
+                listed.joinToString("\n") { row ->
+                    (if (others.isMod(row)) line(row) else others.line(row)) + others.about(row)
+                },
+            )
+            if (listed.none(others::isMod)) {
+                append("\nNo TypeScript mods installed. Use splice mod install <folder|tarball> to add one.")
+            }
         }
         val dropped = value(body, MOD_HANDOVER_DROPPED).toLongOrNull() ?: 0
         if (dropped > 0) append("\nEvents dropped during daemon handover: $dropped.")

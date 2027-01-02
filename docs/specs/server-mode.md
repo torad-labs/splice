@@ -5,7 +5,8 @@
   shapes.
 - Overturns: the single-user boundary in `docs/specs/v0.4.0.md` (the "Preserve the single-user, loopback product
   boundary" item), which `docs/specs/lan-share.md` already moved for one person's own machines. Server mode serves
-  many people, each known by a key. Share mode stays what it is: one person, a private network, no identity.
+  many people, each known by a key. Share mode (one person, a private network, no identity) has since been removed;
+  this listener is now the only one another machine reaches.
   The README's "Single-user by design" note changes when the first server feature ships.
 
 ## The goal
@@ -48,8 +49,8 @@ the laptop's client can do:
 
 ## Decisions
 
-1. **Server and share are exclusive.** `check-config` refuses a config with `[server]` and an enabled `[share]`.
-   Share mode answers anyone on the LAN; server mode answers only keys. One daemon does one or the other.
+1. **Share mode is removed.** Server mode once refused to run beside an enabled `[share]`. `[share]` is now a
+   `check-config` finding that is left out, and `[server]` opens beside it. The listener answers only keys.
 2. **Only the commands listed in `[server] commands` are served**, and `check-config` refuses an unknown one.
 3. **A head that signs with a consumer subscription login (a Claude or ChatGPT plan) is not served to member keys.**
    Those plans' terms are for one person. `check-config` refuses such a command in `[server] commands`, naming the
@@ -88,7 +89,7 @@ admin_cidrs = ["192.0.2.0/24"]              # optional: empty preserves unrestri
 key_prefix = "spk_"                         # optional: only new keys use this mark
 ```
 
-- Routes on the listener: `GET /health` (open), `GET /` and `GET /<command>/launch` (as share mode serves them),
+- Routes on the listener: `GET /health` (open), `GET /` and `GET /<command>/launch` (as share mode served them),
   `ANY /<command>/v1/...` for turns, `/server/...` for the server's own API, and `/server/mod/<name>/...` for the
   modes splice.toml lets serve here ([Mode routes](#mode-routes)).
 - A key arrives as `x-api-key` or `Authorization: Bearer`. A missing, unknown, revoked or expired key is a 401

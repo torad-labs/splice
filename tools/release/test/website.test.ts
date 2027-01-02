@@ -292,9 +292,10 @@ describe("splice.torad.ai's website", () => {
   // Nov 1, 2026: one feature gets its own section, the ability to connect another computer to a running splice on
   // another computer, the way the Mac uses the subscriptions and heads of this computer after one setup command. Its band shows the machine with the logins
   // sharing its door, the one command the other machine runs (its Copy button copies that line alone), and the door
-  // every model rides on (docs/specs/door-network.md), and the header links to it. Every `splice share` and
-  // `splice remote` the page draws is a verb those commands take today, and every address it draws is on the port
-  // splice shares on.
+  // every model rides on (docs/specs/door-network.md), and the header links to it. Every `splice remote` the page
+  // draws is a verb that command takes today, and every address it draws is on the port splice shared on.
+  // Share mode is removed from the product, and `splice share` with it, so its verbs are no longer checked against a
+  // command: this band still draws them and is to be redrawn for a second machine that presents a key.
   test("a band shows another computer running on this one's door after one command", () => {
     const band = bands(page).get("share") ?? "";
     expect(band).toContain("data-reveal");
@@ -315,11 +316,9 @@ describe("splice.torad.ai's website", () => {
       const usage = [...literals.matchAll(/"([^"]*)"/g)].map((m) => m[1]!).join("");
       return usage.split(" | ").map((p) => p.trim().replace(/^\[|\]$/g, "").split(/\s+/)[0]!);
     };
-    const share = verbs("features/share/src/main/kotlin/splice/share/command/ShareCommand.kt", "SHARE_USAGE");
     const remote = verbs("features/share/src/main/kotlin/splice/share/command/RemoteCommand.kt", "REMOTE_USAGE");
     const all = words(page);
     const unknown = [
-      ...[...all.matchAll(/\bsplice share (\w+)/g)].map((m) => m[1]!).filter((v) => !share.includes(v)).map((v) => `splice share ${v}`),
       ...[...all.matchAll(/\bsplice remote (\w+)/g)].map((m) => m[1]!).filter((v) => !remote.includes(v)).map((v) => `splice remote ${v}`),
       ...[...all.matchAll(/\btower\.lan:(\d+)/g)].map((m) => m[1]!).filter((p) => p !== port).map((p) => `port ${p}`),
     ];

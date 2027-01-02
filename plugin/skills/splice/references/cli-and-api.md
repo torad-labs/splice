@@ -56,7 +56,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice mod install\|list\|enable\|disable\|remove ...` | Manage TypeScript Mods v2 on the running daemon (see `splice-mods`). |
 | `splice peer register\|list\|send\|inbox\|status\|prune\|revoke\|rotate\|limit\|webhook\|codex ...` | Manage peer messaging between sessions and Codex threads (see `splice-peer`). |
 | `splice server ...` | Manage Team Server Mode (people, keys, teams, usage ledger/export, backup, OTLP). |
-| `splice share [status\|on\|off]` / `splice remote [list\|add\|refresh\|set\|remove]` | LAN sharing and remote/team-server client commands. |
+| `splice remote [list\|add\|refresh\|set\|remove]` | Remote/team-server client commands. |
 
 ---
 
@@ -104,7 +104,7 @@ Never print `mgmt-key` in commands or output.
 | `GET /api/sessions` | Live and gone sessions (`GET /api/sessions?kind=all` returns normalized `{ rows }`). |
 | `GET /api/modes` | Loaded built-in and external JAR modes, tools, resources, hooks, `on`, `callers`, `server_taken`. |
 | `PUT /api/modes/<name>` | Toggle mode live (`{"on": true}` or `{"heads": {"<head>": false}}`; `null` clears). |
-| `GET /api/mods` | Installed TypeScript Mods v2 catalog, live state, `dropped`, `lastError`, `served`, `refused`. |
+| `GET /api/mods` | One catalog of every extension: installed TypeScript mods (live state, `dropped`, `lastError`, `served`, `refused`), then modes, served projects' archives and splice.toml capabilities. Every entry has `extension`, `runtime`, `runs` and `declared`. |
 | `GET /api/compact` | Compaction statistics. |
 | `GET /api/logs` · `GET /api/logs/<head>?tail=50` | Daemon log tail or head-filtered tail. |
 | `GET /api/doctor` | Live doctor checks (`POST /api/doctor/fix/<id>` applies a fix). |

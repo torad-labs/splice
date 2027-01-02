@@ -26,6 +26,9 @@
 // goes to the socket the message named, so a stand-in keeps its socket for as long as a message it carried is held
 // here: under another name when the lists show the session by another, and on no list while its machine does not list
 // it.
+//
+// Jan 2, 2027: share mode is removed, and with it what listed the sessions on another machine. Nothing hands this
+// build places for stand-ins, so none is kept; the code stays for whatever lists those sessions next.
 package splice.sessions.peercontrol
 
 import kotlinx.coroutines.CoroutineDispatcher

@@ -48,8 +48,8 @@ public data class Topology(
     val heads: Map<String, HeadConfig> = emptyMap(),
     /** V4-124: per-repo standing prompts, keyed by the project root path. Absent = today's bytes. */
     val projects: Map<String, ProjectConfig> = emptyMap(),
-    /** LAN share (docs/specs/lan-share.md): this machine's heads offered to the person's other machines. */
-    val share: ShareConfig = ShareConfig(),
+    /** `[share]` when an older file still has it: share mode is removed, and a start says so (RetiredShare). */
+    val share: RetiredShare? = null,
     /** LAN share: commands another machine's splice serves, by the command each runs as here. */
     val remote: Map<String, RemoteConfig> = emptyMap(),
     /** Server mode (docs/specs/server-mode.md): this machine as a team's front door, answering only keys. */
@@ -138,12 +138,9 @@ public data class Topology(
      *  the same behaviour as before this check existed. */
     public fun portCollisions(): Map<Int, List<String>> {
         val controlPort = daemon.controlPort ?: Knob.CONTROL_PORT.count().toInt()
-        // LAN share's listener holds its port only while sharing is on.
-        val sharing = listOfNotNull((share.port to SHARE_PORT_OWNER).takeIf { share.enabled })
         // Server mode's listener holds its port on whichever address it names.
         val serving = listOfNotNull(server.address?.let { it.port to SERVER_LISTEN_OWNER })
-        val declared = heads.entries.map { it.value.port to it.key } + (controlPort to CONTROL_PLANE_OWNER) + sharing +
-            serving
+        val declared = heads.entries.map { it.value.port to it.key } + (controlPort to CONTROL_PLANE_OWNER) + serving
         return declared.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
     }
 
@@ -671,9 +668,6 @@ internal val headModelSlots = setOf("opus", "sonnet", "haiku", "fable")
  *  dotted form [DaemonConfig.controlPort]'s own TOML key, so the report points at where to look
  *  and cannot be confused with a head key. */
 public const val CONTROL_PLANE_OWNER: String = "daemon.controlPort"
-
-/** What a LAN share port collision names as its owner in [Topology.portCollisions]: its own key path. */
-public const val SHARE_PORT_OWNER: String = "share.port"
 
 /** The version the Codex model list is asked as. The version is a claim about the CLIENT; measured 2026-09-22 against
  *  chatgpt.com/backend-api/codex: no version is HTTP 400, `0.1.0` an empty list, `0.200.0` and above all nine models.

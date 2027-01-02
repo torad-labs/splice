@@ -1,13 +1,12 @@
 // door-session-route: a session started on the door reads as a door session in `GET /api/sessions`, in
 // `splice sessions` and in `splice sessions --json`, with the model splice served it, and never as "unknown head": on
-// this machine's door, and on another machine's door, where it is listed by the machine that launched it and not by
-// the box that serves the door. A turn it runs through the door leaves it a door session. A session splice never
+// this machine's door. A turn it runs through the door leaves it a door session. A session splice never
 // launched reads as it always did.
 
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { doorTurn } from "../desktop/lib/desktop.ts";
 import { lane } from "../door/lib/claude.ts";
-import { type Box, plain } from "../door/lib/share.ts";
+import { plain } from "../harness/lib/held.ts";
 import { type Splice, json, until } from "../server/lib/harness.ts";
 import { type Row, type Started, address, row, start } from "./lib/launch.ts";
 import { Machines } from "./lib/machines.ts";
@@ -16,19 +15,14 @@ setDefaultTimeout(300_000);
 
 let machines: Machines;
 let s: Splice;
-let b: Box;
-let n: Splice;
 let started: Started[];
 let local: Started;
-let remote: Started;
 
 beforeAll(async () => {
   machines = await Machines.boot();
-  ({ s, b, n, started } = machines);
+  ({ s, started } = machines);
   local = await start(s, "claude");
   started.push(local);
-  remote = await start(n, "claude");
-  started.push(remote);
 }, 600_000);
 
 afterAll(async () => {
@@ -80,18 +74,6 @@ describe("door-session-route", () => {
     const e = entry(s, local.session);
     expect(e?.route).toBe("door");
     expect(e?.door).toEqual({ command: "claude", address: lane(s).door!, machine: null });
-  });
-
-  test("a session on another machine's door is listed as a door session by the machine that launched it", async () => {
-    const r = await listed(n, remote.session);
-    expect([r.route, r.head]).toEqual(["door", "door"]);
-    expect(r.door).toEqual({ command: "claude", address: `${b.base}/door`, machine: "127.0.0.1" });
-    const said = line(n, remote.pid);
-    expect(said).toContain("door on 127.0.0.1");
-    expect(said).not.toContain("unknown head");
-    expect(entry(n, remote.session)?.route).toBe("door");
-    // the box that serves the door is not asked to list it
-    expect(await row(b.s, remote.session)).toBeNull();
   });
 
   test("a session splice never launched reads as it always did", async () => {

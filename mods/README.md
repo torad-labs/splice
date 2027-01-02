@@ -58,7 +58,7 @@ drop them.
 | --- | --- |
 | `splice mod install <folder-or-tarball>` | Checks the folder's `mod.json` and `hooks/hooks.json`, copies the files into Splice's state, records the SHA-256 of every file, enables the mod and starts it. A mod already installed under that name is replaced. |
 | `splice mod install <folder> --link` | Records the folder by its path instead of copying it, so edits you make there run at the next start. A linked mod is **not hash-checked**. |
-| `splice mod list` | One line per installed mod: version, enabled or disabled, its state and why, the last handler error, dropped events by kind, and the Bun version; then its load notices. |
+| `splice mod list` | One line per installed mod: version, enabled or disabled, its state and why, the last handler error, dropped events by kind, and the Bun version; then its load notices. After the mods it lists the other extensions this Splice has, the modes and the capabilities of splice.toml, and under every entry how it runs and where it is declared. |
 | `splice mod disable <name>` | Stops the mod's process. It stays installed. |
 | `splice mod enable <name>` | Starts it again. A copied mod whose files changed since install is refused, naming the files. |
 | `splice mod enable <name> --accept` | Accepts the files as they are now: re-reads `mod.json`, records new hashes and starts the mod. |
@@ -108,6 +108,7 @@ If a mod left a store or logs behind, `splice mod remove` also prints the retain
 
 ```
 reviews 0.1.0: enabled; running; dropped events: 0; Bun 1.3.1
+  Runs as its own Bun process. Declared in /home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy).
 ```
 
 Load notices, when a mod has any, follow on indented lines.
@@ -241,7 +242,15 @@ The catalog route on the management API, named in the contract as `GET /api/mods
 disabled and failed ones included, from the installed manifest without running mod code: the manifest's fields,
 `runtime` (`ts`), `enabled`, `linked`, `hashChecked`, `state` and `why`, `dropped` and `droppedByEvent`,
 `restartsInWindow`, `lastError`, and once loaded `notice`, `served`, `refused` and `declaredNotServed`. Reading it
-takes the management key or the console's key. `POST /api/mods`, `PUT /api/mods/<name>` and
+takes the management key or the console's key.
+
+The list is one catalog of every extension this Splice has. After the TypeScript mods come the modes it carries
+(each the mode's row of `GET /api/modes`), the archives of the projects it serves now (with `project`), and the
+capabilities splice.toml declares. Every entry, a mod's included, says what it is, how it runs and where it is
+declared: `id`, `extension` (`mod`, `mode` or `capability`), `runtime` (`ts`, `builtin`, `jar`, `http` or `mcp`),
+`runs` and `declared` (`where`, `text`, and `path`, `table` and `project` where it has them).
+An app that shows mods alone keeps the entries whose `runtime` is `ts`. `GET /api/mods/<name>` answers for a
+TypeScript mod only. `POST /api/mods`, `PUT /api/mods/<name>` and
 `DELETE /api/mods/<name>`, which `splice mod` uses, take the management key alone.
 
 After a daemon handover, `handoverDropped` counts events the successor could not deliver and events the retiring
@@ -462,7 +471,8 @@ management API.
 The `{ mods }` catalog includes installed mods even when disabled or failed, so an app can show
 what they offer without running them. Each entry carries the manifest's identity and declarations
 (including surfaces, capabilities, pages, views and tool names) along with the runtime, enabled
-flag and state. `runtime` is `ts`; `state` is one of `starting`, `running`, `restarting`, `stuck`,
+flag and state. The catalog also lists the other extensions this Splice has, modes and capabilities,
+[after the mods](#get-apimods); a mod's entry is one whose `runtime` is `ts`. Its `state` is one of `starting`, `running`, `restarting`, `stuck`,
 `failed` or `disabled`. An app chooses which surfaces and UI it supports.
 
 **`GET /api/sessions?kind=all`** returns **`{ rows, revision }`** with normalized v2 rows

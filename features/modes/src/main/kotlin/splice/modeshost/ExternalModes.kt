@@ -118,6 +118,10 @@ internal class LoadedMods(
     public val pinnedPaths: Set<Path>?,
 ) {
     public val externalNames: Set<String> = jars.flatMap { it.catalog.modes }.mapTo(LinkedHashSet()) { it.name }
+
+    /** The archive each pinned mode was loaded from, by the mode's name. */
+    public val sources: Map<String, Path> =
+        jars.flatMap { jar -> jar.catalog.modes.map { it.name to jar.path } }.toMap()
     private val paths = jars.map { it.path to it.mod.sha256 }
     private val downloads = jars.mapNotNull { mod -> mod.download?.let { mod.mod to it } }.toMutableList()
 

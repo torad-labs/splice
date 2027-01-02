@@ -6,6 +6,7 @@
 import { codeMode, usage as codeModeUsage } from "./src/commands/code-mode.ts";
 import { conformance, usage as conformanceUsage } from "./src/commands/conformance.ts";
 import { heads, usage as headsUsage } from "./src/commands/heads.ts";
+import { machines, usage as machinesUsage } from "./src/commands/machines.ts";
 import { matrix, usage as matrixUsage } from "./src/commands/matrix.ts";
 import { mods, usage as modsUsage } from "./src/commands/mods.ts";
 import { oracle, usage as oracleUsage } from "./src/commands/oracle.ts";
@@ -15,6 +16,7 @@ const VERBS = {
   "code-mode": { usage: codeModeUsage, exec: (argv: string[]) => codeMode(argv) },
   conformance: { usage: conformanceUsage, exec: (argv: string[]) => conformance(argv) },
   heads: { usage: headsUsage, exec: (argv: string[]) => heads(argv) },
+  machines: { usage: machinesUsage, exec: (argv: string[]) => machines(argv) },
   matrix: { usage: matrixUsage, exec: (argv: string[]) => matrix(argv) },
   mods: { usage: modsUsage, exec: (argv: string[]) => mods(argv) },
   oracle: { usage: oracleUsage, exec: (argv: string[]) => oracle(argv) },

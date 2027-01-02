@@ -410,7 +410,7 @@ class TailnetStandInsTest {
         }
 
         fun parts(outbox: PeerOutbox): PeerParts {
-            val services = PeerServices(shareEnabled = true, standIns = places)
+            val services = PeerServices(standIns = places)
             return PeerParts(store, registry, outbox, PeerServiceSource { services }, log)
         }
 

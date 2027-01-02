@@ -241,8 +241,11 @@ export class ModRun {
     return await response.json() as T;
   }
 
+  /** The TypeScript mods of the catalog. `GET /api/mods` lists every extension (modes and capabilities too, since
+   *  Jan 2, 2027); these checks install, count and remove the mods alone. */
   async mods(): Promise<Mod[]> {
-    return (await this.get<{ mods: Mod[] }>("/api/mods")).mods;
+    const { mods } = await this.get<{ mods: (Mod & { runtime?: string })[] }>("/api/mods");
+    return mods.filter(mod => mod.runtime === "ts");
   }
 
   async handoverDropped(): Promise<number> {

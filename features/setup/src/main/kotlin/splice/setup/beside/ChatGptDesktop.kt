@@ -11,6 +11,9 @@
 // that installs an update opens itself again with none of this start's names, which is the person's own ChatGPT
 // app on their own profile: version 26.1218 did exactly that a minute after it was first opened here. The person's
 // own app goes on updating the program both run.
+//
+// On Linux a launch also lays ChatGPT (Splice) in the applications menu (ChatGptLaunchers), so the next start needs
+// no terminal.
 package splice.setup.beside
 
 import kotlinx.serialization.json.Json
@@ -33,7 +36,9 @@ import splice.desktop.chatgpt.ChatGptApps
 import splice.desktop.chatgpt.ChatGptFound
 import splice.desktop.chatgpt.ChatGptInstall
 import splice.desktop.chatgpt.ChatGptKey
+import splice.desktop.chatgpt.ChatGptLaunchers
 import splice.desktop.chatgpt.ChatGptProfile
+import splice.desktop.setup.AppLauncherRefresh
 import splice.desktop.setup.DesktopPrograms
 import splice.setup.DaemonUp
 import splice.topology.TopologyStatePaths
@@ -133,11 +138,31 @@ internal class ChatGptDesktop(
             UPDATER to "false",
         )
         val flags = listOf("--user-data-dir=${profile.electron}") + extraArgs
-        if (!apps.mac) return starter.start(listOf(app.program.toString()) + flags, named)
+        if (!apps.mac) {
+            inMenu()
+            return starter.start(listOf(app.program.toString()) + flags, named)
+        }
         // A new copy (`-n`): without it macOS brings forward the person's own app when that one is open.
         val vars = named.flatMap { (name, value) -> listOf("--env", "$name=$value") }
         val command = listOf(MAC_OPEN, "-n") + vars + listOf("-a", app.program.toString(), "--args") + flags
         return starter.start(command, emptyMap())
+    }
+
+    /** On Linux, ChatGPT (Splice) in the applications menu: laid where it is missing, and said when it was laid,
+     *  brought up to date, or left out because a file a person wrote has its name. */
+    private fun inMenu() {
+        val launchers = ChatGptLaunchers(env)
+        Cancellables.runCatchingBestEffort { launchers.ensure() }
+            .onFailure { HandledFailures.record("chatgpt.launcher.menu_entry", it) }
+            .onSuccess { entry ->
+                when (entry) {
+                    is AppLauncherRefresh.Refreshed ->
+                        out.line("splice: $CHATGPT_SPLICE_APP_NAME is in your applications menu (${entry.path})")
+                    is AppLauncherRefresh.Skipped ->
+                        out.line("splice: $CHATGPT_SPLICE_APP_NAME is not in your applications menu (${entry.reason})")
+                    is AppLauncherRefresh.Current, is AppLauncherRefresh.Fallback, AppLauncherRefresh.Absent -> Unit
+                }
+            }
     }
 
     /** Whether an app is open on [profile] before the wait runs out: one already open on it counts at once. */

@@ -11,6 +11,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.chatgpt.ChatGptLaunchers
 import splice.desktop.setup.SideBySideLaunchers
 import splice.launch.install.InstallCommand
 import splice.lifecycle.hub.HubUnits
@@ -77,6 +78,9 @@ internal object InstallWiring {
         Cancellables.runCatchingCancellable { launchers.removeManagedPaths() }.onSuccess { removed ->
             removed.forEach { path -> out.line("splice: removed Claude (Splice) app launcher ($path)") }
         }.onFailure { out.line("splice: could not retire launcher: ${SafeFailureText.render(it)}") }
+        Cancellables.runCatchingCancellable { ChatGptLaunchers(env).remove() }.onSuccess { removed ->
+            if (removed != null) out.line("splice: removed ChatGPT (Splice) app launcher ($removed)")
+        }.onFailure { out.line("splice: could not retire the ChatGPT launcher: ${SafeFailureText.render(it)}") }
     }
 
     /** The daemon's listening sockets as systemd units, which `splice restart` lays and starts so systemd holds

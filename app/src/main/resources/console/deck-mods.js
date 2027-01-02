@@ -116,7 +116,7 @@ const SessionMods = (() => {
     actions.setAttribute('role', 'group');
     actions.setAttribute('aria-label', row.title + ' · ' + source);
     if (serves(mod, 'tool.call')) for (const action of row.actions || []) {
-      if (!mod.tools?.includes(action.tool)) continue;
+      if (!mod.tools?.some(t => (t.name || t) === action.tool)) continue;
       const act = button(action.label, () => run(mod, { row, action }));
       act.classList.remove('quiet');
       if (!actions.childElementCount) act.classList.add('mod-act-primary');

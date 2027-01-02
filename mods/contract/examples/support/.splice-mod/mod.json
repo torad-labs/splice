@@ -1,0 +1,82 @@
+{
+  "name": "support",
+  "version": "1.0.0",
+  "description": "Order lookup and refunds for the support assistant.",
+  "capabilities": [
+    "watch-turns",
+    "answer-tools",
+    "splice-tools",
+    "use-secrets"
+  ],
+  "tools": [
+    "hours",
+    {
+      "name": "handover",
+      "answered_by": "harness"
+    },
+    {
+      "name": "lookup_order",
+      "answered_by": "splice",
+      "shown": "named",
+      "flow": "pause",
+      "timeout_s": 20,
+      "on_timeout": "fail",
+      "progress": false,
+      "worker": {
+        "kind": "http",
+        "url": "${config.orders_url}/lookup",
+        "auth": "${config.orders_key}"
+      }
+    },
+    {
+      "name": "weekly_report",
+      "answered_by": "splice",
+      "shown": "unnamed",
+      "flow": "background",
+      "timeout_s": "cache",
+      "on_timeout": "background",
+      "keep_warm": {
+        "before_s": 60,
+        "max": 3
+      },
+      "progress": true,
+      "worker": {
+        "kind": "mcp",
+        "server": "reports",
+        "tool": "weekly"
+      }
+    }
+  ],
+  "hooks": {
+    "request.send": {
+      "timeout_s": 5,
+      "on_failure": "closed",
+      "order": 10
+    },
+    "turn.complete": {
+      "on_failure": "open",
+      "worker": {
+        "kind": "http",
+        "url": "https://example.com/turns"
+      }
+    }
+  },
+  "config": {
+    "orders_url": {
+      "type": "string",
+      "description": "Where the order service answers."
+    },
+    "orders_key": {
+      "type": "secret",
+      "description": "The order service's key."
+    },
+    "refund_limit": {
+      "type": "number",
+      "default": 50
+    },
+    "open_weekends": {
+      "type": "boolean",
+      "default": false
+    }
+  }
+}

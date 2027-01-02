@@ -30,6 +30,6 @@ public object ModNames {
     /** What a mod may say it does (the contract's Capability). */
     public val capabilities: Set<String> = setOf(
         "watch-sessions", "change-launch", "watch-turns", "change-requests", "answer-tools", "add-rows", "draw-ui",
-        "run-commands", "serve-http",
+        "run-commands", "serve-http", "read-bodies", "splice-tools", "use-secrets",
     )
 }

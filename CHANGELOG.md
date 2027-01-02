@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
+  written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
+  them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod
+  written for 0.9 loads unchanged.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.

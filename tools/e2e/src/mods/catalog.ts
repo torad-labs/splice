@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { chromium, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { freePort } from "../../../lib/testing/ports.ts";
@@ -235,7 +236,9 @@ async function exercise(artifact: string, shots: string | undefined): Promise<vo
     const report = await consoleWindow(run, entries, shots);
     console.log(report.join("\n"));
     if (shots) {
-      const scrub = (text: string) => text.replaceAll("/private" + run.home.root, "<scratch home>").replaceAll(run.home.root, "<scratch home>");
+      // what is saved is for showing to others: neither the scratch home's name nor this account's own folder is in it
+      const scrub = (text: string) => text.replaceAll("/private" + run.home.root, "<scratch home>")
+        .replaceAll(run.home.root, "<scratch home>").replaceAll(homedir(), "<home>");
       writeFileSync(join(shots, "splice-mod-list.txt"), scrub(listed) + "\n");
       writeFileSync(join(shots, "api-mods.json"), scrub(JSON.stringify({ mods: entries }, null, 2)) + "\n");
       writeFileSync(join(shots, "report.txt"), scrub(report.join("\n")) + "\n");

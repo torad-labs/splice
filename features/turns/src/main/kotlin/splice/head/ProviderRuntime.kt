@@ -26,6 +26,7 @@ import splice.core.head.RefusingReading
 import splice.core.head.TurnRouteLifetime
 import splice.core.topology.ForwardHeaders
 import splice.core.usage.QuotaFull
+import splice.head.relay.ResponsesRelayTurns
 import splice.head.usage.CompareSends
 import splice.head.usage.HeadCompareSends
 import splice.head.usage.HeadProviderReplies
@@ -80,6 +81,20 @@ public class ProviderRuntime(
             GatewayTurns.attach(call, turn)
             turns.admission.handleMessages(call, turns.admission.arrivalTime())
         }
+    }
+
+    private val relayed: ResponsesRelayTurns? = turns.provider.responsesRelay?.let { relay ->
+        ResponsesRelayTurns(turns.provider, relay, turns.deps, turns.window, turns.voice)
+    }
+
+    /** Whether this provider's upstream takes a Responses request as a client sent it ([relayResponses]). */
+    public val relaysResponses: Boolean get() = relayed != null
+
+    /** The gateway's Responses request [turn], sent to this provider's upstream as it came and answered into [call]
+     *  with the upstream's own stream. Only for a provider that [relaysResponses]. */
+    public suspend fun relayResponses(call: ApplicationCall, turn: GatewayTurn) {
+        val relay = checkNotNull(relayed) { "provider ${turns.provider.key} takes no Responses request as it came" }
+        calls.track(call) { relay.serve(call, turn) }
     }
 
     /** A count of [turn]'s body, scaled to the window [turn] names. */

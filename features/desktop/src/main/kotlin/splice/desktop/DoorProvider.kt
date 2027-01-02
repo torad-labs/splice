@@ -110,6 +110,17 @@ public interface DoorProvider {
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn)
 
     public suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn)
+
+    /** How an OpenAI Responses request is sent on to the provider as it came, for a provider whose upstream speaks
+     *  Responses; null for every other, which the gateway's Responses route does not serve. */
+    public val responses: DoorResponses? get() = null
+}
+
+/** A provider's side of the gateway's Responses route. */
+public interface DoorResponses {
+    /** [turn]'s body, a Responses request naming the model as the provider runs it, answered into [call] with the
+     *  upstream's own stream. */
+    public suspend fun relay(call: ApplicationCall, turn: GatewayTurn)
 }
 
 /** The providers the gateway serves now, read when asked and never copied. */

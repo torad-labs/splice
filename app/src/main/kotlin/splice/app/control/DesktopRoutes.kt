@@ -6,6 +6,12 @@
 //   GET  /door/v1/models[?limit=&after_id=]             the Splice gateway's model list, as Claude Desktop's and
 //                                                       Claude Code's discovery read it (DoorCatalog/GatewayModels),
 //                                                       behind the same two keys
+//   GET  /gateway/v1/models[?client_version=]           the same list at the gateway's own address; with
+//                                                       `client_version`, as Codex and the ChatGPT app read a model
+//                                                       list (CodexModelList), behind the same two keys
+//   POST /gateway/v1/responses                          an OpenAI Responses request, sent on as it came to the
+//                                                       provider of the model it names when that provider's upstream
+//                                                       speaks Responses (ResponsesDoor), behind the same two keys
 //   ... /desktop/v1/...                                 the same three routes at the door's path before it had two
 //                                                       callers, for a Desktop set up then
 //   ... /remote-door/v1/...                             the same three routes, relayed to another machine's door
@@ -62,6 +68,7 @@ import splice.desktop.DESKTOP_ERROR_PREFIX
 import splice.desktop.DESKTOP_PATH
 import splice.desktop.DOOR_PATH
 import splice.desktop.DesktopService
+import splice.desktop.GATEWAY_MOUNT
 import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource
@@ -112,6 +119,14 @@ internal class DesktopRoutes(
                 val desktop = atDoor(call) ?: return@get
                 desktop.door.models(call)
             }
+        }
+        route.get("$GATEWAY_MOUNT/v1/models") {
+            val desktop = atDoor(call) ?: return@get
+            desktop.door.models(call)
+        }
+        route.post("$GATEWAY_MOUNT/v1/responses") {
+            val desktop = atDoor(call) ?: return@post
+            desktop.door.responses(call)
         }
         route.post("$REMOTE_DOOR_PATH/v1/messages") { atDoor(call)?.remote?.answer(call) }
         route.post("$REMOTE_DOOR_PATH/v1/messages/count_tokens") { atDoor(call)?.remote?.answer(call) }

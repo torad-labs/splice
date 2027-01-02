@@ -142,6 +142,49 @@ through `splice console`: laid where it is missing, never over a `/login` the pe
 - **Isolation holds.** The terminal key and Desktop's key are separate files; `splice desktop off` and
   `rotate-key` never touch the terminal's, and `splice claude head` replaces it.
 
+## Clients that speak OpenAI Responses (Codex, the ChatGPT app)
+
+The gateway answers a client that speaks OpenAI Responses on two routes under `/gateway` on the control port, behind
+the same two keys as the door (`ResponsesDoor`). A key the gateway does not hold is a 401 in OpenAI's error shape,
+which Codex answers by asking its key command again; every other refusal is in that shape too.
+
+- `POST /gateway/v1/responses` is a **relay**, not a translation. The model a request names picks the provider as it
+  does for every caller (`DesktopLineup.find`: a selector, a readable name, or the id the provider runs the model as).
+  For a provider whose upstream speaks Responses (`Provider.responsesRelay`), the request goes on as the client sent
+  it with `model` rewritten to the provider's id, and the answer is the upstream's stream byte for byte
+  (`ResponsesRelayTurns`, `ResponsesStreamPipe`). Splice writes no event of its own: a stream that breaks ends where
+  it broke. Do not add an event to this stream.
+- The request is sent by the sender every turn of the provider uses (`UpstreamClient.post`), on a login Splice holds,
+  after it takes a place in the provider's inflight gate, the spend budget's answer and a pooled login for its
+  conversation (`prompt_cache_key`). It leaves a Requests row, the hour's rollup and the day's spend from the tokens
+  the stream's last event reports (`RelayBooks`), and the plan windows its reply headers carry.
+- Which of the client's headers go upstream and which reply headers come back is the provider's to say
+  (`ResponsesRelay.carries`, `returns`). Only the ChatGPT provider hands any on (`CodexResponsesRelay`): the
+  `x-codex-*` family and the session, thread and request ids up; the `x-codex-*` family, `openai-model`,
+  `x-reasoning-included` and `x-request-id` back. `x-models-etag` is not handed back: it names the backend's list,
+  not the gateway's.
+- A model whose provider does not speak Responses, and a name no provider serves, are each refused by name with
+  nothing sent. No setting maps one model name onto another (`[door.selector_aliases]` maps an old selector prefix to
+  a provider), so a name Codex asks for on its own, such as the small model it titles a thread with, runs only where
+  a signed-in provider lists it.
+- A relayed request has no hold, no move to another login after a refusal and no continuation. The client retries.
+
+`GET /gateway/v1/models` serves the door's list. With `client_version`, which Codex sends, it answers in Codex's
+list shape, `{"models":[…]}` (`CodexModelList`), a projection of the same catalog (`DoorCatalog`):
+
+- Only models the Responses route serves are listed, each under the one canonical id every list gives it.
+- Codex drops a list whole when one entry lacks a required field or carries a value it does not know, and then shows
+  only the models it ships, with no error. Every entry therefore carries all eleven required fields (`slug`,
+  `display_name`, `supported_reasoning_levels`, `shell_type`, `visibility`, `supported_in_api`, `priority`,
+  `support_verbosity`, `truncation_policy`, `experimental_supported_tools`, `base_instructions`), and a reasoning
+  level Codex does not name is left out.
+- A provider whose own list is in this shape (the ChatGPT backend) has its row passed on, with its instructions; only
+  the id, the name, the order and the visibility are the gateway's. Fill only what a row lacks.
+- Codex merges a served list into the list it ships, by id. Each model it ships is therefore listed with
+  `visibility: "hide"`: as the model's own entry where a provider serves it under another id, bare otherwise. The
+  shipped ids are a snapshot (`CODEX_SHIPPED_SLUGS`, from `codex debug models` of 0.180.0); update it when Codex ships a
+  model no signed-in ChatGPT login lists.
+
 ## Control plane
 
 The control plane is centralized. `spliced` (`ControlServer.kt`, loopback

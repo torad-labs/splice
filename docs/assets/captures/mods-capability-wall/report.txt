@@ -1,0 +1,44 @@
+settings-part-night-1440: no page error, nothing cut, nothing past the right edge
+window-top-night-1440: no page error, nothing cut, nothing past the right edge
+window-other-kinds-night-1440: no page error, nothing cut, nothing past the right edge
+settings part: SPLICE MODS 4 of 6 on Tools & hooks · 2 templates · 8 other extensions
+window header: Splice Mods 4 of 6 Splice Mods on · 2 starter templates · 8 other extensions
+section: SPLICE MODS Active capabilities Splice adds to sessions 4 of 6 on
+section: STARTER TEMPLATES Developer scaffolding and copyable examples · skipped by Enable all 2 templates
+section: PROJECT MODS JAR archives in a trusted project's mods folder · offered to that project's sessions only 1 of 1 on
+section: TYPESCRIPT MODS Folders with a manifest, each in its own Bun process · added with splice mod install or dropped into a mods folder 5 of 5 enabled
+section: CAPABILITIES Workers splice.toml declares · called by a rule around a turn, or offered to the model as a tool 1 of 2 on
+window cards: Claude Desktop Sessions [On]; Context Gatherer [Off]; Dropnote [On]; Interactive Tables [Off]; Pinnote [On]; Visual Stage [Desktop only]; Door Mod Template [Off]; MCP App Mod Template [Off]; Alphajar [On]; globalts [Running]; linked [Running]; narrow [Needs a grant]; recorder [Running]; support [Running]; ledger [On]; brief [Off]
+console night 1440: 16 cards for 16 route entries, each with the route's words
+card-jar-mode-night-1440: no page error, nothing cut, nothing past the right edge
+card-mod-and-capability-night-1440: no page error, nothing cut, nothing past the right edge
+window-end-night-1440: no page error, nothing cut, nothing past the right edge
+card-manifest-fields-night-1440: no page error, nothing cut, nothing past the right edge
+card-grant-night-1440: no page error, nothing cut, nothing past the right edge
+settings-part-night-3840: no page error, nothing cut, nothing past the right edge
+window-top-night-3840: no page error, nothing cut, nothing past the right edge
+window-other-kinds-night-3840: no page error, nothing cut, nothing past the right edge
+console night 3840: 16 cards for 16 route entries, each with the route's words
+card-jar-mode-night-3840: no page error, nothing cut, nothing past the right edge
+card-mod-and-capability-night-3840: no page error, nothing cut, nothing past the right edge
+window-end-night-3840: no page error, nothing cut, nothing past the right edge
+card-manifest-fields-night-3840: no page error, nothing cut, nothing past the right edge
+card-grant-night-3840: no page error, nothing cut, nothing past the right edge
+settings-part-day-1440: no page error, nothing cut, nothing past the right edge
+window-top-day-1440: no page error, nothing cut, nothing past the right edge
+window-other-kinds-day-1440: no page error, nothing cut, nothing past the right edge
+console day 1440: 16 cards for 16 route entries, each with the route's words
+card-jar-mode-day-1440: no page error, nothing cut, nothing past the right edge
+card-mod-and-capability-day-1440: no page error, nothing cut, nothing past the right edge
+window-end-day-1440: no page error, nothing cut, nothing past the right edge
+card-manifest-fields-day-1440: no page error, nothing cut, nothing past the right edge
+card-grant-day-1440: no page error, nothing cut, nothing past the right edge
+settings-part-day-3840: no page error, nothing cut, nothing past the right edge
+window-top-day-3840: no page error, nothing cut, nothing past the right edge
+window-other-kinds-day-3840: no page error, nothing cut, nothing past the right edge
+console day 3840: 16 cards for 16 route entries, each with the route's words
+card-jar-mode-day-3840: no page error, nothing cut, nothing past the right edge
+card-mod-and-capability-day-3840: no page error, nothing cut, nothing past the right edge
+window-end-day-3840: no page error, nothing cut, nothing past the right edge
+card-manifest-fields-day-3840: no page error, nothing cut, nothing past the right edge
+card-grant-day-3840: no page error, nothing cut, nothing past the right edge

@@ -42,7 +42,8 @@
   models in the shape Codex reads. Splice does not set Codex up to use them yet.
 - **`splice launch chatgpt-desktop` opens the ChatGPT desktop app on the gateway, beside your own.** The app gets a
   Codex home and a profile of its own under `chatgpt-splice`, a key of its own, and a `config.toml` that names the
-  local gateway, so its model picker lists the gateway's models. Your own ChatGPT app, `~/.codex` and your sign-in
+  local gateway, so its model picker lists the gateway's models. On Linux the launch also puts ChatGPT (Splice) in
+  your applications menu, and `splice uninstall` takes that entry out. Your own ChatGPT app, `~/.codex` and your sign-in
   are not read or changed. The launch says which app and Codex version it found, and says so when the app did not
   open on the profile it was given. That copy runs with the app's own updater off: an app that updates itself
   opens again as your own ChatGPT app. The app still updates when you run it yourself.

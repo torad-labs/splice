@@ -250,14 +250,15 @@ private object MacFallbackOutcomes {
     }
 }
 
-private object LauncherPaths {
-    fun linuxDesktopEntryPath(env: EnvReader): Path {
+internal object LauncherPaths {
+    /** Where an applications-menu entry named [file] is kept for this account on Linux. */
+    fun linuxDesktopEntryPath(env: EnvReader, file: String = SIDE_BY_SIDE_DESKTOP_FILE): Path {
         val home = UserHome.dir(env).toAbsolutePath().normalize()
         val configured = env(XDG_DATA_HOME)?.takeIf { it.isNotBlank() }
             ?.let { Path.of(it).toAbsolutePath().normalize() }
         val dataHome = configured?.takeUnless { isUnderTempRoot(home) && !isUnderTempRoot(it) }
             ?: home.resolve(".local").resolve("share")
-        return dataHome.resolve("applications").resolve(SIDE_BY_SIDE_DESKTOP_FILE)
+        return dataHome.resolve("applications").resolve(file)
     }
 
     fun configuredMacAppsDir(env: EnvReader, osName: String): Path? {

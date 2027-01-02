@@ -1,6 +1,8 @@
 // `splice launch chatgpt-desktop`, as a person meets it, with the app's start recorded in place of the app:
 // - On macOS it starts a new copy of the ChatGPT app with a Codex home and a profile of its own, both under
 //   `chatgpt-splice`, and on Linux it starts `chatgpt` the same way.
+// - On Linux it also puts ChatGPT (Splice) in the applications menu, once, and never over an entry a person wrote;
+//   what `splice uninstall` takes away is the entry splice laid.
 // - The home's `config.toml` names the local gateway and the command that prints the app's key, never the key; what
 //   the app and the person wrote in that file stays, and a second launch changes nothing.
 // - Nothing is written where the person's own app keeps its home and profile.
@@ -21,6 +23,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.desktop.chatgpt.ChatGptKey
+import splice.desktop.chatgpt.ChatGptLaunchers
 import splice.setup.DaemonUp
 import splice.setup.desktop.DesktopCredential
 import java.net.InetSocketAddress
@@ -159,9 +162,8 @@ internal class ChatGptDesktopTest {
 
     @Test
     fun `Linux starts chatgpt with the same home and profile`() = UserHome.within(home) {
-        val bin = Files.createDirectories(tmp.resolve("bin"))
-        val program = bin.resolve("chatgpt").also { Files.writeString(it, "#!/bin/sh\n") }
-        assertTrue(program.toFile().setExecutable(true))
+        val bin = chatgptOnPath()
+        val program = bin.resolve("chatgpt")
 
         assertEquals(0, desktop("Linux", "PATH" to "$bin").launch(emptyList()))
 
@@ -179,6 +181,73 @@ internal class ChatGptDesktopTest {
         assertTrue(Files.isRegularFile(root.resolve("codex-home/config.toml")))
         // No file beside this program states the Codex it carries, and the launch says so before it opens it.
         assertTrue(said.any { "checked with the app that carries Codex 0.180" in it && "could not be read" in it })
+    }
+
+    @Test
+    fun `a Linux launch puts ChatGPT (Splice) in the applications menu, once`() = UserHome.within(home) {
+        val bin = chatgptOnPath()
+        val entry = home.resolve(".local/share/applications/ai.torad.chatgpt-splice.desktop")
+
+        assertEquals(0, desktop("Linux", "PATH" to "$bin").launch(emptyList()))
+
+        assertEquals(
+            """
+            [Desktop Entry]
+            # Managed by splice
+            Name=ChatGPT (Splice)
+            Comment=The ChatGPT app on Splice's gateway, in a profile of its own
+            Exec=${home.resolve(".local/bin/splice")} launch chatgpt-desktop
+            Icon=chatgpt
+            Type=Application
+            Categories=Utility;Development;
+            """.trimIndent() + "\n",
+            Files.readString(entry),
+        )
+        assertEquals(
+            listOf("splice: ChatGPT (Splice) is in your applications menu ($entry)"),
+            said.filter { "menu" in it },
+        )
+
+        // The next launch finds it as it wrote it, writes nothing and says nothing of it.
+        val written = Files.getLastModifiedTime(entry)
+        said.clear()
+        assertEquals(0, desktop("Linux", "PATH" to "$bin").launch(emptyList()))
+        assertEquals(written, Files.getLastModifiedTime(entry))
+        assertTrue(said.none { "menu" in it }, "$said")
+
+        // What `splice uninstall` takes away: the entry splice laid.
+        assertEquals(entry, ChatGptLaunchers(EnvReader { mapOf("HOME" to "$home")[it] }).remove())
+        assertFalse(Files.exists(entry))
+    }
+
+    @Test
+    fun `a person's own entry of that name is left as it is, by a launch and by uninstall`() = UserHome.within(home) {
+        val bin = chatgptOnPath()
+        val entry = Files.createDirectories(home.resolve(".local/share/applications"))
+            .resolve("ai.torad.chatgpt-splice.desktop")
+        val own = "[Desktop Entry]\nName=My ChatGPT\nExec=chatgpt\nType=Application\n"
+        Files.writeString(entry, own)
+
+        assertEquals(0, desktop("Linux", "PATH" to "$bin").launch(emptyList()))
+
+        assertEquals(own, Files.readString(entry))
+        assertTrue(
+            said.any { "is not in your applications menu" in it && "left existing user launcher" in it },
+            "$said",
+        )
+        assertEquals(1, started.size, "the app is opened all the same")
+        assertEquals(null, ChatGptLaunchers(EnvReader { mapOf("HOME" to "$home")[it] }).remove())
+        assertEquals(own, Files.readString(entry))
+    }
+
+    @Test
+    fun `macOS lays no applications-menu entry`() = UserHome.within(home) {
+        app("ChatGPT.app", "com.openai.codex", codex = "0.180.0-alpha.5.1")
+
+        assertEquals(0, desktop("Mac OS X").launch(emptyList()))
+
+        assertFalse(Files.exists(home.resolve(".local/share")))
+        assertTrue(said.none { "menu" in it }, "$said")
     }
 
     @Test
@@ -284,6 +353,14 @@ internal class ChatGptDesktopTest {
             },
             opensWithinMs = if (opens) OPENS_WITHIN_MS else NEVER_OPENS_MS,
         )
+    }
+
+    /** A folder for the PATH that holds the `chatgpt` program, as a Linux package installs it. */
+    private fun chatgptOnPath(): Path {
+        val bin = Files.createDirectories(tmp.resolve("bin"))
+        val program = bin.resolve("chatgpt").also { Files.writeString(it, "#!/bin/sh\n") }
+        assertTrue(program.toFile().setExecutable(true))
+        return bin
     }
 
     /** An app bundle in Applications, as macOS lays one out, with the Codex it carries where the app keeps it. */

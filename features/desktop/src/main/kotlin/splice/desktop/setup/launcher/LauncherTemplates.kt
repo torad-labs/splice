@@ -14,8 +14,31 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
+/** One entry splice lays in the Linux applications menu: the [name] and [comment] the menu shows, what
+ *  `splice launch` is given ([launch]), the [icon] by name, and the class of the [window] it opens, null where that
+ *  is not known. */
+internal data class LinuxMenuEntry(
+    val name: String,
+    val comment: String,
+    val launch: String,
+    val icon: String,
+    val window: String?,
+)
+
+private val CLAUDE_MENU_ENTRY = LinuxMenuEntry(
+    name = SIDE_BY_SIDE_APP_NAME,
+    comment = "Claude Desktop on Splice's gateway, every model",
+    launch = "claude-desktop %U",
+    icon = "claude-desktop",
+    window = SIDE_BY_SIDE_WM_CLASS,
+)
+
 internal object LauncherTemplates {
-    public fun installLinuxDesktop(target: Path, spliceBin: Path): AppLauncherInstall = try {
+    public fun installLinuxDesktop(
+        target: Path,
+        spliceBin: Path,
+        entry: LinuxMenuEntry = CLAUDE_MENU_ENTRY,
+    ): AppLauncherInstall = try {
         val parent = target.parent
         val unsafeParent = parent == null ||
             (Files.exists(parent, LinkOption.NOFOLLOW_LINKS) && !MacAppBundleFiles.isRealDir(parent))
@@ -23,16 +46,16 @@ internal object LauncherTemplates {
             unsafeParent -> AppLauncherInstall.Skipped("refusing non-directory applications root for $target")
             Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !MacAppMarker.isManagedDesktopFile(target) ->
                 AppLauncherInstall.Skipped("left existing user launcher untouched at $target")
-            else -> createNewLinuxDesktop(target, parent, spliceBin)
+            else -> createNewLinuxDesktop(target, parent, linuxDesktopEntry(spliceBin, entry))
         }
     } catch (failure: IOException) {
         HandledFailures.record("desktop.launchers.install_linux_desktop", failure)
         AppLauncherInstall.Skipped("could not write desktop launcher at $target: ${SafeFailureText.render(failure)}")
     }
 
-    private fun createNewLinuxDesktop(target: Path, parent: Path, spliceBin: Path): AppLauncherInstall {
+    private fun createNewLinuxDesktop(target: Path, parent: Path, text: String): AppLauncherInstall {
         if (!Files.exists(parent, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(parent)
-        val created = MacAppStaging.writeExclusiveNewFile(target, linuxDesktopEntry(spliceBin))
+        val created = MacAppStaging.writeExclusiveNewFile(target, text)
         return if (created) {
             AppLauncherInstall.Installed(target)
         } else {
@@ -40,28 +63,36 @@ internal object LauncherTemplates {
         }
     }
 
-    public fun refreshLinuxDesktop(target: Path, spliceBin: Path): AppLauncherRefresh {
+    public fun refreshLinuxDesktop(
+        target: Path,
+        spliceBin: Path,
+        entry: LinuxMenuEntry = CLAUDE_MENU_ENTRY,
+    ): AppLauncherRefresh {
         if (!MacAppMarker.isManagedDesktopFile(target)) return AppLauncherRefresh.Absent
-        val wanted = linuxDesktopEntry(spliceBin)
+        val wanted = linuxDesktopEntry(spliceBin, entry)
         val current = readTextOrNull(target) == wanted && MacAppPermissions.hasReadableFilePerms(target)
         if (current) return AppLauncherRefresh.Current(target)
-        return when (val installed = installLinuxDesktop(target, spliceBin)) {
+        return when (val installed = installLinuxDesktop(target, spliceBin, entry)) {
             is AppLauncherInstall.Installed -> AppLauncherRefresh.Refreshed(installed.path)
             is AppLauncherInstall.Skipped -> AppLauncherRefresh.Skipped(installed.reason)
         }
     }
 
-    public fun linuxDesktopEntry(spliceBin: Path): String = buildString {
+    public fun linuxDesktopEntry(spliceBin: Path, entry: LinuxMenuEntry = CLAUDE_MENU_ENTRY): String = buildString {
         appendLine("[Desktop Entry]")
         appendLine(BUNDLE_MANAGED_COMMENT)
-        appendLine("Name=$SIDE_BY_SIDE_APP_NAME")
-        appendLine("Comment=Claude Desktop on Splice's gateway, every model")
-        appendLine("Exec=${desktopExecArg(spliceBin.toString())} launch claude-desktop %U")
-        appendLine("Icon=claude-desktop")
+        appendLine("Name=${entry.name}")
+        appendLine("Comment=${entry.comment}")
+        appendLine("Exec=${desktopExecArg(spliceBin.toString())} launch ${entry.launch}")
+        appendLine("Icon=${entry.icon}")
         appendLine("Type=Application")
-        appendLine("StartupNotify=true")
-        appendLine("StartupWMClass=$SIDE_BY_SIDE_WM_CLASS")
-        appendLine("SingleMainWindow=true")
+        // Only an entry that knows its window's class says so: a class no window carries leaves a desktop waiting
+        // for a start it never sees.
+        if (entry.window != null) {
+            appendLine("StartupNotify=true")
+            appendLine("StartupWMClass=${entry.window}")
+            appendLine("SingleMainWindow=true")
+        }
         appendLine("Categories=Utility;Development;")
     }
 

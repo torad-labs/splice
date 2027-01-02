@@ -6,7 +6,6 @@ package splice.app.modes
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -76,59 +75,20 @@ class ExtensionCatalogTest {
             val terminal = Terminal(home, fixture.state, port)
             terminal.run("install", board(tmp).toString())
 
-            val modes = read("/api/modes")
-            val catalog = read("/api/mods")
-            val entries = catalog.getValue("mods").jsonArray.map { it.jsonObject }
+            val rows = read("/api/modes").getValue("modes").jsonArray.map { it.jsonObject }
+            val entries = read("/api/mods").getValue("mods").jsonArray.map { it.jsonObject }
             val byId = entries.associateBy { text(it, "id") }
             assertEquals(entries.size, byId.size, "no two entries share an id")
             entries.forEach { entry -> assertTrue(entry.keys.containsAll(SHARED), entry.toString()) }
-
-            // The TypeScript mod keeps every field it had, and says how it runs and where its manifest is.
-            val board = byId.getValue("mod:board")
-            assertEquals(listOf("mod", "ts", "its own Bun process"), texts(board, "extension", "runtime", "runs"))
-            assertEquals(listOf("board", "1.2.3", "Track sessions."), texts(board, "name", "version", "description"))
-            assertTrue(board.keys.containsAll(setOf("enabled", "state", "source", "linked", "capabilities")), "$board")
-            assertEquals("installed", where(board))
-            assertTrue(text(declared(board), "path").endsWith("board/.splice-mod/mod.json"), "$board")
-
-            // Every mode of the older route is here once, as that route's own row with the shared fields added.
-            val rows = modes.getValue("modes").jsonArray.map { it.jsonObject }
-            assertTrue(rows.isNotEmpty())
-            rows.forEach { row ->
-                assertTrue(row.keys.none(SHARED::contains), "the older route's row is as it was: $row")
-                val entry = byId.getValue("mode:${text(row, "name")}")
-                assertEquals(row, JsonObject(entry - SHARED), "the entry is the older route's row")
-                assertEquals("mode", text(entry, "extension"))
-            }
-            val builtIn = rows.map { byId.getValue("mode:${text(it, "name")}") }.filter { where(it) == "splice.jar" }
-            assertEquals(setOf("builtin"), builtIn.map { text(it, "runtime") }.toSet())
-            assertEquals(setOf("door", "mcp"), builtIn.map { text(it, "kind") }.toSet(), "built-in modes of both kinds")
-
-            // The two JARs this daemon loaded for itself: the one splice.toml pins and the one in the mods folder.
-            val pin = byId.getValue("mode:pinned")
-            assertEquals(listOf("jar", "splice.toml", "mods.jar"), listOf(text(pin, "runtime"), where(pin), table(pin)))
-            assertEquals(pinnedFile.toRealPath().toString(), text(declared(pin), "path"))
-            val drop = byId.getValue("mode:dropped")
-            assertEquals(listOf("jar", "mods-folder"), listOf(text(drop, "runtime"), where(drop)))
-            assertEquals(dropped.toString(), text(declared(drop), "path"))
-
-            // A trusted project's archive was listed by no route; it says whose it is and does not join the modes.
-            val local = entries.single { text(it, "project") == project.toString() && text(it, "extension") == "mode" }
-            assertEquals(listOf("local", "mcp", "jar", "project"), texts(local, "name", "kind", "runtime") + where(local))
-            assertEquals(listOf(project.toString(), archive.toString()), texts(declared(local), "project", "path"))
-            assertFalse(rows.any { text(it, "name") == "local" }, "the older route still lists the daemon's own modes")
-
-            // The capabilities splice.toml declares, each with the worker that runs it.
-            val ledger = byId.getValue("capability:ledger")
-            assertEquals(listOf("capability", "http", "splice.toml"), texts(ledger, "extension", "runtime") + where(ledger))
-            assertEquals("capabilities.ledger", table(ledger))
-            assertEquals("http://127.0.0.1:8998/apply", text(ledger.getValue("worker").jsonObject, "url"))
-            val brief = byId.getValue("capability:brief")
-            assertEquals(listOf("mcp", "a tool of an MCP server Splice calls"), texts(brief, "runtime", "runs"))
-            assertEquals(listOf("notes", "brief"), texts(brief.getValue("worker").jsonObject, "server", "tool"))
+            val board = typescript(byId)
+            olderRows(rows, byId)
+            ownArchives(byId, pinnedFile, dropped)
+            val local = projectArchive(entries, rows, project, archive)
+            capabilities(byId)
 
             val kinds = entries.groupingBy { text(it, "extension") }.eachCount()
-            assertEquals(mapOf("mod" to 1, "mode" to rows.size + 1, "capability" to 2), kinds, "nothing is listed twice")
+            val expected = mapOf("mod" to 1, "mode" to rows.size + 1, "capability" to 2)
+            assertEquals(expected, kinds, "nothing is listed twice")
             assertEquals(
                 entries.filterNot { it === board || it === local },
                 before.getValue("mods").jsonArray.map { it.jsonObject },
@@ -140,25 +100,90 @@ class ExtensionCatalogTest {
             assertEquals(404, ask("/api/mods/pinned").status, "a mode is not a TypeScript mod to look up by name")
             assertEquals(404, ask("/api/mods/ledger").status)
 
-            // `splice mod list` prints one line for each entry of the route, with the route's own words under it.
             val printed = terminal.run("list")
-            val lines = printed.lines()
-            val named = lines.filterNot { it.startsWith("  ") }
-            assertEquals(entries.size, named.size, printed)
-            entries.forEachIndexed { at, entry ->
-                val line = named[at]
-                assertTrue(line.startsWith(text(entry, "name")), "entry $at of the route is line $at: $line")
-                val about = "  Runs as ${text(entry, "runs")}. Declared in ${text(declared(entry), "text")}."
-                assertEquals(about, lines[lines.indexOf(line) + 1], printed)
-            }
-            assertTrue(named.first().startsWith("board 1.2.3:"), "a TypeScript mod keeps the line it had: $printed")
+            printedList(printed, entries)
             assertTrue("local (project $project): mode (mcp); " in printed, printed)
-            assertTrue("pinned: mode (door); " in printed, printed)
-            assertTrue("ledger: capability; " in printed, printed)
-            println(printed)
         } finally {
             daemon.stop()
         }
+    }
+
+    /** The TypeScript mod keeps every field it had, and says how it runs and where its manifest is. */
+    private fun typescript(byId: Map<String, JsonObject>): JsonObject {
+        val board = byId.getValue("mod:board")
+        assertEquals(listOf("mod", "ts", "its own Bun process"), texts(board, "extension", "runtime", "runs"))
+        assertEquals(listOf("board", "1.2.3", "Track sessions."), texts(board, "name", "version", "description"))
+        assertTrue(board.keys.containsAll(setOf("enabled", "state", "source", "linked", "capabilities")), "$board")
+        assertEquals("installed", where(board))
+        assertTrue(text(declared(board), "path").endsWith("board/.splice-mod/mod.json"), "$board")
+        return board
+    }
+
+    /** Every mode of the older route is here once, as that route's own row with the shared fields added. */
+    private fun olderRows(rows: List<JsonObject>, byId: Map<String, JsonObject>) {
+        assertTrue(rows.isNotEmpty())
+        rows.forEach { row ->
+            assertTrue(row.keys.none(SHARED::contains), "the older route's row is as it was: $row")
+            val entry = byId.getValue("mode:${text(row, "name")}")
+            assertEquals(row, JsonObject(entry - SHARED), "the entry is the older route's row")
+            assertEquals("mode", text(entry, "extension"))
+        }
+        val builtIn = rows.map { byId.getValue("mode:${text(it, "name")}") }.filter { where(it) == "splice.jar" }
+        assertEquals(setOf("builtin"), builtIn.map { text(it, "runtime") }.toSet())
+        assertEquals(setOf("door", "mcp"), builtIn.map { text(it, "kind") }.toSet(), "built-in modes of both kinds")
+    }
+
+    /** The two JARs this daemon loaded for itself: the one splice.toml pins and the one in the mods folder. */
+    private fun ownArchives(byId: Map<String, JsonObject>, pinnedFile: Path, dropped: Path) {
+        val pin = byId.getValue("mode:pinned")
+        assertEquals(listOf("jar", "splice.toml", "mods.jar"), listOf(text(pin, "runtime"), where(pin), table(pin)))
+        assertEquals(pinnedFile.toRealPath().toString(), text(declared(pin), "path"))
+        val drop = byId.getValue("mode:dropped")
+        assertEquals(listOf("jar", "mods-folder"), listOf(text(drop, "runtime"), where(drop)))
+        assertEquals(dropped.toString(), text(declared(drop), "path"))
+    }
+
+    /** A trusted project's archive was listed by no route; it says whose it is and does not join the modes. */
+    private fun projectArchive(
+        entries: List<JsonObject>,
+        rows: List<JsonObject>,
+        project: Path,
+        archive: Path,
+    ): JsonObject {
+        val local = entries.single { text(it, "project") == project.toString() && text(it, "extension") == "mode" }
+        val facts = texts(local, "name", "kind", "runtime") + where(local)
+        assertEquals(listOf("local", "mcp", "jar", "project"), facts)
+        assertEquals(listOf(project.toString(), archive.toString()), texts(declared(local), "project", "path"))
+        assertFalse(rows.any { text(it, "name") == "local" }, "the older route still lists the daemon's own modes")
+        return local
+    }
+
+    /** The capabilities splice.toml declares, each with the worker that runs it. */
+    private fun capabilities(byId: Map<String, JsonObject>) {
+        val ledger = byId.getValue("capability:ledger")
+        val facts = texts(ledger, "extension", "runtime") + where(ledger)
+        assertEquals(listOf("capability", "http", "splice.toml"), facts)
+        assertEquals("capabilities.ledger", table(ledger))
+        assertEquals("http://127.0.0.1:8998/apply", text(ledger.getValue("worker").jsonObject, "url"))
+        val brief = byId.getValue("capability:brief")
+        assertEquals(listOf("mcp", "a tool of an MCP server Splice calls"), texts(brief, "runtime", "runs"))
+        assertEquals(listOf("notes", "brief"), texts(brief.getValue("worker").jsonObject, "server", "tool"))
+    }
+
+    /** `splice mod list` prints one line for each entry of the route, with the route's own words under it. */
+    private fun printedList(printed: String, entries: List<JsonObject>) {
+        val lines = printed.lines()
+        val named = lines.filterNot { it.startsWith("  ") }
+        assertEquals(entries.size, named.size, printed)
+        entries.forEachIndexed { at, entry ->
+            val line = named[at]
+            assertTrue(line.startsWith(text(entry, "name")), "entry $at of the route is line $at: $line")
+            val about = "  Runs as ${text(entry, "runs")}. Declared in ${text(declared(entry), "text")}."
+            assertEquals(about, lines[lines.indexOf(line) + 1], printed)
+        }
+        assertTrue(named.first().startsWith("board 1.2.3:"), "a TypeScript mod keeps the line it had: $printed")
+        assertTrue("pinned: mode (door); " in printed, printed)
+        assertTrue("ledger: capability; " in printed, printed)
     }
 
     /** A JAR a person dropped into their own mods folder, private to them as Splice requires. */

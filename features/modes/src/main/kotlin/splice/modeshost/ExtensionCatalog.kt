@@ -29,7 +29,7 @@ private const val CONFIG_FILE = "splice.toml"
 
 /** What the booted splice.toml declares of extensions beside the modes' switches: its capability tables that are
  *  well-formed, in file order, and the [file] itself, null where the daemon booted without one. */
-public class DeclaredExtensions(public val file: Path?, public val capabilities: List<Capability>)
+public data class DeclaredExtensions(public val file: Path?, public val capabilities: List<Capability>)
 
 /** The kinds of extension the TypeScript mods' own catalog does not hold: the modes this daemon carries, the archives
  *  of the projects it serves now, and the capabilities splice.toml declared when it booted. */
@@ -60,13 +60,14 @@ public class ExtensionCatalog(private val modes: DaemonModes?, private val decla
     private fun source(held: DaemonModes, mode: FoundMode): Pair<ExtensionRuntime, ExtensionDeclared> {
         val pinned = held.pinnedArchive(mode)?.toString()
         val dropped = held.folder?.source(mode)?.toString()
-        return when {
-            pinned != null -> ExtensionRuntime.JAR to
+        val place = when {
+            pinned != null ->
                 ExtensionDeclared(ExtensionPlace.SPLICE_TOML, "[[mods.jar]] in $config ($pinned)", pinned, "mods.jar")
-            dropped != null -> ExtensionRuntime.JAR to
-                ExtensionDeclared(ExtensionPlace.MODS_FOLDER, "$dropped (mods folder)", dropped)
-            else -> ExtensionRuntime.BUILTIN to ExtensionDeclared(ExtensionPlace.SPLICE_JAR, "splice.jar")
+            dropped != null -> ExtensionDeclared(ExtensionPlace.MODS_FOLDER, "$dropped (mods folder)", dropped)
+            else -> ExtensionDeclared(ExtensionPlace.SPLICE_JAR, "splice.jar")
         }
+        val archive = place.where != ExtensionPlace.SPLICE_JAR
+        return (if (archive) ExtensionRuntime.JAR else ExtensionRuntime.BUILTIN) to place
     }
 
     /** The archives of each project served now, under the name that keeps a project's mode apart from the daemon's

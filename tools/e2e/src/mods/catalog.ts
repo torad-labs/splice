@@ -116,16 +116,25 @@ async function terminal(run: ModRun, entries: Entry[]): Promise<string> {
   return listed;
 }
 
+// What runs inside the console's page is written as script text: this project is checked without the browser's types.
+const SPILL = "document.documentElement.scrollWidth - innerWidth";
+// the collapsed card's one-line preview is cut on purpose; the card says it in full once open
+const CUT = `[...document.querySelectorAll('.mods-modal *, [data-part="modes"] *')].filter((e) => {
+  if (!e.getClientRects().length || e.matches(".mod-preview, .mods-body, .mods-search")) return false;
+  const style = getComputedStyle(e);
+  return (style.overflowX === "hidden" || style.textOverflow === "ellipsis") && e.scrollWidth > e.clientWidth + 1;
+}).map(e => "cut: " + (e.textContent ?? "").trim().slice(0, 60))`;
+const CARDS = `cards => cards.map(el => ({
+  id: el.dataset.extCard || "mode:" + el.dataset.modCard,
+  name: (el.querySelector(".mod-name")?.textContent ?? "").trim(),
+  state: (el.querySelector(".mod-state")?.textContent ?? "").trim(),
+  facts: [...el.querySelectorAll(".mod-info > .mod-facts dd")].slice(0, 2).map(dd => (dd.textContent ?? "").trim()),
+}))`;
+
 /** Whether the page, the window or the Splice Mods part of Settings cut any text or ran past the right edge. */
 async function faults(page: Page): Promise<string[]> {
-  const spill = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  const cut = await page.evaluate(() => [...document.querySelectorAll('.mods-modal *, [data-part="modes"] *')].filter((el) => {
-    const e = el as HTMLElement;
-    // the collapsed card's one-line preview is cut on purpose; the card says it in full once open
-    if (!e.getClientRects().length || e.matches(".mod-preview, .mods-body, .mods-search")) return false;
-    const style = getComputedStyle(e);
-    return (style.overflowX === "hidden" || style.textOverflow === "ellipsis") && e.scrollWidth > e.clientWidth + 1;
-  }).map(e => `cut: ${(e.textContent ?? "").trim().slice(0, 60)}`));
+  const spill = await page.evaluate<number>(SPILL);
+  const cut = await page.evaluate<string[]>(CUT);
   return spill > 1 ? [...cut, `${spill}px past the right edge`] : cut;
 }
 
@@ -170,15 +179,7 @@ async function consoleWindow(run: ModRun, entries: Entry[], shots: string | unde
 
       await modal.locator(".mods-expand-all").click();
       await page.waitForTimeout(400);
-      const drawn: Card[] = await modal.locator(".mod-card").evaluateAll(cards => cards.map((card) => {
-        const el = card as HTMLElement;
-        return {
-          id: el.dataset.extCard || `mode:${el.dataset.modCard}`,
-          name: (el.querySelector(".mod-name")?.textContent ?? "").trim(),
-          state: (el.querySelector(".mod-state")?.textContent ?? "").trim(),
-          facts: [...el.querySelectorAll(".mod-info > .mod-facts dd")].slice(0, 2).map(dd => (dd.textContent ?? "").trim()),
-        };
-      }));
+      const drawn: Card[] = await modal.locator(".mod-card").evaluateAll(CARDS);
       assert.deepEqual(
         drawn.map(card => [card.id, ...card.facts]).sort(),
         entries.map(e => [e.id, e.runs, e.declared.text]).sort(),

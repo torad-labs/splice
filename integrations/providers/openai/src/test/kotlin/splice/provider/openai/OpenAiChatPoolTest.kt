@@ -36,7 +36,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.upstream.ChatPoolModels
@@ -103,7 +103,7 @@ class OpenAiChatPoolTest {
         install(HttpTimeout) { requestTimeoutMillis = 30_000 }
         defaultRequest { bearerAuth("test-inference-token") }
     }
-    private var head: HeadServer? = null
+    private var head: GatewayHead? = null
 
     /** An address nothing listens on, which stays that way for the test. */
     private fun nobody(): String = "http://127.0.0.1:${TestPorts.reserve()}/v1"
@@ -130,7 +130,7 @@ class OpenAiChatPoolTest {
             pool = pool,
             poolModels = models,
         )
-        val started = HeadServer(provider = provider, listenPort = 0, deps = headDeps(tmp))
+        val started = GatewayHead(provider = provider, deps = headDeps(tmp))
         started.start()
         head = started
         awaitListening(started.port)

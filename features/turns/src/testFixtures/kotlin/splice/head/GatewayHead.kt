@@ -9,6 +9,8 @@ import splice.core.failure.HeadVoice
 import splice.core.failure.VoiceFacts
 import splice.core.head.CompactionHold
 import splice.core.head.Head
+import splice.core.head.HeldSayings
+import splice.core.head.RateLimitHealth
 import splice.core.topology.ForwardHeaders
 import splice.head.scripted.ScriptedDoor
 import splice.head.usage.CompareSends
@@ -33,6 +35,11 @@ public class GatewayHead private constructor(
     override val port: Int get() = door.port
 
     override val compactionHold: CompactionHold get() = runtime.compactionHold
+
+    /** As a head's listener declared them: never absent. */
+    override val heldSayings: HeldSayings get() = checkNotNull(runtime.head.heldSayings)
+
+    override fun rateLimitSnapshot(): RateLimitHealth = checkNotNull(runtime.head.rateLimitSnapshot())
 
     internal val compactionReplay get() = runtime.compactionReplay
 

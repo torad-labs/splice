@@ -2,6 +2,7 @@
 package splice.setup
 
 import splice.core.util.EnvReader
+import splice.setup.beside.ChatGptDesktop
 import splice.setup.beside.SideBySideDesktop
 import splice.setup.claude.ClaudeCommand
 import splice.setup.desktop.DesktopCommand
@@ -23,6 +24,10 @@ public class SetupVerbs(private val host: SetupHost, private val env: EnvReader)
     /** Claude Desktop beside the person's own, on splice. */
     public fun launchDesktop(args: List<String>): Int =
         SideBySideDesktop(env, host.out, host.err, host.daemon).launch(args)
+
+    /** The ChatGPT app beside the person's own, on splice's gateway. */
+    public fun launchChatGpt(args: List<String>): Int =
+        ChatGptDesktop(env, host.out, host.err, host.daemon).launch(args)
 
     /** The offer to turn Claude Desktop on, or with [showOnly] how to; [quiet] says nothing where no one can answer. */
     public suspend fun offerDesktop(showOnly: Boolean, quiet: Boolean = false): Int =

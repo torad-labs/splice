@@ -146,8 +146,12 @@ through `splice console`: laid where it is missing, never over a `/login` the pe
 ## Clients that speak OpenAI Responses (Codex, the ChatGPT app)
 
 The gateway answers a client that speaks OpenAI Responses on two routes under `/gateway` on the control port, behind
-the same two keys as the door (`ResponsesDoor`). A key the gateway does not hold is a 401 in OpenAI's error shape,
-which Codex answers by asking its key command again; every other refusal is in that shape too.
+the keys the door holds (`ResponsesDoor`): the terminal's, Claude Desktop's, and the ChatGPT app's own
+(`<state>/chatgpt-key`, `ChatGptCaller`), which `splice launch chatgpt-desktop` gives the app through the key command
+its `config.toml` names. The app's key opens these two routes only: the routes Claude Code speaks refuse it by name
+(`DoorCaller.notOverMessages`). It is never shut, so the app does not wait on Claude Desktop's switch. A key the
+gateway does not hold is a 401 in OpenAI's error shape, which Codex answers by asking its key command again; every
+other refusal is in that shape too.
 
 - `POST /gateway/v1/responses` is a **relay**, not a translation. The model a request names picks the provider as it
   does for every caller (`DesktopLineup.find`: a selector, a readable name, or the id the provider runs the model as).

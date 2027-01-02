@@ -41,6 +41,11 @@ public abstract class DoorCaller(
      *  that model and is refused by name where none does (DoorRouting). */
     public open val runsNamedModels: Boolean = false
 
+    /** Why the door refuses this caller on the routes Claude Code speaks (messages, token counts and the model list
+     *  in Anthropic's shape); null for a caller that speaks them. A caller that speaks OpenAI Responses alone is
+     *  answered at the gateway's Responses route and the model list in Codex's shape (ResponsesDoor). */
+    public open val notOverMessages: String? = null
+
     /** A turn on its way to its provider, as the door sends it. Nothing by default. */
     public open fun sending(turn: DesktopLastTurn): Unit = Unit
 

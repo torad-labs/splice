@@ -63,12 +63,23 @@ internal class AgentRounds(
     override suspend fun intercept(bodyJson: String, sink: WireSink, postRound: InterceptedRoundPost): RoundResult =
         intercept(RoundBody.Text(bodyJson), sink, postRound)
 
-    override suspend fun intercept(body: RoundBody, sink: WireSink, postRound: InterceptedRoundPost): RoundResult {
-        val turn = SoFar()
+    override suspend fun intercept(body: RoundBody, sink: WireSink, postRound: InterceptedRoundPost): RoundResult =
+        pass(body, sink, postRound, emptyList()).result
+
+    /** One pass of the request: [body] and every round after it until one ends the turn. [before] is what earlier
+     *  passes left after the client's messages, where a mode's `on_stop` hook continued the turn: [body] holds it, and
+     *  so does every request this pass makes. */
+    suspend fun pass(
+        body: RoundBody,
+        sink: WireSink,
+        postRound: InterceptedRoundPost,
+        before: List<JsonObject>,
+    ): AgentPass {
+        val turn = SoFar(before)
         var round = body
         while (true) {
             when (val step = round(turn, round, sink, postRound)) {
-                is Step.Ended -> return step.result
+                is Step.Ended -> return turn.pass(step.result)
                 is Step.Again -> round = step.body
             }
         }
@@ -123,6 +134,7 @@ internal class AgentRounds(
         sink.addTextBlock(note)
         val block = wire.text(note)
         turn.client += block
+        turn.limited = true
         val text = made.outcome.text.copy(bodyText = made.outcome.text.bodyText + note, emittedText = true)
         val shown = made.shown.dropLastWhile(wire::isThinking) + block
         val outcome = made.outcome.copy(hasToolUse = false, text = text)
@@ -148,7 +160,7 @@ internal class AgentRounds(
                     wire.message(wire.assistant, message),
                     wire.message(USER, answered.blocks),
                 )
-                next.next(request(body), turn.produced + made, made)?.let { request ->
+                next.next(request(body), turn.before + turn.produced + made, made)?.let { request ->
                     turn.produced += made
                     Step.Again(RoundBody.Tree(request))
                 }
@@ -226,11 +238,17 @@ internal class AgentRounds(
     }
 
     /** The turn so far: the blocks the client was shown, the messages the provider produced before the last, and the
-     *  output of every round. */
-    private class SoFar {
+     *  output of every round. [before] is the messages earlier passes left ahead of them. */
+    private class SoFar(val before: List<JsonObject>) {
         val client = mutableListOf<JsonObject>()
         val produced = mutableListOf<JsonObject>()
         private var output = 0L
+
+        /** How many of [client]'s blocks the rounds before the last one showed. */
+        private var earlier = 0
+
+        /** splice ended the turn at a limit, with its model's last calls not run. */
+        var limited = false
 
         /** The cap on the request's rounds was reached and the model told so: its next message ends the turn. */
         var capped = false
@@ -238,9 +256,14 @@ internal class AgentRounds(
         val answered: Boolean get() = produced.isNotEmpty()
 
         fun took(shown: List<JsonObject>, usage: Usage) {
+            earlier = client.size
             client += shown
             output += usage.outputTokens
         }
+
+        /** The pass that ended with [result]. */
+        fun pass(result: RoundResult): AgentPass =
+            AgentPass(result, client.take(earlier), client.drop(earlier), produced.toList(), limited)
 
         /** The output of the rounds so far, as usage of no request of its own. */
         fun written(): Usage = noRequestUsage.copy(outputTokens = output, reported = setOf(UsageField.OUTPUT))

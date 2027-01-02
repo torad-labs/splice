@@ -22,21 +22,25 @@ internal sealed class RoundDecision {
     data class Refuse(val mode: String, val reason: String) : RoundDecision()
 }
 
+/** The request after an `on_stop` hook continued the turn. */
 internal class HookContinue(
     private val wire: AgentWire,
     private val next: AgentAsk,
 ) {
+    /** [body], the request the pass began with, with what the pass [came] to after it (the calls splice answered and
+     *  their results, then the answer) and [followUp] as the person's next message. [produced] is every message earlier
+     *  continues put there, and gains these. */
     fun build(
         body: RoundBody,
         produced: MutableList<JsonObject>,
-        assistantBlocks: List<JsonObject>,
+        came: List<JsonObject>,
         followUp: String,
     ): RoundBody? {
         val userBlock = buildJsonObject {
             put("type", "text")
             put("text", JsonPrimitive(followUp))
         }
-        val made = listOf(wire.message(wire.assistant, assistantBlocks), wire.message(USER, listOf(userBlock)))
+        val made = came + wire.message(USER, listOf(userBlock))
         val reqObj = (body as? RoundBody.Tree)?.element as? JsonObject
             ?: JsonScalars.objectOrNull(lenientJson, body.text)
         val built = next.next(reqObj, produced + made, made) ?: return null

@@ -288,6 +288,15 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
     // request worked the cap again after every continue.
     @Test
     fun `a turn its mode's on_stop hook continues has the request's cap, and its calls past it are not run`() =
+        capHoldsAcrossAContinue()
+
+    @Test
+    fun `the cap holds across a continue where the model writes text beside its calls`() =
+        capHoldsAcrossAContinue(said(ASKING))
+
+    /** The model calls the tool, with [beside] before the call, until the results it was just sent tell it the cap was
+     *  reached. A continue carries the results before it, so only the last message says what it was just told. */
+    private fun capHoldsAcrossAContinue(vararg beside: Block) =
         runBlocking {
             var stops = 0
             val once = HookRun { if (stops++ == 0) HookAnswer.Continue("Please verify.") else HookAnswer.Pass }
@@ -296,9 +305,9 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
             }
             val tool = Tool(ToolLimits(maxRounds = 2)) { "found it" }
             val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks, tools = tool))
-            // The model calls the tool and says nothing beside the call, until a result tells it the cap was reached.
-            rig.messages = { body ->
-                if ("max_rounds" in body) stream(said(ANSWER)) else stream(call(rig.provider.size))
+            rig.messages = {
+                val told = results(rig.provider.lastIndex).any { "max_rounds" in it.toString() }
+                if (told) stream(said(ANSWER)) else stream(*beside, call(rig.provider.size))
             }
 
             val stream = rig.send(head, Turn("s1", opening("Look it up")))

@@ -48,6 +48,7 @@ Splice ships four focused skills. Load the specialist skill when the task crosse
 - **Plain `claude` on the door (recommended):** Run `splice claude door [--model <selector>]` so plain `claude` starts in gateway mode through `/door` and `/model` lists every served model. Inspect with `splice claude` or `splice claude check [--json]`.
 - **Side-by-side terminal launch:** `splice launch claude [--profile <name>] [args...]` (also linked as `claude-splice`) leaves your normal `claude` untouched.
 - **Claude Desktop:** `splice desktop on [--model <id>] [--yes]` enables 3P gateway mode, or `splice launch claude-desktop` opens an isolated **Claude (Splice)** profile. See `splice-desktop-policy` for policy, `processWrapper`, and reload rules.
+- **Other coding harnesses (OpenCode, Pi, Codex CLI):** `splice harness` lists them, says which are installed and where each keeps its config; `splice harness <name>` says how its config names the gateway at `/gateway/v1` and what is known not to work.
 - **Old commands** an earlier release linked (`claudex`, `claude-grok`, `claude-openrouter`, etc.) are no longer how a provider is reached: type `claude` and pick the model with `/model`. `splice claude retire` clears them with a dated backup and `splice claude restore` brings one back.
 
 ### Providers, keys, sign-ins, and live quota availability

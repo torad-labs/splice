@@ -33,7 +33,7 @@ import { ensureGolden } from "../machines/image.ts";
 import { historyOf, idOf, problemsOf, type Row, seesOf, SHAPES, uncovered, worksOf } from "../machines/matrix.ts";
 import { type Candidate, candidate, checkoutTree, parseSums, published } from "../machines/releases.ts";
 import { type Bench, runRow, unbuilt } from "../machines/row.ts";
-import { NAMED, ROWS } from "../machines/rows.ts";
+import { NAMED, ROWS, SIGNED_IN } from "../machines/rows.ts";
 import { nextPatch, stamp } from "../machines/stamp.ts";
 import { receiptsUnder, summarize } from "../machines/summary.ts";
 
@@ -43,7 +43,7 @@ type Tier = "pr" | "nightly";
 
 /** A named shape on Linux runs on pull requests too; every row runs nightly, and a release needs a receipt for each. */
 function tierOf(row: Row): Tier {
-  return NAMED.includes(row) && row.platform === "linux" ? "pr" : "nightly";
+  return (NAMED.includes(row) || SIGNED_IN.includes(row)) && row.platform === "linux" ? "pr" : "nightly";
 }
 
 /** One row as a person would be told it. */

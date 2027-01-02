@@ -20,18 +20,9 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.Format
-import splice.app.desktop.FormatProvider
-import splice.core.testing.TestPorts
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
-
-private const val OWNER = "ola@example.com"
-private const val MEMBER = "kim@example.com"
 
 /** The session on the gateway's machine, as its registry names it. */
 private const val SESSION_NAME = "harbor-notes"
@@ -39,12 +30,8 @@ private const val SESSION_ID = "0a8e7c2b-5d14-4f3a-9b61-2c7e8d9f0a1b"
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GatewayPeersDaemonTest {
-    private val control = TestPorts.reserve()
-    private val listen = TestPorts.reserve()
-    private val http = HttpClient.newHttpClient()
     private val json = Json { ignoreUnknownKeys = true }
-    private val alpha = FormatProvider(Format.MESSAGES, "alpha-1", "alpha-ok")
-    private lateinit var daemon: ServerModeDaemon
+    private lateinit var gateway: PeerGateway
     private lateinit var session: PeerMachineSession
     private lateinit var laptop: String
     private lateinit var member: String
@@ -53,31 +40,24 @@ class GatewayPeersDaemonTest {
     fun setUp(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
         session = PeerMachineSession(home, SESSION_NAME, SESSION_ID, tmp.resolve("run"))
-        daemon = ServerModeDaemon(tmp, toml(tmp), control, listen, home = home)
-        runBlocking { daemon.start() }
-        laptop = daemon.command("key", "create", "--person", OWNER, "--device", "laptop")
-        member = daemon.command("key", "create", "--person", MEMBER)
+        gateway = PeerGateway(tmp, home)
+        laptop = gateway.device("laptop")
+        member = gateway.member()
+        // The first request waits out the start of the daemon's peer routes, which is no part of a delivery's time.
+        assertEquals(200, gateway.ask("GET", "/gateway/peers", null, laptop).statusCode())
     }
 
     @AfterAll
     fun tearDown() {
         try {
-            if (::daemon.isInitialized) runBlocking { daemon.stop() }
+            if (::gateway.isInitialized) gateway.close()
         } finally {
             if (::session.isInitialized) session.close()
-            alpha.stop()
-            http.close()
         }
     }
 
-    private fun ask(path: String, body: String?, key: String?): HttpResponse<String> {
-        val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen$path"))
-            .method(if (body == null) "GET" else "POST", publisher)
-            .header("Content-Type", "application/json")
-        key?.let { request.header("Authorization", "Bearer $it") }
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString())
-    }
+    private fun ask(path: String, body: String?, key: String?): HttpResponse<String> =
+        gateway.ask(if (body == null) "GET" else "POST", path, body, key)
 
     private fun listed(key: String): JsonObject {
         val answer = ask("/gateway/peers", null, key)
@@ -137,9 +117,9 @@ class GatewayPeersDaemonTest {
 
     @Test
     fun `a request with no live key is a 401, whichever peer route it asks`() {
-        val tablet = daemon.command("key", "create", "--person", OWNER, "--device", "tablet")
+        val tablet = gateway.device("tablet")
         assertEquals(200, ask("/gateway/peers", null, tablet).statusCode())
-        daemon.command("key", "revoke", tablet.substringBeforeLast('_'))
+        gateway.revoke(tablet)
 
         for (key in listOf(null, "team_unknown_0000000000000000", tablet)) {
             assertEquals(401, ask("/gateway/peers", null, key).statusCode())
@@ -152,28 +132,6 @@ class GatewayPeersDaemonTest {
         val answer = ask("/gateway/peers/nothing", null, laptop)
         assertEquals(404, answer.statusCode(), answer.body())
         assertTrue("peer routes" in answer.body(), answer.body())
-    }
-
-    private fun toml(tmp: Path): String {
-        val key = tmp.resolve("alpha.json").also { Files.writeString(it, """{"api_key":"alpha-secret-key"}""") }
-        return """
-            [daemon]
-            control_port = $control
-
-            [server]
-            listen = "127.0.0.1:$listen"
-            commands = ["alpha"]
-            admins = ["$OWNER"]
-            key_prefix = "team_"
-
-            [providers.alpha]
-            dialect = "anthropic-passthrough"
-            base_url = "${alpha.baseUrl}"
-            auth = { kind = "api-key", file = "$key" }
-            [[providers.alpha.models]]
-            id = "alpha-1"
-            context_window = 200000
-        """.trimIndent() + "\n"
     }
 }
 

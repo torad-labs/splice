@@ -1010,9 +1010,13 @@ gateway.
   whoever asks.
 - The key list shows it with the source `device` and the device's name.
 - It opens the gateway's peer routes, which a teammate's key is refused with a 403. `GET /gateway/peers` lists the
-  sessions on the gateway's machine, each with the `device` it runs on. `POST /gateway/peers/send` with
-  `{"to": "<session>", "text": "…"}` sends one of them a message, which arrives marked as from your device: the
-  name on the key, never one the request claims.
+  sessions on the gateway's machine and on each of your other machines, each with the `device` it runs on.
+  `POST /gateway/peers/send` with `{"to": "<session>", "text": "…"}` sends a session on the gateway's machine a
+  message, which arrives marked as from your device: the name on the key, never one the request claims.
+- A machine says which sessions it runs with `PUT /gateway/peers/sessions` and is here while it holds
+  `GET /gateway/peers/stream`, a stream of server-sent events the gateway keeps open. Its sessions are listed as
+  `"alive": false` while it holds none, or has published nothing for 45 seconds. Revoking its key ends its stream
+  and takes its sessions off the list.
 
 A plan login is for one person. Give a device key only to a machine of your own.
 

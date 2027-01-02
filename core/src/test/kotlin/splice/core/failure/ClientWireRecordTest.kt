@@ -233,6 +233,8 @@ private val HTTP_CASES: Map<Int, Pair<String?, String?>> = mapOf(
     HttpStatus.CONTENT_TOO_LARGE to ("http-413" to "http-413"),
     HttpStatus.TOO_MANY_REQUESTS to ("http-429-retry-after-30s" to "http-429-should-retry-false"),
     HttpStatus.SERVICE_UNAVAILABLE to (null to "http-503-should-retry-false"),
+    // Read from the 503 row, which says that the header stops a re-send for any 5xx; a 502 itself was not observed.
+    HttpStatus.BAD_GATEWAY to (null to "http-503-should-retry-false"),
 )
 
 /** The record's case for an answer that is an HTTP status. */

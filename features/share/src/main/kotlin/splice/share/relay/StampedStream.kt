@@ -1,15 +1,15 @@
-// The weights a relayed stream reports (splice.core.wire.ModelStamp). Its first event with data is read before the
+// The weights a relayed stream reports (splice.core.weights.ModelStamp). Its first event with data is read before the
 // client's status is chosen, and a stream for a call that names its weights is read on to its end: a server that
 // changes its word ends it there, with the relay's error event and never with the ending of a whole one.
 package splice.share.relay
 
 import splice.core.server.StreamEdit
 import splice.core.server.StreamRefusal
+import splice.core.weights.ModelStamps
+import splice.core.weights.ServedWeights
+import splice.core.weights.StampRule
+import splice.core.weights.Unproven
 import splice.core.wire.HttpStatus
-import splice.core.wire.ModelStamps
-import splice.core.wire.ServedWeights
-import splice.core.wire.StampRule
-import splice.core.wire.Unproven
 import splice.http.RefusalVoice
 
 /** The pieces of a stream as they are read ahead, up to its first event with data, which alone may report the weights. */

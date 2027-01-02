@@ -32,7 +32,7 @@
 // event and never with the ending of a whole one. Each is said in the log, and a relay that was cancelled broke nothing
 // off.
 //
-// A server whose answers say which weights gave them (splice.core.wire.ModelStamp) has its answer read for that before
+// A server whose answers say which weights gave them (splice.core.weights.ModelStamp) has its answer read for that before
 // the client's status is chosen, and the client is told in a header. A call that names its weights gets an answer only
 // when the server reported them: no status, keepalive or word goes out before that.
 //
@@ -57,12 +57,12 @@ import splice.core.server.WholeAnswer
 import splice.core.server.WholeEdit
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.core.weights.ModelStamps
+import splice.core.weights.SERVED_MODEL_HEADER
+import splice.core.weights.ServedWeights
+import splice.core.weights.StampRule
+import splice.core.weights.Unproven
 import splice.core.wire.HttpStatus
-import splice.core.wire.ModelStamps
-import splice.core.wire.SERVED_MODEL_HEADER
-import splice.core.wire.ServedWeights
-import splice.core.wire.StampRule
-import splice.core.wire.Unproven
 import splice.http.SseChannelResponse
 import splice.http.relay.AnsweredStatus
 import splice.http.relay.RelaySpeaker

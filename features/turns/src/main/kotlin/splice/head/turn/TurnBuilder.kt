@@ -10,7 +10,7 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.PromptTokenEstimate
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
-import splice.core.wire.REQUESTED_MODEL_HEADER
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.head.ClientWindowWitness
 import splice.head.GatewayIntent
 import splice.head.GatewayTurns

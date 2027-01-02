@@ -18,7 +18,7 @@ import splice.core.failure.RequestFeature
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PromptTokenEstimate
 import splice.core.util.JsonWire
-import splice.core.wire.ModelPin
+import splice.core.weights.ModelPin
 import splice.head.admission.AdmissionGate
 import splice.head.admission.AdmissionResponses
 import splice.head.admission.Materializing

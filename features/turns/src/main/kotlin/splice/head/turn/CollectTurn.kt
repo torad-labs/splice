@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 import splice.core.model.ModelTierSuffix
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
-import splice.core.wire.SERVED_MODEL_HEADER
+import splice.core.weights.SERVED_MODEL_HEADER
 import splice.head.admission.TurnQuota
 import splice.head.compact.HeldReply
 import splice.head.hold.HandOverHeaders

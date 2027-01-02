@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.core.model.ModelTierSuffix
 import splice.core.perf.PerfKeys
-import splice.core.wire.SERVED_MODEL_HEADER
+import splice.core.weights.SERVED_MODEL_HEADER
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.HeadDeps
 import splice.head.compact.CompactionReplay

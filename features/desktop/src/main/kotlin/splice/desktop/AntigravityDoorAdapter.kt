@@ -29,8 +29,8 @@ import splice.core.turn.UsageMeasure
 import splice.core.turn.UsageOrigin
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.core.wire.HttpStatus
-import splice.core.wire.REQUESTED_MODEL_HEADER
 import splice.head.GatewayTurn
 import splice.head.wire.direct.DirectAnthropicTurn
 import splice.head.wire.direct.DirectModes

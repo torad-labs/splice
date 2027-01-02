@@ -1,4 +1,4 @@
-// The weights one attempt's stream reports (splice.core.wire.ModelStamp), read from each event as the server wrote it
+// The weights one attempt's stream reports (splice.core.weights.ModelStamp), read from each event as the server wrote it
 // and before the dialect translates any of it. A turn that names its weights gets nothing of an attempt that did not
 // prove them: the event that settles it is not handed on, and what the translator writes on the way out is gated
 // (RoundEnd). An attempt starts with nothing proved, so a re-sent request never leans on an earlier answer.
@@ -10,10 +10,10 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.turn.TurnOutcome
 import splice.core.util.LogSink
-import splice.core.wire.ModelStamps
-import splice.core.wire.ServedWeights
-import splice.core.wire.StampRule
-import splice.core.wire.Unproven
+import splice.core.weights.ModelStamps
+import splice.core.weights.ServedWeights
+import splice.core.weights.StampRule
+import splice.core.weights.Unproven
 import splice.head.turn.TurnDrive
 
 internal class StampWatch(private val rule: StampRule, private val drive: TurnDrive, private val log: LogSink) {

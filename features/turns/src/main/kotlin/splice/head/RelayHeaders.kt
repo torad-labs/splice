@@ -16,9 +16,9 @@ import splice.core.turn.TURN_DOOR_HEADER
 import splice.core.turn.TurnAgent
 import splice.core.turn.TurnRelay
 import splice.core.turn.turnDoors
-import splice.core.wire.ModelPin
-import splice.core.wire.ModelStamps
-import splice.core.wire.REQUESTED_MODEL_HEADER
+import splice.core.weights.ModelPin
+import splice.core.weights.ModelStamps
+import splice.core.weights.REQUESTED_MODEL_HEADER
 
 internal object RelayHeaders {
     private val noticeText = ServedNoticeText()

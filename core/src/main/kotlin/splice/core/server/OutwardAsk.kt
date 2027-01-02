@@ -9,7 +9,7 @@
 package splice.core.server
 
 import splice.core.turn.TurnLifecycleObserver
-import splice.core.wire.StampRule
+import splice.core.weights.StampRule
 import java.net.URI
 import kotlin.time.Duration
 

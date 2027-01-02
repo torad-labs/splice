@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.ErrorType
 import splice.core.util.LocalTimeText
-import splice.core.wire.Unproven
+import splice.core.weights.Unproven
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

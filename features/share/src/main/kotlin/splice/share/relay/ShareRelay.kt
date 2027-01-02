@@ -52,7 +52,7 @@ import splice.core.turn.TurnTransport
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.wire.REQUESTED_MODEL_HEADER
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.http.CappedBodies
 import splice.http.RefusalVoice
 import splice.http.relay.HttpTurnRelay

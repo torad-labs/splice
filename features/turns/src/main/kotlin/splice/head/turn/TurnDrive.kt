@@ -13,7 +13,7 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.turn.noRequestUsage
-import splice.core.wire.ServedWeights
+import splice.core.weights.ServedWeights
 import splice.head.perf.PerfHeld
 import splice.head.perf.SourceRowHold
 import splice.head.pipeline.TurnPipeline

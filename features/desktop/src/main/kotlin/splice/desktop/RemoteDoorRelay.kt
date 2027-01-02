@@ -27,7 +27,7 @@ import splice.core.server.OutwardHeaders
 import splice.core.server.OutwardServer
 import splice.core.server.OutwardWay
 import splice.core.topology.SHARE_NODE_TOKEN
-import splice.core.wire.REQUESTED_MODEL_HEADER
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.record.DesktopRecords
 import splice.http.CappedBodies

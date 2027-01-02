@@ -14,7 +14,7 @@ import splice.core.failure.Stall
 import splice.core.failure.StoppedBy
 import splice.core.failure.Tear
 import splice.core.failure.Unreach
-import splice.core.wire.Unproven
+import splice.core.weights.Unproven
 import java.time.Instant
 
 /** One of every leaf, deterministic ones included. A leaf missing here fails every test that walks it. */

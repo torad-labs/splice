@@ -125,7 +125,7 @@ public interface Provider : ProviderIdentity, RequestPlacements {
     public val sendsMessages: Boolean get() = false
 
     /** Whether this provider's servers say in each answer which weights gave it (`model_stamp`). Only then can a turn
-     *  name its weights (splice.core.wire.ModelStamp). */
+     *  name its weights (splice.core.weights.ModelStamp). */
     public val stampsModel: Boolean get() = false
 
     /** How this head reads a failure of its own: its API type's standard reader, this provider's declared deviation

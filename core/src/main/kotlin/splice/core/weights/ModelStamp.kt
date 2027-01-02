@@ -4,7 +4,7 @@
 // that stamp is evidence. The model's name, the request, a header the server sends and an earlier answer are not, so
 // what none of them proves is said as `unknown`. A match says that the server reported the digest, and no more: the
 // stamp's own `execution` and `attestation` are the caller's to check.
-package splice.core.wire
+package splice.core.weights
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -86,18 +86,18 @@ public class ModelStamps {
 
     /** The weights [payload] reports: a whole JSON answer, or the data of a stream's first event. */
     public fun served(payload: String): ServedWeights =
-        JsonScalars.strictObjectOrNull(Json, payload)?.let { read(it[STAMP]) } ?: ServedWeights.Unknown
+        JsonScalars.strictObjectOrNull(Json, payload)?.let { read(it[MODEL_STAMP_FIELD]) } ?: ServedWeights.Unknown
 
     /** What a later event's [payload] says of the weights again; null when it says nothing of them. */
     public fun restated(payload: String): ServedWeights? {
-        if (STAMP !in payload) return null
+        if (MODEL_STAMP_FIELD !in payload) return null
         val event = JsonScalars.strictObjectOrNull(Json, payload) ?: return ServedWeights.Unknown
-        return event[STAMP]?.let(::read)
+        return event[MODEL_STAMP_FIELD]?.let(::read)
     }
 
     /** The data of one server-sent [event], its lines joined; null for a comment or an event without data. */
-    public fun data(event: String): String? = event.lineSequence().filter { it.startsWith(DATA_FIELD) }
-        .joinToString("\n") { it.removePrefix(DATA_FIELD).trim() }
+    public fun data(event: String): String? = event.lineSequence().filter { it.startsWith(EVENT_DATA_LINE) }
+        .joinToString("\n") { it.removePrefix(EVENT_DATA_LINE).trim() }
         .ifBlank { null }
 
     private fun read(element: JsonElement?): ServedWeights {
@@ -117,5 +117,5 @@ public class ModelStamps {
     private fun text(stamp: JsonObject, field: String): String = JsonScalars.strIfString(stamp[field])
 }
 
-private const val STAMP = "stamp"
-private const val DATA_FIELD = "data:"
+private const val MODEL_STAMP_FIELD = "stamp"
+private const val EVENT_DATA_LINE = "data:"

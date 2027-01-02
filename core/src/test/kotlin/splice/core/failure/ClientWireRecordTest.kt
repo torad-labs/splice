@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.ErrorType
+import splice.core.weights.Unproven
 import splice.core.wire.HttpStatus
-import splice.core.wire.Unproven
 import java.io.File
 import java.time.Instant
 

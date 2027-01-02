@@ -16,7 +16,7 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.observation.PerfEventKind
 import splice.core.util.ERR_SNIPPET
 import splice.core.util.LogSink
-import splice.core.wire.StampRule
+import splice.core.weights.StampRule
 import splice.head.turn.TurnDrive
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.Provider

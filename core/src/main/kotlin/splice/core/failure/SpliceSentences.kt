@@ -7,7 +7,7 @@
 // in every dispatch.
 package splice.core.failure
 
-import splice.core.wire.Unproven
+import splice.core.weights.Unproven
 
 /** why: the caller has to remove each of them, and past this many a list is no longer one a person works through. */
 private const val MAX_REFUSED_FIELDS = 64

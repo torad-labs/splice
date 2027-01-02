@@ -42,7 +42,7 @@ import splice.core.model.UsageSizing
 import splice.core.perf.PerfKeys
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
-import splice.core.wire.ModelPin
+import splice.core.weights.ModelPin
 import splice.head.AnthropicBodyParse
 import splice.head.HeadDeps
 import splice.head.OtherAnswer
@@ -167,9 +167,10 @@ internal class TurnPreparation(
             is DecodedRequest.TooLarge -> Materialized.TooLarge(decoded.limit)
             is DecodedRequest.Refused -> Materialized.Done(decoded.preparation)
             is DecodedRequest.Relayed -> Materialized.Done(Preparation.Relayed(decoded.answer))
-            is DecodedRequest.Ready -> Materialized.Done(
-                pinRefusal(call)?.let { Preparation.Rejected(it, decoded.asked) } ?: preparedParsed(call, perf, decoded),
-            )
+            is DecodedRequest.Ready -> {
+                val refused = pinRefusal(call)?.let { Preparation.Rejected(it, decoded.asked) }
+                Materialized.Done(refused ?: preparedParsed(call, perf, decoded))
+            }
         }
 
     private fun preparedParsed(

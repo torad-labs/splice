@@ -21,8 +21,8 @@ import splice.core.config.UserHome
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.core.wire.HttpStatus
-import splice.core.wire.REQUESTED_MODEL_HEADER
 import splice.desktop.catalog.DOOR_MODEL_WAITING
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopProviders

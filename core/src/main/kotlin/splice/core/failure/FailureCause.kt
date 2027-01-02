@@ -9,7 +9,7 @@
 // which PersistedNamesTest pins.
 package splice.core.failure
 
-import splice.core.wire.Unproven
+import splice.core.weights.Unproven
 import java.time.Instant
 
 /** Why a turn failed: the provider's answer ([Provider]), a broken path with no answer ([Path]), or splice's own
@@ -318,7 +318,7 @@ public sealed class FailureCause {
         }
 
         /** The call named the weights it needs, and the answer did not prove them: it is withheld, never retried and
-         *  never answered by others (splice.core.wire.ModelStamp). */
+         *  never answered by others (splice.core.weights.ModelStamp). */
         public data class WeightsUnproven(val why: Unproven) : Splice() {
             override val persisted: PersistedCause
                 get() = when (why) {

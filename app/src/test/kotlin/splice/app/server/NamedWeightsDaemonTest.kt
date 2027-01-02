@@ -128,7 +128,8 @@ class NamedWeightsDaemonTest {
         runBlocking { daemon.stop() }
         a.stop()
         b.stop()
-        http.close()
+        // A failed test may leave a stream unread, which close() would wait on without end.
+        http.shutdownNow()
     }
 
     @BeforeEach

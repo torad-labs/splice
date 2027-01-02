@@ -1,5 +1,5 @@
 // Server page (docs/specs/server-mode.md, F16): verifies both the interactive setup & launch flow (when off,
-// stopped, or blocked by share conflict) and the full live operator dashboard (control strip, onboarding snippets,
+// or stopped) and the full live operator dashboard (control strip, onboarding snippets,
 // key minting & foreign-shape hash import, people/teams, budgets, upstreams & external state, usage grouping,
 // backup trigger, audit log, and live stop/start).
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
@@ -37,7 +37,6 @@ test("server.html shows interactive setup when off, previews TOML, configures & 
       drain_max_seconds: 900,
       key_prefix: "spk_",
       backup_configured: true,
-      share_conflict: false,
       eligible_commands: [
         { name: "claude-team", provider: "teambox", dialect: "openai-chat", kind: "head", auth_kind: "api-key" },
         { name: "local-vllm", provider: "local-vllm", dialect: "openai-chat", kind: "provider", auth_kind: "none" },
@@ -150,41 +149,11 @@ test("server.html shows interactive setup when off, previews TOML, configures & 
   }
 }, 45_000);
 
-test("server.html shows share conflict warning and disables starting when [share] is enabled", async () => {
-  const s: Stub = stub({
-    "GET /api/server/status": {
-      enabled: false,
-      running: false,
-      reason: "[server] cannot run beside an enabled [share].",
-      listen: null,
-      tls: false,
-      commands: [],
-      admins: [],
-      drain_seconds: 0,
-      drain_max_seconds: 900,
-      share_conflict: true,
-      eligible_commands: [],
-      ineligible_commands: [],
-      dynamic_upstreams: [],
-    },
-  });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  try {
-    await page.goto(`${s.url}/server.html`);
-    await expect(page.locator("#srvBody")).toContainText("splice share off", { timeout: 10_000 });
-    await expect(page.locator("#srvBody")).toContainText("Open Providers");
-    await expect(page.getByRole("button", { name: "Configure & Start Server" })).toBeDisabled();
-  } finally {
-    await page.close();
-    s.stop();
-  }
-}, 30_000);
-
 test("server.html says why splice.toml could not be read, beside where it is", async () => {
   const s: Stub = stub({
     "GET /api/server/status": {
       enabled: false, running: false, reason: null, listen: null, tls: false, commands: [], admins: [], drain_seconds: 60, drain_max_seconds: 900,
-      share_conflict: false, eligible_commands: [], ineligible_commands: [], dynamic_upstreams: [],
+      eligible_commands: [], ineligible_commands: [], dynamic_upstreams: [],
       config_path: "/etc/splice/splice.toml", config_error: "line 12: expected a value",
     },
   });

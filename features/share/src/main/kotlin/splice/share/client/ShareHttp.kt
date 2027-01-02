@@ -114,7 +114,8 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
             causes.any { it is NoRouteToHostException } -> "this network has no route to $host"
             os?.message != null -> "this machine can't reach $host: ${os.message}"
             failure is ConnectException ->
-                "nothing is listening on ${uri.authority}; is sharing on there? (`splice share status` on it)"
+                "nothing is listening on ${uri.authority}; share mode is removed, so a machine that has upgraded " +
+                    "answers only at its server listener, with a key made on it"
             else -> SafeFailureText.render(failure)
         }
     }

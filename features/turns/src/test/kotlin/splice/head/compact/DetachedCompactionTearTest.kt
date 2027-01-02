@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.AGENT_HEADER
+import splice.core.client.REQUEST_CLASS_AUXILIARY
+import splice.core.client.REQUEST_CLASS_HEADER
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.ScriptedHead
 import splice.head.scripted.reply
@@ -139,7 +141,7 @@ class DetachedCompactionTearTest {
                 reply { responsesStart(); responsesText("subagent answer"); responsesEnd() },
                 reply { responsesStart(); responsesText("fresh summary"); responsesEnd() },
             )
-            val head = listeners.responses()
+            val head = responses()
             val tools = buildJsonObject {
                 putJsonArray("tools") {
                     addJsonObject {
@@ -160,9 +162,15 @@ class DetachedCompactionTearTest {
             first.hangUp()
             awaitLog(head, "continues detached")
 
-            // A tool-less side request and a subagent turn on the same session must leave the main thread's
-            // detached compaction untouched.
-            assertEquals(OK, head.client.send(ClientRequest(text = "title?", session = "moving-session")).status)
+            // A side request and a subagent turn on the same session must leave the main thread's detached compaction
+            // untouched. The side request is one as Claude Code 2.1.330 sends it with its gateway hint headers on:
+            // no tools, and its own word that it is auxiliary.
+            val side = ClientRequest(
+                text = "title?",
+                session = "moving-session",
+                headers = mapOf(REQUEST_CLASS_HEADER to REQUEST_CLASS_AUXILIARY),
+            )
+            assertEquals(OK, head.client.send(side).status)
             val subagent = head.client.send(
                 ClientRequest(
                     text = "subagent work",

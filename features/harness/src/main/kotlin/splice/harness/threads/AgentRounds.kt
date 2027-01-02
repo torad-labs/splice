@@ -7,6 +7,10 @@
 // before the response ends. A message that calls it beside the client's tools ends as the client's calls, and the
 // worker runs while the client runs them. Nothing caps the rounds unless a tool sets `max_rounds` (decision 14): then
 // the calls past the cap are not worked, the model is told so in their results, and its next message ends the turn.
+// Before the calls that lead to another round are worked, the turn is asked whether what its rounds have billed so far
+// lets it go on (decision 15): when a budget or a cap it is held to is used up, the calls are not run, the person is
+// told why the turn ends here, and it ends as an answer. Each call worked and the time the turn waited for it are
+// counted on the turn.
 package splice.harness.threads
 
 import kotlinx.serialization.json.JsonObject
@@ -82,10 +86,24 @@ internal class AgentRounds(
         return when {
             asked.isEmpty() || outcome.incomplete -> Step.Ended(ended(turn, made))
             made.message.any(::clients) -> Step.Ended(beside(turn, made, asked))
-            turn.capped -> Step.Ended(ended(turn, unrun(turn, made, sink)))
-            else -> answered(turn, body, made.message, worked(turn, asked)) ?: Step.Ended(ended(turn, made))
+            else -> again(turn, body, made, sink)
         }
     }
+
+    /** The message calls only tools splice answers: they are worked and the provider is asked again, unless the turn
+     *  ends here. It ends when the model was told its rounds reached their cap and called again (decision 14), and
+     *  when what its rounds have billed so far has used up a budget or a cap the turn is held to (decision 15). */
+    private suspend fun again(turn: SoFar, body: RoundBody, made: Made, sink: WireSink): Step {
+        val asked = asked(made.message)
+        val ends = if (turn.capped) capped() else on.turn.spentOut()?.let(answers::spentOut)
+        if (ends != null) return Step.Ended(ended(turn, unrun(turn, made, sink, ends)))
+        return answered(turn, body, made.message, worked(turn, asked)) ?: Step.Ended(ended(turn, made))
+    }
+
+    /** What the person reads when the turn ends at its cap on rounds. */
+    private fun capped(): String =
+        "[splice: this turn reached its limit of $cap rounds of tool calls (max_rounds), and the model's " +
+            "last calls were not run. Ask it to continue, or raise max_rounds.]"
 
     /** The results of [asked]: each call worked, or, when the request's rounds have reached the cap, none of them, and
      *  the model told so. */
@@ -99,17 +117,17 @@ internal class AgentRounds(
         return answers.notRun(asked, limit)
     }
 
-    /** The model was told the cap was reached and called again. Its calls are left out, the person is told why the
-     *  turn ends here, and the turn ends as an answer: no call of the client's is in it. */
-    private suspend fun unrun(turn: SoFar, made: Made, sink: WireSink): Made {
-        val note = "[splice: this turn reached its limit of $cap rounds of tool calls (max_rounds), and the model's " +
-            "last calls were not run. Ask it to continue, or raise max_rounds.]"
+    /** The model's calls are not run: they are left out, the person reads [note], why the turn ends here, and the turn
+     *  ends as an answer: no call of the client's is in it. */
+    private suspend fun unrun(turn: SoFar, made: Made, sink: WireSink, note: String): Made {
         sink.addTextBlock(note)
         val block = wire.text(note)
         turn.client += block
         val text = made.outcome.text.copy(bodyText = made.outcome.text.bodyText + note, emittedText = true)
         val shown = made.shown.dropLastWhile(wire::isThinking) + block
-        return made.copy(shown = shown, outcome = made.outcome.copy(hasToolUse = false, text = text))
+        val outcome = made.outcome.copy(hasToolUse = false, text = text)
+        // The round's own result said it called a tool: a turn that answered no call yet ends on this one instead.
+        return made.copy(shown = shown, outcome = outcome, posted = RoundResult.Outcome(outcome))
     }
 
     /** A round that did not succeed ends the turn as it ended; after an answered call it is not carried on. */
@@ -177,6 +195,8 @@ internal class AgentRounds(
             beside = asked.map { KeptResult(it.id, it.tool.name) },
         )
         besides.start(session, call, asked, on)
+        // Counted as calls; their time is not the turn's, which does not wait for them.
+        on.turn.toolsWorked(asked.size, 0L)
         return RoundResult.Outcome(made.outcome.copy(usage = turn.usage(made.outcome.usage)))
     }
 

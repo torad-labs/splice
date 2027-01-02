@@ -5,7 +5,8 @@
   shapes.
 - Overturns: the single-user boundary in `docs/specs/v0.4.0.md` (the "Preserve the single-user, loopback product
   boundary" item), which `docs/specs/lan-share.md` already moved for one person's own machines. Server mode serves
-  many people, each known by a key. Share mode stays what it is: one person, a private network, no identity.
+  many people, each known by a key. Share mode (one person, a private network, no identity) has since been removed;
+  this listener is now the only one another machine reaches.
   The README's "Single-user by design" note changes when the first server feature ships.
 
 ## The goal
@@ -48,8 +49,8 @@ the laptop's client can do:
 
 ## Decisions
 
-1. **Server and share are exclusive.** `check-config` refuses a config with `[server]` and an enabled `[share]`.
-   Share mode answers anyone on the LAN; server mode answers only keys. One daemon does one or the other.
+1. **Share mode is removed.** Server mode once refused to run beside an enabled `[share]`. `[share]` is now a
+   `check-config` finding that is left out, and `[server]` opens beside it. The listener answers only keys.
 2. **Only the commands listed in `[server] commands` are served**, and `check-config` refuses an unknown one.
 3. **A head that signs with a consumer subscription login (a Claude or ChatGPT plan) is not served to member keys.**
    Those plans' terms are for one person. `check-config` refuses such a command in `[server] commands`, naming the
@@ -88,7 +89,7 @@ admin_cidrs = ["192.0.2.0/24"]              # optional: empty preserves unrestri
 key_prefix = "spk_"                         # optional: only new keys use this mark
 ```
 
-- Routes on the listener: `GET /health` (open), `GET /` and `GET /<command>/launch` (as share mode serves them),
+- Routes on the listener: `GET /health` (open), `GET /` and `GET /<command>/launch` (as share mode served them),
   `ANY /<command>/v1/...` for turns, `/server/...` for the server's own API, and `/server/mod/<name>/...` for the
   modes splice.toml lets serve here ([Mode routes](#mode-routes)).
 - A key arrives as `x-api-key` or `Authorization: Bearer`. A missing, unknown, revoked or expired key is a 401
@@ -160,6 +161,9 @@ action = "block"            # or "warn"
   a restart. A team budget holds every member. A turn's spend counts from the moment the last part of its answer is
   handed to its client's connection, so a client that asks again once it has the whole answer is held to what that
   answer cost.
+- A turn in which splice answers a tool is several requests to its provider, and a budget that blocks is read
+  again between them with what the turn has billed so far. One that runs out there ends the turn as an answer that
+  says so; the tools of the next round are not run (harness.md, decision 15).
 
 ### F4 upstream-pool, prefill-keepalive and openai-route (`pool.test.ts`, `keepalive.test.ts`, `openai-route.test.ts`)
 
@@ -267,7 +271,10 @@ every = "1h"
 - One row per request: when, person, team then, device (key prefix), command, model, route, upstream, status,
   outcome (`ok`, `upstream_error` 502, `client_gone` 499, `refused`, `cut_off`, `splice_error` 500), prompt,
   cached and completion tokens, time to first token, duration, prefill and decode rates (from llama-server's
-  `timings`), cost from the model's rate card. Never prompt or reply text.
+  `timings`), cost from the model's rate card, and what the turn was beyond one request to its provider:
+  `rounds` (the requests its tokens and cost are the sum of), `tool_calls` (the calls of tools splice answered in
+  it) and `tool_ms` (how long it waited for them). Tokens and cost are every round's. A row written before those
+  three reads them as null (harness.md, decision 15). Never prompt or reply text.
 - `splice server usage rows [--since 1h | --from T --to T] [--person E] --json`.
 - `splice server usage report --by person|team|current-team|day|model|command|device --since|--from/--to
   --format json|csv|md`, the same from `GET /api/server/usage` and, for admins, `GET /server/api/usage`. Each
@@ -624,6 +631,8 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
   --commands a,b|all`; the person's setting wins over the team's. A command a person may not use is a 403
   `permission_error` naming it. `[server.limits] tpm_per_person` refuses a person's next turn with 429 once their
   last minute's tokens reach the cap, the turn whose answer they have just had among them, as for budgets (F3).
+  Between the rounds of a turn in which splice answers a tool the cap is read again, with what that turn's rounds
+  billed in the last minute; at the cap the turn ends as an answer that says so (harness.md, decision 15).
 
 ## The team gateway (gateway-no-heads)
 

@@ -50,7 +50,6 @@ import java.util.HexFormat
 
 private const val SESSION = "registered-session"
 private const val LOCAL = "/door/v1/messages"
-private const val SHARE = "/share/v1/messages"
 private const val HIDDEN = "hidden"
 private const val OFFERED = "offered"
 private const val REVOKED = "revoked"
@@ -118,7 +117,6 @@ private class ProjectFixture(private val home: Path, tmp: Path) {
         val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
             routing {
                 post(LOCAL) { door.messages(call) }
-                post(SHARE) { door.answerAs(call, cli, counting = false) }
             }
         }
         server.start(wait = false)
@@ -147,7 +145,6 @@ private class ProjectFixture(private val home: Path, tmp: Path) {
         assertEquals(OFFERED, ask(desktopKey.get()))
         resumedRequests(key)
         desktopRequests(desktopKey.get())
-        assertEquals(HIDDEN, ask(key, path = SHARE))
         assertEquals(HIDDEN, ask(key, claim = Claim(extra = "X-Forwarded-For: 127.0.0.1")))
         assertEquals(HIDDEN, ask(key, claim = Claim(extra = "$SESSION_HEADER: $SESSION")))
         assertEquals(HIDDEN, ask(key, claim = Claim(metadata = "different")))

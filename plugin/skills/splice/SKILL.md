@@ -135,7 +135,7 @@ When Splice runs in Team Server Mode (`[server]` in `splice.toml`), one gateway 
 
 - **Server administration:** Use `splice server ...` on the server host (management key required for admin/mod writes; personal team keys cannot install mods or change daemon config).
 - **Client connections:** Teammates connect with `splice remote add|list|refresh|set|remove` and `splice login <server> [--key-stdin]`.
-- **LAN sharing:** `splice share [status|on|off]` manages local-network sharing when enabled.
+- **Your own other machine:** share mode is removed. It connects to the server listener with a device key (`splice server key create --person <owner> --device <name>`).
 
 ---
 

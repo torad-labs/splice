@@ -36,6 +36,8 @@ import splice.core.capability.CapabilityWork
 import splice.core.capability.CapabilityWorker
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.server.ServedTurnBoard
+import splice.core.server.ServedTurns
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
@@ -110,6 +112,9 @@ public data class RigWorkers(
     public val gatherers: GathererHeads = GathererHeads { null },
     /** The process the head's daemon is, where a test has a second one. */
     public val daemon: ProcessHandle = ProcessHandle.current(),
+    /** Where the head says how a turn a listener relayed went, and asks between its rounds; a test plays the
+     *  listener on it. */
+    public val served: ServedTurns = ServedTurnBoard(),
 )
 
 public class CapabilityRig(private val tmp: Path) : AutoCloseable {
@@ -208,7 +213,10 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             deps = headDeps(
                 tmp = dir,
                 log = LogSink { logs += it },
-                seams = HeadDeps.HeadSeams(session = sessions(folder, harness, workers)),
+                seams = HeadDeps.HeadSeams(
+                    session = sessions(folder, harness, workers),
+                    reports = HeadDeps.HeadReports(served = workers.served),
+                ),
             ),
         )
         server.start()
@@ -248,6 +256,17 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             headers.forEach { (name, value) -> header(name, value) }
             setBody(body(turn))
         }
+
+    /** What [head] answers a `count_tokens` of [turn], asked the way Claude Code asks before it sends one. */
+    public suspend fun counted(head: HeadServer, turn: Turn): Long {
+        val answer = client.post("http://127.0.0.1:${head.port}/v1/messages/count_tokens") {
+            header("Content-Type", "application/json")
+            header("User-Agent", turn.userAgent)
+            header("x-claude-code-session-id", turn.session)
+            setBody(body(turn))
+        }.bodyAsText()
+        return Json.parseToJsonElement(answer).jsonObject.getValue("input_tokens").jsonPrimitive.content.toLong()
+    }
 
     /** Polls [done] with a deadline, never a sleep for a duration (kt-tests-no-wall-clock). */
     public fun awaitUntil(what: String, done: () -> Boolean) {

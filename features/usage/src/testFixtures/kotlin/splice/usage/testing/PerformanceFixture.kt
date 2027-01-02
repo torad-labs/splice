@@ -4,7 +4,9 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfHistory
 import splice.core.perf.observation.PerfIdentity
+import splice.core.util.ElapsedClock
 import splice.core.util.EnvReader
+import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.observability.runtime.PerfWorkPhase
 import splice.storage.io.PerfWorkBudget
@@ -38,8 +40,12 @@ class AggregateFixture(directory: Path, identity: PerfIdentity, clock: WallClock
     override fun close() = store.close()
 }
 
-class EvidenceFixture(directory: Path, clock: WallClock) {
-    private val files = PerfEvidenceFileSource(directory, clock)
+class EvidenceFixture(
+    directory: Path,
+    clock: WallClock,
+    elapsed: ElapsedClock = ElapsedClock(MonoClock::nowMs),
+) {
+    private val files = PerfEvidenceFileSource(directory, clock, elapsed = elapsed)
     val source: PerfEvidenceSource get() = files
     val costs get() = files.costs
 

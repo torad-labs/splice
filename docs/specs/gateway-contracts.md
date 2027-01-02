@@ -110,7 +110,8 @@ on the one `splice desktop on --model` names, which its picker lists first (`Des
 picks the head
 (`DoorRouting`); `/model` lists the gateway's models (`GET /door/v1/models`). A launch on the door starts Claude
 Code in its gateway mode (`ANTHROPIC_BASE_URL` at the Splice gateway, the terminal key as `ANTHROPIC_AUTH_TOKEN`,
-`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, no `CLAUDE_CODE_USE_*` switch), sets `ANTHROPIC_MODEL` and
+`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, no `CLAUDE_CODE_USE_*` switch),
+sets `ANTHROPIC_MODEL` and
 `DISABLE_LOGIN_COMMAND`/`DISABLE_LOGOUT_COMMAND`, sets the client's timers, windows and `NO_PROXY` as a head's launch
 does (`LaunchClientTimers`, `LaunchModelEnvironment`, `LaunchAmbient`), lays a `--settings` overlay carrying the hook
 that answers `/login`, no model list, and in its `env` every non-secret value of the launch with each provider switch

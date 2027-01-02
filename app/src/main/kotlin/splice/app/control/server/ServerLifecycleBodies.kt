@@ -47,7 +47,6 @@ internal object ServerLifecycleBodies {
             put("drain_max_seconds", server.drainMaxSeconds)
             put("key_prefix", server.keyPrefix)
             put("backup_configured", server.backup.to.isNotBlank())
-            put(KEY_SHARE_CONFLICT, topology.share.enabled)
             put("eligible_commands", commands(eligible))
             put("ineligible_commands", commands(ineligible))
             put("state", reading?.let(::stateJson) ?: JsonNull)
@@ -131,14 +130,6 @@ internal object ServerLifecycleBodies {
         return JsonReply(HttpStatusCode.BadRequest, body.toString())
     }
 
-    fun shareConflict(message: String): JsonReply {
-        val body = buildJsonObject {
-            put(SERVER_ERROR_FIELD, message)
-            put(KEY_SHARE_CONFLICT, true)
-        }
-        return JsonReply(HttpStatusCode.Conflict, body.toString())
-    }
-
     fun error(status: HttpStatusCode, message: String): JsonReply =
         JsonReply(status, buildJsonObject { put(SERVER_ERROR_FIELD, message) }.toString())
 
@@ -165,4 +156,3 @@ private const val KEY_REASON = "reason"
 private const val KEY_RUNNING = "running"
 private const val KEY_STARTED = "started"
 private const val KEY_RESTART_REQUIRED = "restart_required"
-private const val KEY_SHARE_CONFLICT = "share_conflict"

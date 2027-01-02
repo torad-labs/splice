@@ -29,8 +29,8 @@ internal class RemoteList(
         val topology = file.loaded() ?: return VerbExit.REFUSED
         if (topology.remote.isEmpty()) {
             out.line("no command here runs on another machine.")
-            out.line("  on the machine with the logins: ${CYAN}splice share on$RESET, which prints its door's add")
-            out.line("  then here: ${CYAN}splice remote add <address> --as claude-remote$RESET")
+            out.line("  on the machine with the logins: ${CYAN}splice server key create$RESET makes this machine a key")
+            out.line("  then here: ${CYAN}splice remote add <its server address>$RESET")
             return VerbExit.DONE
         }
         val doors = mutableMapOf<String, RemoteAnswer<SharedDoorLaunch>>()

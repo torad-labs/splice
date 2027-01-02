@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonElement
 import splice.core.capability.Capability
 import splice.core.util.ElapsedClock
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.harness.agent.AgentResults
 import splice.harness.agent.AgentTool
@@ -52,7 +53,13 @@ internal class AgentAnswers(
     /** Works [asked] for the turn [on] names while it is held, and answers what they come to. */
     suspend fun answer(asked: List<ModelCall>, on: CallFor): Answered {
         val voices = voices(asked, on)
-        return answered(asked, held(asked, on, voices) { settle(asked, on, voices) })
+        val startedMs = clock()
+        try {
+            return answered(asked, held(asked, on, voices) { settle(asked, on, voices) })
+        } finally {
+            // The turn's row says how many calls splice answered in it and how long it waited for them (decision 15).
+            on.turn.toolsWorked(asked.size, clock() - startedMs)
+        }
     }
 
     /** What each call of [asked] says through, on the turn that holds it: its capability's message, then its worker's
@@ -177,6 +184,13 @@ internal class AgentAnswers(
     fun notRun(asked: List<ModelCall>, cap: Int): Answered {
         log("[$head] a turn reached its limit of $cap rounds of tool calls; the model is told and answers\n")
         return results.of(asked, asked.map { Settled.Error(unrun(it, cap)) })
+    }
+
+    /** What the person reads when a turn ends between two of its rounds because [why]: what its rounds billed so far
+     *  used up a budget or a cap it is held to, so its model's last calls are not run (decision 15). */
+    fun spentOut(why: String): String {
+        log("[$head] a turn ended between its rounds, its last tool calls not run: ${LogSafe.str(why)}\n")
+        return "[splice: this turn ended here and the model's last tool calls were not run: $why.]"
     }
 
     private fun unrun(call: ModelCall, cap: Int): String =

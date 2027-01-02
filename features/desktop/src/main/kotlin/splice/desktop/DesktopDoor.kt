@@ -1,7 +1,6 @@
 // NEW: desktop-door (docs/specs/desktop-door.md, decisions 1, 2, 5 and 7). A turn of Claude Code in Mantle mode,
 // answered under /door on the control port, which a restart does not move (and under /desktop, its path before the
-// door had two callers, for a Desktop set up then), and under /door on the share listener for another machine
-// (door-network).
+// door had two callers, for a Desktop set up then).
 //
 // door-default (docs/specs/door-default.md, decision 3): the door admits two callers, Claude Desktop's Code tab and the
 // terminal's `claude`, each by its own key (DoorCaller), and no other key opens it. While a caller's switch is off the
@@ -97,18 +96,7 @@ public class DesktopDoor(
      *  when it presents none, a wrong one or one that was replaced. */
     private suspend fun answer(call: ApplicationCall, counting: Boolean) {
         val caller = admitted(call) ?: return
-        routed(call, caller, counting, local = true)
-    }
-
-    /** [call], which something other than a key admitted (the share listener, by where the machine is: door-network),
-     *  answered for the caller whose key it presents all the same, so Desktop's Code tab is Desktop at either
-     *  listener, and for [caller] when it presents none the door knows. Refused as that caller's door refuses while it
-     *  is shut. */
-    public suspend fun answerAs(call: ApplicationCall, caller: DoorCaller, counting: Boolean) {
-        val from = keyed(call) ?: caller
-        val shut = from.closed()
-        if (shut != null) return from.voice.refuse(call, DOOR_REFUSAL_STATUS, shut)
-        routed(call, from, counting)
+        routed(call, caller, counting)
     }
 
     /** The caller whose key [call] presents; null when it presents none the door knows. A gateway client sends its
@@ -121,7 +109,7 @@ public class DesktopDoor(
     }
 
     /** [call], from [caller], read and sent to the provider the model it names picks. */
-    private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean, local: Boolean = false) {
+    private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean) {
         val lineup = providers.lineup()
         val request = read(call, caller, lineup) ?: return
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
@@ -142,7 +130,7 @@ public class DesktopDoor(
         val route = routing.of(lineup, ask, default, caller.runsNamedModels, caller.owner)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        val cli = if (local && intent.main) projects.session(headers, ask) else null
+        val cli = if (intent.main) projects.session(headers, ask) else null
         if (helperStep(call, caller, ask, cli)) return
         val project = cli?.let { projects.witness(call, caller, it) }
         val admission = DoorAdmission(caller.window(lineup), project, others.of(caller, lineup, route))

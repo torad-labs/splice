@@ -82,18 +82,7 @@ internal class AgentCalls(
             is Owed.Refused -> return AgentEnd.Refused(owed.why)
             is Owed.Paid -> owed.matches
         }
-        val clients = wire.toolNames(sent)
-        val offering = agents.filter { (capability, tool) ->
-            rules.offers(capability, head, request) && wire.callName(tool) !in clients
-        }
-        // The schema and handler must have the same owner. Configured capabilities reserve their names.
-        val reserved = agents.mapNotNullTo(clients.toMutableSet()) { wire.callName(it.second) }
-        val ports = ported.tools.filterNot { it.name in reserved }.distinctBy { it.name }
-        val keptTools = kept.flatMap { it.call.tools }.filterNot { wire.callName(it) in clients }
-        val carried = (offering.map { it.second } + ports.map { it.tool } + keptTools)
-            .filter { tool -> turn.toolPolicy?.isToolAllowed(wire.callName(tool).orEmpty()) != false }
-            .distinctBy(wire::callName)
-        val body = system.placed(wire.withTools(history.restored(sent, kept), carried), ported.prompts)
+        val (body, carried, ports) = carrying(on, ported, kept)
         val names = carried.mapNotNull(wire::callName).toSet()
         val answering = agents.mapNotNull { (capability, tool) ->
             wire.callName(tool)?.takeIf { it in names }?.let { it to AgentTool.OfCapability(capability) }
@@ -105,6 +94,41 @@ internal class AgentCalls(
         }
         return AgentEnd.Go(body.takeUnless { it === sent }, rounds)
     }
+
+    /** The request splice would send for [request] were [turn] sent now, with nothing waited for: the calls its
+     *  session keeps put back as its record holds them, and every tool and system text it would be offered. Null when
+     *  it would go as it is. What `count_tokens` counts (decision 15). */
+    suspend fun adding(request: HarnessRequest, turn: HarnessTurn): JsonObject? {
+        val session = request.sessionId ?: return null
+        val on = CallFor(head, turn, request)
+        val ported = ported(request, on)
+        if (idle(session, request, ported)) return null
+        val kept = history.matches(turn.sending, records.of(session))
+        return carrying(on, ported, kept).body.takeUnless { it === turn.sending }
+    }
+
+    /** The request [on]'s turn sends: [kept] put back where the model made them, the capabilities' tools its rule
+     *  allows after the client's own, then the port's and the tools the kept calls were made of, and the port's
+     *  texts at the end of its system text. */
+    private fun carrying(on: CallFor, ported: Ported, kept: List<Match>): Carrying {
+        val sent = on.turn.sending
+        val clients = wire.toolNames(sent)
+        val offering = agents.filter { (capability, tool) ->
+            rules.offers(capability, head, on.request) && wire.callName(tool) !in clients
+        }
+        // The schema and handler must have the same owner. Configured capabilities reserve their names.
+        val reserved = agents.mapNotNullTo(clients.toMutableSet()) { wire.callName(it.second) }
+        val ports = ported.tools.filterNot { it.name in reserved }.distinctBy { it.name }
+        val keptTools = kept.flatMap { it.call.tools }.filterNot { wire.callName(it) in clients }
+        val carried = (offering.map { it.second } + ports.map { it.tool } + keptTools)
+            .filter { tool -> on.turn.toolPolicy?.isToolAllowed(wire.callName(tool).orEmpty()) != false }
+            .distinctBy(wire::callName)
+        val body = system.placed(wire.withTools(history.restored(sent, kept), carried), ported.prompts)
+        return Carrying(body, carried, ports)
+    }
+
+    /** A request as splice sends it: its [body], the tools it carries beyond the client's, and the port's among them. */
+    private data class Carrying(val body: JsonObject, val carried: List<JsonObject>, val ports: List<AgentTool.OfPort>)
 
     /** Whether [request] is offered nothing and owed nothing. The calls [session] keeps go back on a request that is
      *  offered no tool too. */

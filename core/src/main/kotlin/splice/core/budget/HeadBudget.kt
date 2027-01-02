@@ -51,6 +51,11 @@ public interface HeadBudget {
     ) {
         spent(atMs, model, counters)
     }
+
+    /** Asked between two rounds of one turn (docs/specs/harness.md, decision 15): the turn has billed [counters] on
+     *  [model] so far, carried by [account], and none of it is in the day's spend yet. Why the turn ends here, in words
+     *  its person reads, when a budget that blocks is reached with it; null while the turn may go on. */
+    public fun endsAfter(account: String?, model: String, counters: Map<String, Long>): String? = null
 }
 
 /** The head with no budget: a head built outside the daemon (tests, tools). Every production head

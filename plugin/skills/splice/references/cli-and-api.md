@@ -56,7 +56,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice mod install\|list\|enable\|disable\|remove ...` | Manage TypeScript Mods v2 on the running daemon (see `splice-mods`). |
 | `splice peer register\|list\|send\|inbox\|status\|prune\|revoke\|rotate\|limit\|webhook\|codex ...` | Manage peer messaging between sessions and Codex threads (see `splice-peer`). |
 | `splice server ...` | Manage Team Server Mode (people, keys, teams, usage ledger/export, backup, OTLP). |
-| `splice share [status\|on\|off]` / `splice remote [list\|add\|refresh\|set\|remove]` | LAN sharing and remote/team-server client commands. |
+| `splice remote [list\|add\|refresh\|set\|remove]` | Remote/team-server client commands. |
 
 ---
 

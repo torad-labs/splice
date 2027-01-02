@@ -9,7 +9,7 @@ Serve a team's models from one machine: give splice a `[server]` table and it se
 
 [Admission](#how-a-request-is-admitted) · [Configure](#configure-a-server) · [From the console](#set-up-a-server-from-the-console) · [Restarts](#restarting-without-cutting-turns) · [Keys](#give-each-person-a-key) · [Sign-in](#sign-in-with-your-identity-provider) · [Laptops](#the-laptop-side) · [Team door](#the-team-door) · [Dashboards](#forward-auth-for-your-dashboards) · [Upstreams](#several-model-servers-behind-one-provider) · [OpenAI clients](#openai-compatible-clients) · [Commands](#the-splice-server-commands) · [Operations](#operations-audit-backups-and-the-console) · [Observability](#observability)
 
-Sharing (`splice share`) is for your own machines on one LAN; a server is for a team. A daemon runs one or the other, never both. See [Share a door on your LAN](peers-and-harnesses.md#share-a-door-on-your-lan).
+The server listener is the one way another machine reaches this gateway: a team's keys, or a [device key](#a-key-for-your-own-other-machine) for your own. Share mode is removed.
 
 ## How a request is admitted
 
@@ -129,7 +129,7 @@ Open the console's **Server** page (`server.html`; see [The console's Server pag
 The page has three parts, top to bottom:
 
 1. **A hero** that says where you are: **Serve a team from one Splice gateway** when `splice.toml` has no `[server]`, or **Team server is configured and stopped** when it has one. The sentence under the title is the daemon's own reason: `Team server mode is not configured yet. Choose a listen address and one or more servable commands to start.` before any `[server]` exists, and afterward what stopped it (`server mode is stopped` after a stop, `server mode did not start on <listen>: <why>` after a failed start, or `this daemon runs no server: splice.toml has no [server]` when the daemon booted without one and you only saved). When a `[server]` exists, a **Start Server** button sits beside it.
-2. **Two readiness cards.** **Share mode check** says whether `[share]` is enabled, because a server cannot run beside it (it names `splice share off` and shows the config file's path). **Servable commands** counts the commands in `splice.toml` that can be served to a team, and lists each one that cannot with its reason (each row carries a **Personal plan** badge, whatever the reason). With none servable it offers an **Open Providers** link: add an API-key or self-hosted provider there first.
+2. **Two readiness cards.** **Configuration file** shows the path of `splice.toml` and, when the file cannot be read, why. **Servable commands** counts the commands in `splice.toml` that can be served to a team, and lists each one that cannot with its reason (each row carries a **Personal plan** badge, whatever the reason). With none servable it offers an **Open Providers** link: add an API-key or self-hosted provider there first.
 3. **The setup card**, titled **Configure & start Team Server** (or **Server configuration** once a `[server]` exists), with a live preview of the TOML it will write.
 
 | Field | Default | What it sets |
@@ -155,7 +155,6 @@ A configure that would leave `[server]` with any boot finding writes nothing: sp
 
 | You sent | The finding (`path: message`) |
 | --- | --- |
-| `[share]` enabled | `server: [server] cannot run beside an enabled [share]: share mode answers anyone on the LAN and server mode answers only keys; turn sharing off (`splice share off`) or remove [server]` |
 | No `listen`, or no host and port | `server.listen: must be an address and a port to listen on, as in "0.0.0.0:3443"` |
 | A port outside 1 to 65535 | `server.listen: its port is outside 1-65535` |
 | No commands | `server.commands: list at least one command to serve; the commands here are <every head command and provider key>` |
@@ -200,7 +199,7 @@ The console, and any script, use these routes on the loopback control plane (`ht
 | --- | --- | --- |
 | `GET /api/server/status` | none | Always 200, whether or not server mode is on. See below |
 | `POST /api/server/configure` | `{"listen", "commands", "admins"?, "tls_cert"?, "tls_key"?, "drain_seconds"?, "start"?}` | 200 `{"configured": true, "started", "running", "restart_required", "reason", "listen"}`; 400 with `error` and `findings: [{"path","message"}]` for every finding, or a one-line `error` for a malformed body; 500 when splice.toml does not parse; 503 on a build with no config writer |
-| `POST /api/server/start` | none (`{}`) | 200 `{"started", "running", "restart_required", "reason", "listen"}`; 400 when `splice.toml` has no `[server]` `listen` (`splice.toml has no [server] listen address configured`) or has findings (as above); 409 with `share_conflict: true` when `[share]` is enabled; 409 `{"started": false, …, "error": "<reason>"}` when the listener would not open; 500 when splice.toml does not parse |
+| `POST /api/server/start` | none (`{}`) | 200 `{"started", "running", "restart_required", "reason", "listen"}`; 400 when `splice.toml` has no `[server]` `listen` (`splice.toml has no [server] listen address configured`) or has findings (as above); 409 `{"started": false, …, "error": "<reason>"}` when the listener would not open; 500 when splice.toml does not parse |
 | `POST /api/server/stop` | none (`{}`) | 200 `{"stopped": true, "running": false, "reason"}`, where `reason` is `server mode is not running` when nothing was running; 409 `{"stopped": false, "running": true, "error"}` if it did not stop |
 | `POST /api/server/keys/import` | `{"person", "prefix", "hash", "expires_at"?, "revoked_at"?, "team"?, "device"?, "name"?}` | 201 with the key's row (never the hash) and `team` when given; 400 saying what to send; 409 `that key hash or prefix already exists`; 409 with the reason server mode is off when it is not running |
 
@@ -214,7 +213,7 @@ The console, and any script, use these routes on the loopback control plane (`ht
  "listen": "0.0.0.0:3443", "tls": false, "tls_cert": null, "tls_key": null,
  "commands": ["claude-team"], "admins": ["ops@team.example"],
  "drain_seconds": 60, "drain_max_seconds": 900, "key_prefix": "spk_",
- "backup_configured": false, "share_conflict": false,
+ "backup_configured": false,
  "eligible_commands": [{"name": "claude-team", "provider": "teambox", "dialect": "openai-chat", "kind": "head", "auth_kind": "api-key"}],
  "ineligible_commands": [{"name": "codex", "provider": "codex", "dialect": "openai-responses", "kind": "head", "auth_kind": "chatgpt-oauth",
    "reason": "Uses a personal plan login (Codex (ChatGPT)), which is licensed for one person and cannot be served to a team. Add an API-key or self-hosted provider to serve a team."}],
@@ -225,10 +224,9 @@ The console, and any script, use these routes on the loopback control plane (`ht
 | --- | --- |
 | `enabled` | `splice.toml` has a `[server]` table with anything in it |
 | `running` | The listener is open now |
-| `reason` | Why it is not running, in words to act on; null while running. `Team server mode is not configured yet. …` when `splice.toml` has no `[server]`; otherwise the daemon's own words (`server mode is stopped`, `server mode did not start on <listen>: <why>`, `this daemon runs no server: splice.toml has no [server]`). The share-conflict sentence when `[share]` is enabled and the server is not running, and `splice.toml does not parse: …` when the file is unreadable, take precedence |
+| `reason` | Why it is not running, in words to act on; null while running. `Team server mode is not configured yet. …` when `splice.toml` has no `[server]`; otherwise the daemon's own words (`server mode is stopped`, `server mode did not start on <listen>: <why>`, `this daemon runs no server: splice.toml has no [server]`). `splice.toml does not parse: …`, when the file is unreadable, takes precedence |
 | `listen`, `tls`, `tls_cert`, `tls_key`, `commands`, `admins`, `drain_seconds`, `drain_max_seconds`, `key_prefix` | The table as `splice.toml` declares it. `listen` is null when blank, and `tls` is true when both PEM paths are set |
 | `backup_configured` | `[server.backup]` names a `to` |
-| `share_conflict` | `[share]` is enabled, so neither configure nor start can succeed |
 | `eligible_commands` | Every head command and every provider with no head that can be served to a team: `name`, `provider`, `dialect`, `kind` (`head` or `provider`) and `auth_kind` |
 | `ineligible_commands` | The same shape plus `reason`, for each that cannot: a personal plan login, a name two heads share, a head command that is also another provider's key, a head whose provider is not declared, or the reserved name `server` |
 | `state` | The live `[server.state]` reading (`state`, `until`, `message`, `last_error`, `last_checked`) while running with `[server.state]` set, else null |
@@ -243,13 +241,12 @@ The **Keys** panel's **Import key** switch swaps the mint form for one that post
 
 ### What refuses to start
 
-A finding anywhere in `[server]` keeps the team listener off, including an unknown key that might restrict access. A finding in `[share]` keeps that listener off. If the two conflict, neither opens. Other parts of the daemon can still run. `splice doctor` lists what is off and why, without printing setting values.
+A finding anywhere in `[server]` keeps the team listener off, including an unknown key that might restrict access. A leftover `[share]` table is reported and left out; the server listener opens beside it. Other parts of the daemon can still run. `splice doctor` lists what is off and why, without printing setting values.
 
 The boot findings for `[server]` are:
 
 | Where | Refused |
 | --- | --- |
-| `[server]` and `[share]` | A server beside an enabled share (share mode answers anyone on the LAN; server mode answers only keys). Run `splice share off`, or remove `[server]` |
 | `listen` | Not a host and a port, or a port outside 1 to 65535 |
 | `commands` | None listed; a command no head or provider here runs; a command named `server`; a name that matches more than one head; a head's command that is also another provider's key (rename one so the name means one provider); a command whose provider signs in with a person's plan login (a Claude or ChatGPT subscription, for example), since a plan's terms are for one person |
 | `tls_cert`, `tls_key` | Only one of the two; a file that cannot be read; a key that is not unencrypted PKCS#8 |
@@ -1179,7 +1176,7 @@ Each key's last-used time is held in memory and written with the next change or 
 
 ### Usage ledger and export
 
-Every request a key makes to a served route leaves one row in `ledger.jsonl`, whether it was served, refused or left by its client. A row is `at`, `person`, `team` (the person's team when it ran), `device` (the key's prefix), `command`, `model`, `route` (`messages` or `chat_completions`), `upstream`, `status`, `outcome`, `prompt_tokens`, `cached_tokens`, `completion_tokens`, `ttft_ms`, `duration_ms`, `prefill_tps`, `decode_tps` and `cost_usd`. It never holds a word of a prompt or an answer. Tokens are the provider's own counts. `outcome` is `ok`, `upstream_error` (502, or 504 for a stream ended for silence), `client_gone` (499), `refused` (the 4xx it was answered with), `cut_off` or `splice_error` (500). A cost is priced at the model's rate card.
+Every request a key makes to a served route leaves one row in `ledger.jsonl`, whether it was served, refused or left by its client. A row is `at`, `person`, `team` (the person's team when it ran), `device` (the key's prefix), `command`, `model`, `route` (`messages` or `chat_completions`), `upstream`, `status`, `outcome`, `prompt_tokens`, `cached_tokens`, `completion_tokens`, `ttft_ms`, `duration_ms`, `prefill_tps`, `decode_tps`, `cost_usd`, `rounds`, `tool_calls` and `tool_ms`. It never holds a word of a prompt or an answer. Tokens are the provider's own counts. When Splice answers a tool inside a turn, that turn is several requests to the provider: `rounds` is how many, the tokens and the cost are the sum of all of them, `tool_calls` is the calls Splice answered and `tool_ms` how long the turn waited for them. An ordinary turn has `rounds` 1, and a request that reached no provider has 0. Rows written before these three fields read them as `null`. `outcome` is `ok`, `upstream_error` (502, or 504 for a stream ended for silence), `client_gone` (499), `refused` (the 4xx it was answered with), `cut_off` or `splice_error` (500). A cost is priced at the model's rate card.
 
 `splice server usage rows` prints the rows of a window, oldest first, one line each (`AT PERSON DEVICE MODEL ROUTE STATUS OUTCOME TOKENS MS`, tokens as prompt/cached/completion). `usage report` groups them. A window is `--since` (a duration such as `1h` or `7d`) or `--from` and/or `--to` (ISO-8601 instants such as `2026-11-01T00:00:00Z`); `--from` is included and `--to` is not, an omitted `--from` starts at the first row, and an omitted `--to` is now. Give `--since` or the bounds, not both. A `--by day` group is a day on the server's own clock and time zone. `--by command` groups by the served command (`(no command)` for a request refused before it named one), and `--by device` groups by key prefix.
 
@@ -1382,7 +1379,7 @@ Meter settings take effect on daemon restart; with no table, no probes run. Full
 
 ## Related pages
 
-- [Peers and harnesses](peers-and-harnesses.md): LAN sharing for your own machines
+- [Peers and harnesses](peers-and-harnesses.md): seats and peer messages
 - [The Door, Launchers & Terminal Profiles](door-and-launchers.md): the door the team door mirrors
 - [Providers and accounts](providers-and-accounts.md): providers, selectors and `[door.selector_aliases]`
 - [Configuration reference](configuration-reference.md#server-mode): every `[server]` key

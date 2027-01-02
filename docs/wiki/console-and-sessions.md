@@ -542,9 +542,8 @@ the dashboard's routes. The lamp reads **Serving**, **Stopped**, **Not configure
 1. **The heading card.** **Serve a team from one Splice gateway** when `splice.toml` has no `[server]`, or **Team
    server is configured and stopped** with a **Start Server** button when it has one. Under it, why it is not running:
    not configured yet, configured but stopped, the start failure (`server mode did not start on <address>: <why>`),
-   `splice.toml` not parsing, or the share conflict below.
-2. **Readiness.** **Share mode check** says whether LAN sharing (`[share]`) is on: server mode cannot run beside it,
-   and every start button is disabled until you run `splice share off`. It also shows the path of `splice.toml`.
+   or `splice.toml` not parsing.
+2. **Readiness.** **Configuration file** shows the path of `splice.toml` and, when the file cannot be read, why.
    **Servable commands · N ready** counts the commands that can be served to a team (API-key or self-hosted
    providers) and lists each one that cannot, with a **Personal plan** badge and the reason: a personal plan login,
    which is licensed for one person; the name `server`, which is reserved; a provider not declared under
@@ -580,8 +579,7 @@ the default, it then starts server mode inside the running daemon: the daemon do
 server mode in place answers `restart_required: true` with `restart splice to start team server mode`.
 
 `POST /api/server/start` reads `splice.toml` again and starts server mode from it. If server mode is already running it
-drains it first and starts it again, which is what **Restart server** does. It answers 409 with `share_conflict: true`
-when `[share]` is on, 400 when there is no `listen` or the table has findings, and 409 with `error` when the listener
+drains it first and starts it again, which is what **Restart server** does. It answers 400 when there is no `listen` or the table has findings, and 409 with `error` when the listener
 cannot open (a port another program holds, a PEM that is not a certificate). `POST /api/server/stop` drains the running
 turns and closes the listener without stopping the daemon; it answers `{"stopped": true, "running": false}`, with the
 reason `server mode is not running` when it was not.
@@ -632,7 +630,6 @@ is not running. Per-person budgets are separate from the local daily budgets bel
 | `reason` | Why it is not running, or `null` |
 | `listen`, `tls`, `tls_cert`, `tls_key`, `commands`, `admins`, `drain_seconds`, `drain_max_seconds`, `key_prefix` | The configured values |
 | `backup_configured` | A backup destination is set |
-| `share_conflict` | `[share]` is on, so server mode cannot run |
 | `eligible_commands`, `ineligible_commands` | Each command with `name`, `provider`, `dialect`, `kind` (`head` or `provider`) and `auth_kind`; an ineligible one also has `reason` |
 | `state` | The external upstream state (`state`, `until`, `message`, `last_error`, `last_checked`) while running, else `null` |
 | `dynamic_upstreams` | Providers with a `[server.upstreams.<provider>]` table, whose upstream list splice polls |

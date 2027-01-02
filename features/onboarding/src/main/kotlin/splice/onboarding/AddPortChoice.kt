@@ -51,9 +51,8 @@ internal class AddPortChoice(private val bindable: HeadPortBindable, private val
         return (floor..lastHeadPort).firstOrNull { port -> port !in taken && bindable.on(port) }
     }
 
-    /** The daemon's own listeners: its control plane, and LAN share's port while sharing is on. */
-    private fun daemonPorts(current: Topology): List<Int> =
-        listOfNotNull(current.daemon.controlPort, current.share.port.takeIf { current.share.enabled })
+    /** The daemon's own listener: its control plane. */
+    private fun daemonPorts(current: Topology): List<Int> = listOfNotNull(current.daemon.controlPort)
 
     private fun localPort(baseUrl: String): Int? {
         val uri = parsedUri(baseUrl) ?: return null

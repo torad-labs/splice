@@ -18,6 +18,14 @@
   It runs without Desktop's own tools and approves nothing. A caller asks for this with `--seat`; see
   tools/cowork/README.md.
 
+### Removed
+- **Share mode is removed.** `splice share` is gone, and a machine no longer answers another machine by its address:
+  nothing listens on the share port (3097), so the door, the model list and the peer messages it answered there have
+  stopped. A `[share]` table still in `splice.toml` is a `splice check-config` finding that says so: the start
+  leaves the table out, and a restart or an upgrade asks first when it had sharing on. Another machine now presents a
+  device key at this machine's server listener (`splice server key create --person <owner> --device <name>`). A
+  `[server]` beside an old `[share]` now opens, where before neither did.
+
 ### Fixed
 - **The console no longer calls a session on the gateway "Direct" or "Not through Splice"** when it has no provider
   named for it yet.

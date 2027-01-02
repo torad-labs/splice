@@ -48,6 +48,7 @@ internal class PerfCollection(
         paths.perfEvidenceDir,
         clock,
         PerfEvidenceSinkSource { evidenceStores.values.map { it.sink.status() } },
+        elapsed = elapsed,
     )
 
     internal fun fanout(exports: PerfObserver): PerfFanout = PerfFanout(

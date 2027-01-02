@@ -98,15 +98,14 @@ test("with tls_cert and tls_key the listener speaks HTTPS, and plain HTTP gets n
   }
 }, 900_000);
 
-test("a [server] beside an enabled [share], or one naming a command no head has, is refused at boot by name", async () => {
+test("a [share] left beside a [server] is reported as removed, and a [server] naming a command no head has is refused by name", async () => {
   const head = mockHead({ key: "mock", command: COMMAND, port: await freePort(), url: srv.up.url, model: "mock-model" });
   const both = await Splice.create(`[share]\nenabled = true\nport = ${await freePort()}\n\n[server]\nlisten = "127.0.0.1:${await freePort()}"\ncommands = ["${COMMAND}"]\n${head}`);
   const unknown = await Splice.create(`[server]\nlisten = "127.0.0.1:${await freePort()}"\ncommands = ["claude-nobody"]\n${head}`);
   try {
     const a = both.cli(["check-config"]);
     expect(a.code).not.toBe(0);
-    expect(`${a.out}${a.err}`.toLowerCase()).toContain("share");
-    expect(`${a.out}${a.err}`.toLowerCase()).toContain("server");
+    expect(`${a.out}${a.err}`).toContain("share mode is removed");
     const b = unknown.cli(["check-config"]);
     expect(b.code).not.toBe(0);
     expect(`${b.out}${b.err}`).toContain("claude-nobody");

@@ -2,6 +2,7 @@ package splice.usage.sources.observability
 
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
+import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
 import splice.core.util.WallClock
@@ -27,12 +28,13 @@ internal class PerfEvidenceFileSource(
     private val clock: WallClock,
     private val sinks: PerfEvidenceSinkSource? = null,
     coverage: PerfEvidenceCoverageSource? = null,
+    private val elapsed: ElapsedClock = ElapsedClock(MonoClock::nowMs),
 ) : PerfEvidenceCursorSource {
     public val costs: PerfSourceCosts = PerfSourceCosts()
     private val coverage = coverage ?: PerfEvidenceCoverageFileSource(directory)
     private val proofs = PerfEvidenceProofs(this.coverage, "perf_evidence_source")
     private val inventory = PerfEvidenceInventory(directory)
-    private val cursors = PerfEvidenceCursors(directory, clock, costs)
+    private val cursors = PerfEvidenceCursors(directory, clock, costs, elapsed)
     private val reading = Semaphore(1)
 
     override fun page(request: PerfEvidenceCursorRequest): PerfEvidencePage = cursors.page(request)
@@ -49,7 +51,7 @@ internal class PerfEvidenceFileSource(
             )
         }
         return try {
-            PerfEvidenceStreamSource(directory, clock, sinks, coverage, costs).consume(query, consumer)
+            PerfEvidenceStreamSource(directory, clock, sinks, coverage, costs, elapsed).consume(query, consumer)
         } finally {
             reading.release()
         }
@@ -90,7 +92,7 @@ internal class PerfEvidenceFileSource(
     }
 
     private fun readHeld(query: PerfEvidenceQuery, lease: PerfWorkBudget.Lease): PerfEvidenceRead {
-        val started = MonoClock.nowMs()
+        val started = elapsed()
         var population: PerfEvidencePopulation? = null
         var scanned: PerfEvidenceReadScan? = null
         costs.begin(true)
@@ -98,7 +100,7 @@ internal class PerfEvidenceFileSource(
         return try {
             val settled = AsyncFileIo.awaitDirectory(directory)
             val receipt = proofs.read(query)
-            val segments = PerfEvidencePopulation(query, inventory, receipt.proof)
+            val segments = PerfEvidencePopulation(query, inventory, receipt.proof, elapsed)
             population = segments
             val scan = PerfEvidenceReadScan(query, segments)
             scanned = scan
@@ -116,7 +118,7 @@ internal class PerfEvidenceFileSource(
             costs.end(
                 scanned?.scannedRows ?: 0L,
                 population?.work?.bytes ?: 0L,
-                (MonoClock.nowMs() - started).coerceAtLeast(0L),
+                (elapsed() - started).coerceAtLeast(0L),
             )
         }
     }

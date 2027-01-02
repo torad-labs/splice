@@ -100,7 +100,7 @@ class CanaryTopologyTest {
             "empty" to provider.copy(auth = AuthConfig(kind = "api-key", env = "SECRET_ENV")),
         ),
         heads = mapOf("demo" to head),
-        share = ShareConfig(enabled = true, port = 7777),
+        share = RetiredShare(enabled = true, port = 7777),
         remote = mapOf("dev" to RemoteConfig("http://user:pw@host.invalid?token=SECRET_URL_TOKEN")),
         server = ServerConfig(listen = "0.0.0.0:3443", commands = listOf("demo"), tlsKey = "/home/user/SECRET_FILE"),
     )
@@ -132,7 +132,7 @@ class CanaryTopologyTest {
         assertEquals(ClaudeWrapperConfig(), sanitized.heads.getValue("demo").claude)
         // A head with no scratch port of its own would listen on the live one.
         assertThrows(NoSuchElementException::class.java) { CanaryTopology(topology).sanitized(41000, emptyMap()) }
-        assertEquals(ShareConfig(), sanitized.share)
+        assertNull(sanitized.share)
         assertEquals(ServerConfig(), sanitized.server)
         assertTrue(sanitized.remote.isEmpty())
         assertEquals(

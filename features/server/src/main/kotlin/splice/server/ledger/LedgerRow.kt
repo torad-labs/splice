@@ -2,7 +2,8 @@
 // person sent the server, whether it was served, refused or broken off. It says who sent it (the person, the team they
 // were in then, the device by its key's prefix), what they asked (the command, the model, the route), where it went
 // (the upstream that took it), how it ended (the status the row stands for and its outcome), what it used (tokens as
-// the provider billed them) and cost (at the model's rate card), and how fast it went. Never a word of the prompt or
+// the provider billed them) and cost (at the model's rate card), how fast it went, and what it was beyond one request
+// to its provider: its rounds, the calls of tools splice answers, and their time (docs/specs/harness.md, decision 15). Never a word of the prompt or
 // of the answer.
 package splice.server.ledger
 
@@ -36,6 +37,14 @@ internal data class LedgerRow(
     @SerialName("prefill_tps") val prefillTps: Double? = null,
     @SerialName("decode_tps") val decodeTps: Double? = null,
     @SerialName("cost_usd") val costUsd: Double? = null,
+    /** The requests to the provider the row's tokens and cost are the sum of: 1 for an ordinary turn, one more for each
+     *  request splice made inside it, 0 for a request that reached no provider; null on a row written before rounds
+     *  were recorded (docs/specs/harness.md, decision 15). */
+    val rounds: Long? = null,
+    /** The calls of tools splice answers that the turn worked; null on a row written before they were recorded. */
+    @SerialName("tool_calls") val toolCalls: Long? = null,
+    /** How long the turn waited for those calls, in all; null on a row written before it was recorded. */
+    @SerialName("tool_ms") val toolMs: Long? = null,
 )
 
 /** The route of a turn Claude Code sends, Anthropic's Messages API. */

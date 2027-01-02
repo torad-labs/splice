@@ -6,6 +6,7 @@ package splice.head.turn
 import kotlinx.serialization.json.JsonObject
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
+import splice.core.perf.PerfKeys
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfaceRules
 import splice.core.util.WallClock
@@ -15,6 +16,7 @@ import splice.head.port.HarnessTurn
 import splice.head.port.Held
 import splice.head.port.TurnHarness
 import splice.head.surface.SurfaceBody
+import splice.head.usage.RoundSpend
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.retry.InflightGate
@@ -29,6 +31,8 @@ internal class HarnessStep(
     /** Where a held turn says what it is doing, and the wall clock its message is dated by. */
     private val liveTurns: LiveTurns,
     private val wall: WallClock,
+    /** What a turn is asked between its rounds: whether what it has billed so far lets it go on (decision 15). */
+    private val spend: RoundSpend,
 ) {
     /** The gate slots of the turns held on a capability right now: a slot is one turn's, compared by identity. */
     private val held: MutableSet<InflightGate.Slot> = ConcurrentHashMap.newKeySet()
@@ -38,7 +42,7 @@ internal class HarnessStep(
     suspend fun before(drive: TurnDrive, holdable: Boolean): TurnDeclined? {
         val harness = harness ?: return null
         val request = drive.inputs.harness ?: return null
-        val holding = Holding(drive, holdable, held, folders, liveTurns, wall, provider)
+        val holding = Holding(drive, holdable)
         val end = try {
             harness.around(request, holding)
         } finally {
@@ -104,15 +108,7 @@ internal class HarnessStep(
     /** The turn held as a usage-limit hold holds one: the response opens at once and is pinged, the notice for a
      *  long silent turn is off, and the turn gives its place in the head's queue back until it goes on. Its record
      *  says what the hold was before anything else is undone, so a turn the client left mid-hold keeps it too. */
-    private class Holding(
-        private val drive: TurnDrive,
-        override val holdable: Boolean,
-        private val held: MutableSet<InflightGate.Slot>,
-        private val folders: SessionProjectLookup,
-        private val liveTurns: LiveTurns,
-        private val wall: WallClock,
-        private val provider: Provider,
-    ) : HarnessTurn {
+    private inner class Holding(private val drive: TurnDrive, override val holdable: Boolean) : HarnessTurn {
         override val toolPolicy: ToolSurfaceRules? get() = drive.inputs.surface?.policy
         override val id: String = drive.sentTurnId()
 
@@ -168,6 +164,14 @@ internal class HarnessStep(
 
         override fun folder(session: String?): Path? = folders(session)
 
+        override fun toolsWorked(calls: Int, ms: Long) {
+            drive.perf.add(PerfKeys.SPLICE_TOOL_CALLS, calls.toLong())
+            drive.perf.add(PerfKeys.SPLICE_TOOL_MS, ms)
+        }
+
+        override fun spentOut(): String? =
+            spend.ends(drive.meta, drive.rawRoundUsage(), drive.accountLabel.of(drive.account?.account?.label))
+
         /** True while the turn is held: a progress line its worker's reader hears after the wait was cut says nothing,
          *  so a turn gone on never shows a message from its hold. Guarded by this. */
         private var heldNow = false
@@ -195,7 +199,7 @@ internal class HarnessStep(
         /** A turn held more than once (the model called a capability in more than one round) keeps every hold, in order,
          *  and their time together. */
         override suspend fun release(held: Held) {
-            this.held -= drive.slot
+            this@HarnessStep.held -= drive.slot
             val before = drive.held
             val on = (listOfNotNull(before.on) + held.on).joinToString(",").ifEmpty { null }
             val failed = (listOfNotNull(before.failed) + held.failed).joinToString("; ").ifEmpty { null }

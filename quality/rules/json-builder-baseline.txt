@@ -30,7 +30,6 @@ features/sessions/src/main/kotlin/splice/sessions/peer/journal/JournalRecords.kt
 features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt	1
 features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt	1
 features/sessions/src/main/kotlin/splice/sessions/teams/TeamStore.kt	1
-features/share/src/main/kotlin/splice/share/server/ShareListener.kt	1
 features/turns/src/main/kotlin/splice/head/transport/ZeroEventFailure.kt	1
 features/usage/src/main/kotlin/splice/usage/alerts/AlertStore.kt	1
 features/usage/src/main/kotlin/splice/usage/budgets/BudgetRoutes.kt	1

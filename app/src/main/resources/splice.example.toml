@@ -99,21 +99,14 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # For protocol = "webhook", provide an HTTP loopback URL without userinfo:
 # webhook_url = "http://127.0.0.1:8090/inbox"
 
-# ── LAN share: this machine's door, run from your other machines (docs/specs/door-network.md) ──
-# `splice share on` writes this table and restarts; `splice share status` prints the door and the one add that puts
-# another machine's `claude` on it. Sharing opens one port to this machine's LAN with no login, token or encryption:
-# any device on the LAN can then run this machine's door.
-# [share]
-# enabled = true
-# port = 3097
-# hostnames = ["box.example.home"]   # names beyond the host name and it under .lan, .local, .home and .internal
-#
-# On a machine that runs another's door, `splice remote add http://devbox.lan:3097` writes one line naming it.
+# ── another machine's splice: commands this one runs there (docs/specs/door-network.md) ──
+# `splice remote add <server>` writes the line. A server is a team server (below), with a key made on it, or the door of a
+# machine on an older build that still shares. This build opens no door without a key.
 # [remote.claude]
 # url = "http://devbox.lan:3097/door"
 
 # ── team server: this machine as a team's front door (docs/specs/server-mode.md) ──
-# A [server] and an enabled [share] never run together; boot refuses the pair. The commands it serves must be
+# Also how your own other machine reaches this one, with a device key. The commands it serves a team must be
 # providers here, on API-key or self-hosted providers only. The full table is in the spec; the two
 # upstream-availability tables below are the ones a rented GPU box usually wants.
 # [server]
@@ -1000,6 +993,7 @@ context_window = 1000000
 # authCacheMs = "60000"                                     # ms; how long an OAuth snapshot is reused
 # debug = "false"                                           # bool; verbose logging
 # contextWindowOverride = "200000"                          # tokens; unset by default, pins the client window
+# port = "3099"                                             # TCP port; the codex head's listener
 # grokPort = "3100"                                         # TCP port; the grok head's listener
 # grokModel = "grok-4.7"                                    # the grok model id the head pins
 # xaiApiBase = "https://api.x.ai/v1"                        # base URL of the xAI backend

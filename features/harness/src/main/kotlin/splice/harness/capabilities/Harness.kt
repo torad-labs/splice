@@ -99,6 +99,16 @@ internal class Harness(
         }
     }
 
+    /** Nothing is called, held or written down here: a count is not a turn. The texts a rule-called capability has
+     *  yet to place (a thread's first turn) and what a mode's request hook would rewrite are not known before they
+     *  run, so they are not in it (decision 15). */
+    override suspend fun adding(request: HarnessRequest, turn: HarnessTurn): HarnessEnd.Go {
+        val hash = records.hashOf(request.firstUser)
+        val record = request.thread?.let(records::of)
+        val texts = record?.let { it.placedFor(hash) + it.hookTextsFor(hash) }.orEmpty()
+        return HarnessEnd.Go(texts, sending = agent.adding(request, turn))
+    }
+
     /** What the modes' hooks and the capabilities make of [request], which is its thread's first turn when [first]. */
     private suspend fun decided(request: HarnessRequest, turn: HarnessTurn, first: Boolean): HarnessEnd {
         val session = CallFor(agent.head, turn, request).agentSession()

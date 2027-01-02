@@ -38,7 +38,6 @@ flowchart LR
 | --- | --- | --- |
 | Control port | `127.0.0.1:3096` (`[daemon] control_port`, or `SPLICE_CONTROL_PORT`) | The door (`/door/v1/messages`, `/door/v1/models`, and the same routes under `/desktop/v1` for a Desktop set up before 0.7.0), the control API (`/api/…`), the web console, `/launch/<head>`, `/statusline/<head>` and `/health`. Loopback only; a request with a foreign `Host` header is refused. |
 | Legacy head listeners | `127.0.0.1:<port>` for each `[heads.<key>]` | One provider per head command (`claudex`, `claude-grok`, …). Deprecated: each head command now starts Claude Code through the gateway, in the head's own Claude folder and on the head's model. See [Door and launchers](door-and-launchers.md). |
-| LAN share | `[share]` port, 3097 by default | The door offered to your other machines; see [Peers and harnesses](peers-and-harnesses.md#share-a-door-on-your-lan). |
 | Team server | `[server] listen` (`host:port`, no default) | The team door and the `/server/…` routes for teammates' keys; see [Team server mode](team-server-mode.md). |
 
 `splice listeners` prints the addresses the daemon would bind as JSON, without binding them. Each listener needs its own key: `/health` needs none and reports the version and whether the heads are up, the control API needs the management key, and the door takes only the terminal's or Desktop's own gateway key.

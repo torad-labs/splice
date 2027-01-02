@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.ShareConfig
+import splice.core.topology.SHARE_DEFAULT_PORT
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -137,9 +137,9 @@ internal class PeerTailnetVerbs(
     /** `[share] port` from splice.toml, where every machine of the person's runs its share listener; the default
      *  when the file says none or cannot be read. */
     private fun port(): Int = Cancellables.runCatchingCancellable {
-        TopologyLoader.read(TopologyLoader.configPath(env)).share.port
+        TopologyLoader.read(TopologyLoader.configPath(env)).share?.port ?: SHARE_DEFAULT_PORT
     }.getOrElse { failure ->
         HandledFailures.record("cli.peer.tailnet.share_port", failure)
-        ShareConfig().port
+        SHARE_DEFAULT_PORT
     }
 }

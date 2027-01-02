@@ -104,6 +104,16 @@ public object TurnBill {
         )
     }
 
+    /** The requests to the provider [row]'s tokens are the sum of: the rounds it absorbed, and its final one where
+     *  the turn posted it. 1 for an ordinary turn, one more for each request splice made inside it (a round after a
+     *  tool splice answered, a code-mode round, a round asked again), and 0 for a turn that reached no provider. */
+    public fun requests(row: Map<String, Long>): Long {
+        val starts = row[PerfKeys.TRANSPORT_ATTEMPT_STARTS] ?: row[PerfKeys.ATTEMPTS] ?: 0L
+        val own = row[PerfKeys.NO_REQUEST] != 1L && row[PerfKeys.LOCAL_STEP] != 1L
+        val posted = own && (starts > 0L || billingKeys.any(row::containsKey))
+        return absorbed(row).rounds + if (posted) 1L else 0L
+    }
+
     /** Whether [row] billed nothing at all: a local refusal, or a step with no round. */
     public fun isEmpty(row: Map<String, Long>): Boolean = total(row).isEmpty
 

@@ -97,7 +97,7 @@ splice check-config --fix
 
 A line starting `splice: off:` means that Splice starts without that part. For example, if a provider's
 `ca_file` is missing, no request goes to that provider. Its neighbors can still answer. An unknown key in
-`[server]` or `[share]` keeps the entire listener closed: the key might restrict who may connect. A broken
+`[server]` keeps the entire listener closed: the key might restrict who may connect. A broken
 switch does not turn anything on. Splice retains saved conversations and logins while anything is off.
 
 `splice status`, `splice doctor` and the console name what is off. Fix the file, then run `splice restart`.
@@ -122,7 +122,7 @@ See the full [example splice.toml](../../app/src/main/resources/splice.example.t
 | `[telemetry.operator]` | splice's own Prometheus and OTLP export | [Operator telemetry](#operator-telemetry-and-local-budget-data) |
 | `[providers.<id>]` | Upstreams, auth, models, prices, quirks, discovery, pools, provider knobs | [Providers](#providers-models-and-prices) |
 | `[heads.<key>]`, `[claude]` | Legacy per-command listeners and Claude folder sharing | [Legacy heads](#legacy-heads-and-claude-sharing) |
-| `[door]`, `[launch]`, `[harnesses.<id>]`, `[share]`, `[remote.<command>]` | Door commands, terminal launch profiles, local harnesses, LAN sharing | [Door, launch profiles, harnesses and LAN sharing](#door-launch-profiles-local-harnesses-and-lan-sharing) |
+| `[door]`, `[launch]`, `[harnesses.<id>]`, `[remote.<command>]` | Door commands, terminal launch profiles, local harnesses, remote commands | [Door, launch profiles, harnesses and remote commands](#door-launch-profiles-local-harnesses-and-remote-commands) |
 | `[projects."<root>"]` | Project standing prompts | [Standing system prompts](#standing-system-prompts) |
 | `[compaction]` | Compaction instructions | [Compaction instructions](#compaction-instructions) |
 | `[desktop]` | Claude Desktop Code-tab windows | [Desktop Code tab windows](#desktop-code-tab-windows) |
@@ -393,7 +393,9 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 
 `[heads.<key>.claude]`: `command` (string, unset means the head key) is the wrapper command; `config_dir` (string, unset means `~/.claude-<head>`) is the head's Claude folder; `isolate` (string array, empty) opts named shared items out for this head; `readable` (table, unset) gives a readable alternate selector with `prefix` (string, required) and `strip` (string, `""`, a leading text removed from the model ID). `[claude] share` (string array) defaults to `["settings","mcps","skills","hooks","agents","commands","plugins","claude_md","sessions","projects"]`, the sharing policy for every wrapper. Sources also [HeadConfigDirs.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/HeadConfigDirs.kt).
 
-## Door, launch profiles, local harnesses and LAN sharing
+<a id="door-launch-profiles-local-harnesses-and-lan-sharing"></a>
+
+## Door, launch profiles, local harnesses and remote commands
 
 **Terminal-only Claude Code plugin (opt-in).** For a local integration that should run beside the terminal
 dialog but never register with Desktop, link `~/.claude/splice-terminal-plugin` to a trusted plugin
@@ -413,7 +415,8 @@ permission rules are unchanged. Background workers, alternate config roots, filt
   - `drop_names` (string array, empty): skills, agents and commands omitted by name prefix.
 - `[harnesses.<id>]` ([HarnessCatalog.kt](../../core/src/main/kotlin/splice/core/harness/HarnessCatalog.kt)): `name` (string, required nonblank), `description` (string, `""`), `protocol` (string; only `acp` for local entries), `argv` (string array; an absolute executable then its arguments, run without a shell). The ID starts with a lowercase letter, then lowercase letters, digits or hyphens, and cannot replace a shipped ID.
   - `[harnesses.<id>.peer]` (optional): `protocol` is required when the table is present. `acp` uses the translator inbox; `command` requires `deliver_cmd` (absolute executable and arguments, no shell); `webhook` requires `webhook_url` (`http` to `127.0.0.1`, `[::1]` or `localhost`, with no userinfo or fragment). `auto_subscribe` (bool, false) registers the running harness on `splice desktop acp --harness <id>`. See [Harness peers](peers-and-harnesses.md#harness-peers).
-- `[share]` ([LanShareConfig.kt](../../core/src/main/kotlin/splice/core/topology/LanShareConfig.kt)): `enabled` (bool, false) turns LAN sharing on; `port` (integer, 3097) is its listener; `hostnames` (string array, empty) adds names to the built-in local-hostname allowlist. Sharing cannot run beside `[server]`. `[remote.<command>]`: `url` (string, required) is another machine's splice door address for that command, with optional query `auth` and `models` (a credential and comma-separated model IDs); `window` (integer, unset) pins the remote client window. See [Share a door on your LAN](peers-and-harnesses.md#share-a-door-on-your-lan) and [Use one machine's door from another](door-and-launchers.md#use-one-machines-door-from-another).
+- `[remote.<command>]` ([LanShareConfig.kt](../../core/src/main/kotlin/splice/core/topology/LanShareConfig.kt)): `url` (string, required) is the address of the command on another machine's splice (a [team server](team-server-mode.md), or the door of a machine on an older build that still shares), with optional query `auth` and `models` (a credential and comma-separated model IDs); `window` (integer, unset) pins the remote client window. See [Use one machine's door from another](door-and-launchers.md#use-one-machines-door-from-another).
+- `[share]` is no longer a setting: share mode is removed. `check-config` reports it and a start leaves it out; remove the table. An enabled one is reported as a part that is off, with what replaces it ([a device key](team-server-mode.md#a-key-for-your-own-other-machine)).
 
 ## Provider wire quirks
 
@@ -673,7 +676,7 @@ The console's Server page can write the core keys for you: `POST /api/server/con
 | `upstreams` | map of tables | empty | `[server.upstreams.<provider>]`: a source that supplies an `openai-chat` provider's servers and is re-read without a restart. |
 | `cost_meters` | map of tables | empty | Named external hourly cost meters. |
 
-`[server]` cannot run beside an enabled `[share]`. Keys imported from another gateway keep their own prefix (4 to 64 ASCII letters, digits, `_` and `-`); import is an admin API call, not a setting. See [Key format and import](team-server-mode.md#key-format-and-import).
+Keys imported from another gateway keep their own prefix (4 to 64 ASCII letters, digits, `_` and `-`); import is an admin API call, not a setting. See [Key format and import](team-server-mode.md#key-format-and-import).
 
 | TOML table | Key | Type / default | Meaning |
 |---|---|---|---|

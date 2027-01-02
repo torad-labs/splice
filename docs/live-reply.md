@@ -11,7 +11,7 @@ GET /api/sessions/{id}/live
 ```
 
 - It is served by the control plane, which listens on loopback only (port 3096 unless you changed it). Nothing
-  serves it on a head's port, on the door or on the LAN share.
+  serves it on a head's port, on the door or on a team server's listener.
 - It needs the management key as a Bearer token, as every other `/api` route does. The console's key opens it too.
   Without a key, or with a wrong one, it answers `401`.
 - `{id}` is the Claude Code session id: the one each request carries as `x-claude-code-session-id`, and the one

@@ -582,7 +582,7 @@ The server stays in Claude Code, `agy` and Codex. splice reads the setting each 
 | `server_admin_only` | bool | false | Keep those routes to the server's admins. |
 | `timeout_s` | integer | 60 | How long one call of one of the mode's tools may take, 1–3600 seconds. Past it the model reads a result that says the tool did not answer, and the turn goes on. |
 | `max_result_bytes` | integer | 262144 (256 KiB) | The largest result of one of the mode's tools, 1024–16777216 bytes. A larger one is cut there and its last line says so. |
-| `max_rounds` | integer | unset (no cap) | The rounds of one request in which splice answers the mode's tools, 1–10000. At the cap the model's next calls are not run, it is told to answer with what it has, and the turn ends with that answer. |
+| `max_rounds` | integer | unset (no cap) | The rounds of one request in which splice answers tools, 1–10000. It caps the whole request, not this mode's tools alone: a round counts whichever tool splice answered in it, and where more than one tool the request carries sets a cap, the smallest applies. At the cap the model's next calls are not run, it is told to answer with what it has, and the turn ends with that answer. |
 
 The mode's manifest has the last word on where it may run (`[heads] only` and `off`, `[callers] off`). Within those limits, `heads.<head>` wins, then `on`, then the manifest's own default: its `on`, or on for a caller its `on_for` names. Only modes in the loaded catalog (built in or from `[[mods.jar]]`) may be named. The shipped manifests set `ccdsession` on, `visual` on for Claude Desktop's own sessions only (`on_for = ["desktop"]`), and `gather`, `tableapp`, `template` and `templateapp` off. See [Turning a mode on and off](modes-and-extensions.md#turning-a-mode-on-and-off) and [team mode routes](team-server-mode.md#mode-routes).
 
@@ -639,7 +639,7 @@ TypeScript mods installed with `splice mod install` live under `<state>/mods/` a
 | `timeout_s` | integer | 60; 180 for the built-in `context-getter` | Worker timeout, 1–3600 seconds. |
 | `on_failure` | string | `open` | `open` lets the turn go on after a worker failure; `closed` does not. |
 | `max_result_bytes` | integer | 262144 (256 KiB) | For `agent`/`both` only: the largest result the model reads, 1024–16777216 bytes. A larger one is cut there and its last line says so. |
-| `max_rounds` | integer | unset (no cap) | For `agent`/`both` only: the rounds of one request in which splice answers the tool, 1–10000. At the cap the model's next calls are not run, it is told to answer with what it has, and the turn ends with that answer. |
+| `max_rounds` | integer | unset (no cap) | For `agent`/`both` only: the rounds of one request in which splice answers tools, 1–10000. It caps the whole request, not this capability's tool alone: a round counts whichever tool splice answered in it, and where more than one tool the request carries sets a cap, the smallest applies. At the cap the model's next calls are not run, it is told to answer with what it has, and the turn ends with that answer. |
 | `send` | string array | empty | Fields passed to the worker: `first_user_message`, `folder`, `model`, `head`. |
 | `worker` | table | required | Worker definition, below. |
 

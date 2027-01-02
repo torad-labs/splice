@@ -27,6 +27,12 @@ import splice.harness.agent.AgentOfferedTool
 import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
+import splice.harness.hook.HookAnswer
+import splice.harness.hook.HookMoment
+import splice.harness.hook.HookRun
+import splice.harness.hook.HookSpec
+import splice.harness.hook.HookWorker
+import splice.harness.hook.ModeHookPort
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -201,6 +207,37 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
         assertTrue((1..CAPPED).all { "\"tool_use_id\":\"${id(it)}\"" in sent }, sent)
         assertFalse(id(CAPPED + 1) in sent, "the call that was never answered is left out: $sent")
     }
+
+    // Jan 1, 2027: the rounds were counted from nothing each time a mode's on_stop hook continued the turn, so one
+    // request worked the cap again after every continue.
+    @Test
+    fun `a turn its mode's on_stop hook continues has the request's cap, and its calls past it are not run`() =
+        runBlocking {
+            var stops = 0
+            val once = HookRun { if (stops++ == 0) HookAnswer.Continue("Please verify.") else HookAnswer.Pass }
+            val hooks = ModeHookPort { _ ->
+                listOf(HookSpec("demo", HookMoment.ON_STOP, 0, HOOK_MS, false, HookWorker.InProcess(once)))
+            }
+            val tool = Tool(ToolLimits(maxRounds = 2)) { "found it" }
+            val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks, tools = tool))
+            // The model calls the tool and says nothing beside the call, until a result tells it the cap was reached.
+            rig.messages = { body ->
+                if ("max_rounds" in body) stream(said(ANSWER)) else stream(call(rig.provider.size))
+            }
+
+            val stream = rig.send(head, Turn("s1", opening("Look it up")))
+
+            // Two rounds are worked, the third is not and the model answers; the hook continues the turn, and the
+            // model's next call is past the same cap.
+            val continued = CAPPED + 1
+            assertTrue("Please verify." in rig.provider[continued], rig.provider[continued])
+            val told = results(continued + 1).single()
+            assertTrue(told.failed(), told.toString())
+            assertTrue("reached its limit of 2 rounds of tool calls (max_rounds)" in told.text(), told.text())
+            assertEquals(continued + 2, rig.provider.size, "the model answered the request that told it")
+            assertTrue(ANSWER in stream && "\"stop_reason\":\"end_turn\"" in stream, stream)
+            assertFalse(TOOL in stream, stream)
+        }
 }
 
 private const val TOOL = "mcp__notes__look_up"
@@ -215,6 +252,7 @@ private const val SMALL = 2048
 private const val LONG = 3000
 private const val CONTEXT = 300
 private const val BLOCKED_S = 20L
+private const val HOOK_MS = 5_000L
 
 private val SCHEMA = buildJsonObject { put("type", "object") }
 

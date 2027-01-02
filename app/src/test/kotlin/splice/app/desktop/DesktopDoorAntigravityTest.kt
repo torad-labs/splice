@@ -18,7 +18,9 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
 import splice.client.desktop.DesktopAppConfig
+import splice.core.capability.ToolLimits
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
@@ -522,6 +525,74 @@ class DesktopDoorAntigravityTest {
             }
         }
 
+    // Jan 1, 2027: a door tool's handler ran in the scope the daemon ends with its background work. A handover closes
+    // that work while the chats it keeps still answer, so a kept reply's next call of the tool was cancelled there.
+    @Test
+    fun `a reply kept through a handover reads the answer of a tool it calls afterwards`() =
+        UserHome.within(tempDir.resolve("home-handover")) {
+            testApplication {
+                val signals = Files.createDirectory(tempDir.resolve("signals"))
+                buildHarness(mode = GeminiTestMode(tempDir)).use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    val asked = signals.fileSystem.newWatchService()
+                    signals.register(asked, ENTRY_CREATE)
+                    coroutineScope {
+                        val reply = async(Dispatchers.IO) {
+                            client.post("/door/v1/messages") {
+                                header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                                header(SESSION_HEADER, "kept")
+                                contentType(ContentType.Application.Json)
+                                setBody(
+                                    """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+                                        """"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
+                                        """"messages":[{"role":"user","content":"check-mode after-handover"}]}""",
+                                )
+                            }.bodyAsText()
+                        }
+                        val calling = asked.use { it.poll(30, TimeUnit.SECONDS) }
+                        assertTrue(calling != null, "agy did not reach the call of the mode's tool")
+                        assertTrue(harness.handOver() > 0, "the handover keeps the reply that is answering")
+                        Files.createFile(signals.resolve("handed-over"))
+                        val events = reply.await()
+                        assertTrue("notice-kept:answer-kept" in events, events)
+                        assertTrue("tool_use" !in events && "event: message_stop" in events, events)
+                    }
+                }
+            }
+        }
+
+    // Where the vendor's agent owns the loop a mode's tool has the mode's time limit too (docs/specs/harness.md,
+    // decision 14). The handler here waits for what never comes: the model reads that it did not answer, and the
+    // handler is interrupted, so the thread it blocked comes back.
+    @Test
+    fun `a door tool that never answers is given up at its mode's time limit, and its handler is interrupted`() =
+        UserHome.within(tempDir.resolve("home-slow")) {
+            testApplication {
+                val mode = GeminiTestMode(tempDir, ToolLimits(timeoutS = 1))
+                buildHarness(mode = mode).use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+
+                    val events = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        header(SESSION_HEADER, "slow")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+                                """"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
+                                """"messages":[{"role":"user","content":"check-mode slow-tool"}]}""",
+                        )
+                    }.bodyAsText()
+
+                    assertTrue("example: read did not answer within its time limit of 1 s" in events, events)
+                    assertTrue("event: message_stop" in events, events)
+                    val ended = mode.waited.get(10, TimeUnit.SECONDS)
+                    assertTrue(ended.startsWith("interrupted"), "the handler was not interrupted: it $ended")
+                }
+            }
+        }
+
     private suspend fun buildHarness(delayedInstall: Boolean = false, mode: GeminiTestMode? = null): Harness {
         val script = tempDir.resolve("test-agent")
         if (!delayedInstall) writeFakeAgy(script)
@@ -536,7 +607,7 @@ class DesktopDoorAntigravityTest {
             ConfigService(statePaths),
             log,
             policies = mode?.policies,
-            modes = mode?.direct(engineScope),
+            modes = mode?.direct(),
             waiter = Waiter { delay -> if (delay > 0 && delayedInstall) writeFakeAgy(script) },
             command = listOf(script.toString(), "acp"),
         )
@@ -604,7 +675,13 @@ class DesktopDoorAntigravityTest {
                   reply=not-offered
                   if [[ "${'$'}tools" == *mcp__example__read* ]]; then
                     notice=${'$'}(echo "${'$'}tools" | sed -n 's/.*"description":"\(notice-[^"]*\)".*/\1/p')
-                    answer=${'$'}(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mcp__example__read","arguments":{"action":"inbox"}}}')
+                    if [[ "${'$'}line" == *after-handover* ]]; then
+                      : > "$tempDir/signals/asked"
+                      until [[ -f "$tempDir/signals/handed-over" ]]; do sleep 0.05; done
+                    fi
+                    action=inbox
+                    if [[ "${'$'}line" == *slow-tool* ]]; then action=wait; fi
+                    answer=${'$'}(rpc '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"mcp__example__read","arguments":{"action":"'"${'$'}action"'"}}}')
                     reply="${'$'}notice:${'$'}(echo "${'$'}answer" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')"
                   fi
                 fi
@@ -630,6 +707,10 @@ class DesktopDoorAntigravityTest {
         suspend fun refresh() {
             if (provider.refresh(scope)) providers.publish()
         }
+
+        /** What a daemon that hands over does here: the chats that are answering are kept, and the background work
+         *  ends. How many replies were kept. */
+        fun handOver(): Int = provider.retire().also { scope.cancel() }
 
         override fun close() {
             provider.close()

@@ -407,8 +407,9 @@ off, as any other finding in that table does.
 
 - **Time.** Every call has the limit, whatever answers it: a capability's worker (decision 6), a mode's handler
   running in the daemon, a project's tool. A handler that has not answered in time is no longer waited for. Its work
-  is cancelled where it can be, and a handler blocked in its own I/O is waited for from outside it, so the limit
-  reaches the turn either way. The call's result is an error that says which tool did not answer, its limit, and
+  is cancelled where it can be: a mode's handler running in the daemon is interrupted, as it is when the turn that
+  called it is cancelled, so the thread it blocked comes back. A handler that heeds neither keeps its thread until
+  it returns; it is waited for from outside it, so the limit reaches the turn either way. The call's result is an error that says which tool did not answer, its limit, and
   that the call may still have taken effect. A capability whose worker passes the limit fails as decision 6 says:
   open, the result says so and the model goes on; closed, which its declaration chose, the turn is refused. Two
   shorter limits stay inside this one and are not the tool's: a mode's hook has its own (30 s unless its manifest
@@ -428,10 +429,13 @@ off, as any other finding in that table does.
   last calls were not run. Nothing is refused, and the request's tools and `tool_choice` are not changed for the
   last round, so every cached prefix holds. A message that calls a client's tool beside one of splice's ends the
   round as the client's calls (decision 12, Beside the client's calls): the client's own loop is the client's to
-  bound.
+  bound. The cap is the request's: a mode's `on_stop` hook that continues the turn does not start the count
+  again, and a call the model makes after the continue, past the cap, is not run and says so.
 - **Where the vendor's agent owns the loop** (the ACP transport), a mode's tool has the same time limit and its
   result the same size. A hook's refusal is the call's result there and is cut as one. There are no rounds of
-  splice's to cap.
+  splice's to cap. Its handlers and its modes' hooks run where the harness says, never in the daemon's background
+  work: a daemon that hands over closes that work while the chats it keeps still answer, and a kept reply reads
+  the answers of the tools it calls until it ends.
 
 
 ## Not in this change

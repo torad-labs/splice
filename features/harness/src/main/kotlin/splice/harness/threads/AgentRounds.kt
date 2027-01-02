@@ -52,6 +52,10 @@ internal class AgentRounds(
      *  set. Null, as it is unless someone sets one, is no cap. */
     private val cap: Int? = tools.values.mapNotNull { it.limits.maxRounds }.minOrNull()
 
+    /** The rounds splice has answered calls in, over the whole request: a mode's `on_stop` hook that continues the
+     *  turn passes the request through here again, and the cap is the request's, not each pass's. */
+    private var worked = 0
+
     override suspend fun intercept(bodyJson: String, sink: WireSink, postRound: InterceptedRoundPost): RoundResult =
         intercept(RoundBody.Text(bodyJson), sink, postRound)
 
@@ -87,8 +91,8 @@ internal class AgentRounds(
      *  the model told so. */
     private suspend fun worked(turn: SoFar, asked: List<ModelCall>): Answered {
         val limit = cap
-        if (limit == null || turn.rounds < limit) {
-            turn.rounds++
+        if (limit == null || worked < limit) {
+            worked++
             return answers.answer(asked, on)
         }
         turn.capped = true
@@ -208,10 +212,7 @@ internal class AgentRounds(
         val produced = mutableListOf<JsonObject>()
         private var output = 0L
 
-        /** The rounds splice has answered calls in. */
-        var rounds = 0
-
-        /** The cap on them was reached and the model told so: its next message ends the turn. */
+        /** The cap on the request's rounds was reached and the model told so: its next message ends the turn. */
         var capped = false
 
         val answered: Boolean get() = produced.isNotEmpty()

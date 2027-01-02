@@ -34,12 +34,12 @@ internal const val TIMEOUT_S_KEY: String = "timeout_s"
 internal const val MAX_RESULT_BYTES_KEY: String = "max_result_bytes"
 internal const val MAX_ROUNDS_KEY: String = "max_rounds"
 
-// why: the minute decision 1 of docs/specs/harness.md declares in its example, and the founder's ruling for every
-// tool splice answers (2027-01-01). A tool whose work needs longer names its own `timeout_s`.
+// why: the minute decision 1 of docs/specs/harness.md declares in its example, and the rule for every tool splice
+// answers (decision 14). A tool whose work needs longer names its own `timeout_s`.
 internal const val DEFAULT_TOOL_TIMEOUT_S: Int = 60
 
-// why: 256 KiB, the founder's ruling for a tool's result (2027-01-01): about 64,000 tokens of text, more than a model
-// reads usefully in one result and far under a request body's own limits.
+// why: 256 KiB, the rule for a tool's result (docs/specs/harness.md, decision 14): about 64,000 tokens of text, more
+// than a model reads usefully in one result and far under a request body's own limits.
 internal const val DEFAULT_MAX_RESULT_BYTES: Int = 262_144
 
 // why: an hour, the longest hold seen to draw no retry and no second request from Claude Code (2.1.326, a worker

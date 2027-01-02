@@ -76,6 +76,9 @@ internal data class TurnDrive(
         /** The provider's own wrapper for the request the turn sends now. */
         val provided = ProvidedRounds(inputs.built.roundInterceptor)
 
+        /** What the request the turn sends now says of itself: the built turn's, until the harness places another. */
+        @Volatile var meta: TurnMeta = inputs.built.meta
+
         @Volatile var speed: TurnSpeed? = null
 
         @Volatile var turnId: String? = inputs.trace?.turnId
@@ -127,12 +130,14 @@ internal data class TurnDrive(
     internal fun place(turn: BuiltTurn) {
         progress.body = turn.requestBody
         progress.provided.current = turn.roundInterceptor
+        progress.meta = turn.meta
     }
 
     /** The request the harness sends next was built as [turn]: its rounds pass through the wrapper the provider made
      *  for it. */
     internal fun sendingNext(turn: BuiltTurn) {
         progress.provided.current = turn.roundInterceptor
+        progress.meta = turn.meta
     }
 
     /** The turn's rounds pass through [rounds], which answers the model's calls of a capability (docs/specs/harness.md,
@@ -155,7 +160,7 @@ internal data class TurnDrive(
 
     /** The upstream request, typed: the wire itself, serialized per round by the round strategy. */
     val requestBody: JsonObject get() = progress.body ?: inputs.built.requestBody
-    val meta: TurnMeta get() = inputs.built.meta
+    val meta: TurnMeta get() = progress.meta
     val slot: InflightGate.Slot get() = inputs.slot.held
     val t0: Long get() = inputs.t0
 

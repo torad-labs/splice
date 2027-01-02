@@ -3,6 +3,7 @@
 // prompt, and a call of one of its tools is answered by the mode's handler, with the session and the mode's store.
 package splice.modeshost
 
+import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonObject
 import splice.core.capability.ToolLimits
 import splice.harness.agent.AgentOffer
@@ -42,6 +43,8 @@ public class ModeTools(
             found.manifest.kind == ModeKind.DOOR && found.tools.any { it.offeredAs == tool }
         } ?: return AgentToolAnswer("splice has no mode tool $tool", error = true)
         val name = mode.tools.first { it.offeredAs == tool }.name
-        return ModeSessions.answer(mode, name, input, session, modes.store(mode.name))
+        // A mode's handler is the mode's own code and may block: a call that passed its time limit is cancelled, and
+        // the cancellation reaches a blocked handler as an interrupt, so the thread it holds comes back.
+        return runInterruptible { ModeSessions.answer(mode, name, input, session, modes.store(mode.name)) }
     }
 }

@@ -44,6 +44,10 @@ class RequestFeatureWordingTest {
             "cannot carry this tool's input examples, so the turn was not sent",
         RequestFeature.TOOL_EAGER_INPUT_STREAMING to
             "cannot carry eager tool-input streaming for this request, so the turn was not sent",
+        RequestFeature.NAMED_WEIGHTS to
+            "cannot show which weights would answer this request, so the turn was not sent",
+        RequestFeature.WEIGHTS_DIGEST to
+            "cannot read the weights digest this request names, so the turn was not sent",
         RequestFeature.DYNAMIC_TOOL_REMOVAL to
             "cannot enforce a mid-conversation tool removal for this request, so the turn was not sent",
     )

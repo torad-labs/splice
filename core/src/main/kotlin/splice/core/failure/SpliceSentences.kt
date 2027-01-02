@@ -7,6 +7,8 @@
 // in every dispatch.
 package splice.core.failure
 
+import splice.core.weights.Unproven
+
 /** why: the caller has to remove each of them, and past this many a list is no longer one a person works through. */
 private const val MAX_REFUSED_FIELDS = 64
 
@@ -24,6 +26,7 @@ internal class SpliceSentences(private val spoken: Spoken) {
         is FailureCause.Splice.Declined -> declines.said(cause.why, facts)
         is FailureCause.Splice.TurnBudgetSpent -> budgetSpent(cause, facts.head)
         is FailureCause.Splice.HoldOutlasted -> holds.outlasted(cause, facts)
+        is FailureCause.Splice.WeightsUnproven -> withheld(cause.why, facts.head)
         is FailureCause.Splice.Stopped, is FailureCause.Splice.Protocol, is FailureCause.Splice.Internal,
         FailureCause.Splice.CompactionUnfinished,
         -> stopped(cause, facts)
@@ -57,6 +60,15 @@ internal class SpliceSentences(private val spoken: Spoken) {
         next = Next.Resend(SEND_AGAIN),
     )
 
+    /** The code stands in the line because an Anthropic error has no field for one. */
+    private fun withheld(why: Unproven, head: String): Said = Said(
+        when (why) {
+            Unproven.MISMATCH -> "$head answered with other weights than this request names (${why.code})"
+            Unproven.UNKNOWN -> "$head did not say which weights answered this request (${why.code})"
+        },
+        next = Next.Then("The answer was withheld."),
+    )
+
     /** Turns splice stopped, or that stopped inside splice. */
     private fun stopped(cause: FailureCause.Splice, facts: LineFacts): Said = when (cause) {
         is FailureCause.Splice.Stopped -> stoppedBy(cause.by, facts.head)
@@ -72,6 +84,7 @@ internal class SpliceSentences(private val spoken: Spoken) {
         )
         is FailureCause.Splice.NoLogin, is FailureCause.Splice.AtCapacity, is FailureCause.Splice.Declined,
         is FailureCause.Splice.TurnBudgetSpent, is FailureCause.Splice.HoldOutlasted,
+        is FailureCause.Splice.WeightsUnproven,
         -> said(cause, facts)
     }
 

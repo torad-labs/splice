@@ -1,5 +1,5 @@
 // `splice check-config` run as the installed command runs it, over the tables of splice.toml its schema never sees
-// (`[capabilities.*]`, `[modes.*]`). What a person mistypes there is named on the terminal; none of it is dropped
+// (`[capabilities.*]`, `[modes.*]`), and over a provider key that goes with one dialect alone. What a person mistypes there is named on the terminal; none of it is dropped
 // without a word or read as something else.
 package splice.app.cli
 
@@ -65,6 +65,17 @@ class CapabilityConfigProcessTest {
     private fun assertNames(ran: Ran, vararg wanted: String) {
         assertEquals(CONFIG_REFUSED_EXIT, ran.exit, ran.said)
         wanted.forEach { assertTrue(it in ran.said) { "\"$it\" is not said in:\n${ran.said}" } }
+    }
+
+    @Test
+    fun `model_stamp is taken on a chat provider alone, and not beside slot affinity`(@TempDir root: Path) {
+        val stamped = PROVIDER.replace("[door.selector_aliases]", "model_stamp = true\n\n[door.selector_aliases]")
+        val clean = check(root, stamped)
+        assertEquals(0, clean.exit, clean.said)
+        val claude = stamped.replace("openai-chat", "anthropic-passthrough")
+        check(root, claude).said.let { assertTrue("providers.demo (line 7): model_stamp goes only with" in it, it) }
+        val pinned = stamped.replace("model_stamp = true", "model_stamp = true\nquirks = { slot_affinity = true }")
+        check(root, pinned).said.let { assertTrue("model_stamp does not go with quirks.slot_affinity" in it, it) }
     }
 
     @Test

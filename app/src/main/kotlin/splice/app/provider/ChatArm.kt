@@ -91,6 +91,7 @@ internal class ChatArm(
             replies = chatReplies(providerCfg).words(providerCfg.errorMessages).recording(ctx.head.provider),
             pool = pool,
             poolModels = poolModels(ctx),
+            stampsModel = providerCfg.modelStamp,
         )
         val configured = providerCfg.staticHeaders.takeIf { it.isNotEmpty() }
             ?.let { StaticChatHeaders(provider, it) }
@@ -108,7 +109,8 @@ internal class ChatArm(
     private fun registerNativeChat(ctx: ProviderBuild, ready: PoolReadiness) {
         val provider = ctx.providerCfg
         val cfg = ctx.cfg
-        val endpoint = ChatEndpoint(DaemonChatServer(provider.baseUrl, ready::headers), provider.forwarded.carried) {
+        val server = DaemonChatServer(provider.baseUrl, provider.modelStamp, ready::headers)
+        val endpoint = ChatEndpoint(server, provider.forwarded.carried) {
             val now = cfg.current()
             ChatBodyLimits(now.maxRequestBytes, now.requestReadTimeoutMs)
         }

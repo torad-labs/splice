@@ -113,7 +113,7 @@ internal class TurnAccountHandoff(
      *  serves the one it asks for. The just-read [cause] holds the current login for that model until its reset before
      *  the retry executor publishes the hold. */
     fun otherModel(drive: TurnDrive, cause: FailureCause): Boolean {
-        if (synchronized(this) { committed }) return false
+        if (drive.meta.route.relay.modelPin != null || synchronized(this) { committed }) return false
         val fallback = fallback ?: return false
         val current = drive.account?.account?.label
         val limited = cause as? FailureCause.Provider.Limited

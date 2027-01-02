@@ -39,6 +39,7 @@ public class OpenAiChatProvider(
     private val pool: UpstreamPool? = null,
     /** Set only when this provider's catalog is authoritative from live pool members. */
     private val poolModels: ChatPoolModels? = null,
+    override val stampsModel: Boolean = false,
 ) : Provider, ProviderIdentity by tuning, RequestPlacements by ChatPlacements() {
 
     /** A provider that is several servers names its first here, for what asks the provider where it is; each turn
@@ -78,12 +79,14 @@ public class OpenAiChatProvider(
 
     /** The turn's place among this provider's servers: the one that served its session's last turn while
      *  that is healthy (F11), else its person's preferred one while that is healthy, else the healthy one with the least
-     *  in flight (server mode, F4). Null for a provider that is one server. */
+     *  in flight (server mode, F4). A session has one home for each set of weights it names. Null for a provider that
+     *  is one server. */
     override fun route(meta: TurnMeta): VendorRoute? =
         pool?.let {
             val relay = meta.route.relay
             val model = poolModels?.let { observation -> PoolTurnModel(meta.route.upstreamModel, observation) }
-            PoolRoute(it, relay.preferredUpstream, meta.scope.sessionId, COMPLETIONS_PATH, relay.servedTurn, model)
+            val session = meta.scope.sessionId?.let { id -> relay.modelPin?.let { pin -> "$id $pin" } ?: id }
+            PoolRoute(it, relay.preferredUpstream, session, COMPLETIONS_PATH, relay.servedTurn, model)
         }
 
     /** An unknown vendor error code before any content is sent once more (retry totality); nothing else re-anchors. */

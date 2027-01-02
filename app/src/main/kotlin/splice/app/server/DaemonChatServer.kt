@@ -31,7 +31,11 @@ internal fun interface ChatCredentials {
     suspend fun headers(): Map<String, String>
 }
 
-internal class DaemonChatServer(base: String, private val credentials: ChatCredentials) : ChatServer {
+internal class DaemonChatServer(
+    base: String,
+    override val stampsModel: Boolean,
+    private val credentials: ChatCredentials,
+) : ChatServer {
     private val passthrough = ChatPassthrough()
 
     override val base: String = base.trimEnd('/')

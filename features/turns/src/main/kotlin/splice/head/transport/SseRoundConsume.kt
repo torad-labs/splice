@@ -122,7 +122,7 @@ internal class SseRoundConsume(
             // as a dead-head body (HTML login 200).
             val eventsBase = drive.perf.count(PerfKeys.EVENTS_IN)
             val capture = ZeroEventCapture(resp.sent)
-            val end = RoundEnd(postedAtMs)
+            val end = RoundEnd(postedAtMs, tearAwareEvents.stamps(drive))
             val mask = FailureEventMask(resp.sent)
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
                 .map { event -> mask.masked(event) }
@@ -134,6 +134,7 @@ internal class SseRoundConsume(
                 if (early is StreamRead.Torn) inputs.sink.discard()
                 return early
             }
+            end.stamps?.failure()?.let { return StreamRead.Read(it) }
             streamEnded(drive, resp, rawOutcome)
             val classified = zeroEvent.classify(
                 drive,

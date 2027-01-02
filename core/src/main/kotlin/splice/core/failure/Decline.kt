@@ -113,5 +113,7 @@ public enum class RequestFeature(internal val reason: String) {
     TOOL_TYPE("cannot carry this native tool type"),
     TOOL_INPUT_EXAMPLES("cannot carry this tool's input examples"),
     TOOL_EAGER_INPUT_STREAMING("cannot carry eager tool-input streaming for this request"),
+    NAMED_WEIGHTS("cannot show which weights would answer this request"),
+    WEIGHTS_DIGEST("cannot read the weights digest this request names"),
     DYNAMIC_TOOL_REMOVAL("cannot enforce a mid-conversation tool removal for this request"),
 }

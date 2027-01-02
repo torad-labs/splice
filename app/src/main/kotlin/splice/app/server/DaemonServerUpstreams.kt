@@ -57,7 +57,7 @@ internal class DaemonServerUpstreams(
     override fun chat(head: String): ChatServer? {
         val key = topology.heads[head]?.provider ?: return null
         val provider = topology.providers[key]?.takeIf { it.dialect == Dialect.OPENAI_CHAT } ?: return null
-        return DaemonChatServer(provider.baseUrl) { pools.headers(key) }
+        return DaemonChatServer(provider.baseUrl, provider.modelStamp) { pools.headers(key) }
     }
 
     override fun forwarded(head: String): List<String> =

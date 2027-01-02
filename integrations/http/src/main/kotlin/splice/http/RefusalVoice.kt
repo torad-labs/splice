@@ -26,14 +26,15 @@ public enum class RefusalShape { ANTHROPIC, OPENAI }
  *  busy server worth retrying in silence. In OpenAI's the type and the code are the ones OpenAI's API gives the
  *  status. */
 public class RefusalVoice(private val prefix: String, private val shape: RefusalShape = RefusalShape.ANTHROPIC) {
-    /** The body [refuse] answers [status] with, which a relay whose answer is already a stream sends as its error. */
-    public fun body(status: Int, message: String): String {
+    /** The body [refuse] answers [status] with, which a relay whose answer is already a stream sends as its error.
+     *  [code] names the refusal where the status alone does not; the Anthropic shape has no code of its own. */
+    public fun body(status: Int, message: String, code: String? = null): String {
         val said = Json.encodeToString(String.serializer(), "$prefix$message")
         if (shape == RefusalShape.ANTHROPIC) {
             return """{"$TYPE":"$ERROR","error":{"type":"${anthropicType(status)}","message":$said}}"""
         }
-        val code = openAiCode(status)?.let { "\"$it\"" }
-        return """{"error":{"message":$said,"type":"${openAiType(status)}","param":null,"code":$code}}"""
+        val named = (code ?: openAiCode(status))?.let { "\"$it\"" }
+        return """{"error":{"message":$said,"type":"${openAiType(status)}","param":null,"code":$named}}"""
     }
 
     /** [envelope], one of this voice's error bodies on its one line, as the event that says it on a stream already
@@ -90,8 +91,8 @@ public class RefusalVoice(private val prefix: String, private val shape: Refusal
         RefusalShape.OPENAI -> answer[ERROR] is JsonObject
     }
 
-    public suspend fun refuse(call: ApplicationCall, status: Int, message: String) {
-        call.respondText(body(status, message), ContentType.Application.Json, HttpStatusCode.fromValue(status))
+    public suspend fun refuse(call: ApplicationCall, status: Int, message: String, code: String? = null) {
+        call.respondText(body(status, message, code), ContentType.Application.Json, HttpStatusCode.fromValue(status))
     }
 }
 

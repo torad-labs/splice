@@ -9,12 +9,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.serialization.json.JsonObject
 import splice.core.perf.PerfKeys
 import splice.core.perf.observation.PerfEventKind
 import splice.core.util.ERR_SNIPPET
 import splice.core.util.LogSink
+import splice.core.weights.StampRule
 import splice.head.turn.TurnDrive
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.Provider
@@ -26,6 +28,11 @@ internal class TearAwareEvents(
     private val provider: Provider,
     private val log: LogSink,
 ) {
+    /** What reads the weights one attempt of [drive] reports, or null where its provider's servers report none. */
+    fun stamps(drive: TurnDrive): StampWatch? =
+        StampWatch(StampRule(drive.meta.route.relay.modelPin), drive) { log("[${provider.key}] $it") }
+            .takeIf { provider.stampsModel }
+
     /** The upstream SSE event flow with instrumentation + the G5 pre-frame tear: a transport tear BEFORE any
      *  client frame must reach the reissue machinery in UpstreamClient. The translators swallow IOException into the
      *  honest terminal — right for every post-frame case, but it made the pre-frame reissue unreachable (review
@@ -70,8 +77,10 @@ internal class TearAwareEvents(
                 drive.trace?.responseText(text)
                 captureWants || drive.trace != null
             },
+            onPayload = { payload -> end.stamps?.read(payload) },
         )
-        val events = reader.sseJsonEvents(body)
+        // An event that does not prove the weights its turn names ends the flow in its place (StampWatch).
+        val events = reader.sseJsonEvents(body).takeWhile { end.stamps?.withheld == null }
         return UpstreamEventTiming(drive.perf, end.postedAtMs).observe(events).onEach { event ->
             UpstreamProgress.observe(event, drive.watchdog)
             capture.sawEvent = true
@@ -93,7 +102,10 @@ internal class TearAwareEvents(
             // backend went quiet, and the round has an outcome to report.
             if (e !is IOException || !reissuable(drive, frameEmittedThisRound)) throw e
             end.torn = e
-        }.onCompletion { end.oversized = reader.exceeded }
+        }.onCompletion {
+            end.oversized = reader.exceeded
+            if (end.torn == null && end.oversized == null) end.stamps?.ended()
+        }
     }
 
     /** Whether an I/O tear is one this round may silently re-POST: before any client frame, and not caused by

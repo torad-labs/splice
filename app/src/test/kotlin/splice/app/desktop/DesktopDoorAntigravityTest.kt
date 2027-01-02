@@ -113,6 +113,39 @@ class DesktopDoorAntigravityTest {
     }
 
     @Test
+    fun `a call that names its weights never reaches agy, and the same call without them does`() =
+        UserHome.within(tempDir.resolve("named-weights")) {
+            testApplication {
+                val prompts = Files.createFile(tempDir.resolve("large-prompts"))
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing {
+                        post("/door/v1/messages") { harness.door.messages(call) }
+                        post("/door/v1/messages/count_tokens") { harness.door.countTokens(call) }
+                    }
+                    suspend fun ask(path: String, pin: String?) = client.post("/door/v1/messages$path") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        pin?.let { header("X-Torad-Requested-Model-SHA256", it) }
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,"stream":true,""" +
+                                """"messages":[{"role":"user","content":"hi"}]}""",
+                        )
+                    }
+                    for (path in listOf("", "/count_tokens")) {
+                        val refused = ask(path, "a".repeat(64))
+                        val said = refused.bodyAsText()
+                        assertEquals(HttpStatusCode.BadRequest, refused.status, said)
+                        assertTrue("which weights" in said && "Gemini 4 Neon" !in said, said)
+                    }
+                    assertEquals("", Files.readString(prompts), "agy was asked nothing")
+                    assertTrue("Hello from Gemini 4 Neon" in ask("", pin = null).bodyAsText())
+                    assertTrue("session/prompt" in Files.readString(prompts))
+                }
+            }
+        }
+
+    @Test
     fun `Chat and project host loops reach ACP but native Code and terminal callers do not`() =
         UserHome.within(tempDir.resolve("home")) {
             testApplication {

@@ -2,7 +2,10 @@
 package splice.head.turn.stream
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,6 +22,7 @@ import java.io.IOException
 import java.io.StringWriter
 import java.io.Writer
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PendingSseTest {
     private fun gate(holdMs: Long = 1L): PendingSse = PendingSse(
         TurnPerf { 0L },
@@ -111,6 +115,19 @@ class PendingSseTest {
         pending.model(overflowFrame("prompt is too long"))
         assertTrue(writer.toString().contains("event: message_start"))
         assertTrue(writer.toString().contains("event: error"))
+
+        // A turn that names its weights has no such deadline: a slow prefill must not commit a 200 before their proof.
+        val pinned = PendingSse(TurnPerf { 0L }, ElapsedClock { 0L }, null, null, holdMs = 1L, pinned = true)
+        pinned.model("event: message_start\ndata: {}\n\n")
+        val decision = async { pinned.decide() }
+        advanceTimeBy(600_000L)
+        pinned.channel.statusGate?.open()
+        pinned.progress(progressLine())
+        pinned.model("event: content_block_start\ndata: {}\n\n")
+        runCurrent()
+        assertFalse(decision.isCompleted, "only the proof or the failure commits a pinned turn")
+        pinned.channel.statusGate?.proved()
+        assertEquals(PendingSse.Decision.Stream, decision.await())
     }
 
     @Test

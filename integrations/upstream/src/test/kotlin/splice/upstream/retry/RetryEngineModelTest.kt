@@ -26,6 +26,7 @@ import splice.core.failure.Stall
 import splice.core.failure.StoppedBy
 import splice.core.failure.Tear
 import splice.core.failure.Unreach
+import splice.core.weights.Unproven
 import java.time.Instant
 import kotlin.random.Random
 import kotlin.reflect.KClass
@@ -256,6 +257,7 @@ internal object PlanModel {
         FailureCause.Path.Stalled::class to stalled,
         FailureCause.Splice.Protocol::class to codeMode,
         FailureCause.Splice.CompactionUnfinished::class to ends,
+        FailureCause.Splice.WeightsUnproven::class to ends,
         FailureCause.Splice.Declined::class to ends,
         FailureCause.Splice.Stopped::class to ends,
         FailureCause.Splice.TurnBudgetSpent::class to ends,
@@ -331,6 +333,7 @@ internal class Failures(private val random: Random) {
 
 private val SPLICE_ENDINGS: List<FailureCause> = listOf(
     FailureCause.Splice.CompactionUnfinished,
+    FailureCause.Splice.WeightsUnproven(Unproven.MISMATCH),
     FailureCause.Splice.Declined(Decline.Budget(limit = "$20.00", resetsAt = NOW)),
     FailureCause.Splice.Stopped(StoppedBy.CONSOLE),
     FailureCause.Splice.TurnBudgetSpent(budgetMs = 900_000L, beforeFirstAttempt = false),

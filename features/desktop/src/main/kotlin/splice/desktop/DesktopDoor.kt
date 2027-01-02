@@ -21,6 +21,7 @@ import splice.core.config.UserHome
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DOOR_MODEL_WAITING
 import splice.desktop.catalog.DesktopLineup
@@ -56,6 +57,7 @@ public class DesktopDoor(
     private val discovery = GatewayDiscovery()
     private val gatewayModels = GatewayModels()
     private val projects = DoorProjects(UserHome.dir())
+    private val overResponses = ResponsesDoor(providers, desktop)
 
     /** `POST /door/v1/messages`, with or without `?beta=true`. */
     public suspend fun messages(call: ApplicationCall): Unit = answer(call, counting = false)
@@ -67,6 +69,8 @@ public class DesktopDoor(
      *  gateway discovery takes the catalog's Desktop list (DoorCatalog); the terminal's `claude`, in Claude Code's
      *  gateway mode, takes the Splice gateway's one list (head-catalog, GatewayModels), read at each request. */
     public suspend fun models(call: ApplicationCall) {
+        // Codex says which list it reads by how it asks (ResponsesDoor): its own shape, refused in the shape it reads.
+        if (call.request.queryParameters[CODEX_CLIENT_VERSION] != null) return overResponses.models(call, keyed(call))
         val caller = admitted(call) ?: return
         val lineup = providers.lineup()
         val catalog = DoorCatalog(lineup, desktop)
@@ -84,6 +88,10 @@ public class DesktopDoor(
         )
         JsonReply(HttpStatusCode.OK, page.toString()).send(call)
     }
+
+    /** `POST /gateway/v1/responses`: an OpenAI Responses request, sent on as it came to the provider of the model it
+     *  names (ResponsesDoor). */
+    public suspend fun responses(call: ApplicationCall): Unit = overResponses.relay(call, keyed(call))
 
     /** [call] answered for the caller whose key it presents; refused in Anthropic's shape, with nothing sent upstream,
      *  when it presents none, a wrong one or one that was replaced. */
@@ -144,6 +152,8 @@ public class DesktopDoor(
     }
 
     private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String?): Boolean {
+        // A helper's step is splice's own answer, so a turn that names its weights goes on to its provider.
+        if (REQUESTED_MODEL_HEADER in call.request.headers) return false
         if (cli == null || caller !is DesktopCaller) return false
         return helpers?.answer(call, ask, cli) == true
     }

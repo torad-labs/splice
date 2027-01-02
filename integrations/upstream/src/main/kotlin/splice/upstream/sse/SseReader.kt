@@ -37,6 +37,7 @@ public class SseReader(
     private val onRawText: RawTextObserver? = null,
     private val maxLineChars: Int = MAX_SSE_LINE_CHARS,
     private val maxEventChars: Int = MAX_SSE_EVENT_CHARS,
+    private val onPayload: EventPayload = EventPayload {},
 ) {
 
     /** The limit the read stopped at, or null while it has not. Read it after the flow completes. */
@@ -52,7 +53,7 @@ public class SseReader(
     public fun sseJsonEvents(channel: ByteReadChannel): Flow<JsonObject> = flow {
         val scratch = DecodeScratch()
         val lineBuffer = StringBuilder(SSE_READ_BUFFER_BYTES)
-        val assembler = SseEventAssembler(onMalformed, maxLineChars, maxEventChars)
+        val assembler = SseEventAssembler(onMalformed, maxLineChars, maxEventChars, onPayload)
         var bomChecked = false
         var rawObserver = onRawText
         var n = scratch.readChunk(channel)

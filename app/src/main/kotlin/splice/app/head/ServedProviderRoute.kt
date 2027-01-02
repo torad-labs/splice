@@ -18,6 +18,7 @@ import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.DialectWires
 import splice.core.topology.ProviderFamilyRule
 import splice.core.usage.QuotaFull
+import splice.desktop.DoorResponses
 import splice.desktop.ProviderLogin
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
@@ -87,6 +88,13 @@ internal class ServedProviderRoute(
     override val clientWallMs: Long get() = ctx.faultPlan.clientWallMs
 
     override suspend fun accounts(nowSeconds: Long) = GatewayAccounts.of(key, route, nowSeconds)
+
+    override val responses: DoorResponses? = if (route.runtime.relaysResponses) ToRuntime() else null
+
+    /** A Responses request sent on by the provider's runtime, which sends its turns. */
+    private inner class ToRuntime : DoorResponses {
+        override suspend fun relay(call: ApplicationCall, turn: GatewayTurn) = route.runtime.relayResponses(call, turn)
+    }
 
     override fun quotaFull(): QuotaFull? = route.runtime.quotaFull()
 

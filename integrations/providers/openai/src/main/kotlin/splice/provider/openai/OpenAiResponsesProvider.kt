@@ -11,6 +11,7 @@ import splice.dialect.responses.PromptCachePolicy
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesBackendQuirks
 import splice.dialect.responses.ResponsesLiteQuirks
+import splice.dialect.responses.ResponsesNativeRelay
 import splice.dialect.responses.ResponsesOutputSchemaPolicy
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
@@ -19,6 +20,7 @@ import splice.dialect.responses.ResponsesToolChanges
 import splice.dialect.responses.ResponsesToolQuirks
 import splice.provider.openai.output.OpenAiStrictOutput
 import splice.upstream.ProviderTuning
+import splice.upstream.ResponsesRelay
 
 public class OpenAiResponsesProvider(
     tuning: ProviderTuning,
@@ -30,6 +32,12 @@ public class OpenAiResponsesProvider(
 ) : ResponsesProvider(tuning, reasoning, quirks, log = log) {
     /** The public Responses API supports WebSocket mode; the provider quirk keeps it default-off. */
     override val supportsWebSocket: Boolean = true
+
+    /** A Responses request a client sent goes on to this upstream as it came: the public Responses API and the
+     *  endpoints compatible with it take the request a Responses client writes. Read on first use, since the
+     *  catalog is the tuning's. A provider that routes each conversation by a header of its own (xAI, Muse) says
+     *  nothing here, and its models are not served to a Responses client until its relay applies that routing. */
+    override val responsesRelay: ResponsesRelay by lazy { ResponsesNativeRelay(catalog) }
 }
 
 /** Holder for the openai-platform quirk profile. A class rather than a static namespace so the

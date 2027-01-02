@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import splice.core.model.ModelTierSuffix
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
+import splice.core.weights.SERVED_MODEL_HEADER
 import splice.head.admission.TurnQuota
 import splice.head.compact.HeldReply
 import splice.head.hold.HandOverHeaders
@@ -204,6 +205,7 @@ internal class CollectTurn(
         // provider gave carries the quota windows the client reads. Any other failure carries neither, as on the
         // streaming path: Claude Code reads the windows on a 429 as the limit it hit, and until Nov 17, 2026 a request
         // the provider refused with no window at all was shown as the spent week of the last login that was asked.
+        if (provider.stampsModel) call.response.header(SERVED_MODEL_HEADER, drive.served.header)
         val failure = terminal.answered
         val handedOver = failure?.let { HandOverHeaders.all(it, wall()) }.orEmpty()
         handedOver.forEach { (name, value) -> call.response.header(name, value) }

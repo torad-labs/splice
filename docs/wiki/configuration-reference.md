@@ -202,6 +202,7 @@ Restart the daemon after changing it. New sessions follow it, and running ones s
 | `extra_headers` | map of string | empty | Static headers on every upstream request, model listing included. A forwarded client value wins; an `Authorization` or `x-api-key` entry is refused on `client` auth. |
 | `forward_headers` | string array | empty | Header names passed through from the client, matched case-insensitively; credential and connection headers are refused. |
 | `send_version` | bool | false | Add `Via: 1.1 splice (splice/<version>)` and splice's client version header to upstream requests. |
+| `model_stamp` | bool | false | The provider's servers stamp each answer with the digest of the weights that gave it, so a call may name its weights; see [server mode](../specs/server-mode.md#named-weights). `openai-chat` only, and not with `slot_affinity`. |
 | `models` | array of tables | empty | Authored model rows; the catalog also includes discovered models. |
 | `extra_windows` | array of tables | empty | Windows for specific model IDs, without adding picker rows. |
 | `window_rules` | array of tables | empty | Windows by model ID prefix. |

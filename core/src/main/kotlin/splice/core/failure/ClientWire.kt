@@ -68,6 +68,10 @@ public object ClientWire {
      *  says the words Claude Code compacts on. */
     private val STOPPED = WireAnswer(HttpStatus.BAD_REQUEST, ErrorType.INVALID_REQUEST, false)
 
+    /** An answer withheld because it did not prove the weights its call named: a 502, since the server behind splice
+     *  gave it, and x-should-retry false, since a re-send must be the caller's own decision. */
+    private val WITHHELD = WireAnswer(HttpStatus.BAD_GATEWAY, ErrorType.API_ERROR, false)
+
     /** The provider refused the person's own forwarded login: a 401 authentication_error, which the client reads as
      *  its own login failing, and x-should-retry false keeps it from sending the same login again first. */
     private val CLIENT_LOGIN_REFUSED = WireAnswer(HttpStatus.UNAUTHORIZED, ErrorType.AUTHENTICATION, false)
@@ -140,7 +144,7 @@ public object ClientWire {
     ): WireAnswer = when (family) {
         ClientWire.Family.R -> resend(cause, at)
         // A request too large keeps its 413 wherever it is found, which 2.1.310 does not send again (http-413).
-        ClientWire.Family.P -> if (tooLarge(cause)) Kept.refusal(cause) else STOPPED
+        ClientWire.Family.P -> permanent(cause)
         // H stops on a limit too far to wait for. The record shows 2.1.310 sends a 429 again even with x-should-retry
         // false (http-429-should-retry-false), so H takes P's status and its line names the true reset.
         ClientWire.Family.T, ClientWire.Family.H -> STOPPED
@@ -148,6 +152,12 @@ public object ClientWire {
         ClientWire.Family.CLIENT_LOGIN -> CLIENT_LOGIN_REFUSED
         ClientWire.Family.HELD_LOGIN -> HELD_LOGIN_REFUSED
         ClientWire.Family.KEPT -> Kept.answer(cause, at)
+    }
+
+    private fun permanent(cause: FailureCause): WireAnswer = when {
+        tooLarge(cause) -> Kept.refusal(cause)
+        cause is FailureCause.Splice.WeightsUnproven -> WITHHELD
+        else -> STOPPED
     }
 
     /** R before commit is today's eager preamble: the stream opens and an overloaded_error follows, which the client
@@ -274,6 +284,7 @@ private object OwnTypes {
         is FailureCause.Splice.HoldOutlasted -> of(cause.held)
         is FailureCause.Splice.Stopped -> stopped(cause.by)
         is FailureCause.Splice.Protocol -> ErrorType.INVALID_REQUEST
+        is FailureCause.Splice.WeightsUnproven -> ErrorType.API_ERROR
         is FailureCause.Splice.Internal -> internal(cause.escaped)
     }
 

@@ -539,6 +539,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/modes/src/main/kotlin/splice/modeshost/ModArtifacts.kt" to mapOf("writeAtomic0600(" to 1),
     // Remembers served trusted project folders and their last advertised Desktop MCP server names.
     "features/mods/src/main/kotlin/splice/mods/ModProjects.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/grant/ModGrants.kt" to mapOf("writeAtomic0600(" to 1),
     "features/mods/src/main/kotlin/splice/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 2),
     "features/mods/src/main/kotlin/splice/mods/install/ModFiles.kt" to mapOf("Files.newOutputStream(" to 1),
     "features/mods/src/main/kotlin/splice/mods/install/ModHashes.kt" to mapOf("writeAtomic0600(" to 1),

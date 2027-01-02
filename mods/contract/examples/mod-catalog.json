@@ -45,8 +45,8 @@
       "runs": "its own Bun process",
       "declared": {
         "where": "installed",
-        "path": "/Users/ada/.splice/state/mods/installed/reviews/.splice-mod/mod.json",
-        "text": "/Users/ada/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy)"
+        "path": "/home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json",
+        "text": "/home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy)"
       }
     },
     {
@@ -73,8 +73,8 @@
       "runs": "its own Bun process",
       "declared": {
         "where": "linked",
-        "path": "/Users/ada/dev/campaignboard/.splice-mod/mod.json",
-        "text": "/Users/ada/dev/campaignboard/.splice-mod/mod.json (linked)"
+        "path": "/home/you/dev/campaignboard/.splice-mod/mod.json",
+        "text": "/home/you/dev/campaignboard/.splice-mod/mod.json (linked)"
       }
     },
     {
@@ -107,9 +107,9 @@
       "runs": "an HTTP service Splice calls",
       "declared": {
         "where": "splice.toml",
-        "path": "/Users/ada/.splice/splice.toml",
+        "path": "/home/you/.splice/splice.toml",
         "table": "capabilities.ledger",
-        "text": "[capabilities.ledger] in /Users/ada/.splice/splice.toml"
+        "text": "[capabilities.ledger] in /home/you/.splice/splice.toml"
       }
     }
   ]

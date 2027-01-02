@@ -108,7 +108,7 @@ If a mod left a store or logs behind, `splice mod remove` also prints the retain
 
 ```
 reviews 0.1.0: enabled; running; dropped events: 0; Bun 1.3.1
-  Runs as its own Bun process. Declared in /Users/ada/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy).
+  Runs as its own Bun process. Declared in /home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy).
 ```
 
 Load notices, when a mod has any, follow on indented lines.

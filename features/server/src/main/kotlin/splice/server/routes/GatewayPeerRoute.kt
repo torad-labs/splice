@@ -74,11 +74,23 @@ internal class GatewayPeerRoute(
     private suspend fun asked(call: ApplicationCall, routes: GatewayPeers, device: String, ask: String) {
         when (ask) {
             LIST_ASK -> reply(call, routes.list(device))
-            SEND_ASK -> body(call)?.let { reply(call, routes.send(device, it.json)) }
-            SESSIONS_ASK -> body(call)?.let { reply(call, routes.publish(device, it.json)) }
             STREAM_ASK -> held.hold(call, routes, device)
+            SEND_ASK, SESSIONS_ASK, OUTCOME_ASK ->
+                body(call)?.let { reply(call, posted(routes, device, ask, it.json)) }
             else -> voice.refuse(call, HttpStatus.NOT_FOUND, "no such path among the gateway's peer routes")
         }
+    }
+
+    /** What [routes] answer [body], which [device] sent with [ask]: a message, its sessions, or how a delivery went. */
+    private suspend fun posted(
+        routes: GatewayPeers,
+        device: String,
+        ask: String,
+        body: JsonObject?,
+    ): GatewayPeerAnswer = when (ask) {
+        SEND_ASK -> routes.send(device, body)
+        SESSIONS_ASK -> routes.publish(device, body)
+        else -> routes.outcome(device, body)
     }
 
     /** What [call] carries, read under [GATEWAY_PEER_BODY_MAX_BYTES]; null once a body too large or too slow was
@@ -100,11 +112,12 @@ internal class GatewayPeerRoute(
 private data class PeerBody(val json: JsonObject?)
 
 // What is asked under `/gateway/peers`, as its method and the path after it: the list, a message posted, the
-// sessions a device publishes, and the connection it holds.
+// sessions a device publishes, the connection it holds, and how a delivery that arrived on it went.
 private const val LIST_ASK = "GET "
 private const val SEND_ASK = "POST send"
 private const val SESSIONS_ASK = "PUT sessions"
 private const val STREAM_ASK = "GET stream"
+private const val OUTCOME_ASK = "POST stream"
 
 private const val MEMBER_KEY_REFUSAL =
     "the gateway's peer routes are for its owner's own machines, and this key is a member's: a device key opens " +

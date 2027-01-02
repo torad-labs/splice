@@ -7,6 +7,13 @@
   It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
   `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join
   --leave <name>` undoes it. The gateway's models are not listed on the joined machine yet.
+- **Your own machines reach each other's sessions through the gateway.** A machine with a device key lists the
+  sessions on the gateway's machine and on each of your other machines (`GET /gateway/peers`), says which sessions it
+  runs, holds one stream to the gateway, and sends a session on another machine a message with
+  `POST /gateway/peers/send`. The gateway hands the message to the stream that machine holds and answers what it
+  said. A machine that is away is answered as `unavailable` at once, and no message is kept for it. A teammate's key
+  is refused these routes. The daemon does not hold that stream for a joined machine yet, so `splice peer` does not
+  list another machine's sessions until it does.
 - **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
   written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
   them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod

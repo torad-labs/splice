@@ -19,10 +19,18 @@ import splice.core.util.ElapsedClock
 import splice.core.util.MonoClock
 import splice.share.client.RemotePeer
 
-/** The devices of one gateway, by the name on each one's key. */
-internal class GatewayDevices(private val clock: ElapsedClock = ElapsedClock(MonoClock::nowMs)) {
+/** The devices of one gateway, by the name on each one's key. [deliveries] is told of each device whose connection
+ *  ended, since what was on its way to it may or may not have arrived. */
+internal class GatewayDevices(
+    private val deliveries: GatewayDeliveries,
+    private val clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
+) {
     private val lock = Any()
     private val devices = LinkedHashMap<String, Device>()
+
+    /** The devices that held a live key when the keys were last read. */
+    @Volatile
+    private var live: Set<String> = emptySet()
 
     /** One device: when it was last heard from, what it last published, and the connection it holds now. */
     private data class Device(
@@ -50,6 +58,7 @@ internal class GatewayDevices(private val clock: ElapsedClock = ElapsedClock(Mon
 
     /** Only [live], the devices whose keys are live now, are kept: any other is forgotten, and its connection ends. */
     fun keep(live: Set<String>) {
+        this.live = live
         val gone = synchronized(lock) {
             val dropped = devices.filterKeys { it !in live }
             dropped.keys.forEach(devices::remove)
@@ -66,6 +75,18 @@ internal class GatewayDevices(private val clock: ElapsedClock = ElapsedClock(Mon
                 val here = device.held != null
                 device.sessions.map { it.copy(alive = here && it.alive) }
             }
+        }
+    }
+
+    /** Hands [frame] to the connection [device] holds, and says whether it took it. Nothing is kept for a device
+     *  that holds none. */
+    fun hand(device: String, frame: JsonObject): Handed {
+        quiet().forEach { it.end() }
+        val held = synchronized(lock) { devices[device]?.held }
+        return when {
+            held != null -> if (held.offer(frame)) Handed.TAKEN else Handed.NOT_READING
+            device in live -> Handed.AWAY
+            else -> Handed.UNKNOWN
         }
     }
 
@@ -100,9 +121,12 @@ internal class GatewayDevices(private val clock: ElapsedClock = ElapsedClock(Mon
             end()
         }
 
+        /** Whether [frame] is on its way: false once the queue is full or the connection has ended. */
+        fun offer(frame: JsonObject): Boolean = outgoing.trySend(frame).isSuccess
+
         fun end() {
             ended(this)
-            outgoing.close()
+            if (outgoing.close()) deliveries.lost(device)
         }
     }
 }

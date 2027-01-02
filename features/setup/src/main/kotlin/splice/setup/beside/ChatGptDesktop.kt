@@ -108,8 +108,9 @@ internal class ChatGptDesktop(
         val started = start(app, profile, extraArgs)
         if (started != 0) return started
         if (!opened(profile)) {
+            val waited = opensWithinMs.milliseconds.inWholeSeconds
             err.line(
-                "splice: the app did not open on Splice's profile within ${opensWithinMs.milliseconds.inWholeSeconds} s. This " +
+                "splice: the app did not open on Splice's profile within $waited s. This " +
                     "version may no longer read CODEX_ELECTRON_USER_DATA_PATH, which is what gives it a profile " +
                     "of its own; an app that opened anyway is not on Splice. Splice wrote only inside " +
                     "${profile.root}",

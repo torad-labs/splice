@@ -5,8 +5,7 @@
 // Never shut: the app is opened on purpose by `splice launch chatgpt-desktop`, on a home of its own, and no switch
 // of Claude Desktop's is its to obey. It names no model to start on, so a new thread starts on the first model of the
 // list as the gateway orders it. Its turns are rowed as the terminal's are, which is how every caller that is not
-// Claude Desktop is rowed today (another machine's, a team's): a door name of its own needs a third bit in the
-// usage rows.
+// Claude Desktop is rowed today, a team's included: a door name of its own needs a third bit in the usage rows.
 package splice.desktop.chatgpt
 
 import splice.core.turn.TERMINAL_DOOR

@@ -101,7 +101,8 @@ internal class TopologyChecks(
     /** What is wrong with one part by itself. */
     fun own(): List<TopologyFinding> =
         references() + auth() + ports() + (if (withRosters) rosters() else statics()) + knobs() + prompts() +
-            compaction() + daemon() + remotes() + relays() + ServerChecks(topology, configDir).findings() +
+            compaction() + daemon() + remotes() + JoinChecks(topology).findings() + relays() +
+            ServerChecks(topology, configDir).findings() +
             UpstreamChecks(topology.providers, topology.server.upstreams.keys).findings() +
             HourlyPrices(topology.providers).findings() +
             topology.telemetry.operator.findings() +
@@ -114,7 +115,8 @@ internal class TopologyChecks(
             topology.harnessCatalog.findings + RetiredShareCheck(topology).findings()
 
     /** What is wrong between two parts that are each fine alone, said of the one that gives way. */
-    fun conflicts(): List<TopologyFinding> = sharedPorts() + takenCommands() + LaunchProfileChecks(topology).shared()
+    fun conflicts(): List<TopologyFinding> = sharedPorts() + takenCommands() + JoinChecks(topology).conflicts() +
+        LaunchProfileChecks(topology).shared()
 
     /** An auth kind its provider's dialect cannot carry, asked the way head assembly asks it ([AuthCompatibility]), so
      *  the pairing refuses boot with every other finding instead of skipping that head behind a running daemon. */

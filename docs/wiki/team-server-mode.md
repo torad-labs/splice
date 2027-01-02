@@ -1020,6 +1020,19 @@ gateway.
 
 A plan login is for one person. Give a device key only to a machine of your own.
 
+On that machine, join this gateway with the key. It is read from standard input, so it stays out of your shell history:
+
+```sh
+splice join https://gateway.example:3443 --key-stdin
+```
+
+Splice checks that the gateway answers and takes the key before it writes anything. Then `splice.toml` names the
+gateway's address in `[join.<name>]`, and the key is kept apart in an owner-only file. `splice join`,
+`splice status` and `splice doctor` say whether the gateway still answers and takes the key. `splice join --leave
+<name>` removes both; revoke the key here as well if the machine is gone. This build does not list the gateway's
+models on the joined machine yet. See
+[Join another machine's gateway](cli-reference.md#join-another-machines-gateway).
+
 | Exit | Meaning |
 | --- | --- |
 | 0 | Done |

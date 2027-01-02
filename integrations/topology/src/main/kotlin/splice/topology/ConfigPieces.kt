@@ -103,6 +103,7 @@ private const val PROVIDERS_TABLE = "providers"
 private const val HEADS_TABLE = "heads"
 private const val PROJECTS_TABLE = "projects"
 private const val REMOTE_TABLE = "remote"
+private const val JOIN_TABLE = "join"
 internal const val SHARE_TABLE = "share"
 private const val OVERRIDES = "overrides"
 private const val PROMPT_KEY = "system_prompt"
@@ -117,6 +118,7 @@ private val WHOLE_DEPTHS = mapOf(
     PROVIDERS_TABLE to 2,
     HEADS_TABLE to 2,
     REMOTE_TABLE to 2,
+    JOIN_TABLE to 2,
     PROJECTS_TABLE to 2,
     "harnesses" to 2,
     "capabilities" to 2,
@@ -140,7 +142,7 @@ private const val OPTIONAL_DEPTH = 3
 
 private val SETTING_TABLES = setOf("defaults", "daemon", "claude", "desktop")
 private val SERVING_TABLES = setOf(PROVIDERS_TABLE, HEADS_TABLE)
-private val NAMED_TABLES = setOf(PROVIDERS_TABLE, REMOTE_TABLE)
+private val NAMED_TABLES = setOf(PROVIDERS_TABLE, REMOTE_TABLE, JOIN_TABLE)
 
 /** What a provider or head serves without, when its value cannot be used. */
 private val OPTIONAL_KEYS = setOf("hourly_usd", "error_messages", "health_seconds")

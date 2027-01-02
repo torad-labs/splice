@@ -1,6 +1,6 @@
 /**
- * `e2e machines [--list | --show ID | --coverage] [--row ID]... [--tier pr|nightly] [--jar PATH --shim PATH]
- * [--out DIR] [--slow]`: prove an upgrade on real machines.
+ * `e2e machines [--list | --show ID | --coverage | --summary [--build HASH]] [--row ID]... [--tier pr|nightly]
+ * [--jar PATH --shim PATH] [--out DIR] [--slow]`: prove an upgrade on real machines.
  *
  * Each row boots a clean virtual machine, installs a published release with that release's own installer, shapes
  * and uses the install as a person would against provider stand-ins, upgrades it to the build under test, and
@@ -11,6 +11,9 @@
  *              on pull requests and nightly, `nightly` only then), and whether the harness can lay it down yet.
  *   --show ID  Print one row in words: what the install is, what the person must see, what must still work.
  *   --coverage Print every pair of values no row has together, and fail if there is one.
+ *   --summary  Run nothing: print the matrix against the receipts under --out for one build, as Markdown, and exit 0
+ *              only when every row has a passing receipt for that build. The build is the newest receipt's, or the
+ *              one whose commit, tree or jar checksum starts with --build.
  *   --row ID   Run this row (repeatable). Without it every row runs.
  *   --tier T   Run only the rows of this tier.
  *   --jar, --shim  The build under test. Default: this checkout's app/build/libs/app-all.jar and its launcher;
@@ -19,9 +22,10 @@
  *   --slow     Run without KVM or Hypervisor.framework (software emulation; many minutes a row).
  *
  * A row the harness cannot lay down yet is not skipped: it gets a receipt that fails and says what is missing.
- * Exits 0 only when every row it ran passed.
+ * Every run leaves summary.md beside its receipts (and in the job summary on GitHub). Exits 0 only when every row
+ * it ran passed.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { detectHost } from "../machines/host.ts";
@@ -31,8 +35,9 @@ import { type Candidate, candidate, checkoutTree, parseSums, published } from ".
 import { type Bench, runRow, unbuilt } from "../machines/row.ts";
 import { NAMED, ROWS } from "../machines/rows.ts";
 import { nextPatch, stamp } from "../machines/stamp.ts";
+import { receiptsUnder, summarize } from "../machines/summary.ts";
 
-export const usage = "machines [--list|--show ID|--coverage] [--row ID]... [--tier T] [--jar P --shim P] [--out DIR] [--slow]   upgrade proofs on virtual machines";
+export const usage = "machines [--list|--show ID|--coverage|--summary] [--row ID]... [--tier T] [--jar P --shim P] [--out DIR] [--slow]   upgrade proofs on virtual machines";
 
 type Tier = "pr" | "nightly";
 
@@ -84,9 +89,11 @@ function stampedBuild(cache: string, build: Candidate, given: { jar?: string; sh
 interface Options {
   list: boolean;
   coverage: boolean;
+  summary: boolean;
   slow: boolean;
   rows: string[];
   show?: string;
+  build?: string;
   tier?: Tier;
   jar?: string;
   shim?: string;
@@ -94,21 +101,22 @@ interface Options {
 }
 
 function parse(argv: string[]): Options | string {
-  const options: Options = { list: false, coverage: false, slow: false, rows: [] };
+  const options: Options = { list: false, coverage: false, summary: false, slow: false, rows: [] };
   for (let at = 0; at < argv.length; at++) {
     const arg = argv[at]!;
     const value = () => argv[++at];
     if (arg === "--list") options.list = true;
     else if (arg === "--coverage") options.coverage = true;
+    else if (arg === "--summary") options.summary = true;
     else if (arg === "--slow") options.slow = true;
-    else if (arg === "--row" || arg === "--show" || arg === "--tier" || arg === "--jar" || arg === "--shim" || arg === "--out") {
+    else if (arg === "--row" || arg === "--show" || arg === "--tier" || arg === "--build" || arg === "--jar" || arg === "--shim" || arg === "--out") {
       const given = value();
       if (given === undefined) return `${arg} needs a value`;
       if (arg === "--row") options.rows.push(given);
       else if (arg === "--tier") {
         if (given !== "pr" && given !== "nightly") return `--tier is pr or nightly, not "${given}"`;
         options.tier = given;
-      } else options[arg.slice(2) as "show" | "jar" | "shim" | "out"] = given;
+      } else options[arg.slice(2) as "show" | "build" | "jar" | "shim" | "out"] = given;
     } else return `unknown argument "${arg}"`;
   }
   if ((options.jar === undefined) !== (options.shim === undefined)) return "--jar and --shim go together";
@@ -141,6 +149,12 @@ export async function machines(argv: string[]): Promise<number> {
     console.log(`${ROWS.length} rows, ${NAMED.length} of them named shapes; ${found.length === 0 ? "every pair of values an install can have together is in a row" : `${found.length} hole(s)`}`);
     return found.length === 0 ? 0 : 1;
   }
+  const receipts = () => options.out ?? join(layout().repoRoot, "tools/e2e/receipts/machines", checkoutTree().slice(0, 12));
+  if (options.summary) {
+    const summary = summarize(ROWS, receiptsUnder(receipts()), options.build);
+    console.log(summary.text);
+    return summary.proven ? 0 : 1;
+  }
   const rows = ROWS.filter((row) => (options.rows.length === 0 || options.rows.includes(idOf(row))) && (options.tier === undefined || tierOf(row) === options.tier));
   // The emulator is looked for before anything is staged, and only when a row is going to start a machine.
   const host = rows.some((row) => unbuilt(row).length === 0) ? detectHost({ allowSlow: options.slow }) : undefined;
@@ -150,7 +164,7 @@ export async function machines(argv: string[]): Promise<number> {
   }
   const say = (line: string) => console.log(line);
   const given = options.jar && options.shim ? { jar: options.jar, shim: options.shim } : {};
-  const out = options.out ?? join(layout().repoRoot, "tools/e2e/receipts/machines", checkoutTree().slice(0, 12));
+  const out = receipts();
   const build = candidate(join(out, "build", "candidate"), given);
   let stamped: ReturnType<Bench["stamped"]> | undefined;
   let golden: ReturnType<typeof ensureGolden> | undefined;
@@ -171,5 +185,12 @@ export async function machines(argv: string[]): Promise<number> {
     if (receipt.verdict !== "pass") failed += 1;
   }
   say(`${rows.length - failed} of ${rows.length} row(s) passed`);
+  // The page a person reads: the whole matrix against what this folder now holds for this build.
+  const summary = summarize(ROWS, receiptsUnder(out), build.jarSha256);
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "summary.md"), summary.text);
+  const job = process.env.GITHUB_STEP_SUMMARY;
+  if (job) appendFileSync(job, summary.text);
+  say(`summary ${join(out, "summary.md")}`);
   return failed === 0 ? 0 : 1;
 }

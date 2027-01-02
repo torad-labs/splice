@@ -456,6 +456,7 @@ internal class ControlPlane(
                 modes,
                 services.desktop,
                 services.server,
+                topology.extensions,
             ),
         )
     }

@@ -73,6 +73,7 @@ import splice.head.compact.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modes.api.ModeCaller
 import splice.modeshost.DaemonModes
+import splice.modeshost.DeclaredExtensions
 import splice.modeshost.ModeBoot
 import splice.modeshost.ModeHooks
 import splice.modeshost.ModeServerRoutes
@@ -130,7 +131,7 @@ public class Daemon internal constructor(
             topology.providers.keys.toList(),
             statePaths.stateDir,
             stores.personMcpNames,
-            boot.externalNames,
+            boot.externalSources,
             folder = boot.folder,
             projects = ProjectTools(statePaths, boot, stores.modRunner, log),
         )
@@ -224,6 +225,7 @@ public class Daemon internal constructor(
             ),
             sharePort = topology.share.port,
             shareEnabled = topology.share.enabled,
+            extensions = DeclaredExtensions(topologyPath, topology.capabilities),
         ),
         refreshCall,
         mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),

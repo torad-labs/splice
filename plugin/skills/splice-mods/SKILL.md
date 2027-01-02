@@ -107,7 +107,8 @@ directory; macOS has no such lookup, so the registration and the grant decide th
    not just the filename or list. Test a malformed replacement in a disposable home: the
    previous accepted generation should still answer. A last-good snapshot isn't a backup
    across restarts. Restore the previous files by rename, or move the package out to withdraw it.
-4. Check global TypeScript status with `splice mod list` or `GET /api/mods`, JARs with
+4. Check global TypeScript status with `splice mod list` or `GET /api/mods` (both list every
+   extension with how it runs and where it is declared; TypeScript mods have `runtime: "ts"`), JARs with
    `GET /api/modes` (check callers and `server_taken`), then make a harmless call from the
    intended client. A client that caches its **tool list** may need a new session or Desktop
    relaunch to see new names. That doesn't require a daemon restart. For a project check the

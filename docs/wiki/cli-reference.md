@@ -1275,7 +1275,7 @@ Exit codes:
 
 ## Mod commands
 
-`splice mod` manages TypeScript mods on the local daemon. It calls `/api/mods` with the management key, and the daemon accepts only the management key for install, switch and remove. Exit codes are those of `splice server` above. Usage errors print `usage: splice mod install <folder|tarball> [--link] | list | remove <name> | enable <name> [--accept] | disable <name>` and exit 2. A mod name is `[a-z][a-z0-9]*`, at most 40 characters. See [TypeScript mods](modes-and-extensions.md#typescript-mods). [ModCommand.kt](../../features/mods/src/main/kotlin/splice/mods/command/ModCommand.kt); [ModLines.kt](../../features/mods/src/main/kotlin/splice/mods/command/ModLines.kt)
+`splice mod` manages TypeScript mods on the local daemon; `splice mod list` also prints the other extensions the daemon has (modes and the capabilities of splice.toml), each with how it runs and where it is declared. It calls `/api/mods` with the management key, and the daemon accepts only the management key for install, switch and remove. Exit codes are those of `splice server` above. Usage errors print `usage: splice mod install <folder|tarball> [--link] | list | remove <name> | enable <name> [--accept] | disable <name>` and exit 2. A mod name is `[a-z][a-z0-9]*`, at most 40 characters. See [TypeScript mods](modes-and-extensions.md#typescript-mods). [ModCommand.kt](../../features/mods/src/main/kotlin/splice/mods/command/ModCommand.kt); [ModLines.kt](../../features/mods/src/main/kotlin/splice/mods/command/ModLines.kt)
 
 | `splice mod …` | Arguments, defaults and effect |
 |---|---|
@@ -2026,8 +2026,8 @@ All rows use **operator** auth and are always registered. Rows that need the dae
 
 | Method and path | Auth | Purpose and reply |
 | --- | --- | --- |
-| `GET /api/mods` | operator | `{"mods":[row…]}`, sorted by name. `handoverDropped` is present when a daemon handover dropped events. |
-| `GET /api/mods/{name}` | operator | One mod row, or 404. |
+| `GET /api/mods` | operator | `{"mods":[row…]}`: the TypeScript mods sorted by name, then every other extension the daemon has: its modes by name (each the row of `GET /api/modes`), the archives of the projects it serves now, and the capabilities of splice.toml in file order. Every row has `id`, `extension` (`mod`, `mode` or `capability`), `runtime` (`ts`, `builtin`, `jar`, `http` or `mcp`), `runs` and `declared` (`where`, `text`, and `path`, `table` and `project` where it has them). `handoverDropped` is present when a daemon handover dropped events. |
+| `GET /api/mods/{name}` | operator | One TypeScript mod's row, or 404. A mode or a capability is not found by this route. |
 | `POST /api/mods` | management key | Body `{"source":"/abs/path","link"?:false,"bunPath"?:"/abs/bun"}`; no other keys are accepted. 201 with the row. The reply comes after the new mod has settled. |
 | `PUT /api/mods/{name}` | management key | Body `{"enabled":true,"accept"?:false}`; `accept` needs `enabled: true`. 200 with the row. |
 | `DELETE /api/mods/{name}` | management key | `{"name","linked"}`. |

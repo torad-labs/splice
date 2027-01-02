@@ -13,6 +13,7 @@ import splice.storage.config.StatePaths
 import splice.topology.BootSettings
 import splice.topology.RetiredSettings
 import splice.topology.TopologyStatePaths
+import java.nio.file.Path
 
 /** Builds the route-claims check from the environment once wired by the host. */
 public fun interface RouteClaimsFactory {
@@ -35,6 +36,9 @@ public class ModeBoot(
         private set
     public val catalog: ModeCatalog get() = folder?.catalog ?: fixed
     public val externalNames: Set<String> get() = external?.externalNames.orEmpty()
+
+    /** The archive each `[[mods.jar]]` mode was loaded from, by the mode's name. */
+    public val externalSources: Map<String, Path> get() = external?.sources.orEmpty()
 
     public fun beside(env: EnvReader): BootSettings {
         val paths = TopologyStatePaths(env)

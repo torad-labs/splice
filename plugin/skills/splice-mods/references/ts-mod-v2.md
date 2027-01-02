@@ -145,7 +145,7 @@ Splice registers a Bun resolver/loader plugin (`splice-mod-root`) and places an 
 | Command | Behavior |
 | --- | --- |
 | `splice mod install <dir\|tarball> [--link]` | Validates manifest/hooks, copies into `<state>/mods/installed/<name>/` and records SHA-256 hashes (or links in place without hashing with `--link`), enables, and starts. |
-| `splice mod list` | Prints version, enabled/disabled, state, why, last handler error, dropped counts, Bun version, and notices. |
+| `splice mod list` | Prints version, enabled/disabled, state, why, last handler error, dropped counts, Bun version, and notices. Then lists modes and splice.toml capabilities; every entry has a `Runs as … Declared in …` line. |
 | `splice mod disable <name>` | Stops the mod process; keeps install, store, and logs. |
 | `splice mod enable <name> [--accept]` | Starts the mod. A modified copied mod is refused unless `--accept` re-hashes it. |
 | `splice mod remove <name>` | Stops and deletes installed copy (leaves linked source folder alone). Keeps store and logs and prints their paths. |
@@ -155,3 +155,5 @@ To inspect or manage the bundled `splice-mods` skill offline, use `splice plugin
 On a team server, mod lifecycle writes (`POST`/`PUT`/`DELETE /api/mods`) require the machine's loopback management key; personal team keys cannot install or toggle mods.
 
 **`GET /api/mods`** (management key or console key) returns `{ mods, handoverDropped }` without executing mod code. Each entry includes manifest fields plus `runtime` (`"ts"`), `enabled`, `linked`, `hashChecked`, `state` (`starting` | `running` | `restarting` | `stuck` | `failed` | `disabled`), `why`, `dropped`, `droppedByEvent`, `restartsInWindow`, `lastError`, `notice`, `served`, `refused`, and `declaredNotServed`.
+
+The same list is the catalog of every extension: after the TypeScript mods come modes (rows of `GET /api/modes`), served projects' JAR archives (with `project`) and splice.toml capabilities. Every entry has `id`, `extension` (`mod`, `mode` or `capability`), `runtime` (`ts`, `builtin`, `jar`, `http` or `mcp`), `runs` and `declared` (`where`, `text`, and `path`, `table` and `project` where it has them). Keep entries whose `runtime` is `"ts"` to read TypeScript mods alone.

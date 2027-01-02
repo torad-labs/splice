@@ -8,6 +8,7 @@ import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
 import splice.core.topology.SwitchedOff
 import splice.models.roster.DeclaredHeads
+import splice.modeshost.DeclaredExtensions
 import splice.topology.TopologySnapshot
 import java.nio.file.Path
 
@@ -35,6 +36,9 @@ internal data class BootedTopology(
     /** `[share] enabled` as booted: whether this daemon keeps stand-ins for the sessions on the owner's other machines
      *  (docs/peers.md, "Sessions on your other machines"). */
     val shareEnabled: Boolean = false,
+    /** The capability tables as booted, and the file they are in: what GET /api/mods lists beside the mods and the
+     *  modes. */
+    val extensions: DeclaredExtensions? = null,
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }

@@ -104,7 +104,7 @@ Never print `mgmt-key` in commands or output.
 | `GET /api/sessions` | Live and gone sessions (`GET /api/sessions?kind=all` returns normalized `{ rows }`). |
 | `GET /api/modes` | Loaded built-in and external JAR modes, tools, resources, hooks, `on`, `callers`, `server_taken`. |
 | `PUT /api/modes/<name>` | Toggle mode live (`{"on": true}` or `{"heads": {"<head>": false}}`; `null` clears). |
-| `GET /api/mods` | Installed TypeScript Mods v2 catalog, live state, `dropped`, `lastError`, `served`, `refused`. |
+| `GET /api/mods` | One catalog of every extension: installed TypeScript mods (live state, `dropped`, `lastError`, `served`, `refused`), then modes, served projects' archives and splice.toml capabilities. Every entry has `extension`, `runtime`, `runs` and `declared`. |
 | `GET /api/compact` | Compaction statistics. |
 | `GET /api/logs` · `GET /api/logs/<head>?tail=50` | Daemon log tail or head-filtered tail. |
 | `GET /api/doctor` | Live doctor checks (`POST /api/doctor/fix/<id>` applies a fix). |

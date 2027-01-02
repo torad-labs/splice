@@ -41,7 +41,10 @@ window.SETTINGS_LIVE = (() => {
     // null: splice did not say
     paths: {}, running: { requests: null, cutRequests: null, sessions: null }, restartState: { status: 'idle', handsOver: false, drainMs: null, compactions: 0 }, upgradeRun: null, topology: null,
     // the modes splice carries, as GET /api/modes lists them (modes/README.md); null until read, or when splice did not answer
-    modes: null };
+    modes: null,
+    // one catalog: every extension GET /api/mods lists (TypeScript mods, modes, capabilities), each with how it runs and
+    // where it is declared; null until read, or from a splice that does not answer it
+    mods: null };
   let K = {};
   S.knob = key => K[key];
   const valueOf = (k, cmd) => (!k ? null : cmd && cmd in k.own ? k.own[cmd] : k.value);
@@ -139,6 +142,13 @@ window.SETTINGS_LIVE = (() => {
       .map(w => { const lo = w.toLowerCase(); return MOD_ACRONYMS[lo] || lo[0].toUpperCase() + lo.slice(1); })
       .join(' ') || slug;
   };
+  /** Whether a catalog entry is one of the modes GET /api/modes lists, which this page switches: a mode of the daemon's
+   *  own, not a project's archive. */
+  S.isDaemonMode = e => !!e && e.extension === 'mode' && !e.project;
+  /** The catalog's entry for the mode [m] of GET /api/modes, or null from a splice that lists no catalog. */
+  S.catalogEntry = m => (S.mods || []).find(e => S.isDaemonMode(e) && e.name === m.name) || null;
+  /** Every catalog entry this page does not switch: TypeScript mods, projects' archives and capabilities. */
+  S.otherExtensions = () => (S.mods || []).filter(e => e && e.id && !S.isDaemonMode(e));
   /** Whether a Splice Mod is developer starter scaffolding rather than an everyday capability. */
   S.isTemplateMode = m => (m && typeof m.is_template === 'boolean' ? m.is_template : TEMPLATE_MODS.has((m && m.name) || ''));
   /** Why a Splice Mod cannot be enabled right now (server_taken or all callers blocked), or null when eligible. */
@@ -524,9 +534,9 @@ window.SETTINGS_LIVE = (() => {
   S.readRunning = async () => setRunning(...await Promise.all(['/api/heads', '/api/daemon/restart'].map(get)));
   S.read = async () => {
     const changes = duringRead = [];
-    const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, bud, hrRes] = await Promise.all([
+    const [cfg, hd, al, up, ss, mcp, mem, stores, labels, edges, hist, pr, topo, modes, rst, upr, bud, ext, hrRes] = await Promise.all([
       ...['/api/config', '/api/heads', '/api/alerts', '/api/upgrade', '/api/sessions',
-        '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run', '/api/budgets'].map(get),
+        '/api/mcp', '/api/mcp/memory', '/api/kept/stores', '/api/kept/labels', '/api/kept/edges', '/api/history', '/api/projects', '/api/topology', '/api/modes', '/api/daemon/restart', '/api/upgrade/run', '/api/budgets', '/api/mods'].map(get),
       API.get('/api/mcp/harnesses'),
     ]);
     const topology = topo?.stale ? null : topo?.topology;
@@ -552,6 +562,7 @@ window.SETTINGS_LIVE = (() => {
     S.alerts.command = daemon.alert_command ? true : null;
     readVersion(up);
     S.modes = modes && Array.isArray(modes.modes) ? modes.modes : null;
+    S.mods = ext && Array.isArray(ext.mods) ? ext.mods : null;
     S.paths = (cfg?.paths && typeof cfg.paths === 'object') ? cfg.paths : {};
     const mcpShared = daemon.mcp_share !== false && daemon.mcp_hosting !== false && !(mcp && mcp.hosting === false);
     const nextHarnesses = hrRes && hrRes.ok && hrRes.body ? hrRes.body : hrRes && hrRes.status === 404 ? null : S.mcp.harnesses;

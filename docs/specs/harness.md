@@ -472,6 +472,11 @@ to the provider. Its cost is every one of them, and it is bounded while it runs,
   wait for it. The turn's own record (decision 10) carries the last two as `splice_tool_calls` and `splice_tool_ms`.
   A turn with no tool of splice's has the row it always had, with `rounds` 1 and the other two 0. A row written
   before these fields has none of them, and reads as null: not recorded, never 0.
+- **A fourth says a limit ended it.** `ended_by_limit` names the budget or cap that ended the turn between two of its
+  rounds (the next two entries): `person_budget`, `team_budget`, `tokens_per_minute`, or `provider_budget` for the
+  provider's own daily budget. Where two are used up at once it is the one the person is told of. It is null for every
+  other turn, and on a row written before the field. A turn refused before its first round is null too: its outcome is
+  `refused`. So is one that ended at a tool's `max_rounds` (decision 14), which bounds a loop and not what is spent.
 - **Asked between rounds.** Budgets and caps are read before a turn, and a turn that loops could spend without
   bound past them. So each time a round ends on calls splice is to answer, before any of them is run, the turn is
   asked whether it may go on, with what its rounds have billed so far. Three things answer: its person's budget and
@@ -484,7 +489,7 @@ to the provider. Its cost is every one of them, and it is bounded while it runs,
   ends with `end_turn`: what the model wrote before the calls, then a line from splice, `[splice: this turn ended
   here and the model's last tool calls were not run: <why>.]`, where `<why>` names the budget or the cap, what was
   spent against it, and what to do. The stream is whole: it ends once, with no error event and no call the client
-  never saw a result for. The row records what was spent, with status 200 and outcome `ok`, and the person's next
+  never saw a result for. The row records what was spent, with status 200 and outcome `ok`, and names the limit in `ended_by_limit`; and the person's next
   turn is refused as an over-budget turn always was. A round already asked for is never cut, so a turn can pass a
   limit by one round's bill. A budget that warns ends nothing.
 - **The token cap ends the turn too.** What the turn's own rounds billed in the last minute counts with the

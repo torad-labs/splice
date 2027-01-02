@@ -3,7 +3,8 @@
 // numbers: the bill as the provider reported it (never scaled for the client's window), its price at the model's
 // rate card, the time to its first word, the server of the pool that took it, the speed a llama-server reported, and
 // the longest its answer fell silent after its first word (F6), and what the turn was beyond one request: its rounds,
-// the calls of tools splice answers it worked, and their time (docs/specs/harness.md, decision 15).
+// the calls of tools splice answers it worked, their time, and the limit that ended it between two rounds
+// (docs/specs/harness.md, decision 15).
 // A turn no listener relayed tells nobody anything.
 package splice.head.usage
 
@@ -15,6 +16,8 @@ import splice.core.server.ServedSpend
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurn
 import splice.core.server.ServedTurns
+import splice.core.server.SpentLimit
+import splice.core.server.TurnLimit
 import splice.core.server.TurnLoop
 import splice.core.server.TurnPace
 import splice.core.server.TurnSpeed
@@ -50,6 +53,7 @@ internal class ServedTurnReport(private val served: ServedTurns, private val pri
                 rounds = TurnBill.requests(row),
                 toolCalls = row[PerfKeys.SPLICE_TOOL_CALLS] ?: 0L,
                 toolMs = row[PerfKeys.SPLICE_TOOL_MS] ?: 0L,
+                endedBy = way.endedBy,
             ),
         )
         served.ended(id, turn)
@@ -57,7 +61,7 @@ internal class ServedTurnReport(private val served: ServedTurns, private val pri
 
     /** Why [meta]'s turn ends before its next round, having billed [row] so far, as the listener that relayed it says
      *  (docs/specs/harness.md, decision 15); null while it may go on, and for a turn no listener relayed. */
-    fun endsAfter(meta: TurnMeta, row: Map<String, Long>): String? {
+    fun endsAfter(meta: TurnMeta, row: Map<String, Long>): SpentLimit? {
         val id = meta.route.relay.servedTurn ?: return null
         return served.ends(id, ServedSpend(tokens(row), price.usd(meta.route.upstreamModel, row)))
     }
@@ -82,10 +86,11 @@ internal class ServedTurnReport(private val served: ServedTurns, private val pri
     }
 }
 
-/** Where a turn went beyond its row: the pool's server that took it, how fast that server worked, and whether the
- *  server's deadline on its silence ended it (#791). */
+/** Where a turn went beyond its row: the pool's server that took it, how fast that server worked, whether the
+ *  server's deadline on its silence ended it (#791), and the limit that ended it between two of its rounds. */
 internal data class ServedWay(
     val upstream: String? = null,
     val speed: TurnSpeed? = null,
     val timedOut: Boolean = false,
+    val endedBy: TurnLimit? = null,
 )

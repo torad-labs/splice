@@ -26,6 +26,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
+import splice.core.budget.HeadBudget
+import splice.core.budget.NoHeadBudget
 import splice.core.capability.Capability
 import splice.core.capability.CapabilityFailure
 import splice.core.capability.CapabilityField
@@ -115,6 +117,8 @@ public data class RigWorkers(
     /** Where the head says how a turn a listener relayed went, and asks between its rounds; a test plays the
      *  listener on it. */
     public val served: ServedTurns = ServedTurnBoard(),
+    /** The daily budget of the provider that serves the head; none unless a test sets one. */
+    public val budget: HeadBudget = NoHeadBudget,
 )
 
 public class CapabilityRig(private val tmp: Path) : AutoCloseable {
@@ -207,17 +211,18 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
                 HeadHarness(daemon = workers.daemon)
                     .of(HEAD, it, LogSink { logs += it }, ElapsedClock(MonoClock::nowMs))
             }
+        val deps = headDeps(
+            tmp = dir,
+            log = LogSink { logs += it },
+            seams = HeadDeps.HeadSeams(
+                session = sessions(folder, harness, workers),
+                reports = HeadDeps.HeadReports(served = workers.served),
+            ),
+        )
         val server = HeadServer(
             provider = dialect(tuning()),
             listenPort = 0,
-            deps = headDeps(
-                tmp = dir,
-                log = LogSink { logs += it },
-                seams = HeadDeps.HeadSeams(
-                    session = sessions(folder, harness, workers),
-                    reports = HeadDeps.HeadReports(served = workers.served),
-                ),
-            ),
+            deps = deps.copy(quotaBundle = deps.quotaBundle.copy(budget = workers.budget)),
         )
         server.start()
         heads[server] = dir

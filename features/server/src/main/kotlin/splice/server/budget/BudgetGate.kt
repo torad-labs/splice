@@ -5,6 +5,8 @@
 package splice.server.budget
 
 import splice.core.config.KnobWords
+import splice.core.server.SpentLimit
+import splice.core.server.TurnLimit
 import splice.core.topology.ServerBudgets
 import splice.core.topology.ServerTeams
 import splice.server.ledger.UsageTables
@@ -35,13 +37,20 @@ internal class BudgetGate(
     /** Whether any budget holds [person]: one of their own, the default, or their team's. */
     fun holds(person: String): Boolean = budgetsOf(person).isNotEmpty()
 
-    /** Why [person]'s next turn is refused, naming the budget it would pass; null while none of theirs blocks.
-     *  [more] is what a turn of theirs has billed so far and the ledger does not hold yet: a turn asked between its
-     *  rounds is read with it (docs/specs/harness.md, decision 15). */
-    fun refusal(person: String, more: Double = 0.0): String? = budgetsOf(person).map(::reading)
+    /** Why [person]'s next turn is refused, naming the budget it would pass; null while none of theirs blocks. */
+    fun refusal(person: String): String? = blocking(person, more = 0.0)?.let(::why)
+
+    /** Why a turn of [person]'s ends between two of its rounds, and whose budget ends it, having billed [more] that the
+     *  ledger does not hold yet; null while none of theirs blocks with it (docs/specs/harness.md, decision 15). */
+    fun ends(person: String, more: Double): SpentLimit? = blocking(person, more)?.let { reading ->
+        val team = reading.setting.scope == SpendScope.TEAM.wire
+        SpentLimit(if (team) TurnLimit.TEAM_BUDGET else TurnLimit.PERSON_BUDGET, why(reading))
+    }
+
+    /** The first budget of [person]'s that blocks with [more] spent beside what the ledger holds. */
+    private fun blocking(person: String, more: Double): BudgetReading? = budgetsOf(person).map(::reading)
         .map { it.copy(spentToday = it.spentToday + more, spentMonth = it.spentMonth + more) }
         .firstOrNull { it.blocks }
-        ?.let(::why)
 
     /** The budgets [person] is held to now: their own or the default, then their team's. */
     private fun budgetsOf(person: String): List<BudgetSetting> {

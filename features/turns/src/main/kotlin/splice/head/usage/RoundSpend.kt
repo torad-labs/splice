@@ -7,6 +7,8 @@ package splice.head.usage
 
 import splice.core.budget.HeadBudget
 import splice.core.model.TurnBill
+import splice.core.server.SpentLimit
+import splice.core.server.TurnLimit
 import splice.core.turn.TurnMeta
 import splice.core.turn.Usage
 
@@ -14,8 +16,9 @@ internal class RoundSpend(private val report: ServedTurnReport, private val budg
 
     /** Why [meta]'s turn ends before its next round, having billed [soFar] on [account]; null while it may go on,
      *  and for a turn that has billed nothing yet. */
-    fun ends(meta: TurnMeta, soFar: Usage?, account: String?): String? {
+    fun ends(meta: TurnMeta, soFar: Usage?, account: String?): SpentLimit? {
         val row = soFar?.let(TurnBill::counters) ?: return null
         return report.endsAfter(meta, row) ?: budget.endsAfter(account, meta.route.upstreamModel, row)
+            ?.let { SpentLimit(TurnLimit.PROVIDER_BUDGET, it) }
     }
 }

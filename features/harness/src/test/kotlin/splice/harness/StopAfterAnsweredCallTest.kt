@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.server.ServedTurnBoard
+import splice.core.server.SpentLimit
+import splice.core.server.TurnLimit
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
@@ -203,7 +205,7 @@ class StopAfterAnsweredCallTest(@param:TempDir private val tmp: Path) {
             OpenAiChatProvider(tuning, ChatQuirks(providerTag = HEAD))
         }
         rounds(chat(LOOKING, call = 1))
-        board.expect(RELAYED_STOP) { "the budget is spent" }
+        board.expect(RELAYED_STOP) { SpentLimit(TurnLimit.PERSON_BUDGET, "the budget is spent") }
 
         val stream = ask(head, mapOf(SERVED_TURN_HEADER to RELAYED_STOP))
 

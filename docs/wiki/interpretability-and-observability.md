@@ -613,6 +613,7 @@ labels (prefix `[server] metrics_prefix`, default `splice_server_`):
 | --- | --- | --- |
 | `splice_server_requests_total` | counter | Requests ended, by `command` and `status_class` (`2xx`, `4xx`, `5xx`) |
 | `splice_server_tokens_total` | counter | Tokens billed, by `kind` (`prompt`, `cached`, `completion`) |
+| `splice_server_ended_by_limit_total` | counter | Turns a limit ended between two of their rounds, by `limit` (`person_budget`, `team_budget`, `tokens_per_minute`, `provider_budget`). Each is also a `2xx` request above |
 | `splice_server_ttft_seconds` | histogram | Arrival to first word |
 | `splice_server_duration_seconds` | histogram | Arrival to the end of the answer |
 | `splice_server_prefill_tokens_per_second`, `splice_server_decode_tokens_per_second` | histogram | The model server's own prefill and decode speed |

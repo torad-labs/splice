@@ -27,6 +27,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.client.ActiveHistory
 import splice.core.failure.HeadVoice
+import splice.core.pool.PREFERRED_UPSTREAM_HEADER
+import splice.core.turn.SERVED_TURN_HEADER
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -34,6 +36,7 @@ import splice.head.GatewayIntent
 import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import splice.head.HeadDeps
+import splice.head.ListenerSays
 import splice.head.ProviderRuntime
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
@@ -114,6 +117,14 @@ internal class ScriptedDoor(
         runtime.countTokens(call, turn)
     }
 
+    /** What a team's listener in front of this door says of [call]'s turn. A test stands in for that listener with
+     *  the two headers a head's relay used to carry it in: the id the listener's ledger names the turn by, and the
+     *  upstream its person prefers. The gateway itself takes neither from a header (TeamTurnMeta). */
+    private fun relayed(call: ApplicationCall): ListenerSays = ListenerSays(
+        preferredUpstream = call.request.headers[PREFERRED_UPSTREAM_HEADER],
+        servedTurn = call.request.headers[SERVED_TURN_HEADER],
+    )
+
     /** What the door read of [call]'s body, or null once it has answered that the body is no JSON object. */
     private suspend fun turn(call: ApplicationCall): GatewayTurn? {
         val request = JsonScalars.objectOrNull(Json, call.receiveText())
@@ -126,6 +137,7 @@ internal class ScriptedDoor(
             ActiveHistory().project(request) + (MODEL_FIELD to JsonPrimitive(asked.removePrefix(discoveryPrefix))),
         )
         val read = GatewayRead(asked = asked, request = asking, intent = GatewayIntent(call.request.headers, request))
-        return GatewayTurn(JsonWire.bytes(asking), TERMINAL_DOOR, clientWindow = null, read = read)
+        val says = relayed(call)
+        return GatewayTurn(JsonWire.bytes(asking), TERMINAL_DOOR, clientWindow = null, listener = says, read = read)
     }
 }

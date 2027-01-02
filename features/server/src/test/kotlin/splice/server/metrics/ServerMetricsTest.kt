@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurn
+import splice.core.server.TurnLimit
+import splice.core.server.TurnLoop
 import splice.core.server.TurnPace
 import splice.core.server.TurnSpeed
 import splice.core.topology.ServerConfig
@@ -48,13 +50,17 @@ internal class ServerMetricsTest {
     @Volatile
     private var goOn = CountDownLatch(0)
 
+    /** What the head says of each turn it answers. */
+    @Volatile
+    private var said = HEAD_SAID
+
     // The head plays its part on the board: each turn it answers was a clean one, as a llama-server timed it.
     private val head = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         executor = workers
         createContext("/v1/messages") { exchange ->
             exchange.requestBody.use { it.readBytes() }
             goOn.await(WITHIN_MS, TimeUnit.MILLISECONDS)
-            rig.board.ended(exchange.requestHeaders.getFirst(SERVED_TURN_HEADER).orEmpty(), HEAD_SAID)
+            rig.board.ended(exchange.requestHeaders.getFirst(SERVED_TURN_HEADER).orEmpty(), said)
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, 0)
             exchange.responseBody.use { it.write("{}".toByteArray()) }
@@ -154,6 +160,9 @@ internal class ServerMetricsTest {
         for (kind in listOf("prompt", "cached", "completion")) {
             assertEquals("0", sample(text, """splice_server_tokens_total{$dora,kind="$kind"}"""))
         }
+        for (limit in listOf("person_budget", "team_budget", "tokens_per_minute", "provider_budget")) {
+            assertEquals("0", sample(text, """splice_server_ended_by_limit_total{$dora,limit="$limit"}"""))
+        }
         assertEquals("0", sample(text, """splice_server_ttft_seconds_count{$dora}"""))
         assertEquals("0", sample(text, """splice_server_stream_stall_seconds_bucket{$dora,le="+Inf"}"""))
         assertEquals("0", sample(text, """splice_server_inflight{person="dora@team.example"}"""))
@@ -172,6 +181,24 @@ internal class ServerMetricsTest {
         clock.pass(seconds = 6)
         assertEquals(401, sendTurn(http, rig.port, bo).get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
         assertFalse(scrape(admin).contains("bo@team.example"), "a person no key admits has no series")
+    }
+
+    @Test
+    fun `a turn a limit ended is counted under that limit, and as the answered request it is`() {
+        serve()
+        val admin = rig.keyFor("ops@team.example")
+        said = HEAD_SAID.copy(loop = TurnLoop(rounds = 2, toolCalls = 1, endedBy = TurnLimit.TEAM_BUDGET))
+        val turn = sendTurn(http, rig.port, rig.keyFor("ann@team.example"))
+        assertEquals(200, turn.get(WITHIN_MS, TimeUnit.MILLISECONDS).statusCode())
+
+        val who = """person="ann@team.example",team="core""""
+        awaitSample(admin, """splice_server_ended_by_limit_total{$who,limit="team_budget"}""", "1")
+        val text = scrape(admin)
+        assertEquals("0", sample(text, """splice_server_ended_by_limit_total{$who,limit="person_budget"}"""))
+        assertEquals(
+            "1",
+            sample(text, """splice_server_requests_total{$who,command="claude-team",status_class="2xx"}"""),
+        )
     }
 
     @Test

@@ -204,7 +204,7 @@ internal class TurnTelemetry(
         }
         // V4-134: the turn's end goes to the console only once its row exists, carrying that row's
         // key, so the stream never names a row /api/perf/turns has not been handed.
-        val way = ServedWay(drive.route?.served(), drive.speed, drive.watchdog.timedOut)
+        val way = ServedWay(drive.route?.served(), drive.speed, drive.watchdog.timedOut, drive.endedBy)
         served?.ended(drive.meta, outcomeTag, snap, way)
         TurnObserverRows.complete(drive.perf, outcomeTag, snap, drive.emitter.stopReason)
         events.turnEnded(rowTs.toString(), outcomeTag, drive.meta.scope.sessionId)

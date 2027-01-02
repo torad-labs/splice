@@ -1,7 +1,7 @@
 // loop-bill: what a turn costs is true when splice runs tools inside it (docs/specs/server-mode.md, F5, and
 // docs/specs/harness.md, decision 15). One client request whose model calls a tool splice answers is several requests
 // to the provider; its one ledger row carries every one's bill, how many there were, how many calls splice answered
-// and how long their work took. A turn with no such call keeps the row it always had.
+// and how long their work took, and which limit ended it when one did between two of its rounds. A turn with no such call keeps the row it always had.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { AgentProvider, type Bill, type Reply, agentCapability, answer, asking, assemble, text, toolId } from "../harness/lib/agent.ts";
 import { type Block, IDLE, KEYS, Worker, head } from "../harness/lib/capability.ts";
@@ -28,6 +28,7 @@ export interface Row {
   rounds?: number;
   tool_calls?: number;
   tool_ms?: number;
+  ended_by_limit?: string | null;
   [k: string]: unknown;
 }
 
@@ -71,6 +72,21 @@ const rowOf = async (person: string) => {
   expect(rows.length).toBe(1);
   return rows[0]!;
 };
+
+/** `person`'s rows as `splice server usage rows` prints them: each line's cells under its column's name. */
+function printed(person: string): Record<string, string>[] {
+  const ran = srv.cli(["server", "usage", "rows", "--since", "1h", "--person", person]);
+  expect(ran.code, ran.err).toBe(0);
+  const lines = ran.out.trimEnd().split("\n");
+  const names = lines[0]!.trim().split(/ {2,}/);
+  return lines.slice(1).map((l) => Object.fromEntries(l.trim().split(/ {2,}/).map((cell, i) => [names[i]!, cell])));
+}
+
+/** How many turns of `person`'s a limit ended, as the report counts them. */
+const endedByLimit = (person: string): unknown =>
+  json<{ groups: { key: string; errors: number; ended_by_limit: number }[] }>(srv.cli(["server", "usage", "report", "--since", "1h", "--format", "json"])).groups
+    .filter((g) => g.key === person)
+    .map((g) => [g.errors, g.ended_by_limit]);
 
 /** What the provider bills `bills` together, as a ledger row counts it: every prompt token, the share read from the
  *  cache, the answers' tokens, and the price at the model's rate card. */
@@ -143,6 +159,8 @@ test("a three-round turn's row is the provider's three bills, with its rounds, i
   expect(row.tool_calls).toBe(2);
   expect(row.tool_ms).toBeGreaterThanOrEqual(600);
   expect(row.tool_ms).toBeLessThanOrEqual(row.duration_ms);
+  expect(row.ended_by_limit).toBeNull();
+  expect(printed("ana@example.com")[0]).toMatchObject({ ROUNDS: "3", TOOL_CALLS: "2", TOOL_MS: String(row.tool_ms), ENDED_BY_LIMIT: "-" });
 });
 
 test("a budget that runs out between a turn's rounds ends the turn there: the next tools are not run, the person is told, the row holds what was spent", async () => {
@@ -179,6 +197,10 @@ test("a budget that runs out between a turn's rounds ends the turn there: the ne
   expect([row.prompt_tokens, row.cached_tokens, row.completion_tokens]).toEqual([want.prompt, want.cached, want.completion]);
   expect(row.cost_usd).toBeCloseTo(want.usd, 9);
   expect([row.rounds, row.tool_calls]).toEqual([2, 1]);
+  // The row, the printed table and the report say a budget ended it, though it is no error.
+  expect(row.ended_by_limit).toBe("person_budget");
+  expect(printed("bea@example.com")[0]).toMatchObject({ STATUS: "200", OUTCOME: "ok", ROUNDS: "2", TOOL_CALLS: "1", ENDED_BY_LIMIT: "person_budget" });
+  expect(endedByLimit("bea@example.com")).toEqual([[0, 1]]);
 
   // The budget holds what the turn spent: the next turn is refused before any provider, and its row says no round.
   const next = await turn(k.key, `And now (${m}b)?`);
@@ -188,6 +210,32 @@ test("a budget that runs out between a turn's rounds ends the turn there: the ne
   await until("the refused turn's row", () => rowsOf("bea@example.com").length >= 2, 20_000);
   const refused = rowsOf("bea@example.com")[1]!;
   expect([refused.outcome, refused.rounds, refused.tool_calls, refused.tool_ms]).toEqual(["refused", 0, 0, 0]);
+  // Refused before it began, which its outcome says: no limit ended it between two rounds.
+  expect(refused.ended_by_limit).toBeNull();
+});
+
+test("the provider's own daily budget ends a turn between its rounds, and the row names it", async () => {
+  const m = mark();
+  const set = (daily_usd: number | null) =>
+    srv.s.api("/api/budgets", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ budgets: daily_usd === null ? [] : [{ head: "mock", daily_usd, action: "block" }] }),
+    });
+  // What earlier tests spent counts in the provider's day too, so the one round here passes whatever is left of it.
+  const capped = await set(1);
+  expect(capped.status, await capped.text()).toBe(200);
+  try {
+    up.plan(m, [ask(m, { input: 1_000_000, output: 50 }), answer(text("This round is never asked for."))]);
+    const sent = await turn(srv.mint("eli@example.com").key, `Move the retry ladder (${m}).`);
+    expect(sent.status, sent.body.slice(0, 2000)).toBe(200);
+    expect(said(sent.body)).toContain("the model's last tool calls were not run");
+    expect(up.with(m).length).toBe(1);
+    const row = await rowOf("eli@example.com");
+    expect([row.status, row.outcome, row.rounds, row.ended_by_limit]).toEqual([200, "ok", 1, "provider_budget"]);
+  } finally {
+    expect((await set(null)).status).toBe(200);
+  }
 });
 
 test("the tokens a person may use in a minute end a turn between its rounds too", async () => {
@@ -206,6 +254,7 @@ test("the tokens a person may use in a minute end a turn between its rounds too"
   expect(up.with(m).length).toBe(2);
   const row = await rowOf("cy@example.com");
   expect([row.prompt_tokens + row.completion_tokens, row.rounds, row.tool_calls]).toEqual([2180, 2, 1]);
+  expect(row.ended_by_limit).toBe("tokens_per_minute");
 });
 
 test("a turn with no tool of splice's keeps the row it had: one round, no tool call, and nothing else new", async () => {
@@ -222,6 +271,7 @@ test("a turn with no tool of splice's keeps the row it had: one round, no tool c
   expect([row.prompt_tokens, row.cached_tokens, row.completion_tokens]).toEqual([want.prompt, want.cached, want.completion]);
   expect(row.cost_usd).toBeCloseTo(want.usd, 9);
   expect([row.rounds, row.tool_calls, row.tool_ms]).toEqual([1, 0, 0]);
-  // Every field a row had before, by name, and the three it gained.
-  expect(Object.keys(row).sort()).toEqual([...BEFORE, "rounds", "tool_calls", "tool_ms"].sort());
+  expect(row.ended_by_limit).toBeNull();
+  // Every field a row had before, by name, and the four it gained.
+  expect(Object.keys(row).sort()).toEqual([...BEFORE, "rounds", "tool_calls", "tool_ms", "ended_by_limit"].sort());
 });

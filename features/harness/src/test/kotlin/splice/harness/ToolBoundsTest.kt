@@ -21,13 +21,18 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.budget.HeadBudget
+import splice.core.budget.NoHeadBudget
 import splice.core.capability.ToolLimits
 import splice.core.server.ServedSpend
 import splice.core.server.ServedTokens
 import splice.core.server.ServedTurnBoard
+import splice.core.server.SpentLimit
+import splice.core.server.TurnLimit
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.harness.agent.AgentOffer
 import splice.harness.agent.AgentOfferedTool
@@ -102,7 +107,9 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
             callsForever(heeds = false)
             // The listener lets the turn go on after its first round and ends it after its second.
             val heard = CopyOnWriteArrayList<ServedSpend>()
-            val ended = board.expect(RELAYED) { soFar -> SPENT.takeIf { heard.apply { add(soFar) }.size > 1 } }
+            val ended = board.expect(RELAYED) { soFar ->
+                SpentLimit(TurnLimit.TEAM_BUDGET, SPENT).takeIf { heard.apply { add(soFar) }.size > 1 }
+            }
 
             val stream = rig.send(head, Turn("s1", opening("Look it up")), mapOf(SERVED_TURN_HEADER to RELAYED))
 
@@ -120,7 +127,26 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
             assertEquals(listOf(ONE_ROUND, TWO_ROUNDS), heard.map { it.tokens })
             assertEquals(TWO_ROUNDS, turn.tokens)
             assertEquals(listOf(2L, 1L), listOf(turn.loop.rounds, turn.loop.toolCalls))
+            assertEquals(TurnLimit.TEAM_BUDGET, turn.loop.endedBy)
         }
+
+    @Test
+    fun `a turn the provider's own daily budget ends says so to the listener that let it go on`() = runBlocking {
+        val board = ServedTurnBoard()
+        val budget = object : HeadBudget by NoHeadBudget {
+            override fun endsAfter(account: String?, model: String, counters: Map<String, Long>): String = SPENT
+        }
+        val tool = Tool(ToolLimits()) { "found it" }
+        val head = rig.head(emptyList(), workers = RigWorkers(tools = tool, served = board, budget = budget))
+        callsForever(heeds = false)
+        val ended = board.expect(RELAYED) { null }
+
+        val stream = rig.send(head, Turn("s1", opening("Look it up")), mapOf(SERVED_TURN_HEADER to RELAYED))
+
+        assertTrue(SPENT in stream, stream)
+        assertEquals(1, rig.provider.size, "the provider is not asked again")
+        assertEquals(TurnLimit.PROVIDER_BUDGET, ended.get(ENDED_S, TimeUnit.SECONDS).loop.endedBy)
+    }
 
     @Test
     fun `a turn that answers every call says its rounds and its calls, and a turn with none says one round`() =
@@ -136,6 +162,7 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
 
             val first = looped.get(ENDED_S, TimeUnit.SECONDS)
             assertEquals(listOf(2L, 1L), listOf(first.loop.rounds, first.loop.toolCalls))
+            assertNull(first.loop.endedBy, "no limit ended it")
             assertEquals(TWO_ROUNDS, first.tokens)
             val second = plain.get(ENDED_S, TimeUnit.SECONDS)
             assertEquals(listOf(1L, 0L, 0L), listOf(second.loop.rounds, second.loop.toolCalls, second.loop.toolMs))

@@ -8,6 +8,8 @@ package splice.server.relay
 
 import splice.core.server.RoundGate
 import splice.core.server.ServedSpend
+import splice.core.server.SpentLimit
+import splice.core.server.TurnLimit
 import splice.server.profile.RoundTokens
 import splice.server.profile.ServerParts
 
@@ -15,9 +17,10 @@ internal class BetweenRounds(private val parts: ServerParts, private val person:
     // This turn's own share of its person's minute, counted whether or not a cap holds them now.
     private val rounds = RoundTokens()
 
-    override fun ends(soFar: ServedSpend): String? {
+    override fun ends(soFar: ServedSpend): SpentLimit? {
         val tokens = soFar.tokens.prompt + soFar.tokens.completion
         val overCap = parts.books.tokens.ends(person, parts.limits.tokenCap(person), rounds, tokens)
-        return parts.books.budgets.refusal(person, soFar.costUsd ?: 0.0) ?: overCap
+        return parts.books.budgets.ends(person, soFar.costUsd ?: 0.0)
+            ?: overCap?.let { SpentLimit(TurnLimit.TOKENS_PER_MINUTE, it) }
     }
 }

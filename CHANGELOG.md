@@ -11,10 +11,21 @@
   machine serves itself keeps its name, and the joined one is listed as `<model>@<name>`. Sessions talk only to the
   local gateway and never hold the key or the other machine's address. A gateway that is off or refuses the key is
   named, with why, as a session starts.
+- **Your own machines reach each other's sessions through the gateway.** A machine with a device key lists the
+  sessions on the gateway's machine and on each of your other machines (`GET /gateway/peers`), says which sessions it
+  runs, holds one stream to the gateway, and sends a session on another machine a message with
+  `POST /gateway/peers/send`. The gateway hands the message to the stream that machine holds and answers what it
+  said. A machine that is away is answered as `unavailable` at once, and no message is kept for it. A teammate's key
+  is refused these routes. The daemon does not hold that stream for a joined machine yet, so `splice peer` does not
+  list another machine's sessions until it does.
 - **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
   written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
   them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod
   written for 0.9 loads unchanged.
+- **The usage ledger says when a limit ended a turn.** A row's `ended_by_limit` names the budget or token cap that
+  ended the turn between two of its rounds, and is `null` otherwise; its status and outcome are unchanged.
+  `splice server usage rows` prints it with `ROUNDS`, `TOOL_CALLS` and `TOOL_MS`, `splice server usage report` counts
+  those turns in a new last column, and `/server/metrics` has `splice_server_ended_by_limit_total`.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
@@ -39,6 +50,9 @@
   are not read or changed. The launch says which app and Codex version it found, and says so when the app did not
   open on the profile it was given. That copy runs with the app's own updater off: an app that updates itself
   opens again as your own ChatGPT app. The app still updates when you run it yourself.
+- **A thread in the ChatGPT app gets its title.** The app asks for a thread's title from a small model it names
+  itself. Where no provider serves that model, the gateway answers the title with the model the thread is using.
+  Every other request for a model no provider serves is still refused by name.
 - **A message to a sleeping Project thread no longer waits for Claude Desktop to be opened.** With Desktop closed, the
   signed phone command in the Project mod (`desktoppeers.jar`) starts the thread's own session in a seatd seat for one
   turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.

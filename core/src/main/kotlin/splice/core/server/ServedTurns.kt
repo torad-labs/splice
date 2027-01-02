@@ -47,8 +47,27 @@ public data class ServedTurn(
 
 /** What one turn was beyond a single request (docs/specs/harness.md, decision 15): the [rounds] its bill is the sum
  *  of (requests to its provider: 1 for an ordinary turn, 0 for one that reached none), the calls of tools splice
- *  answers that it worked ([toolCalls]), and how long the turn was held while they worked ([toolMs]). */
-public data class TurnLoop(val rounds: Long = 0, val toolCalls: Long = 0, val toolMs: Long = 0)
+ *  answers that it worked ([toolCalls]), how long the turn was held while they worked ([toolMs]), and the limit that
+ *  ended it between its rounds ([endedBy]), null for a turn none ended. */
+public data class TurnLoop(
+    val rounds: Long = 0,
+    val toolCalls: Long = 0,
+    val toolMs: Long = 0,
+    val endedBy: TurnLimit? = null,
+)
+
+/** A limit that ends a turn between its rounds once what the turn billed has used it up, by the name a ledger row
+ *  gives it ([wire]): its person's budget, their team's, the tokens its person may use in a minute, and the daily
+ *  budget of the provider that serves it. */
+public enum class TurnLimit(public val wire: String) {
+    PERSON_BUDGET("person_budget"),
+    TEAM_BUDGET("team_budget"),
+    TOKENS_PER_MINUTE("tokens_per_minute"),
+    PROVIDER_BUDGET("provider_budget"),
+}
+
+/** Why a turn ends between two of its rounds: the [limit] it used up, and [why] in words its person reads. */
+public data class SpentLimit(val limit: TurnLimit, val why: String)
 
 /** What a turn has billed so far, asked between its rounds: its tokens as its row will count them, and their price at
  *  the model's rate card, null where the model has none. */
@@ -56,8 +75,8 @@ public data class ServedSpend(val tokens: ServedTokens, val costUsd: Double?)
 
 /** Whether a served turn may go on to another round, asked by its head before it works the calls that lead to one. */
 public fun interface RoundGate {
-    /** Why the turn ends here having spent [soFar], in words its person reads; null while it may go on. */
-    public fun ends(soFar: ServedSpend): String?
+    /** Why the turn ends here having spent [soFar]; null while it may go on. */
+    public fun ends(soFar: ServedSpend): SpentLimit?
 }
 
 /** The tokens one turn billed: every prompt token, the share of them read from the prompt cache, and the answer's. */
@@ -73,7 +92,7 @@ public interface ServedTurns {
 
     /** Why turn [id] ends here, between two of its rounds, having spent [soFar]; null while it may go on, and for a
      *  turn nobody gates. */
-    public fun ends(id: String, soFar: ServedSpend): String? = null
+    public fun ends(id: String, soFar: ServedSpend): SpentLimit? = null
 }
 
 /** The daemon's one board between its heads and its server listener. */
@@ -93,7 +112,7 @@ public class ServedTurnBoard : ServedTurns {
         return waiting.computeIfAbsent(id) { CompletableFuture() }
     }
 
-    override fun ends(id: String, soFar: ServedSpend): String? = gates[id]?.ends(soFar)
+    override fun ends(id: String, soFar: ServedSpend): SpentLimit? = gates[id]?.ends(soFar)
 
     override fun ended(id: String, turn: ServedTurn) {
         waiting[id]?.complete(turn)

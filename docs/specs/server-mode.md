@@ -275,10 +275,15 @@ every = "1h"
   `rounds` (the requests its tokens and cost are the sum of), `tool_calls` (the calls of tools splice answered in
   it) and `tool_ms` (how long it waited for them). Tokens and cost are every round's. A row written before those
   three reads them as null (harness.md, decision 15). Never prompt or reply text.
-- `splice server usage rows [--since 1h | --from T --to T] [--person E] --json`.
+- `ended_by_limit` says which limit ended the turn between two of its rounds: `person_budget`, `team_budget`,
+  `tokens_per_minute` or `provider_budget` (the provider's own daily budget). It is null for every other turn and on a
+  row written before it. Such a turn was answered, so its status stays 200 and its outcome `ok`.
+- `splice server usage rows [--since 1h | --from T --to T] [--person E] --json`. The printed table ends with
+  `ROUNDS`, `TOOL_CALLS`, `TOOL_MS` and `ENDED_BY_LIMIT`, `-` where the row says nothing.
 - `splice server usage report --by person|team|current-team|day|model|command|device --since|--from/--to
   --format json|csv|md`, the same from `GET /api/server/usage` and, for admins, `GET /server/api/usage`. Each
-  group carries requests, errors, client_gone, tokens, cost and reference cost.
+  group carries requests, errors, client_gone, tokens, cost, reference cost and `ended_by_limit`, how many of its
+  turns a limit ended between two rounds; those are not errors.
 - Export writes `<prefix>/splice-usage/YYYY/MM/DD/HH.jsonl` (UTC hour of each row) on `export --now` and every
   `every`, rewriting an hour's file whole so each row is in it once. S3 requests are SigV4-signed.
 - splice's own failures (a full disk, a ledger it cannot write) are logged and answered 500 `splice_error`, never
@@ -287,7 +292,8 @@ every = "1h"
 ### F6 server-metrics (`metrics.test.ts`)
 
 - `GET /server/metrics` for admins, Prometheus text: `splice_server_requests_total{person,team,command,
-  status_class}`, `splice_server_tokens_total{person,team,kind}`, histograms `splice_server_ttft_seconds`,
+  status_class}`, `splice_server_tokens_total{person,team,kind}`, `splice_server_ended_by_limit_total{person,team,limit}` (the
+  turns a limit ended between two rounds, by F5's `ended_by_limit` names), histograms `splice_server_ttft_seconds`,
   `_duration_seconds`, `_prefill_tokens_per_second`, `_decode_tokens_per_second`, `_stream_stall_seconds`
   (the longest wait for the upstream's next chunk after the first token), gauges `splice_server_inflight{person}`
   and `splice_server_inflight_limit{person}`.
@@ -632,7 +638,8 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
   `permission_error` naming it. `[server.limits] tpm_per_person` refuses a person's next turn with 429 once their
   last minute's tokens reach the cap, the turn whose answer they have just had among them, as for budgets (F3).
   Between the rounds of a turn in which splice answers a tool the cap is read again, with what that turn's rounds
-  billed in the last minute; at the cap the turn ends as an answer that says so (harness.md, decision 15).
+  billed in the last minute; at the cap the turn ends as an answer that says so (harness.md, decision 15), and its
+  row says `ended_by_limit`: `tokens_per_minute` (F5).
 
 ## The team gateway (gateway-no-heads)
 

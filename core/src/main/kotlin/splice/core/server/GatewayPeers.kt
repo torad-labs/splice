@@ -6,9 +6,11 @@
 //                                 place of what it published before
 //   GET  /gateway/peers           the sessions of the gateway's machine and of every device, each with its `device`
 //   POST /gateway/peers/send      {"from"?, "fromSession"?, "to", "text", "id"?, "pid"?, "procStart"?}: one message to
-//                                 a session on the gateway's machine
+//                                 a session on the gateway's machine, or, relayed, on another device
 //   GET  /gateway/peers/stream    the one connection a device holds to its gateway, as server-sent events: messages
 //                                 for its sessions arrive on it
+//   POST /gateway/peers/stream    {"delivery", "status", "body", "retryAfter"?}: the device says how the delivery of
+//                                 a message it took off its connection went
 //
 // Each answer is the status and JSON body the local peer routes answer with: `{"msgId","status","to":{...}}`,
 // `{"error"}`, or `{"status":"unavailable","reason"}`.
@@ -22,12 +24,15 @@ public interface GatewayPeers {
     /** The sessions a caller on [device] may address: the gateway machine's and every device's. */
     public suspend fun list(device: String): GatewayPeerAnswer
 
-    /** A message from a session on [device], the name on the key it arrived with. [body] is the request's JSON object,
-     *  or null when it was not one. */
+    /** A message from a session on [device], the name on the key it arrived with, for a session on the gateway's
+     *  machine or on another device. [body] is the request's JSON object, or null when it was not one. */
     public suspend fun send(device: String, body: JsonObject?): GatewayPeerAnswer
 
     /** [device] says which sessions it runs now. */
     public suspend fun publish(device: String, body: JsonObject?): GatewayPeerAnswer
+
+    /** `POST /gateway/peers/stream`: [device] says how a delivery it took off its connection went. */
+    public suspend fun outcome(device: String, body: JsonObject?): GatewayPeerAnswer
 
     /** Opens the connection [device] holds: it is here from now until the stream is closed, and a stream it held
      *  before ends. Null where no peer routes can hold one now. */

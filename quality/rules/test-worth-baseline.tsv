@@ -828,8 +828,8 @@ no-entrance	features/setup/src/test/kotlin/splice/setup/wizard/SetupModesListTes
 no-entrance	features/setup/src/test/kotlin/splice/setup/wizard/SetupSeatdTest.kt	10
 no-entrance	features/setup/src/test/kotlin/splice/setup/wizard/SetupUpdateFooterTest.kt	9
 no-entrance	features/setup/src/test/kotlin/splice/setup/wizard/SetupUpdateTest.kt	9
-no-entrance	features/share/src/test/kotlin/splice/share/PeerDestinationsTest.kt	8
-no-entrance	features/share/src/test/kotlin/splice/share/RemotePeersTest.kt	8
+no-entrance	features/share/src/test/kotlin/splice/share/PeerDestinationsTest.kt	5
+no-entrance	features/share/src/test/kotlin/splice/share/RemotePeersTest.kt	1
 no-entrance	features/share/src/test/kotlin/splice/share/ServerLoginsTest.kt	2
 no-entrance	features/share/src/test/kotlin/splice/share/ShareHttpTest.kt	4
 no-entrance	features/share/src/test/kotlin/splice/share/command/ShareAddressTest.kt	2

@@ -60,7 +60,7 @@ internal class SeatdRig(private val tmp: Path) {
     }
     private val rate = PeerSendRate()
     private val limits = PeerLimits(store)
-    private val sends by lazy { PeerSendRoute(parts, rate, limits, ShareTailnetSends(parts)) }
+    private val sends by lazy { PeerSendRoute(parts, rate, limits, LocalPeerSends(parts)) }
     private val tools by lazy { PeerMcpTools(parts, sends, PeerSelfRoutes(parts), null) }
     val manage by lazy { PeerManagementRoutes(parts, rate, limits, sends.rows) }
 

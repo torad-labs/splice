@@ -35,7 +35,7 @@ import splice.sessions.peercontrol.PeerSendRoute
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peercontrol.RunningHelper
-import splice.sessions.peercontrol.ShareTailnetSends
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -122,7 +122,7 @@ class PeerTargetRecheckTest {
         val services = PeerServices(helpers = SenderHelper(dir.resolve("cc/2.sock")))
         val outbox = PeerNoteSocket(Dispatchers.IO)
         val parts = PeerParts(store, registry, outbox, PeerServiceSource { services }, LogSink {})
-        val route = PeerSendRoute(parts, PeerSendRate(), PeerLimits(store), ShareTailnetSends(parts))
+        val route = PeerSendRoute(parts, PeerSendRate(), PeerLimits(store), LocalPeerSends(parts))
         application {
             routing {
                 post(SEND) {

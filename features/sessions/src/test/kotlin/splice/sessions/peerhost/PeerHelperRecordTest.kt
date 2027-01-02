@@ -26,7 +26,7 @@ import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSendRate
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
-import splice.sessions.peercontrol.ShareTailnetSends
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.TailnetPeerRows
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
@@ -54,7 +54,7 @@ class PeerHelperRecordTest {
         val helpers = PeerSupervisor(store, places, EnvReader { null }, ProcessDispatchers().io(), LogSink {})
         val services = PeerServices(helpers)
         val parts = PeerParts(store, registry, null, PeerServiceSource { services }, LogSink {})
-        val rows = TailnetPeerRows(parts, ShareTailnetSends(parts))
+        val rows = TailnetPeerRows(parts, LocalPeerSends(parts))
         val manage = PeerManagementRoutes(parts, PeerSendRate(), PeerLimits(store), rows)
         application { routing { delete("/api/peers/{name}") { manage.revoke(call) } } }
     }

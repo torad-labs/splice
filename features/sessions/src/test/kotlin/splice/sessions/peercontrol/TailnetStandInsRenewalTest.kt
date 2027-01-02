@@ -107,7 +107,7 @@ class TailnetStandInsRenewalTest {
         )
     }
     private val standIns by lazy {
-        val services = PeerServices(shareEnabled = true, standIns = places)
+        val services = PeerServices(standIns = places)
         val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Unknown })
         val store = PeerStore(dir.resolve("settings"))
         val parts = PeerParts(store, registry, null, PeerServiceSource { services }, LogSink { })

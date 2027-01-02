@@ -29,7 +29,7 @@ import splice.sessions.peercontrol.PeerSendRate
 import splice.sessions.peercontrol.PeerSendRoute
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
-import splice.sessions.peercontrol.ShareTailnetSends
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
@@ -80,7 +80,7 @@ class DesktopChatFilesTest {
         val limits = PeerLimits(store)
         val rate = PeerSendRate()
         val discovery = DesktopProjectChatDiscovery(EnvReader(env::get), LogSink {})
-        val sending = PeerSendRoute(parts, rate, limits, ShareTailnetSends(parts), discovery)
+        val sending = PeerSendRoute(parts, rate, limits, LocalPeerSends(parts), discovery)
         val manage = PeerManagementRoutes(parts, rate, limits, sending.rows)
         application {
             routing {

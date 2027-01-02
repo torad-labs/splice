@@ -164,7 +164,7 @@ class TailnetRefusedTest {
             user,
             scope,
         )
-        val services = PeerServices(shareEnabled = true, standIns = places)
+        val services = PeerServices(standIns = places)
         val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Unknown })
         val store = PeerStore(dir.resolve("settings"))
         val log = LogSink { if ("its message was lost" in it) logged.trySend(it) }

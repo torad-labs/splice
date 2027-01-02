@@ -34,7 +34,7 @@ import splice.sessions.peercontrol.ProcessSeatdCommandRunner
 import splice.sessions.peercontrol.SeatdCommandRunner
 import splice.sessions.peercontrol.SeatdExecResult
 import splice.sessions.peercontrol.SeatdPeerBridge
-import splice.sessions.peercontrol.ShareTailnetSends
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.TailnetPeerRows
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
@@ -63,7 +63,7 @@ class PeerRetirementRaceTest {
             override fun list(): SessionListing = SessionListing(read())
         }
         val parts = PeerParts(store, registry, null, PeerServiceSource { PeerServices() }, LogSink {}, seatd = seatd)
-        val rows = TailnetPeerRows(parts, ShareTailnetSends(parts))
+        val rows = TailnetPeerRows(parts, LocalPeerSends(parts))
         val manage = PeerManagementRoutes(parts, PeerSendRate(), PeerLimits(store), rows)
         application {
             routing {

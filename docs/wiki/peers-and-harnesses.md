@@ -272,7 +272,7 @@ splice peer revoke gary                            # stop it; add --purge to del
 | Name | 2 to 32 characters: a lowercase letter, then lowercase letters, digits or `-` |
 | Reserved names | `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice`, `splice-console`, plus any you list in `[daemon] reserved_peer_names` |
 | Peers per user | No cap on peers you register; at most 64 Codex threads are peers at once |
-| Send scope (`--send-to`) | `*` (the default), or names, seat names and session ids of 1 to 128 of `A-Z a-z 0-9 _ -`, each optionally `@<machine>` for [another machine](#peers-on-other-machines) |
+| Send scope (`--send-to`) | `*` (the default), or names, seat names and session ids of 1 to 128 of `A-Z a-z 0-9 _ -` |
 | Text size | At most 32,768 bytes |
 | Send rate | A burst of 20, then 60 a minute; `splice peer limit <name> <per-minute> <burst>` sets 1–600 and 1–100, and `splice peer limit <name> --default` restores the default |
 | `--id` | A letter or digit, then up to 127 of letters, digits and `._:-`; makes a send safe to repeat |
@@ -289,23 +289,11 @@ Register options: `--cwd DIR` (the working directory the registry record shows; 
 
 ### Peers on other machines
 
-Share mode is removed. A machine on this build no longer answers peers from another machine, and peers between machines
-are not carried in this build. The sending side below is answered only by a machine on an older build that still shares.
-
-A session can address a session or peer on such a machine over Tailscale as `<peer>@<machine>`, the machine being its
-Tailscale (MagicDNS) name:
-
-```bash
-splice peer send --as gary walk-a@build-box "is the build green?"   # arrives as gary@laptop
-splice peer send walk-a@build-box "is the build green?"             # from a shell: arrives as shell@laptop
-splice peer list --machine build-box                                # names, seats and transports only
-```
-
-| Rule | Value |
-| --- | --- |
-| Scope | A peer's `sendTo` must hold `*` or the whole `<peer>@<machine>` |
-| Rate and size | As a local send: 32,768 bytes; 20 at once, then 60 a minute per `<from>@<machine>` on the receiving side |
-| Replies | A reply cannot come back: this machine no longer takes messages from another |
+Share mode carried messages between machines and is removed, so this build reaches no session on another machine.
+`<peer>@<machine>` is still read: a target naming this machine (by its host name or `localhost`) is an ordinary local
+send, and a send to any other machine is answered `unavailable` (503) with nothing sent:
+`<machine> takes no peer messages from this machine: share mode carried them between machines and is removed`.
+`splice peer list --machine` is gone.
 
 The details are in [Message a session on another machine](../peers.md#message-a-session-on-another-machine).
 

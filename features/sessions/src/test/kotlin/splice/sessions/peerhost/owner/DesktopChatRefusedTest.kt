@@ -26,7 +26,7 @@ import splice.sessions.peercontrol.PeerSendRoute
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
 import splice.sessions.peercontrol.RunningHelper
-import splice.sessions.peercontrol.ShareTailnetSends
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
@@ -83,7 +83,7 @@ class DesktopChatRefusedTest {
         val parts = PeerParts(store, registry, null, PeerServiceSource { PeerServices(helpers) }, LogSink {})
         val env = mapOf("XDG_CONFIG_HOME" to dir.resolve("config").toString())
         val discovery = DesktopProjectChatDiscovery(EnvReader(env::get), LogSink {})
-        val sending = PeerSendRoute(parts, PeerSendRate(), PeerLimits(store), ShareTailnetSends(parts), discovery)
+        val sending = PeerSendRoute(parts, PeerSendRate(), PeerLimits(store), LocalPeerSends(parts), discovery)
         application {
             routing {
                 post("/api/peers/self/send") { sending.send(call, checkNotNull(store.principal("Bearer $key"))) }

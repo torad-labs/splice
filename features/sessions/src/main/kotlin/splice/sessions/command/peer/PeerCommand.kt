@@ -3,7 +3,8 @@
 // management verbs present the management key, and the `--as` verbs present the peer's own key from its file.
 //
 // Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): `send <peer>@<machine>` from a shell with no
-// peer bound and no `--as`, and `list --machine <machine>`, go to that machine's share listener (PeerTailnetVerbs).
+// peer bound and no `--as` went to that machine's share listener, and `list --machine <machine>` read it. Share mode
+// is removed (Jan 2, 2027): the send is answered here as unavailable (PeerMachineVerbs), and the flag is gone.
 //
 // Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): from such a shell, `send <name>` asks the daemon
 // where the plain name is (`POST /api/peers/locate`); a session on another machine is sent to straight, as above.
@@ -34,9 +35,6 @@ import java.nio.file.Path
 private const val UPDATE_WORDS = 4
 private const val PURGE_SWITCH = "--purge"
 
-// The flag that points `splice peer list` at another machine of the tailnet by its Tailscale name.
-private const val MACHINE_FLAG = "--machine"
-
 /** `splice peer <verb>`. [out] is stdout, [err] stderr, so `--json | jq` never reads a refusal. */
 internal class PeerCommand(
     private val out: TerminalOutput,
@@ -44,7 +42,7 @@ internal class PeerCommand(
     private val env: EnvReader,
     private val stdin: PeerStdin,
     private val terminal: StreamTerminal,
-    private val tailnet: PeerTailnetVerbs = PeerTailnetVerbs(env, out, err),
+    private val machines: PeerMachineVerbs = PeerMachineVerbs(err),
 ) {
     private val call = PeerCall(env, err)
     private val ask = ControlAsk(call, out)
@@ -114,10 +112,8 @@ internal class PeerCommand(
     }
 
     private suspend fun list(args: List<String>): Int? {
-        val parsed = VerbArgsParser(setOf(MACHINE_FLAG), setOf(JSON_SWITCH)).parse(args)?.takeIf { it.words.isEmpty() }
+        val parsed = VerbArgsParser(emptySet(), setOf(JSON_SWITCH)).parse(args)?.takeIf { it.words.isEmpty() }
             ?: return null
-        // Another machine's sessions, read from its share listener: no key here is presented there.
-        parsed.values[MACHINE_FLAG]?.let { return tailnet.list(it, JSON_SWITCH in parsed.switches) }
         // The peers are printed a line each as they are read, which leaves the call no line of its own to print.
         return ask.managed(ControlRequest("GET", "/api/peers"), JSON_SWITCH in parsed.switches) { reply ->
             PeerLines(out).peers(reply)
@@ -197,12 +193,12 @@ internal class PeerCommand(
 
     /** `send --as <name> [--id ID] [--pid P [--proc-start S]] <to> <text|->`: an id makes the send idempotent, and a
      *  pid pins it to the process its target was resolved to. A `<peer>@<machine>` target from a caller with no peer
-     *  bound and no `--as` goes straight to that machine, as from `shell@<this machine>`. */
+     *  bound and no `--as` is answered as unavailable: nothing carries it to that machine. */
     private suspend fun send(args: List<String>): Int? {
         val parsed = VerbArgsParser(PeerSendFlags.VALUED, setOf(JSON_SWITCH)).parse(args)
         val words = parsed?.words?.takeIf { it.size == 2 && PeerSendFlags.valid(parsed.values) } ?: return null
         val text = if (words[1] == "-") stdin.read() else words[1]
-        straight(words[0], text, parsed)?.let { return it }
+        straight(words[0], parsed)?.let { return it }
         val key = call.peerKey(parsed.values["--as"]) ?: return VerbExit.REFUSED
         val body = PeerSendFlags.body(words[0], text, parsed.values)
         val answer = call.call(ControlRequest("POST", "/api/peers/self/send", body), key)
@@ -211,35 +207,31 @@ internal class PeerCommand(
         return ask.finish(answer, json) { JsonScalars.str(it, "msgId") }
     }
 
-    /** A send with no `--as` to [to] on another machine, from a caller with no peer bound: sent there straight, and its
-     *  exit code. Null when the daemon sends it instead: under `--as`, to a local target, or from a bound peer, which
-     *  sends as itself. */
-    private suspend fun straight(to: String, text: String, parsed: VerbArgs): Int? =
-        if ("--as" in parsed.values) {
-            null
-        } else {
-            straight(to, text, parsed.values, JSON_SWITCH in parsed.switches)
-        }
+    /** A send with no `--as` to [to] on another machine, from a caller with no peer bound: answered as unavailable,
+     *  and its exit code. Null when the daemon sends it instead: under `--as`, to a local target, or from a bound
+     *  peer, which sends as itself. */
+    private suspend fun straight(to: String, parsed: VerbArgs): Int? =
+        if ("--as" in parsed.values) null else straight(to)
 
-    private suspend fun straight(to: String, text: String, flags: Map<String, String>, json: Boolean): Int? =
-        when (val destination = tailnet.destination(to)) {
+    private suspend fun straight(to: String): Int? =
+        when (val destination = machines.destination(to)) {
             is PeerDestination.Machine -> if (call.bound()) {
                 null
             } else {
-                tailnet.send(destination, text, flags, json)
+                machines.unreached(destination)
             }
             is PeerDestination.Malformed -> {
                 err.line("splice peer: ${destination.reason}")
                 VerbExit.BAD_USAGE
             }
-            is PeerDestination.Here -> if (call.bound()) null else located(destination.target, text, flags, json)
+            is PeerDestination.Here -> if (call.bound()) null else located(destination.target)
         }
 
     /** A plain [to] from a caller with no peer bound: the daemon says where it is. A session on another of the
-     *  owner's machines is sent to straight, as from this machine's shell; several, or none, are the daemon's refusal
-     *  and its exit code. Null when a session here has the name, or the daemon cannot be asked with the management
-     *  key, and the send goes on as it always did. */
-    private suspend fun located(to: String, text: String, flags: Map<String, String>, json: Boolean): Int? {
+     *  owner's machines is answered as unavailable; several, or none, are the daemon's refusal and its exit code.
+     *  Null when a session here has the name, or the daemon cannot be asked with the management key, and the send
+     *  goes on as it always did. */
+    private suspend fun located(to: String): Int? {
         val key = LocalDaemon(env, err).key() ?: return null
         val asked = ControlRequest("POST", "/api/peers/locate", buildJsonObject { put("to", to) })
         return when (val answer = call.call(asked, key)) {
@@ -250,8 +242,7 @@ internal class PeerCommand(
                 if (peer == null || machine == null) {
                     null
                 } else {
-                    val wire = JsonScalars.str(answer.body, "to") ?: peer
-                    tailnet.send(PeerDestination.Machine(peer, machine, wire), text, flags, json)
+                    machines.unreached(PeerDestination.Machine(peer, machine))
                 }
             }
         }

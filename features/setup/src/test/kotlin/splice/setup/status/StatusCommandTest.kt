@@ -1,5 +1,6 @@
 package splice.setup.status
 
+import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -27,10 +28,38 @@ import splice.lifecycle.CapturedStdout
 import splice.setup.TestHost
 import splice.setup.auth.CliSignIn
 import splice.upstream.transport.LocalHttp
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class StatusCommandTest {
+
+    @Test
+    fun `status reports switched off settings even when health arrives after the liveness window`(@TempDir home: Path) {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = CompletableFuture.delayedExecutor(750, TimeUnit.MILLISECONDS)
+        server.createContext("/health") { exchange ->
+            val finding = """{"part":"provider studio","reason":"invalid context_window"}"""
+            val bytes = """{"ok":true,"version":"$GATEWAY_VERSION","switchedOff":[$finding]}""".toByteArray()
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        val config = home.resolve("splice.toml")
+        Files.writeString(config, "[daemon]\ncontrol_port = ${server.address.port}\n")
+        val env = EnvReader { if (it == "SPLICE_CONFIG") config.toString() else null }
+        server.start()
+        try {
+            val out = UserHome.within(home) {
+                CapturedStdout.of { StatusCommand(TestHost.out, TestHost.err, TestHost.jar).status(env) }
+            }
+            assertTrue(out.contains("invalid context_window"), out)
+            assertTrue(out.contains("daemon running on ${server.address.port}"), out)
+        } finally {
+            server.stop(0)
+        }
+    }
 
     // Nov 30, 2026: these three read credential and link presence through CliSignIn, which setup and add use; status
     // no longer judges what is served from them (the gateway says), so they moved off StatusCommand with its

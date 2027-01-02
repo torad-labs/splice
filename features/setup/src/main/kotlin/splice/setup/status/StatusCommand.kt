@@ -45,7 +45,7 @@ internal class StatusCommand(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
     jar: RunningJar,
-    private val healthProbe: StatusHealthProbe = StatusHealthProbe(DaemonProbe::healthProbe),
+    private val healthProbe: StatusHealthProbe = StatusHealthProbe(DaemonProbe::statusHealth),
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     private val localRuntimes: LocalRuntimeReach = LocalRuntimeReach(),
     private val gateway: GatewaySource = LoopbackGateway(),

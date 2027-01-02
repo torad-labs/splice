@@ -4,9 +4,9 @@ package splice.daemonclient
 
 import splice.core.util.HandledFailures
 import splice.core.wire.ProbeHttpReply
+import splice.daemonclient.http.DaemonConnection
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URI
 
 /** One control-plane answer: the status line and the body that came with it. */
 public data class ControlReply(override val status: Int, override val body: String) : ProbeHttpReply
@@ -36,7 +36,7 @@ public object ControlPlaneClient {
         url: String,
         method: String,
         bearer: String?,
-        readTimeoutMs: Int = STATUS_TIMEOUT_MS,
+        readTimeoutMs: Int = DaemonConnection.STATUS_TIMEOUT_MS,
     ): Int? = asked(url, method, bearer, readTimeoutMs) { it.responseCode }
 
     /** V4-175: status AND body, for the calls whose ANSWER IS A SENTENCE. The control plane writes
@@ -48,7 +48,7 @@ public object ControlPlaneClient {
         url: String,
         method: String,
         bearer: String?,
-        readTimeoutMs: Int = STATUS_TIMEOUT_MS,
+        readTimeoutMs: Int = DaemonConnection.STATUS_TIMEOUT_MS,
     ): ControlReply? = asked(url, method, bearer, readTimeoutMs, ::reply)
 
     /** What to read from a connection that answered. */
@@ -59,12 +59,8 @@ public object ControlPlaneClient {
     /** One request with no body, as [answer] reads it; null when it never connected. */
     private fun <T> asked(url: String, method: String, bearer: String?, readTimeoutMs: Int, answer: Answer<T>): T? {
         val read = Unanswered.read {
-            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            val connection = DaemonConnection.open(url, readTimeoutMs, method, bearer)
             try {
-                connection.requestMethod = method
-                bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
-                connection.connectTimeout = PROBE_TIMEOUT_MS
-                connection.readTimeout = readTimeoutMs
                 answer(connection)
             } finally {
                 connection.disconnect()
@@ -115,14 +111,10 @@ public object ControlPlaneClient {
 
     private fun sendBody(request: BodyRequest): PostReading {
         val body = request.json.encodeToByteArray()
-        val connection = URI(request.url).toURL().openConnection() as HttpURLConnection
+        val connection = DaemonConnection.open(request.url, request.readTimeoutMs, request.method, request.bearer)
         try {
-            connection.requestMethod = request.method
-            connection.setRequestProperty("Authorization", "Bearer ${request.bearer}")
             connection.setRequestProperty("Content-Type", "application/json")
             request.extraHeaders.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-            connection.connectTimeout = PROBE_TIMEOUT_MS
-            connection.readTimeout = request.readTimeoutMs
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(body.size)
             val connected = try {
@@ -149,9 +141,4 @@ public object ControlPlaneClient {
      *  read from it, and a caller picks the sentence to print from it. Two spellings of
      *  "2xx" in two files is one rename away from a refusal being reported as a success. */
     public val OK_RANGE: IntRange = HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_MULT_CHOICE
-
-    private const val PROBE_TIMEOUT_MS = 400
-
-    // The shutdown POST answers 202 BEFORE tearing down, so its answer comes within this even under load.
-    private const val STATUS_TIMEOUT_MS = 3_000
 }

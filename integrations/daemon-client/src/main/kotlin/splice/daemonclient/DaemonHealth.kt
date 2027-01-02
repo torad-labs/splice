@@ -4,6 +4,7 @@ package splice.daemonclient
 
 import splice.core.GATEWAY_VERSION
 import splice.core.util.HandledFailures
+import splice.daemonclient.http.DaemonConnection
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetSocketAddress
@@ -25,7 +26,7 @@ public class DaemonHealth {
      *  False ONLY on an explicit refusal (ConnectException), i.e. the listener is actually gone. */
     public fun controlPortBound(port: Int): Boolean =
         try {
-            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), PROBE_TIMEOUT_MS) }
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), DaemonConnection.LIVENESS_TIMEOUT_MS) }
             true
         } catch (failure: ConnectException) {
             HandledFailures.record("daemonClient.health.portRefused", failure)
@@ -67,5 +68,3 @@ public class DaemonHealth {
 
 /** custom-provider (cp-ready): see [DaemonHealth.waitForBoundDaemon]. */
 public enum class BoundDaemon { Up, OtherVersion, Starting, Free }
-
-private const val PROBE_TIMEOUT_MS = 400

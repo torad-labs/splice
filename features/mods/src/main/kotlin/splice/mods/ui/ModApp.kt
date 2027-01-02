@@ -76,7 +76,9 @@ public class ModApp(private val mod: ModSurface) {
     }
 
     public suspend fun request(event: String, payload: JsonObject, static: Boolean = false): JsonElement {
-        if (!static && event !in mod.events) refuse("no handler for $event")
+        if (!static && event !in mod.events) {
+            refuse("no handler for $event, or none it was granted; see splice mod list")
+        }
         return mod.request(event, payload)
     }
 

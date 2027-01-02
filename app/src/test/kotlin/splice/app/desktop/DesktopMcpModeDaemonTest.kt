@@ -258,7 +258,8 @@ class DesktopMcpModeDaemonTest {
             Files.setPosixFilePermissions(trust, PosixFilePermissions.fromString("rw-------"))
             Files.writeString(
                 Files.createDirectory(mod.resolve(".splice-mod")).resolve("mod.json"),
-                """{"name":"harbor","version":"1.0.0","description":"Harbor","tools":["dock"]}""",
+                """{"name":"harbor","version":"1.0.0","description":"Harbor","tools":["dock"],
+                    "capabilities":["answer-tools"]}""",
             )
             val tools = Files.createDirectory(mod.resolve("tools"))
             Files.writeString(tools.resolve("dock.json"), """{"type":"object"}""")

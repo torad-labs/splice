@@ -14,6 +14,7 @@ import splice.mods.ModFolderCheck
 import splice.mods.ModNames
 import splice.mods.ModRuntimeStatus
 import splice.mods.PendingMods
+import splice.mods.grant.ModGrants
 import splice.mods.sessions.InstalledModNames
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
@@ -54,6 +55,8 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
     init {
         reloadFromDisk()
     }
+
+    internal val grants = ModGrants(directory, records.values.map { InstalledMod(it, installed) })
 
     public fun all(): List<InstalledMod> {
         refreshIfUnreadable()
@@ -97,7 +100,7 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
             } else {
                 save(mod)
             }
-            return mod
+            return mod.also(grants::accept)
         }
         return withStage { staged ->
             val root = staged.unpack(source)
@@ -105,7 +108,7 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
             val mod = InstalledMod(ModRecord(manifest, source.toString(), bunPath = input.bunPath), installed)
             hashes.record(root, staged.hash, mod.source)
             staged.publish(mod, root) { save(mod) }
-            mod
+            mod.also(grants::accept)
         }
     }
 
@@ -127,6 +130,15 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
         } else {
             save(mod)
         }
+        if (requested.accept) grants.accept(mod)
+        return mod
+    }
+
+    /** Grants the mod called [name] [capabilities]: an installed one, or one a mods folder holds. */
+    @Synchronized
+    public fun grant(name: String, capabilities: Set<String>): InstalledMod {
+        val mod = folders[name] ?: requireMod(name)
+        grants.grant(mod, capabilities)
         return mod
     }
 
@@ -138,6 +150,7 @@ public class InstalledMods(paths: StatePaths) : InstalledModNames {
         } else {
             withStage { it.publish(mod, payload = null) { persist(records - name) } }
         }
+        grants.forget(mod)
         return mod
     }
 

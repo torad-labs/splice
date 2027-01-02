@@ -357,7 +357,8 @@ class ProjectToolCallTest {
     private fun toolkit(says: String, folder: Path = project) {
         val files = mapOf(
             ".splice-mod/mod.json" to
-                """{"name":"toolkit","version":"1.0.0","description":"Pings","surfaces":["mcp"],"tools":["ping"]}""",
+                """{"name":"toolkit","version":"1.0.0","description":"Pings","surfaces":["mcp"],"tools":["ping"],
+                    "capabilities":["answer-tools"]}""",
             "hooks/hooks.json" to """{"modules":["./register.ts"]}""",
             "tools/ping.json" to """{"type":"object"}""",
             "tools/ping.md" to "Ping",

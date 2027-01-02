@@ -159,6 +159,11 @@ public class ModRunner(
         next.job.start()
     }
 
+    @Synchronized
+    override fun granted(name: String) {
+        roster[name]?.regrant()
+    }
+
     internal fun supervisor(mod: InstalledMod, prior: ModSupervisor?): ModSupervisor {
         val active = checkNotNull(run)
         val replacing = mod.generation != null && prior?.mod?.generation != null
@@ -194,7 +199,7 @@ public class ModRunner(
         ModLeftCopies(source.generations, active.setup.records, log).clear(scope, recoveredSessions)
         run = active
         installed.runtime = this
-        installed.rosterWarning?.let { log("[mods] $it\n") }
+        listOfNotNull(installed.rosterWarning, installed.grants.unreadable).forEach { log("[mods] $it\n") }
         installed.all().filter { it.enabled }.forEach { changed(it.name) }
         folders.start(scope)
         projectFolders?.start(scope)

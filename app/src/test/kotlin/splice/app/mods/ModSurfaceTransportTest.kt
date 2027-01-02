@@ -285,6 +285,7 @@ class ModSurfaceTransportTest {
             source.resolve(".splice-mod/mod.json"),
             """
             {"name":"board","version":"1.0.0","description":"Task board","tools":["finish"],
+             "capabilities":["watch-sessions","watch-turns","answer-tools","add-rows","draw-ui","run-commands"],
              "views":[{"name":"Card","uri":"ui://board/card","file":"card.html"}],
              "commands":[{"name":"echo","description":"Echo text."}]}
             """.trimIndent(),

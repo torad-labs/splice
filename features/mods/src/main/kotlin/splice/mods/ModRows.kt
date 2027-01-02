@@ -4,9 +4,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.mods.grant.ModWall
 import splice.mods.handover.MOD_HANDOVER_DROPPED
 import splice.mods.install.BUN_NOT_FOUND
 import splice.mods.install.InstalledMod
@@ -14,6 +16,7 @@ import splice.mods.install.InstalledMods
 import java.nio.file.Path
 
 internal const val MOD_RUNTIME_STATE_FIELD: String = "state"
+internal const val MOD_MISSING_FIELD: String = "missing"
 
 /** The catalog carries the declaration unmodified, alongside current process state. */
 public class ModRows(private val mods: InstalledMods) {
@@ -50,6 +53,23 @@ public class ModRows(private val mods: InstalledMods) {
             runtime.pid?.let { put("pid", it) }
             if (mod.linked) put("linkNotice", "Linked files are not hash-checked.")
             putDiagnostics(this, runtime)
+            putGrants(this, mod, runtime)
+        }
+    }
+
+    /** What the mod was granted, and each capability it uses and lacks, with how to grant it. */
+    private fun putGrants(out: JsonObjectBuilder, mod: InstalledMod, runtime: ModRuntime) = with(out) {
+        val granted = mods.grants.of(mod)
+        putJsonArray("granted") { granted.sorted().forEach { add(it) } }
+        putJsonArray(MOD_MISSING_FIELD) {
+            ModWall(granted).missing(mod.name, runtime.loaded?.uses.orEmpty()).forEach { offer ->
+                addJsonObject {
+                    put("capability", offer.capability)
+                    putJsonArray("uses") { offer.uses.forEach { add(it) } }
+                    put("text", offer.text)
+                    put("command", offer.command)
+                }
+            }
         }
     }
 

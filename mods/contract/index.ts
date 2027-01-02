@@ -90,8 +90,8 @@ export interface ModManifest {
   /** The apps the mod adds rows, pages or views to, by name, e.g. ["console", "desktop"]. Absent:
    *  every app that shows Splice's sessions. */
   readonly surfaces?: readonly string[];
-  /** What the mod says it does, shown to the person at install. Not a wall: Splice serves a mod the
-   *  events it registers for whatever this list says. */
+  /** What the mod uses, shown to the person at install, which is their yes to it. Splice withholds what a mod uses
+   *  and was not granted, keeps the rest of it running and offers the grant (`ModCatalogEntry.missing`). */
   readonly capabilities?: readonly Capability[];
   /** Tools, each a name or an object (`ToolDeclaration`). A name is `[a-z][a-z0-9_]*` with no `__`, read the way a mode's tools are read: the
    *  model is offered `mcp__<mod>__<tool>`, at most 64 characters in all. Each has `tools/<name>.json` (input schema) and `tools/<name>.md` (description),
@@ -157,6 +157,20 @@ export interface ModCatalogEntry extends ModManifest, ExtensionFields {
   readonly runtime: "ts";
   readonly enabled: boolean;
   readonly state: "starting" | "running" | "restarting" | "stuck" | "failed" | "disabled";
+  /** The capabilities a person granted it, by installing it or since. */
+  readonly granted: readonly Capability[];
+  /** What the running mod uses and was not granted. Splice withholds it until a person runs `command`. */
+  readonly missing: readonly MissingCapability[];
+}
+
+export interface MissingCapability {
+  readonly capability: Capability;
+  /** The events, tools and settings that need it. */
+  readonly uses: readonly string[];
+  /** One sentence or two that say what is withheld. */
+  readonly text: string;
+  /** The command that grants it. */
+  readonly command: string;
 }
 
 /**
@@ -189,7 +203,7 @@ export interface CapabilityCatalogEntry extends ExtensionFields {
     | { readonly kind: "builtin"; readonly name: string };
 }
 
-/** What a mod may say it does, each shown to the person at install as one line. */
+/** What a mod may be granted. mods/README.md says what needs which. */
 export type Capability =
   | "watch-sessions" // reads session.start / session.end
   | "change-launch" // changes a process's environment, arguments or MCP configuration

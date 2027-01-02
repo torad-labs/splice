@@ -58,6 +58,7 @@ public class DoctorCommand(
 
     private val doctorRuntime = DoctorRuntime()
     private val commandProviders = DoctorCommandProviders()
+    private val mods = DoctorModChecks()
     private val auth = DoctorAuth(output)
     private val accountText = AccountPoolText()
     private val settings = DaemonSettings(errors)
@@ -278,7 +279,9 @@ public class DoctorCommand(
             // JW-05: what actually HAPPENED — every section above reads configuration and presence;
             // this one reads the runtime instruments (health counters + perf outcome tail).
             "runtime" to guarded { doctorRuntime.runtimeChecks(snapshot, envReader, reads, topology) },
-        ).filterNot { (title, checks) -> title == TOOLS_SECTION && checks.isEmpty() }
+            // Left out with nothing to say, as the tools are: most machines run no mod that lacks a capability.
+            MODS_SECTION to guarded { mods.checks(snapshot, reads, port, envReader) },
+        ).filterNot { (title, checks) -> title in setOf(TOOLS_SECTION, MODS_SECTION) && checks.isEmpty() }
         val lineup = (snapshot.gateway as? GatewayRead.Read)?.lineup
         val claude = (heads as? DaemonRead.Answered)?.value.orEmpty()
         return DoctorRun(topology, sections, read, claude, GatewayReadiness(topology, lineup).state)

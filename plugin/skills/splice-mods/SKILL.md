@@ -32,7 +32,8 @@ in a user's home. Choose where the extension belongs **before** running any code
 Both places have the same powers: tools, `ui://` views, rows, pages and commands, turn and
 session hooks, archive routes and lifecycle hooks, and MCP server records. Everything runs as the
 operator, unsandboxed: the JAR inside the daemon, a TypeScript mod in its own Bun process, a
-server record under the MCP hub. Manifest capabilities are disclosure, not a sandbox. Only
+server record under the MCP hub. Manifest capabilities decide what Splice
+hands a TypeScript mod; they are not a sandbox. Only
 publish code the operator would run themselves.
 
 **Trust is the gate for a project.** Claude Code's folder trust (`hasTrustDialogAccepted` for

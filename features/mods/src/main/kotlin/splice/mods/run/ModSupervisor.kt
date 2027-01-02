@@ -103,11 +103,20 @@ internal class ModSupervisor(
         if (loaded == null) {
             hub.bind(ModListener(mod.name, intake), ModHandoverEvents.names)
         } else {
-            val observers = (loaded.observing ?: loaded.events).intersect(ModHandoverEvents.names + TAGGED_REQUEST)
+            val wall = setup.catalog.wall(mod)
+            val watched = (loaded.observing ?: loaded.events).intersect(ModHandoverEvents.names + TAGGED_REQUEST)
+            val observers = wall.watched(watched)
             intake.loaded(observers)
             hub.bind(ModListener(mod.name, intake), observers)
-            intake.requests.ready(loaded)
+            intake.requests.ready(wall.answered(loaded))
         }
+    }
+
+    /** The mod was granted a capability: what it opens reaches the process that runs now. */
+    @Synchronized
+    fun regrant() {
+        if (retiring || shutdown.isCompleted) return
+        if (published && prepared != null) arm()
     }
 
     @Synchronized
@@ -147,11 +156,14 @@ internal class ModSupervisor(
     @Synchronized
     override fun ready(process: ModProcess, loaded: ModLoad.Ready) {
         if (shutdown.isCompleted || retiring) return
+        val wall = setup.catalog.wall(mod)
+        val uses = wall.uses(loaded, mod.manifest)
         current = ModRuntime(
             ModRuntimeState.RUNNING,
             pid = process.pid,
-            loaded = ModLoadFacts(loaded.notice, loaded.events, loaded.refused, loaded.declared, loaded.version),
+            loaded = ModLoadFacts(loaded.notice, loaded.events, loaded.refused, loaded.declared, loaded.version, uses),
         )
+        wall.missing(mod.name, uses).forEach { output.log.write(it.line()) }
         prepared = loaded
         if (published) arm()
         settled.complete(Unit)

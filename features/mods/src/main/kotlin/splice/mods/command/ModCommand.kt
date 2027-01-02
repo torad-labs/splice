@@ -1,7 +1,9 @@
 package splice.mods.command
 
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -20,8 +22,10 @@ import java.nio.file.Path
 public const val MOD_CATALOG_PATH: String = "/api/mods"
 
 public const val MOD_USAGE: String =
-    "install <folder|tarball> [--link] | list | remove <name> | enable <name> [--accept] | disable <name> | " +
-        "tags <name> <pid> (on <session> <episode> <task> <phase> <role> | off)"
+    "install <folder|tarball> [--link] | list | remove <name> | enable <name> [--accept] [--grant <capability>] | " +
+        "disable <name> | tags <name> <pid> (on <session> <episode> <task> <phase> <role> | off)"
+
+private const val GRANT_FLAG = "--grant"
 
 public class ModCommand(
     private val env: EnvReader,
@@ -113,15 +117,27 @@ public class ModCommand(
     }
 
     private fun switch(args: List<String>, enabled: Boolean): Int? {
-        val name = target(args, "--accept".takeIf { enabled })?.takeIf(ModNames::isModName) ?: return null
-        val accept = "--accept" in args
+        val grants = if (enabled) granted(args) else emptyList()
+        val rest = args.filterIndexed { at, word -> word != GRANT_FLAG && args.getOrNull(at - 1) != GRANT_FLAG }
+        // A project's mod goes by the daemon's name for it, which may end in the folder's.
+        val named = target(rest, "--accept".takeIf { enabled })
+            ?.takeIf { if (grants.isNullOrEmpty()) ModNames.isModName(it) else ModNames.isListedName(it) }
+        if (grants == null || named == null) return null
+        val accept = "--accept" in rest
         val body = buildJsonObject {
             put("enabled", enabled)
             if (accept) put("accept", true)
+            if (grants.isNotEmpty()) putJsonArray("grant") { grants.forEach { add(it) } }
         }
-        return ask.managed(ControlRequest("PUT", "$MOD_CATALOG_PATH/$name", body)) {
-            lines.switch(it, enabled, accept)
+        return ask.managed(ControlRequest("PUT", "$MOD_CATALOG_PATH/$named", body)) {
+            lines.switch(it, enabled, accept, grants)
         }
+    }
+
+    /** The capability after each --grant; null when one names none. */
+    private fun granted(args: List<String>): List<String>? {
+        val named = args.indices.filter { args[it] == GRANT_FLAG }.map { args.getOrElse(it + 1) { GRANT_FLAG } }
+        return named.takeIf { it.none { word -> word.startsWith('-') } }
     }
 
     private fun target(args: List<String>, flag: String?): String? {

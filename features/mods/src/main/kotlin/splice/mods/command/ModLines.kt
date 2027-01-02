@@ -3,6 +3,7 @@ package splice.mods.command
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
+import splice.mods.MOD_MISSING_FIELD
 import splice.mods.MOD_RUNTIME_STATE_FIELD
 import splice.mods.handover.MOD_HANDOVER_DROPPED
 import splice.mods.install.BUN_NOT_FOUND
@@ -66,8 +67,15 @@ internal class ModLines {
         }
     }
 
-    public fun switch(row: JsonObject, enabled: Boolean, accept: Boolean): String = buildString {
+    /** [granted] are the capabilities this command granted. */
+    public fun switch(
+        row: JsonObject,
+        enabled: Boolean,
+        accept: Boolean,
+        granted: List<String> = emptyList(),
+    ): String = buildString {
         val name = name(row)
+        granted.forEach { appendLine("Granted $name the capability $it.") }
         if (!enabled) {
             append("Disabled $name. It will stop receiving events. To run it again: splice mod enable $name.")
         } else {
@@ -128,7 +136,8 @@ internal class ModLines {
         listOfNotNull(value(row, "notice").takeIf(String::isNotBlank)) +
             listOf("refused", "declaredNotServed").flatMap { key ->
                 (row[key] as? JsonArray).orEmpty().map { text(JsonScalars.strOrEmpty(it)) }
-            }
+            } + (row[MOD_MISSING_FIELD] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                .map { "${value(it, "text")}\n  To grant it: ${value(it, "command")}" }
 
     private fun linked(row: JsonObject): Boolean = value(row, "linked") == "true"
 

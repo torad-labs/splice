@@ -103,9 +103,18 @@ internal class ModsMount(
     }
 
     private suspend fun switch(call: ApplicationCall, mods: InstalledMods) {
-        val mod = mods.switch(call.parameters["name"].orEmpty(), ModRequests.switch(call))
-        mods.runtime.changed(mod.name)
-        mods.runtime.settled(mod.name)
+        val name = call.parameters["name"].orEmpty()
+        val asked = ModRequests.switch(call)
+        // A grant alone to a mod that is on opens what it asked for where it runs; anything else starts it again.
+        val running = asked.grant.isNotEmpty() && !asked.accept && mods.find(name)?.enabled == true
+        val switched = if (running) null else mods.switch(name, asked)
+        val mod = switched?.takeIf { asked.grant.isEmpty() } ?: mods.grant(name, asked.grant)
+        if (running) {
+            mods.runtime.granted(name)
+        } else {
+            mods.runtime.changed(name)
+            mods.runtime.settled(name)
+        }
         answer(call, ModRows(mods).row(mod))
     }
 

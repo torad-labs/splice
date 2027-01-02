@@ -30,7 +30,7 @@ Full TypeScript declarations are bundled beside this file in [contract.ts](contr
 - `version`: semantic version string (e.g. `"0.1.0"`).
 - `description`: shown at install.
 - `author`, `surfaces`: optional metadata.
-- `capabilities`: optional install-time disclosure list (shown to the user, **not** enforced as a permission wall):
+- `capabilities`: what the mod may be handed, shown at install. Declare everything the mod uses: Splice withholds the rest, keeps the mod running and offers the user `splice mod enable <name> --grant <capability>` (the row's `missing`). Session events need `watch-sessions`, turn events `watch-turns`, answered tools `answer-tools`, `sessions.list` `add-rows`, `ui.render` `draw-ui`, `command.run` `run-commands`:
   `watch-sessions`, `change-launch`, `watch-turns`, `change-requests`, `answer-tools`, `add-rows`, `draw-ui`, `run-commands`, `serve-http`, `read-bodies`, `splice-tools`, `use-secrets`.
 - `tools`: tool names, `[a-z][a-z0-9_]*` with no `__`; the model is offered `mcp__<mod>__<tool>`, at most 64 characters. Each needs `tools/<name>.json` and `tools/<name>.md`. An entry may be an object: `{ name, answered_by: "harness" }` is the same as the name; `{ name, answered_by: "splice", shown, flow, timeout_s, on_timeout, keep_warm, progress, worker }` is **checked and listed, not run yet**.
 - `hooks` (by event: `{ timeout_s, on_failure, order, worker }`) and `config` (by setting: `{ type: "string" | "number" | "boolean" | "secret", description, default }`): **checked and listed, not acted on yet**. The types are in [contract.ts](contract.ts).
@@ -148,7 +148,7 @@ Splice registers a Bun resolver/loader plugin (`splice-mod-root`) and places an 
 | `splice mod install <dir\|tarball> [--link]` | Validates manifest/hooks, copies into `<state>/mods/installed/<name>/` and records SHA-256 hashes (or links in place without hashing with `--link`), enables, and starts. |
 | `splice mod list` | Prints version, enabled/disabled, state, why, last handler error, dropped counts, Bun version, and notices. Then lists modes and splice.toml capabilities; every entry has a `Runs as … Declared in …` line. |
 | `splice mod disable <name>` | Stops the mod process; keeps install, store, and logs. |
-| `splice mod enable <name> [--accept]` | Starts the mod. A modified copied mod is refused unless `--accept` re-hashes it. |
+| `splice mod enable <name> [--accept] [--grant <capability>]` | Starts the mod. A modified copied mod is refused unless `--accept` re-hashes it. `--grant` gives a capability the mod lacks, without a restart. Run it only when the user said yes. |
 | `splice mod remove <name>` | Stops and deletes installed copy (leaves linked source folder alone). Keeps store and logs and prints their paths. |
 
 To inspect or manage the bundled `splice-mods` skill offline, use `splice plugin status`, `splice plugin install`, or `splice plugin show splice-mods`.

@@ -85,6 +85,9 @@ internal interface DaemonReads {
 
     /** What `splice claude --json` says of each provider. */
     fun claudeProviders(port: Int, env: EnvReader): DaemonRead<List<JsonObject>>
+
+    /** The catalog of every extension (GET /api/mods). */
+    fun mods(port: Int, env: EnvReader): DaemonRead<List<JsonObject>>
 }
 
 /** The CLI's reads: over loopback, with the management key this shell's state dir holds. */
@@ -130,6 +133,9 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
 
     override fun claudeProviders(port: Int, env: EnvReader): DaemonRead<List<JsonObject>> =
         asked(port, env, CLAUDE_ROUTE, claude::providers)
+
+    override fun mods(port: Int, env: EnvReader): DaemonRead<List<JsonObject>> =
+        asked(port, env, MODS_ROUTE, DoctorModChecks()::read)
 
     private fun <T> asked(port: Int, env: EnvReader, route: String, read: AnswerRead<T>): DaemonRead<T> =
         when (val key = MgmtKeyFile().read(env)) {
@@ -183,6 +189,9 @@ internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads 
 
     override fun claudeProviders(port: Int, env: EnvReader): DaemonRead<List<JsonObject>> =
         answers.claude?.let(ClaudeStateRead()::providers) ?: DaemonRead.Unreachable
+
+    override fun mods(port: Int, env: EnvReader): DaemonRead<List<JsonObject>> =
+        answers.mods?.let(DoctorModChecks()::read) ?: DaemonRead.Unreachable
 }
 
 /** The running model answer and its doctor checks, kept beside both daemon read implementations. */

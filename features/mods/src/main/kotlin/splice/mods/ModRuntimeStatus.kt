@@ -5,6 +5,9 @@ public interface ModRuntimeStatus {
     public val handoverDropped: Long get() = 0
     public fun of(name: String): ModRuntime?
     public fun changed(name: String)
+
+    /** The mod called [name] was granted a capability: it has what that opens without a restart. */
+    public fun granted(name: String) {}
     public suspend fun settled(name: String) {}
 }
 
@@ -32,6 +35,8 @@ public data class ModLoadFacts(
     public val refused: List<String>,
     public val declaredNotServed: List<String>,
     public val bunVersion: String?,
+    /** What the mod uses, by the capability it needs. */
+    public val uses: Map<String, List<String>> = emptyMap(),
 )
 
 public data class ModDiagnostics(

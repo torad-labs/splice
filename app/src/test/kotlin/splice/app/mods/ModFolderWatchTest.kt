@@ -294,6 +294,7 @@ class ModFolderWatchTest {
         Files.writeString(
             folder.resolve(".splice-mod/mod.json"),
             """{"name":"$name","version":"1.0.0","description":"Read an asset.",
+                "capabilities":["watch-sessions","watch-turns","run-commands"],
                 "commands":[{"name":"read","description":"Read."}]}""",
         )
         Files.walk(folder).use { tree ->

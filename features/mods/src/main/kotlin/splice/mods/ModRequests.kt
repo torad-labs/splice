@@ -3,6 +3,7 @@ package splice.mods
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -28,11 +29,27 @@ public object ModRequests {
     }
 
     public suspend fun switch(call: ApplicationCall): ModSwitch {
-        val body = body(call, setOf("enabled", "accept"))
+        val body = body(call, setOf("enabled", "accept", "grant"))
         val enabled = boolean(body, "enabled") ?: throw ModRefusal("say whether to enable or disable the mod")
         val accept = boolean(body, "accept") ?: false
         if (accept && !enabled) throw ModRefusal("accepting changed files requires enabling the mod")
-        return ModSwitch(enabled, accept)
+        return ModSwitch(enabled, accept, grant(body, enabled))
+    }
+
+    private fun grant(body: JsonObject, enabled: Boolean): Set<String> {
+        val value = body["grant"] ?: return emptySet()
+        val asked = (value as? JsonArray)?.map(JsonScalars::strIfString)
+            ?: throw ModRefusal("grant must be a list of capabilities")
+        val unknown = asked - ModNames.capabilities
+        val known = ModNames.capabilities.sorted().joinToString(", ")
+        val fault = when {
+            unknown.isNotEmpty() ->
+                "no capability is called ${unknown.joinToString(", ")}; the capabilities are $known"
+            asked.isNotEmpty() && !enabled -> "granting a capability requires enabling the mod"
+            else -> null
+        }
+        if (fault != null) throw ModRefusal(fault)
+        return asked.toSet()
     }
 
     private val opaque = Regex("[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")

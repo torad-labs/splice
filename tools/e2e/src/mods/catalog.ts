@@ -30,7 +30,7 @@ const SIZES = [{ width: 1440, height: 900 }, { width: 3840, height: 2160 }];
 
 /** What this run expects of each extension it set up: how it runs and where it is declared. */
 const EXPECTED: Record<string, [runtime: string, where: string]> = {
-  "mod:recorder": ["ts", "installed"], "mod:support": ["ts", "installed"],
+  "mod:recorder": ["ts", "installed"], "mod:narrow": ["ts", "installed"], "mod:support": ["ts", "installed"],
   "mod:linked": ["ts", "linked"], "mod:globalts": ["ts", "mods-folder"],
   "mode:pinnote": ["jar", "splice.toml"], "mode:dropnote": ["jar", "mods-folder"],
   "capability:ledger": ["http", "splice.toml"], "capability:brief": ["mcp", "splice.toml"],
@@ -226,12 +226,30 @@ async function consoleWindow(run: ModRun, entries: Entry[], shots: string | unde
       await modal.locator('[data-ext-toggle="mod:support"]').click();
       await modal.locator('[data-ext-card="mod:support"]').evaluate(el => el.scrollIntoView({ block: "start" }));
       await look("card-manifest-fields");
+      await modal.locator('[data-ext-toggle="mod:support"]').click();
+      await modal.locator('[data-ext-toggle="mod:narrow"]').click();
+      await modal.locator('[data-ext-card="mod:narrow"]').evaluate(el => el.scrollIntoView({ block: "start" }));
+      await look("card-grant");
       await context.close();
     }
   } finally {
     await browser.close();
   }
   return report;
+}
+
+/** What the narrow mod lacks is said in the terminal and by the doctor, and the command they give grants it. */
+async function grants(run: ModRun): Promise<void> {
+  const command = "splice mod enable narrow --grant watch-turns";
+  const missing = async () => ((await run.mod("narrow")) as unknown as { missing: { command: string }[] }).missing;
+  assert.deepEqual((await missing()).map(need => need.command), [command]);
+  assert.ok((await run.command("mod", "list")).includes("To grant it: " + command), "splice mod list offers the grant");
+  assert.ok((await run.cli("doctor")).out.includes(command), "splice doctor offers the grant");
+  const { pid } = await run.running("narrow");
+  console.log(await run.command("mod", "enable", "narrow", "--grant", "watch-turns"));
+  assert.deepEqual(await missing(), []);
+  assert.equal((await run.running("narrow")).pid, pid, "the grant reaches the process that runs");
+  assert.ok(!(await run.cli("doctor")).out.includes(command), "splice doctor has nothing left to offer");
 }
 
 async function exercise(artifact: string, shots: string | undefined): Promise<void> {
@@ -246,6 +264,8 @@ async function exercise(artifact: string, shots: string | undefined): Promise<vo
     const { project, global } = furnish(run);
     await run.start();
     await run.install("recorder");
+    // the same module, declaring less than it uses
+    await run.install("narrow", "recorder", { capabilities: ["watch-sessions"] });
     await run.command("mod", "install", SUPPORT);
     await run.running("support");
     await run.command("mod", "install", "--link", makeTs(run, "linked", 1));
@@ -258,6 +278,7 @@ async function exercise(artifact: string, shots: string | undefined): Promise<vo
     const listed = await terminal(run, entries);
     const report = await consoleWindow(run, entries, shots);
     console.log(report.join("\n"));
+    await grants(run);
     if (shots) {
       // what is saved is for showing to others: neither the scratch home's name nor this account's own folder is in it
       const scrub = (text: string) => text.replaceAll("/private" + run.home.root, "<scratch home>")

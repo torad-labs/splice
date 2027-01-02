@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **A mod gets what it was granted.** A mod that uses something its `capabilities` do not cover still loads and the rest
+  of it works. Splice withholds that one thing, says what is missing at install, in `splice mod list`, `splice doctor`
+  and the console, and gives the command that grants it: `splice mod enable <name> --grant <capability>`. Mods already
+  installed keep everything they had and are asked nothing.
 - **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
   written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
   them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod

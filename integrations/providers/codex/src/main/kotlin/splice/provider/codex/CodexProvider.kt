@@ -28,6 +28,7 @@ import splice.provider.codex.speed.CodexSpeed
 import splice.upstream.BuiltTurn
 import splice.upstream.ProviderTuning
 import splice.upstream.RequestRefusal
+import splice.upstream.ResponsesRelay
 import splice.upstream.failure.Replies
 import splice.upstream.transport.UpstreamResponse
 
@@ -105,6 +106,9 @@ public class CodexProvider(
     override fun observeResponseHeaders(meta: TurnMeta, response: UpstreamResponse) {
         meta.upstreamHeaders.capture(CODEX_TURN_STATE_HEADER, response.header(CODEX_TURN_STATE_HEADER))
     }
+
+    /** A request Codex or the ChatGPT app sent the gateway goes on with the headers they wrote for this backend. */
+    override val responsesRelay: ResponsesRelay by lazy { CodexResponsesRelay(catalog) }
 
     /** Keep this route's measured negotiation and warmup surface out of ordinary Responses heads. */
     protected override val webSocketPolicy: ResponsesWebSocketPolicy = ResponsesWebSocketPolicy(

@@ -76,6 +76,23 @@ model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-lun
 
 On an older configuration, `splice check-config` warns about head-only tier settings; `splice check-config --fix` offers to move them to the provider. See the [configuration reference](configuration-reference.md#door-launch-profiles-local-harnesses-and-lan-sharing) for door commands and selector aliases, and the [sample topology](../../app/src/main/resources/splice.example.toml) for complete provider definitions.
 
+### Codex and other OpenAI Responses clients
+
+The gateway also answers clients that speak OpenAI Responses, such as Codex, at `/gateway/v1` on the control port,
+with the terminal's key or Claude Desktop's as the bearer token:
+
+- `POST /gateway/v1/responses` sends the request to the provider of the model it names and returns that provider's
+  own answer: its event stream, or the whole response as JSON for a request that asks for no stream. It serves a
+  ChatGPT sign-in and an OpenAI-compatible API provider set up with `dialect = "openai-responses"`. A model of any
+  other provider, xAI and Muse included, is refused by name.
+- An error from the provider comes back with the provider's own status and error body. The exceptions are a 401 and
+  a 403, which are about the login Splice holds and are told in Splice's words.
+- `GET /gateway/v1/models?client_version=<version>` returns those models in the list shape Codex reads, and hides the
+  models Codex ships with, so its picker shows the gateway's.
+
+Splice does not set Codex up to use these routes yet. A request on them counts against the provider's plan and shows
+on Activity like any other.
+
 ### Which models a provider lists: latest, all, none
 
 A signed-in provider can offer dozens of models, most of them older versions of the same few. Each provider in the door has a **serving mode** that decides which of its models the lists show. A provider you haven't set is in `latest` mode, whatever kind it is: a subscription sign-in, a Claude login, an API key, a command or a local runtime, and Antigravity in Claude Desktop.

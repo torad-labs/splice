@@ -33,6 +33,9 @@ public class UpstreamResponse(
 
     public fun header(name: String): String? = resp.headers[name]
 
+    /** The names of the headers this reply carries, for a reader that hands some of them on as they came. */
+    public fun headerNames(): Set<String> = resp.headers.names()
+
     /** Observe this response with its actual request identity; no auth provider is called again. */
     public fun observeQuota(into: CredentialQuotaReceiver) {
         val headers = resp.call.request.headers.entries().associate { (name, values) -> name to values.last() }

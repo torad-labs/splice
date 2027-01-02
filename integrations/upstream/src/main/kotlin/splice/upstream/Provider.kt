@@ -128,6 +128,10 @@ public interface Provider : ProviderIdentity, RequestPlacements {
      *  name its weights (splice.core.weights.ModelStamp). */
     public val stampsModel: Boolean get() = false
 
+    /** How a Responses request a client sent goes on to this provider's upstream as it came, for a provider whose
+     *  upstream speaks Responses; null for every other, whose turns are built from an Anthropic request. */
+    public val responsesRelay: ResponsesRelay? get() = null
+
     /** How this head reads a failure of its own: its API type's standard reader, this provider's declared deviation
      *  before it, and the foreign-key rule every API type shares before both (failure-handling slice 3). Every
      *  failure a reply, an event or the websocket carries is read once, here, so one head's reading never depends on

@@ -54,9 +54,9 @@ internal class CodexRoutingHeaders {
         UUID.nameUUIDFromBytes("$THREAD_NAMESPACE:$session".toByteArray(Charsets.UTF_8)).toString()
 }
 
-private const val HEADER_SESSION_ID = "session-id"
-private const val HEADER_THREAD_ID = "thread-id"
-private const val HEADER_CLIENT_REQUEST_ID = "x-client-request-id"
+internal const val HEADER_SESSION_ID = "session-id"
+internal const val HEADER_THREAD_ID = "thread-id"
+internal const val HEADER_CLIENT_REQUEST_ID = "x-client-request-id"
 private const val CLIENT_METADATA = "client_metadata"
 private const val THREAD_ID_FIELD = "thread_id"
 private const val THREAD_NAMESPACE = "splice-thread"

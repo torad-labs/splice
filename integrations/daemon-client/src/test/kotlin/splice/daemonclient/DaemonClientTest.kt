@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class DaemonClientTest {
 
@@ -116,16 +117,16 @@ class DaemonClientTest {
     @Test
     fun `daemon probe requires the versioned splice HTTP health contract`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        var body = """{"ok":true,"version":"unrelated-service"}"""
+        val body = AtomicReference("""{"ok":true,"version":"unrelated-service"}""")
         server.createContext("/health") { exchange ->
-            val bytes = body.toByteArray()
+            val bytes = body.get().toByteArray()
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         server.start()
         try {
             assertFalse(DaemonHealth().daemonUp(server.address.port))
-            body = """{"ok":true,"version":"$GATEWAY_VERSION"}"""
+            body.set("""{"ok":true,"version":"$GATEWAY_VERSION"}""")
             assertTrue(DaemonHealth().daemonUp(server.address.port))
         } finally {
             server.stop(0)
@@ -137,15 +138,15 @@ class DaemonClientTest {
     @Test
     fun `the head ports of a list that cannot be read are malformed, and an empty list is none`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        var body = ""
+        val body = AtomicReference("")
         server.createContext("/api/heads") { exchange ->
-            val bytes = body.toByteArray()
+            val bytes = body.get().toByteArray()
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         server.start()
         fun ports(answer: String): Reading<List<Int>> {
-            body = answer
+            body.set(answer)
             return DaemonProbe.headPorts(server.address.port, "synthetic-key")
         }
         try {

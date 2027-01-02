@@ -94,7 +94,7 @@ public data class HeadTrace(override val enabled: Boolean) : TraceSetting
 
 /** V4-230: what a /health probe found, each case its own. The probe read a refused connection, a
  *  timeout and a non-2xx alike as nothing answering, so a daemon too busy to answer inside
- *  [PROBE_TIMEOUT_MS] read "stopped" in doctor; in the console's own doctor, whose request that
+ *  the liveness window read "stopped" in doctor; in the console's own doctor, whose request that
  *  busy daemon was serving, 3 page loads in 6 said so (2026-09-25). */
 public sealed class HealthProbe {
     /** A splice-shaped listener answered, with [view]. */

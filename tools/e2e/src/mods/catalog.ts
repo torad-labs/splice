@@ -124,7 +124,7 @@ const CUT = `[...document.querySelectorAll('.mods-modal *, [data-part="modes"] *
   const style = getComputedStyle(e);
   return (style.overflowX === "hidden" || style.textOverflow === "ellipsis") && e.scrollWidth > e.clientWidth + 1;
 }).map(e => "cut: " + (e.textContent ?? "").trim().slice(0, 60))`;
-const CARDS = `cards => cards.map(el => ({
+const CARDS = `[...document.querySelectorAll(".mods-modal .mod-card")].map(el => ({
   id: el.dataset.extCard || "mode:" + el.dataset.modCard,
   name: (el.querySelector(".mod-name")?.textContent ?? "").trim(),
   state: (el.querySelector(".mod-state")?.textContent ?? "").trim(),
@@ -179,7 +179,7 @@ async function consoleWindow(run: ModRun, entries: Entry[], shots: string | unde
 
       await modal.locator(".mods-expand-all").click();
       await page.waitForTimeout(400);
-      const drawn: Card[] = await modal.locator(".mod-card").evaluateAll(CARDS);
+      const drawn = await page.evaluate<Card[]>(CARDS);
       assert.deepEqual(
         drawn.map(card => [card.id, ...card.facts]).sort(),
         entries.map(e => [e.id, e.runs, e.declared.text]).sort(),

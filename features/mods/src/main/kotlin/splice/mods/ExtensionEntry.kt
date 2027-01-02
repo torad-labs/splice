@@ -9,20 +9,20 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 /** The entry's name for itself among every kind: `<extension>:<name>`. Two kinds may share a name. */
-public const val EXTENSION_ID_FIELD: String = "id"
+internal const val EXTENSION_ID_FIELD: String = "id"
 
 /** What kind of extension the entry is ([ExtensionKind]). */
-public const val EXTENSION_KIND_FIELD: String = "extension"
+internal const val EXTENSION_KIND_FIELD: String = "extension"
 
 /** How the entry runs ([ExtensionRuntime]). A TypeScript mod's has been `ts` since the route was made. */
-public const val EXTENSION_RUNTIME_FIELD: String = "runtime"
+internal const val EXTENSION_RUNTIME_FIELD: String = "runtime"
 
 /** [EXTENSION_RUNTIME_FIELD] in words, for a person. */
-public const val EXTENSION_RUNS_FIELD: String = "runs"
+internal const val EXTENSION_RUNS_FIELD: String = "runs"
 
 /** Where the entry is declared: `where`, and a `path`, a `table` of splice.toml and a `project` where it has one,
  *  with `text` saying the same in words. */
-public const val EXTENSION_DECLARED_FIELD: String = "declared"
+internal const val EXTENSION_DECLARED_FIELD: String = "declared"
 
 /** What an extension is called today. */
 public enum class ExtensionKind(public val wire: String) {

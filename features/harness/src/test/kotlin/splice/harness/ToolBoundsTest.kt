@@ -2,6 +2,9 @@
 // largest size, and a request's rounds a cap where somebody set one. Each test drives turns through a head whose
 // provider answers with the model's calls, and reads what the provider was sent back and what the client's stream
 // carried. No limit ends the turn: the model is told in the call's result and answers.
+//
+// What a turn has spent bounds it too (decision 15): asked between its rounds, the listener that relayed it can end
+// it, and then it ends as an answer that says why. And a count of a request counts the tool the head adds to it.
 package splice.harness
 
 import kotlinx.coroutines.awaitCancellation
@@ -22,6 +25,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.capability.ToolLimits
+import splice.core.server.ServedSpend
+import splice.core.server.ServedTokens
+import splice.core.server.ServedTurnBoard
+import splice.core.turn.SERVED_TURN_HEADER
 import splice.harness.agent.AgentOffer
 import splice.harness.agent.AgentOfferedTool
 import splice.harness.agent.AgentSession
@@ -35,6 +42,7 @@ import splice.harness.hook.HookWorker
 import splice.harness.hook.ModeHookPort
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 class ToolBoundsTest(@param:TempDir private val tmp: Path) {
@@ -61,6 +69,10 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
     private fun head(limits: ToolLimits, work: suspend () -> String) =
         rig.head(emptyList(), workers = RigWorkers(tools = Tool(limits, work)))
 
+    /** A head with the tool, whose turns a listener relays and hears of on [board]. */
+    private fun relayed(board: ServedTurnBoard) =
+        rig.head(emptyList(), workers = RigWorkers(tools = Tool(ToolLimits()) { "found it" }, served = board))
+
     /** The model calls the tool once, then answers when the request carries a result. */
     private fun callsOnce() {
         rig.messages = { body -> if (RESULT in body) stream(said(ANSWER)) else stream(said(ASKING), call(1)) }
@@ -81,6 +93,70 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
     }
 
     private fun JsonObject.text(): String = getValue("content").jsonPrimitive.content
+
+    @Test
+    fun `a turn its listener ends between two rounds ends as an answer that says why, its last calls not run`() =
+        runBlocking {
+            val board = ServedTurnBoard()
+            val head = relayed(board)
+            callsForever(heeds = false)
+            // The listener lets the turn go on after its first round and ends it after its second.
+            val heard = CopyOnWriteArrayList<ServedSpend>()
+            val ended = board.expect(RELAYED) { soFar -> SPENT.takeIf { heard.apply { add(soFar) }.size > 1 } }
+
+            val stream = rig.send(head, Turn("s1", opening("Look it up")), mapOf(SERVED_TURN_HEADER to RELAYED))
+
+            val note = "[splice: this turn ended here and the model's last tool calls were not run: $SPENT.]"
+            assertTrue(note in stream, stream)
+            assertTrue("\"stop_reason\":\"end_turn\"" in stream, stream)
+            assertFalse(TOOL in stream, stream)
+            assertEquals(1, Regex("event: message_stop").findAll(stream).count(), stream)
+            // The first round's call was worked and the model read its result; the second round's never ran.
+            assertEquals("found it", results(1).single().text())
+            assertEquals(2, rig.provider.size, "the provider is not asked again once the turn has run out")
+
+            // The listener heard one round's bill, then two, and the turn's word to it says what it was.
+            val turn = ended.get(ENDED_S, TimeUnit.SECONDS)
+            assertEquals(listOf(ONE_ROUND, TWO_ROUNDS), heard.map { it.tokens })
+            assertEquals(TWO_ROUNDS, turn.tokens)
+            assertEquals(listOf(2L, 1L), listOf(turn.loop.rounds, turn.loop.toolCalls))
+        }
+
+    @Test
+    fun `a turn that answers every call says its rounds and its calls, and a turn with none says one round`() =
+        runBlocking {
+            val board = ServedTurnBoard()
+            val head = relayed(board)
+            callsOnce()
+            val looped = board.expect(RELAYED)
+            rig.send(head, Turn("s1", opening("Look it up")), mapOf(SERVED_TURN_HEADER to RELAYED))
+            rig.messages = { stream(said(ANSWER)) }
+            val plain = board.expect(PLAIN)
+            rig.send(head, Turn("s2", opening("Say it")), mapOf(SERVED_TURN_HEADER to PLAIN))
+
+            val first = looped.get(ENDED_S, TimeUnit.SECONDS)
+            assertEquals(listOf(2L, 1L), listOf(first.loop.rounds, first.loop.toolCalls))
+            assertEquals(TWO_ROUNDS, first.tokens)
+            val second = plain.get(ENDED_S, TimeUnit.SECONDS)
+            assertEquals(listOf(1L, 0L, 0L), listOf(second.loop.rounds, second.loop.toolCalls, second.loop.toolMs))
+            assertEquals(ONE_ROUND, second.tokens)
+        }
+
+    @Test
+    fun `a count of a request counts the tool the head adds to it`() = runBlocking {
+        val adding = head(ToolLimits()) { "found it" }
+        val plain = rig.head(emptyList())
+        val turn = Turn("s1", opening("Look it up"))
+
+        val more = rig.counted(adding, turn) - rig.counted(plain, turn)
+
+        // The tool as the provider is sent it, and the comma that joins it to the client's own, at three bytes a token.
+        rig.send(adding, turn)
+        val sent = Json.parseToJsonElement(rig.provider.last()).jsonObject.getValue("tools").jsonArray
+        val offered = sent.single { it.jsonObject.getValue("name").jsonPrimitive.content == TOOL }
+        val tokens = (offered.toString().toByteArray().size + 1) / BYTES_A_TOKEN
+        assertTrue(more in tokens - 1..tokens + 1, "the count grew by $more for a tool of about $tokens tokens")
+    }
 
     private fun JsonObject.failed(): Boolean = get("is_error")?.jsonPrimitive?.booleanOrNull == true
 
@@ -241,6 +317,15 @@ class ToolBoundsTest(@param:TempDir private val tmp: Path) {
 }
 
 private const val TOOL = "mcp__notes__look_up"
+private const val RELAYED = "relayed-turn"
+private const val PLAIN = "relayed-plain-turn"
+private const val SPENT = "the daily budget of ada is spent: 1.2 of 1 USD"
+private const val ENDED_S = 30L
+private const val BYTES_A_TOKEN = 3
+
+/** What the scripted provider bills a round (stream): 3 of prompt and 2 of answer. */
+private val ONE_ROUND = ServedTokens(prompt = 3, cached = 0, completion = 2)
+private val TWO_ROUNDS = ServedTokens(prompt = 6, cached = 0, completion = 4)
 private const val ASKING = "Looking it up."
 private const val ANSWER = "Here is what I found."
 private const val RESULT = "\"tool_result\""

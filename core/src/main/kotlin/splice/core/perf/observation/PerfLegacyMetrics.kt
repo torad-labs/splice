@@ -346,6 +346,18 @@ internal object PerfLegacyMetrics {
                 "one, so an absent key reads as none.",
         ),
         count(
+            PerfKeys.SPLICE_TOOL_CALLS,
+            "The calls of tools splice answers that a turn's model made and splice worked (docs/specs/harness.md, " +
+                "decision 15): the ones answered while the turn was held, and the ones started beside a client's " +
+                "own calls. Written only on a turn that had one, so an absent key reads as none.",
+        ),
+        duration(
+            PerfKeys.SPLICE_TOOL_MS,
+            "How long a turn was held while the calls [SPLICE_TOOL_CALLS] counts were worked, in milliseconds: each " +
+                "round's calls run at once, so a round counts the time its slowest call took. A call worked beside " +
+                "a client's own adds none: the turn is not held for one. Written with [SPLICE_TOOL_CALLS].",
+        ),
+        count(
             PerfKeys.SOURCE_ATTEMPTS,
             "The upstream tries made by the turn that posted a code-mode script's source, on the row of a later " +
                 "client step that source's reset ended. That step made no try of its own, so its [ATTEMPTS] " +

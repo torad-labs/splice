@@ -160,6 +160,9 @@ action = "block"            # or "warn"
   a restart. A team budget holds every member. A turn's spend counts from the moment the last part of its answer is
   handed to its client's connection, so a client that asks again once it has the whole answer is held to what that
   answer cost.
+- A turn in which splice answers a tool is several requests to its provider, and a budget that blocks is read
+  again between them with what the turn has billed so far. One that runs out there ends the turn as an answer that
+  says so; the tools of the next round are not run (harness.md, decision 15).
 
 ### F4 upstream-pool, prefill-keepalive and openai-route (`pool.test.ts`, `keepalive.test.ts`, `openai-route.test.ts`)
 
@@ -267,7 +270,10 @@ every = "1h"
 - One row per request: when, person, team then, device (key prefix), command, model, route, upstream, status,
   outcome (`ok`, `upstream_error` 502, `client_gone` 499, `refused`, `cut_off`, `splice_error` 500), prompt,
   cached and completion tokens, time to first token, duration, prefill and decode rates (from llama-server's
-  `timings`), cost from the model's rate card. Never prompt or reply text.
+  `timings`), cost from the model's rate card, and what the turn was beyond one request to its provider:
+  `rounds` (the requests its tokens and cost are the sum of), `tool_calls` (the calls of tools splice answered in
+  it) and `tool_ms` (how long it waited for them). Tokens and cost are every round's. A row written before those
+  three reads them as null (harness.md, decision 15). Never prompt or reply text.
 - `splice server usage rows [--since 1h | --from T --to T] [--person E] --json`.
 - `splice server usage report --by person|team|current-team|day|model|command|device --since|--from/--to
   --format json|csv|md`, the same from `GET /api/server/usage` and, for admins, `GET /server/api/usage`. Each
@@ -624,6 +630,8 @@ Drafted checks for these exist and are committed with the P2 plan once P1 has la
   --commands a,b|all`; the person's setting wins over the team's. A command a person may not use is a 403
   `permission_error` naming it. `[server.limits] tpm_per_person` refuses a person's next turn with 429 once their
   last minute's tokens reach the cap, the turn whose answer they have just had among them, as for budgets (F3).
+  Between the rounds of a turn in which splice answers a tool the cap is read again, with what that turn's rounds
+  billed in the last minute; at the cap the turn ends as an answer that says so (harness.md, decision 15).
 
 ## The team gateway (gateway-no-heads)
 

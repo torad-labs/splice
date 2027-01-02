@@ -45,4 +45,37 @@ internal class MinuteTokens(private val clock: Clock) : RowWatch {
             "minute here (${cap.tokens}, ${cap.named}); the next turn can start in $wait s"
         return LimitVerdict.Refused(why, wait)
     }
+
+    /** Why a turn of [person]'s ends between two of its rounds under [cap], having billed [soFar] tokens in all: what
+     *  its rounds billed in the last minute ([rounds], which hears of [soFar] here) and the tokens of their turns that
+     *  ended in it have reached the cap. Null while they are under it, and when nothing caps them
+     *  (docs/specs/harness.md, decision 15). */
+    fun ends(person: String, cap: TokenCap?, rounds: RoundTokens, soFar: Long): String? {
+        val now = clock.millis()
+        val own = rounds.heard(soFar, now)
+        if (cap == null || cap.tokens <= 0) return null
+        val used = own + (ended[person]?.let { synchronized(it) { it.count(now) } } ?: 0L)
+        if (used < cap.tokens) return null
+        return "$person's turns used $used tokens in the last minute, this one among them, the most one person may " +
+            "use in a minute here (${cap.tokens}, ${cap.named}); ask the model to continue in a minute"
+    }
+}
+
+/** What one turn's rounds billed, by when each was heard of: the turn's own share of its person's minute, while it has
+ *  no row yet. */
+internal class RoundTokens {
+    private val billed = MinuteStarts()
+
+    // Every token of the turn heard of so far.
+    private var heard = 0L
+
+    /** The turn has billed [tokens] in all by [now]. Answers what its rounds billed in the minute before [now]. */
+    @Synchronized
+    fun heard(tokens: Long, now: Long): Long {
+        if (tokens > heard) {
+            billed.add(now, tokens - heard)
+            heard = tokens
+        }
+        return billed.count(now)
+    }
 }

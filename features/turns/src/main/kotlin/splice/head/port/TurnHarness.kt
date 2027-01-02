@@ -17,6 +17,12 @@ public interface TurnHarness {
      *  harness reads nothing of. */
     public suspend fun around(request: HarnessRequest?, turn: HarnessTurn): HarnessEnd
 
+    /** What the harness would add to [request] were [turn] sent now, with nothing called, waited for or held: the
+     *  texts its thread's capabilities placed, and in [HarnessEnd.Go.sending] the request it would send in place of
+     *  [HarnessTurn.sending] (its tools offered, the calls its session keeps put back). What `count_tokens` counts
+     *  beside the client's own bytes (decision 15). */
+    public suspend fun adding(request: HarnessRequest, turn: HarnessTurn): HarnessEnd.Go = HarnessEnd.Go(emptyList())
+
     /** The head stops: every held turn stops waiting and goes on as today, and no turn is held from now on. */
     public fun stop()
 
@@ -50,6 +56,14 @@ public interface HarnessTurn : TurnHolding {
     /** The request the turn sends, in Anthropic's Messages shape: as its provider built it on a head whose provider
      *  sends Messages, the client's own on any other (decision 12, Modes). */
     public val sending: JsonObject
+
+    /** The turn worked [calls] calls of tools splice answers and waited [ms] for them: its row says both (decision 15). */
+    public fun toolsWorked(calls: Int, ms: Long) {}
+
+    /** Asked before the calls that lead to another round are worked: why the turn ends here, in words its person
+     *  reads, when what its rounds have billed so far has used up a budget or a cap it is held to; null while it may
+     *  go on (decision 15). */
+    public fun spentOut(): String? = null
 
     /** The request the provider sends for [body], a request in Anthropic's Messages shape that follows [sending]:
      *  built the way the turn's own was, with the texts the turn's capabilities placed. Null on a head whose provider

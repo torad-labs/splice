@@ -81,6 +81,16 @@ internal class BudgetLedger(
         if (limit.action == KnobWords.BUDGET_WARN && reached(atMs, limit.usd)) warnOnce(atMs, limit.usd)
     }
 
+    // why: between rounds the turn has no row yet, so what it billed so far is weighed beside the day, never charged
+    // to it: the row charges it once, when the turn ends.
+    override fun endsAfter(account: String?, model: String, counters: Map<String, Long>): String? {
+        val limit = limit()?.takeIf { it.action == KnobWords.BUDGET_BLOCK } ?: return null
+        val now = context.clock()
+        val turn = if (plans(account)) 0.0 else price.lowerBoundUsd(model, counters, now) ?: 0.0
+        val day = seededFigures(now) ?: return null
+        return (day.usd + turn).takeIf { it >= limit.usd }?.let { BudgetText.ended(head, it, limit.usd) }
+    }
+
     /** Read the exact enforcement ledger, never a second history total or a per-account attribution. */
     fun snapshot(): BudgetSpend {
         val now = context.clock()

@@ -62,7 +62,7 @@ class ServerConfigFindingsTest : TeamServerConfigFixture() {
     // a finding of its own now, and the listener beside it is judged alone.
     @Test
     fun `a share table beside the server is the only finding, and says share mode is removed`() {
-        val both = refused("[share]\nenabled = true\n\n" + server() + head())
+        val both = refused("[share]\nenabled = true\n\n" + server() + head(), part = "")
         assertEquals(listOf("share"), both.map { it.path })
         assertTrue("share mode is removed" in both.single().message, both.single().message)
     }

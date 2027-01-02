@@ -178,6 +178,7 @@ internal class HeadServerFactory(
                         prompts.configDir,
                         readFile = SystemPromptFileRead { Files.readString(it) },
                     ),
+                    daemonStrip = prompts.daemonStrip,
                 ),
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.client.ClientNotes
+import splice.core.prompt.ParagraphStrip
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.util.UUID
@@ -65,13 +66,20 @@ internal object DoorAgyRequestParser {
         request: JsonObject,
         upstreamModel: String,
         turn: DoorTurnScope = DoorTurnScope(),
-    ): DoorAgyAsk = requireNotNull(read(request, upstreamModel, turn))
+        systemStrip: ParagraphStrip? = null,
+    ): DoorAgyAsk = requireNotNull(read(request, upstreamModel, turn, systemStrip))
 
-    fun read(request: JsonObject, upstreamModel: String, turn: DoorTurnScope): DoorAgyAsk? {
+    fun read(
+        request: JsonObject,
+        upstreamModel: String,
+        turn: DoorTurnScope,
+        systemStrip: ParagraphStrip? = null,
+    ): DoorAgyAsk? {
         val conversation = reader.from(handoff.active(request)) ?: return null
         val messages = conversation.dialogue
         val content = conversation.input
-        val systemPrompt = parseSystemPrompt(request["system"])
+        val activeStrip = systemStrip?.takeUnless { turn.compaction || turn.auxiliary }
+        val systemPrompt = parseSystemPrompt(request["system"], activeStrip)
         val results = extractToolResults(content)
         val speech = messages.map(digests::message)
         val notesByTurn = if (turn.sessionHint.isNullOrBlank()) emptyMap() else annotations.of(messages)
@@ -101,14 +109,17 @@ internal object DoorAgyRequestParser {
     }
 
     // Exclude Claude Code's request attribution from both the instructions and their continuity digest.
-    private fun instructions(text: String): String = clientNotes.withoutAttribution(text.trim()).trim()
+    private fun instructions(text: String, systemStrip: ParagraphStrip? = null): String {
+        val trimmed = clientNotes.withoutAttribution(text.trim()).trim()
+        return if (trimmed.isEmpty() || systemStrip == null) trimmed else systemStrip.strip(trimmed).text.trim()
+    }
 
-    private fun parseSystemPrompt(raw: JsonElement?): String? = when (raw) {
-        is JsonPrimitive -> JsonScalars.str(raw)?.let(::instructions)?.takeIf { it.isNotEmpty() }
+    private fun parseSystemPrompt(raw: JsonElement?, systemStrip: ParagraphStrip? = null): String? = when (raw) {
+        is JsonPrimitive -> JsonScalars.str(raw)?.let { instructions(it, systemStrip) }?.takeIf { it.isNotEmpty() }
         is JsonArray -> raw.mapNotNull { item ->
             val obj = item as? JsonObject ?: return@mapNotNull null
             if (JsonScalars.str(obj, ASK_TYPE) != ASK_TEXT) return@mapNotNull null
-            JsonScalars.str(obj, ASK_TEXT)?.let(::instructions)
+            JsonScalars.str(obj, ASK_TEXT)?.let { instructions(it, systemStrip) }
         }.filter { it.isNotEmpty() }.joinToString("\n\n").takeIf { it.isNotEmpty() }
         null, is JsonObject -> null
     }

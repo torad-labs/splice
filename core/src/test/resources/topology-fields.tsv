@@ -36,6 +36,8 @@ daemon.reserved_peer_names
 daemon.show_reasoning	
 daemon.state_dir	
 daemon.summary	
+daemon.system_prompt_strip	
+daemon.system_prompt_strip_file	
 daemon.update_channel	
 defaults	
 defaults.*	

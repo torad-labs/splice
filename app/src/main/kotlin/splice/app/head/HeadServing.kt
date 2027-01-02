@@ -95,4 +95,6 @@ internal data class HeadPromptInputs(
      *  project is configured, and it keeps its own cache. Daemon passes the one built over every
      *  head's projects tree (V4-130); the default reads the vanilla tree only. */
     val sessionProject: SessionProject = SessionProject(),
+    /** The `[daemon]` strip layer applied in front of every route's own strip and standing prompt. */
+    val daemonStrip: splice.core.prompt.HeadSystemPrompt? = null,
 )

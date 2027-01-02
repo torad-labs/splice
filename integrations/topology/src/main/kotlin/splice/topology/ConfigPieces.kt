@@ -28,11 +28,22 @@ internal class ConfigPieces {
 
     /** What goes off inside a part that stays on. */
     private fun within(path: List<String>): ConfigPiece? = when (path.first()) {
-        in SETTING_TABLES -> path.takeIf { it.size > 1 }?.let { ConfigPiece(it.take(2), setting = true) }
+        in SETTING_TABLES -> setting(path)
         in SERVING_TABLES -> served(path)
         PROJECTS_TABLE -> path.takeIf { it.size >= PROJECT_HEAD_DEPTH }
             ?.let { ConfigPiece(it.take(PROJECT_HEAD_DEPTH), setting = false) }
         else -> null
+    }
+
+    private fun setting(path: List<String>): ConfigPiece? {
+        val key = path.getOrNull(1) ?: return null
+        val prompt = PROMPT_KEYS.firstOrNull { key in it }
+        return if (prompt == null) {
+            ConfigPiece(path.take(2), setting = true)
+        } else {
+            val keys = prompt.map { listOf(path.first(), it) }
+            ConfigPiece(keys.first(), setting = true, keys.drop(1))
+        }
     }
 
     /** An override, an optional value or a standing prompt of one provider or head. */

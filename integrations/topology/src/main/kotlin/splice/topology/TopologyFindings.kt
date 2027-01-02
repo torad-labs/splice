@@ -163,9 +163,21 @@ internal class TopologyChecks(
                 served.systemPromptStripFor(key, dir, readFile = promptReader)?.resolve()
             }?.let { TopologyFinding("$table.$field", it) }
         }
-        val strips = topology.heads.mapNotNull { (key, head) -> stripRefusal(headTable(key), head, key) } +
+        val strips = daemonStrip(dir) +
+            topology.heads.mapNotNull { (key, head) -> stripRefusal(headTable(key), head, key) } +
             gateway.mapNotNull { (key, served) -> stripRefusal(providerTable(key), served, key) }
         return written + strips + projectPrompts()
+    }
+
+    private fun daemonStrip(dir: Path): List<TopologyFinding> {
+        if (topology.daemon.systemPromptStrip == null && topology.daemon.systemPromptStripFile == null) {
+            return emptyList()
+        }
+        val field =
+            if (topology.daemon.systemPromptStripFile != null) "system_prompt_strip_file" else "system_prompt_strip"
+        return refusal {
+            topology.daemon.systemPromptStripFor(dir, readFile = promptReader)?.resolve()
+        }?.let { listOf(TopologyFinding("daemon.$field", it)) }.orEmpty()
     }
 
     private fun headTable(key: String): String = "heads.$key"

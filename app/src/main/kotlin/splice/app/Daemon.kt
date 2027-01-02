@@ -311,6 +311,11 @@ public class Daemon internal constructor(
         antigravity.refresh(controlPlane.probeScope)
     }
 
+    private val daemonStrip = topology.daemon.systemPromptStripFor(
+        topologyDir,
+        readFile = splice.core.prompt.SystemPromptFileRead { Files.readString(it) },
+    )
+
     private val headServerFactory =
         HeadServerFactory(
             config,
@@ -318,7 +323,7 @@ public class Daemon internal constructor(
             log,
             compactionTail,
             clientVersions,
-            HeadPromptInputs(topologyDir, topology.projects, sessionProject),
+            HeadPromptInputs(topologyDir, topology.projects, sessionProject, daemonStrip),
             // V4-134: the control plane's publisher, so every head reports to the stores the console reads.
             console = controlPlane.console,
             adopted = adopted,
@@ -418,6 +423,7 @@ public class Daemon internal constructor(
             )
             HeadHarness().direct(ANTIGRAVITY_KEY, inputs, log)
         },
+        systemStrip = daemonStrip?.resolve()?.let { splice.core.prompt.ParagraphStrip(it.text, "daemon") },
     )
     private val stopLock = Mutex()
     private var stopped = false

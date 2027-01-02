@@ -48,10 +48,15 @@ class ShippedStandingPromptTest {
         val own = topology(
             "system_prompt_strip = \"^You are Claude Code\"\nsystem_prompt = \"Keep every path absolute.\"",
             provider = "system_prompt_strip = \"^Do build original games\"",
+            daemon = "system_prompt_strip = \"^IMPORTANT: Assist with authorized security testing\"",
         )
         val resolved = layers(own, "gpt").resolve(null)
-        assertEquals("^You are Claude Code", resolved[0].text)
-        assertEquals("Keep every path absolute.", resolved[1].text, "the head's own append, beside its own strip")
+        assertEquals("^IMPORTANT: Assist with authorized security testing", resolved[0].text)
+        assertEquals("daemon strip", resolved[0].source)
+        assertEquals("^You are Claude Code", resolved[1].text)
+        assertEquals("Keep every path absolute.", resolved[2].text, "daemon strip, then head strip, then append")
+        val chatResolved = layers(own, "chat").resolve(null)
+        assertEquals(listOf("daemon strip"), chatResolved.map { it.source }, "daemon strip serves providers with none")
     }
 
     @Test
@@ -65,13 +70,18 @@ class ShippedStandingPromptTest {
         val broken = topology(
             "system_prompt_strip = \"(unclosed\"",
             provider = "system_prompt_strip_file = \"gone.strip\"",
+            daemon = "system_prompt_strip = \"(unclosed-daemon\"",
         )
 
         val findings = TopologyFindings.of(broken, stateBase = tmp, rosters = false, configDir = tmp)
             .filter { "system_prompt_strip" in it.path }
 
         assertEquals(
-            listOf("heads.gpt.system_prompt_strip", "providers.openai.system_prompt_strip_file"),
+            listOf(
+                "daemon.system_prompt_strip",
+                "heads.gpt.system_prompt_strip",
+                "providers.openai.system_prompt_strip_file",
+            ),
             findings.map { it.path },
         )
         assertTrue(findings.none { "(unclosed" in it.message }, "a finding never repeats the operator's pattern")
@@ -79,11 +89,13 @@ class ShippedStandingPromptTest {
 
     private fun layers(topology: Topology, key: String): SystemPromptLayers {
         Files.writeString(tmp.resolve("gpt.strip"), STRIP)
+        val readFile = SystemPromptFileRead { Files.readString(it) }
         val head = topology.heads.getValue(key).let { it.servedOn(topology.providers.getValue(it.provider)) }
         val shipped = ShippedStandingPrompts().forProvider(topology.providers.getValue(head.provider))
         return SystemPromptLayers(
             head.systemPromptFor(key, tmp, shipped),
-            strip = head.systemPromptStripFor(key, tmp, readFile = SystemPromptFileRead { Files.readString(it) }),
+            strip = head.systemPromptStripFor(key, tmp, readFile = readFile),
+            daemonStrip = topology.daemon.systemPromptStripFor(tmp, readFile = readFile),
         )
     }
 
@@ -105,30 +117,33 @@ class ShippedStandingPromptTest {
             .resolve()
     }
 
-    private fun topology(gptPrompt: String = "", provider: String = ""): Topology = TopologyLoader.parse(
-        """
-        |[providers.openai]
-        |dialect = "openai-responses"
-        |base_url = "https://api.openai.example/v1"
-        |auth = { kind = "api-key", env = "SYNTHETIC_OPENAI_KEY" }
-        |$provider
-        |[providers.local]
-        |dialect = "openai-chat"
-        |base_url = "http://127.0.0.1:11434/v1"
-        |auth = { kind = "api-key", env = "SYNTHETIC_LOCAL_KEY" }
-        |[heads.gpt]
-        |provider = "openai"
-        |port = 31401
-        |discovery_prefix = "claude-gpt--"
-        |pinned_model = "gpt-synthetic"
-        |$gptPrompt
-        |[heads.chat]
-        |provider = "local"
-        |port = 31402
-        |discovery_prefix = "claude-chat--"
-        |pinned_model = "chat-synthetic"
-        """.trimMargin(),
-    )
+    private fun topology(gptPrompt: String = "", provider: String = "", daemon: String = ""): Topology =
+        TopologyLoader.parse(
+            """
+            |[daemon]
+            |$daemon
+            |[providers.openai]
+            |dialect = "openai-responses"
+            |base_url = "https://api.openai.example/v1"
+            |auth = { kind = "api-key", env = "SYNTHETIC_OPENAI_KEY" }
+            |$provider
+            |[providers.local]
+            |dialect = "openai-chat"
+            |base_url = "http://127.0.0.1:11434/v1"
+            |auth = { kind = "api-key", env = "SYNTHETIC_LOCAL_KEY" }
+            |[heads.gpt]
+            |provider = "openai"
+            |port = 31401
+            |discovery_prefix = "claude-gpt--"
+            |pinned_model = "gpt-synthetic"
+            |$gptPrompt
+            |[heads.chat]
+            |provider = "local"
+            |port = 31402
+            |discovery_prefix = "claude-chat--"
+            |pinned_model = "chat-synthetic"
+            """.trimMargin(),
+        )
 }
 
 /** The five Claude-only paragraphs a GPT head strips from Claude Code 2.1.347's field (live capture, Dec 15, 2026). The

@@ -12,6 +12,8 @@ import type {
 const here = import.meta.dir;
 const contract = join(here, "index.ts");
 const mod = join(here, "..", "example");
+/** A mod whose manifest uses every field. */
+const support = join(here, "examples", "support");
 
 /** Each JSON file and the declaration it must satisfy. */
 const cases: ReadonlyArray<readonly [file: string, type: string]> = [
@@ -44,6 +46,10 @@ const cases: ReadonlyArray<readonly [file: string, type: string]> = [
   [join(mod, "tools/resolve.meta.json"), "ToolMeta"],
   [join(mod, "tools/board.json"), "ToolInputSchema"],
   [join(mod, "tools/board.meta.json"), "ToolMeta"],
+  [join(support, ".splice-mod/mod.json"), "ModManifest"],
+  [join(support, "hooks/hooks.json"), "HooksFile"],
+  ...["hours", "handover", "lookup_order", "weekly_report"]
+    .map(name => [join(support, `tools/${name}.json`), "ToolInputSchema"] as const),
 ];
 
 const strict: ts.CompilerOptions = {
@@ -80,10 +86,26 @@ describe("every example satisfies its declaration", () => {
 });
 
 describe("a wrong field in an example is a type error", () => {
-  const row = readFileSync(join(here, "examples/mod-row.json"), "utf8");
-  test("a status outside the shared set", () => {
-    expect(errors("SessionRow", row.replace('"waiting"', '"blocked"')).length).toBeGreaterThan(0);
-  });
+  const row = join(here, "examples/mod-row.json");
+  const manifest = join(support, ".splice-mod/mod.json");
+  const wrong: ReadonlyArray<readonly [what: string, file: string, type: string, from: string, to: string]> = [
+    ["a status outside the shared set", row, "SessionRow", '"waiting"', '"blocked"'],
+    ["an event the contract does not have", manifest, "ModManifest", '"request.send"', '"request.sent"'],
+    ["a failure rule outside open and closed", manifest, "ModManifest", '"closed"', '"maybe"'],
+    ["a flow that does not exist", manifest, "ModManifest", '"pause"', '"later"'],
+    ["a setting of an unknown type", manifest, "ModManifest", '"number"', '"amount"'],
+    ["a key where a secret setting is named", manifest, "ModManifest", '"${config.orders_key}"', '"a-key"'],
+    ["Splice's settings on a tool the harness answers", manifest, "ModManifest",
+      '"answered_by": "harness"', '"answered_by": "harness", "flow": "pause"'],
+    ["a capability that does not exist", manifest, "ModManifest", '"use-secrets"', '"use-keys"'],
+  ];
+  for (const [what, file, type, from, to] of wrong) {
+    test(what, () => {
+      const json = readFileSync(file, "utf8");
+      expect(json).toContain(from);
+      expect(errors(type, json.replace(from, () => to)).length).toBeGreaterThan(0);
+    });
+  }
 });
 
 function readJson<T>(file: string): T {
@@ -128,11 +150,13 @@ describe("the example mod", () => {
   const manifest = readJson<ModManifest>(join(mod, ".splice-mod/mod.json"));
   const hooks = readJson<HooksFile>(join(mod, "hooks/hooks.json"));
   const modules = hooks.modules.map((module) => join(mod, "hooks", module));
+  const supported = readJson<HooksFile>(join(support, "hooks/hooks.json")).modules.map((module) => join(support, "hooks", module));
 
   test("the declared hook modules exist and compile against the contract", () => {
     expect(modules.length).toBeGreaterThan(0);
-    for (const module of modules) expect(statSync(module).isFile()).toBe(true);
-    const program = ts.createProgram(modules, { ...strict, lib: ["lib.esnext.d.ts"] });
+    const all = [...modules, ...supported];
+    for (const module of all) expect(statSync(module).isFile()).toBe(true);
+    const program = ts.createProgram(all, { ...strict, lib: ["lib.esnext.d.ts"] });
     const found = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
     expect(found).toEqual([]);
   });

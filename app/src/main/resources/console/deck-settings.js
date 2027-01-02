@@ -381,6 +381,11 @@
     { id: 'capabilities', title: 'Capabilities', sub: 'Workers splice.toml declares · called by a rule around a turn, or offered to the model as a tool',
       has: e => e.extension === 'capability', on: e => !!e.enabled, word: 'on' },
   ];
+  const toolNames = e => (e.tools || []).map(t => (typeof t === 'string' ? t : t.offered_as || t.name));
+  /** a mode lists its hooks; a mod's manifest holds one object, by event */
+  const hookNames = e => (Array.isArray(e.hooks) ? e.hooks.map(hk => hk.moment) : Object.keys(e.hooks || {}));
+  /** a mod's settings in words: each by name, a secret said to be one */
+  const settingNames = e => Object.entries(e.config || {}).map(([k, s]) => (s.type === 'secret' ? k + ' (secret)' : k));
   const extName = e => (e.extension === 'mode' ? S.modeDisplayName(e) : e.name);
   /** what of a catalog entry this page shows: the glass is drawn again only when one of these changes */
   const extDigest = e => e && [e.id, e.runtime, e.runs, e.declared && e.declared.text, e.enabled, e.state, e.why, e.lastError, e.version, e.heads, e.on, e.callers];
@@ -388,7 +393,7 @@
     if (!q) return true;
     const hay = [extName(e), e.name, e.description, e.summary, e.extension, e.kind, e.runs, RUNTIME_BADGE[e.runtime], e.declared && e.declared.text, e.project,
       ...(e.tools || []).flatMap(t => (typeof t === 'string' ? [t] : [t.name, t.offered_as, t.description])),
-      ...(e.hooks || []).map(hk => hk.moment)].filter(Boolean).join(' ').toLowerCase();
+      ...hookNames(e)].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   };
   /** status lamp, word and CSS modifier for a card this page does not switch */
@@ -454,13 +459,17 @@
       fact('On failure', e.on_failure);
     } else if (e.extension === 'mod') {
       fact('Why', e.failed ? null : e.why);
-      fact('Tools', (e.tools || []).join(', '));
+      const spliceTools = (e.tools || []).filter(t => t.answered_by === 'splice').map(t => t.name);
+      fact('Tools', toolNames(e).filter(t => !spliceTools.includes(t)).join(', '));
+      fact('Splice tools', spliceTools.length ? spliceTools.join(', ') + ' · not run by this version' : '');
+      fact('Hook settings', hookNames(e).length ? hookNames(e).join(', ') + ' · not applied by this version' : '');
+      fact('Settings', settingNames(e).length ? settingNames(e).join(', ') + ' · not read by this version' : '');
       fact('Pages', (e.pages || []).map(p => p.title || p.name).join(', '));
       fact('Commands', (e.commands || []).map(c => '/' + c.name).join(', '));
       fact('Last error', e.lastError);
     } else {
-      fact('Tools', (e.tools || []).map(t => t.offered_as || t.name).join(', '));
-      fact('Hooks', (e.hooks || []).map(hk => hk.moment).join(', '));
+      fact('Tools', toolNames(e).join(', '));
+      fact('Hooks', hookNames(e).join(', '));
     }
     if (facts.childElementCount) info.append(facts);
     const controls = h('div', 'mod-controls');

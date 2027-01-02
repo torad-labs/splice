@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { freePort } from "../../../lib/testing/ports.ts";
 import { consoleKey } from "../lib/console-key.ts";
@@ -23,11 +24,14 @@ type Entry = {
 };
 type Card = { id: string; name: string; state: string; facts: string[] };
 const SHARED = ["id", "extension", "runtime", "runs", "declared"];
+// the contract's example whose manifest uses every field: tools as objects, hook settings and settings
+const SUPPORT = fileURLToPath(new URL("../../../../mods/contract/examples/support", import.meta.url));
 const SIZES = [{ width: 1440, height: 900 }, { width: 3840, height: 2160 }];
 
 /** What this run expects of each extension it set up: how it runs and where it is declared. */
 const EXPECTED: Record<string, [runtime: string, where: string]> = {
-  "mod:recorder": ["ts", "installed"], "mod:linked": ["ts", "linked"], "mod:globalts": ["ts", "mods-folder"],
+  "mod:recorder": ["ts", "installed"], "mod:support": ["ts", "installed"],
+  "mod:linked": ["ts", "linked"], "mod:globalts": ["ts", "mods-folder"],
   "mode:pinnote": ["jar", "splice.toml"], "mode:dropnote": ["jar", "mods-folder"],
   "capability:ledger": ["http", "splice.toml"], "capability:brief": ["mcp", "splice.toml"],
 };
@@ -101,6 +105,18 @@ async function route(run: ModRun, project: string): Promise<Entry[]> {
   assert.equal((await run.daemon.api("/api/mods/pinnote")).status, 404, "GET /api/mods/<name> finds TypeScript mods only");
   console.log(`GET /api/mods: ${entries.length} entries: ${entries.map(e => `${e.id} [${e.runtime}, ${e.declared.where}]`).join("; ")}`);
   return entries;
+}
+
+/** The example's row carries its manifest's own fields, and names what this version lists and does not act on. */
+function manifestFields(entries: Entry[]): void {
+  const row = entries.find(e => e.id === "mod:support") as Record<string, unknown> | undefined;
+  assert.ok(row, "the support example is listed");
+  const manifest = JSON.parse(readFileSync(join(SUPPORT, ".splice-mod/mod.json"), "utf8")) as Record<string, unknown>;
+  for (const field of ["tools", "hooks", "config"]) assert.deepEqual(row[field], manifest[field], `${field} is listed as written`);
+  const said = (row.declaredNotServed as string[]).join("\n");
+  for (const words of ["listed and not run yet: lookup_order", "listed and not applied yet: ", "listed and not read yet: "]) {
+    assert.ok(said.includes(words), `the row says ${words}: ${said}`);
+  }
 }
 
 /** `splice mod list` prints one line for each entry, in the route's order, with the route's words under it. */
@@ -207,6 +223,9 @@ async function consoleWindow(run: ModRun, entries: Entry[], shots: string | unde
       await look("card-mod-and-capability");
       await modal.locator(".mods-body").evaluate((el) => { el.scrollTop = el.scrollHeight; });
       await look("window-end");
+      await modal.locator('[data-ext-toggle="mod:support"]').click();
+      await modal.locator('[data-ext-card="mod:support"]').evaluate(el => el.scrollIntoView({ block: "start" }));
+      await look("card-manifest-fields");
       await context.close();
     }
   } finally {
@@ -227,12 +246,15 @@ async function exercise(artifact: string, shots: string | undefined): Promise<vo
     const { project, global } = furnish(run);
     await run.start();
     await run.install("recorder");
+    await run.command("mod", "install", SUPPORT);
+    await run.running("support");
     await run.command("mod", "install", "--link", makeTs(run, "linked", 1));
     renameSync(makeTs(run, "globalts", 1), join(global, "globalts"));
     // a session in the trusted project, so the daemon serves that project's archive
     await run.client(crypto.randomUUID(), ["hello"], { cwd: project }).report;
 
     const entries = await route(run, project);
+    manifestFields(entries);
     const listed = await terminal(run, entries);
     const report = await consoleWindow(run, entries, shots);
     console.log(report.join("\n"));

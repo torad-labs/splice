@@ -158,6 +158,28 @@ test("only unsupported events are refused; the store and invalidation work at st
   expect(await restarted.exited()).toBe(0);
 });
 
+test("a mod whose manifest uses every field serves its harness tools and names what is only listed", async () => {
+  const root = join(import.meta.dir, "../../contract/examples/support");
+  const data = await mkdtemp(join(tmpdir(), "splice-support-test-"));
+  projects.add(data);
+  const child = new RunningMod(root, data, "support");
+  const ready = await child.frame("ready");
+  expect((ready.tools as { name: string }[]).map(tool => tool.name)).toEqual(["hours", "handover"]);
+  expect(ready.refused).toEqual([]);
+  expect(ready.declared_not_served).toEqual([
+    "Mod support: tools Splice answers are listed and not run yet: lookup_order, weekly_report.",
+    "Mod support: hook settings are listed and not applied yet: request.send, turn.complete.",
+    "Mod support: settings are listed and not read yet: orders_url, orders_key, refund_limit, open_weekends.",
+  ]);
+  const call = { caller: "app", server: "support", arguments: {} };
+  await child.request(1, "tool.call", { ...call, tool: "handover" });
+  expect((await child.result(1)).value).toEqual({ content: [{ type: "text", text: "A person will answer." }] });
+  await child.request(2, "tool.call", { ...call, tool: "lookup_order" });
+  expect((await child.result(2)).error).toBe("Undeclared tool support/lookup_order.");
+  await child.stop();
+  expect(await child.exited()).toBe(0);
+});
+
 test("the request tag mod serves only the private event and writes only to a local FIFO", async () => {
   const root = join(import.meta.dir, "../../requesttags");
   const data = await mkdtemp(join(tmpdir(), "splice-tag-test-"));

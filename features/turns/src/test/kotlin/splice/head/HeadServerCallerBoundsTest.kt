@@ -4,6 +4,7 @@
 package splice.head
 
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -56,6 +57,7 @@ class HeadServerCallerBoundsTest(@param:TempDir private val tmp: Path) {
             val reply = runBlocking { head.turn() }
             testOver.countDown()
             assertTrue(TOO_LARGE in reply, "the client's last events: ${reply.takeLast(600)}")
+            assertFalse("CallToolByName" in reply, "a size failure must not publish unfinished calls to the client")
         }
     }
 

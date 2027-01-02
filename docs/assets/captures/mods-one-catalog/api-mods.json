@@ -1,0 +1,824 @@
+{
+  "mods": [
+    {
+      "name": "globalts",
+      "version": "1.0.0",
+      "description": "Scratch MCP probe.",
+      "surfaces": [
+        "console",
+        "desktop"
+      ],
+      "capabilities": [
+        "answer-tools"
+      ],
+      "tools": [
+        "probe"
+      ],
+      "id": "mod:globalts",
+      "extension": "mod",
+      "runtime": "ts",
+      "runs": "its own Bun process",
+      "declared": {
+        "where": "mods-folder",
+        "path": "<scratch home>/.splice/mods/globalts/.splice-mod/mod.json",
+        "text": "<scratch home>/.splice/mods/globalts/.splice-mod/mod.json (mods folder)"
+      },
+      "enabled": true,
+      "linked": false,
+      "source": "<scratch home>/.splice/mods/globalts",
+      "hashChecked": true,
+      "state": "running",
+      "failed": false,
+      "dropped": 0,
+      "bunPath": "<home>/.bun/bin/bun",
+      "pid": 43923,
+      "droppedByEvent": {},
+      "droppedTransport": 0,
+      "droppedLogLines": 0,
+      "restartsInWindow": 0,
+      "notice": "Mod globalts: turn handlers observe only; Register<\"full\"> is not served.",
+      "bunVersion": "1.4.5",
+      "served": [
+        "tool.call"
+      ],
+      "refused": [],
+      "declaredNotServed": []
+    },
+    {
+      "name": "linked",
+      "version": "1.0.0",
+      "description": "Scratch MCP probe.",
+      "surfaces": [
+        "console",
+        "desktop"
+      ],
+      "capabilities": [
+        "answer-tools"
+      ],
+      "tools": [
+        "probe"
+      ],
+      "id": "mod:linked",
+      "extension": "mod",
+      "runtime": "ts",
+      "runs": "its own Bun process",
+      "declared": {
+        "where": "linked",
+        "path": "<scratch home>/ts-0QJrvm/.splice-mod/mod.json",
+        "text": "<scratch home>/ts-0QJrvm/.splice-mod/mod.json (linked)"
+      },
+      "enabled": true,
+      "linked": true,
+      "linkedPath": "<scratch home>/ts-0QJrvm",
+      "source": "<scratch home>/ts-0QJrvm",
+      "hashChecked": false,
+      "state": "running",
+      "failed": false,
+      "dropped": 0,
+      "bunPath": "<home>/.bun/bin/bun",
+      "pid": 43871,
+      "linkNotice": "Linked files are not hash-checked.",
+      "droppedByEvent": {},
+      "droppedTransport": 0,
+      "droppedLogLines": 0,
+      "restartsInWindow": 0,
+      "notice": "Mod linked: turn handlers observe only; Register<\"full\"> is not served.",
+      "bunVersion": "1.4.5",
+      "served": [
+        "tool.call"
+      ],
+      "refused": [],
+      "declaredNotServed": []
+    },
+    {
+      "name": "recorder",
+      "version": "1.0.0",
+      "description": "Scratch runner evidence.",
+      "surfaces": [
+        "console"
+      ],
+      "capabilities": [
+        "watch-sessions",
+        "watch-turns"
+      ],
+      "id": "mod:recorder",
+      "extension": "mod",
+      "runtime": "ts",
+      "runs": "its own Bun process",
+      "declared": {
+        "where": "installed",
+        "path": "<scratch home>/.splice/state/mods/installed/recorder/.splice-mod/mod.json",
+        "text": "<scratch home>/.splice/state/mods/installed/recorder/.splice-mod/mod.json (installed copy)"
+      },
+      "enabled": true,
+      "linked": false,
+      "source": "<scratch home>/fixtures/recorder",
+      "hashChecked": true,
+      "state": "running",
+      "failed": false,
+      "dropped": 0,
+      "bunPath": "<home>/.bun/bin/bun",
+      "pid": 43786,
+      "droppedByEvent": {},
+      "droppedTransport": 0,
+      "droppedLogLines": 0,
+      "restartsInWindow": 0,
+      "notice": "Mod recorder: turn handlers observe only; Register<\"full\"> is not served.",
+      "bunVersion": "1.4.5",
+      "served": [
+        "mod.start",
+        "mod.stop",
+        "request.send",
+        "response.receive",
+        "session.end",
+        "session.start",
+        "stream.event",
+        "tool.call",
+        "turn.complete",
+        "turn.start"
+      ],
+      "refused": [],
+      "declaredNotServed": []
+    },
+    {
+      "name": "ccdsession",
+      "display_name": "Claude Desktop Sessions",
+      "is_template": false,
+      "summary": "Suggested follow-up tasks and session chapters for sessions on the door.",
+      "kind": "door",
+      "server": "ccd_session",
+      "prompt": false,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "spawn_task",
+          "offered_as": "mcp__ccd_session__spawn_task",
+          "description": "Queue an out-of-scope follow-up issue as a suggested task for the user without interrupting your current work.\n\nUse this when you spot a concrete issue worth addressing separately (for example dead code, stale documentation, missing tests, a confirmed bug, or a security gap) that would expand the scope of the current change. Avoid flagging low-confidence hunches or trivial inline edits.\n\nThe user sees a suggested-task card and can run it in this session or dismiss it. Your turn continues immediately. Provide a self-contained `prompt` with file paths and full context so it can be executed without the rest of this transcript. Save the returned `task_id` in case you need to withdraw the suggestion later via `dismiss_task`."
+        },
+        {
+          "name": "dismiss_task",
+          "offered_as": "mcp__ccd_session__dismiss_task",
+          "description": "Withdraw a previously suggested follow-up task created with `spawn_task`.\n\nCall this when a queued suggestion is now resolved in the current session, superseded by a better suggestion, or no longer relevant. To replace a chip, call `spawn_task` for the new suggestion first and then call `dismiss_task` with the old `task_id`.\n\nOnly pending suggestions can be withdrawn. If the user has already started, handled, or dismissed the task—or is starting it right now—the response reports its status; do not retry."
+        },
+        {
+          "name": "mark_chapter",
+          "offered_as": "mcp__ccd_session__mark_chapter",
+          "description": "Record a chapter boundary when the session shifts into a distinct phase of work (for example moving from investigation to implementation, or from fixing a bug to verification).\n\nUse sparingly—a typical session has a handful of coherent chapters, and the opening turn does not need a chapter marker. Use a concise noun phrase for `title`."
+        }
+      ],
+      "resources": [],
+      "hooks": [],
+      "callers_off": [
+        "desktop"
+      ],
+      "on_for": [],
+      "on": {
+        "value": true,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": true,
+          "from": "manifest"
+        },
+        "head": {
+          "on": true,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": false,
+          "from": "never"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": true,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:ccdsession",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "dropnote",
+      "display_name": "Dropnote",
+      "is_template": false,
+      "external": true,
+      "summary": "Scratch MCP probe 1",
+      "kind": "mcp",
+      "server": "dropnote",
+      "server_taken": false,
+      "prompt": false,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "probe",
+          "offered_as": "mcp__dropnote__probe",
+          "description": "Report the package generation and MCP session."
+        }
+      ],
+      "resources": [],
+      "hooks": [],
+      "callers_off": [],
+      "on_for": [],
+      "on": {
+        "value": true,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": true,
+          "from": "manifest"
+        },
+        "head": {
+          "on": true,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": true,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:dropnote",
+      "extension": "mode",
+      "runtime": "jar",
+      "runs": "part of the Splice daemon, loaded from a JAR",
+      "declared": {
+        "where": "mods-folder",
+        "path": "<scratch home>/.splice/mods/dropnote.jar",
+        "text": "<scratch home>/.splice/mods/dropnote.jar (mods folder)"
+      }
+    },
+    {
+      "name": "gather",
+      "display_name": "Context Gatherer",
+      "is_template": false,
+      "summary": "Gathers compact project context from the workspace on a session's first turn (request lifecycle only, no UI or tools).",
+      "kind": "door",
+      "server": "gather",
+      "prompt": false,
+      "lifecycle_only": true,
+      "tools": [],
+      "resources": [],
+      "hooks": [
+        {
+          "moment": "session_start",
+          "timeout_s": 5,
+          "on_failure": "open",
+          "order": 10,
+          "worker": "in-process"
+        }
+      ],
+      "callers_off": [],
+      "on_for": [],
+      "on": {
+        "value": false,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": false,
+          "from": "manifest"
+        },
+        "head": {
+          "on": false,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": false,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:gather",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "pinnote",
+      "display_name": "Pinnote",
+      "is_template": false,
+      "external": true,
+      "summary": "Scratch MCP probe 1",
+      "kind": "mcp",
+      "server": "pinnote",
+      "server_taken": false,
+      "prompt": false,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "probe",
+          "offered_as": "mcp__pinnote__probe",
+          "description": "Report the package generation and MCP session."
+        }
+      ],
+      "resources": [],
+      "hooks": [],
+      "callers_off": [],
+      "on_for": [],
+      "on": {
+        "value": true,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": true,
+          "from": "manifest"
+        },
+        "head": {
+          "on": true,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": true,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:pinnote",
+      "extension": "mode",
+      "runtime": "jar",
+      "runs": "part of the Splice daemon, loaded from a JAR",
+      "declared": {
+        "where": "splice.toml",
+        "path": "<scratch home>/pinnote.jar",
+        "table": "mods.jar",
+        "text": "[[mods.jar]] in <scratch home>/.config/splice/splice.toml (<scratch home>/pinnote.jar)"
+      }
+    },
+    {
+      "name": "tableapp",
+      "display_name": "Interactive Tables",
+      "is_template": false,
+      "summary": "Renders a Markdown table as an interactive sortable MCP App beside the conversation.",
+      "kind": "mcp",
+      "server": "tableapp",
+      "server_taken": false,
+      "prompt": true,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "render_table",
+          "offered_as": "mcp__tableapp__render_table",
+          "description": "Render a Markdown pipe table as an interactive sortable and filterable MCP App table.",
+          "_meta": {
+            "ui": {
+              "resourceUri": "ui://tableapp/table"
+            }
+          }
+        }
+      ],
+      "resources": [
+        {
+          "uri": "ui://tableapp/table",
+          "name": "table",
+          "mimeType": "text/html;profile=mcp-app",
+          "_meta": {
+            "ui": {
+              "csp": {
+                "connectDomains": [],
+                "resourceDomains": []
+              }
+            }
+          }
+        }
+      ],
+      "hooks": [],
+      "callers_off": [],
+      "on_for": [],
+      "on": {
+        "value": false,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": false,
+          "from": "manifest"
+        },
+        "head": {
+          "on": false,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": false,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:tableapp",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "template",
+      "display_name": "Door Mod Template",
+      "is_template": true,
+      "summary": "Says back the text it is given: a mode to copy.",
+      "kind": "door",
+      "server": "template",
+      "prompt": true,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "say_back",
+          "offered_as": "mcp__template__say_back",
+          "description": "Says back the text it is given, unchanged."
+        }
+      ],
+      "resources": [],
+      "hooks": [],
+      "callers_off": [
+        "desktop"
+      ],
+      "on_for": [],
+      "on": {
+        "value": false,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": false,
+          "from": "manifest"
+        },
+        "head": {
+          "on": false,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": false,
+          "from": "never"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": false,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:template",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "templateapp",
+      "display_name": "MCP App Mod Template",
+      "is_template": true,
+      "summary": "Shows a note as a page beside the conversation: an mcp mode with an MCP App, to copy.",
+      "kind": "mcp",
+      "server": "templateapp",
+      "server_taken": false,
+      "prompt": true,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "show_note",
+          "offered_as": "mcp__templateapp__show_note",
+          "description": "Shows a note to the person as a page beside the conversation, and gives its text back as the result.",
+          "_meta": {
+            "ui": {
+              "resourceUri": "ui://templateapp/note"
+            }
+          }
+        }
+      ],
+      "resources": [
+        {
+          "uri": "ui://templateapp/note",
+          "name": "note",
+          "mimeType": "text/html;profile=mcp-app",
+          "_meta": {
+            "ui": {
+              "csp": {
+                "connectDomains": [],
+                "resourceDomains": []
+              }
+            }
+          }
+        }
+      ],
+      "hooks": [],
+      "callers_off": [],
+      "on_for": [],
+      "on": {
+        "value": false,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": false,
+          "from": "manifest"
+        },
+        "head": {
+          "on": false,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": false,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:templateapp",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "visual",
+      "display_name": "Visual Stage",
+      "is_template": false,
+      "summary": "Lets the model draw charts, diagrams, small tools and whole pages in clients that draw MCP Apps.",
+      "kind": "mcp",
+      "server": "visual",
+      "server_taken": false,
+      "prompt": true,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "read_me",
+          "offered_as": "mcp__visual__read_me",
+          "description": "Read how to draw visuals here: when a visual beats text and when it does not, the rules every visual follows (the host's theme, no network, sizes), and one module per kind of visual (chart, comparison, diagram, diff, explainer, tool, page, live). Call it once before your first visual of a session, naming the modules you need."
+        },
+        {
+          "name": "show_widget",
+          "offered_as": "mcp__visual__show_widget",
+          "description": "Draw an HTML or SVG fragment inline in the conversation: a chart, a comparison, a diagram, an annotated diff, an explainer or a small tool. Put `title` and `loading_messages` before `widget_code`, so the host can show them while the code streams. Clients that do not draw MCP Apps show only this tool's answer, so your reply still has to make its point in words. Read `read_me` first.",
+          "_meta": {
+            "ui": {
+              "resourceUri": "ui://visual/reply.html",
+              "visibility": [
+                "model"
+              ]
+            }
+          }
+        },
+        {
+          "name": "html_render",
+          "offered_as": "mcp__visual__html_render",
+          "description": "Draw a whole HTML page in the conversation and keep it, so it is there when the conversation is opened again: a report, a dashboard, a long explainer. The answer names the kept page as `vp_` and twelve hex digits. Pass the page itself as `html`; this tool does not read files. Clients that do not draw MCP Apps show only this tool's answer, so your reply still has to say in words what the page holds. Read `read_me` first.",
+          "_meta": {
+            "ui": {
+              "resourceUri": "ui://visual/reply.html",
+              "visibility": [
+                "model"
+              ]
+            }
+          }
+        },
+        {
+          "name": "feed",
+          "offered_as": "mcp__visual__feed",
+          "description": "Write or read a feed: a small named value a card you drew watches to keep itself up to date. Pass `data` to write it, or leave it out to read it. Read `read_me` module `live` before drawing such a card."
+        }
+      ],
+      "resources": [
+        {
+          "uri": "ui://visual/reply.html",
+          "name": "reply",
+          "mimeType": "text/html;profile=mcp-app",
+          "_meta": {
+            "ui": {
+              "csp": {
+                "connectDomains": [],
+                "resourceDomains": []
+              }
+            }
+          }
+        }
+      ],
+      "hooks": [],
+      "callers_off": [],
+      "on_for": [
+        "desktop"
+      ],
+      "on": {
+        "value": false,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": false,
+          "from": "manifest"
+        },
+        "head": {
+          "on": false,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": false,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": false,
+          "from": "manifest"
+        }
+      },
+      "id": "mode:visual",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "alphajar",
+      "display_name": "Alphajar",
+      "is_template": false,
+      "external": true,
+      "summary": "Scratch MCP probe 1",
+      "kind": "mcp",
+      "server": "alphajar",
+      "server_taken": false,
+      "prompt": false,
+      "lifecycle_only": false,
+      "tools": [
+        {
+          "name": "probe",
+          "offered_as": "mcp__alphajar__probe",
+          "description": "Report the package generation and MCP session."
+        }
+      ],
+      "resources": [],
+      "hooks": [],
+      "callers_off": [],
+      "on_for": [],
+      "on": {
+        "value": true,
+        "from": "manifest"
+      },
+      "callers": {
+        "door": {
+          "on": true,
+          "from": "manifest"
+        },
+        "head": {
+          "on": true,
+          "from": "manifest"
+        },
+        "desktop": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "heads": {
+        "acme": {
+          "on": true,
+          "from": "manifest"
+        },
+        "globex": {
+          "on": true,
+          "from": "manifest"
+        }
+      },
+      "project": "<scratch home>/alpha",
+      "id": "mode:alphajar",
+      "extension": "mode",
+      "runtime": "jar",
+      "runs": "part of the Splice daemon, loaded from a JAR",
+      "declared": {
+        "where": "project",
+        "path": "<scratch home>/alpha/.splice/mods/probe.jar",
+        "project": "<scratch home>/alpha",
+        "text": "<scratch home>/alpha/.splice/mods/probe.jar (project <scratch home>/alpha)"
+      }
+    },
+    {
+      "name": "ledger",
+      "enabled": true,
+      "heads": [
+        "acme"
+      ],
+      "call": "rule",
+      "place": "first-user-message",
+      "may": "add",
+      "timeout_s": 60,
+      "on_failure": "open",
+      "worker": {
+        "kind": "http",
+        "url": "http://127.0.0.1:8998/apply"
+      },
+      "id": "capability:ledger",
+      "extension": "capability",
+      "runtime": "http",
+      "runs": "an HTTP service Splice calls",
+      "declared": {
+        "where": "splice.toml",
+        "path": "<scratch home>/.config/splice/splice.toml",
+        "table": "capabilities.ledger",
+        "text": "[capabilities.ledger] in <scratch home>/.config/splice/splice.toml"
+      }
+    },
+    {
+      "name": "brief",
+      "enabled": false,
+      "heads": [],
+      "call": "rule",
+      "place": "first-user-message",
+      "may": "add",
+      "timeout_s": 60,
+      "on_failure": "open",
+      "worker": {
+        "kind": "mcp",
+        "server": "notes",
+        "tool": "brief"
+      },
+      "id": "capability:brief",
+      "extension": "capability",
+      "runtime": "mcp",
+      "runs": "a tool of an MCP server Splice calls",
+      "declared": {
+        "where": "splice.toml",
+        "path": "<scratch home>/.config/splice/splice.toml",
+        "table": "capabilities.brief",
+        "text": "[capabilities.brief] in <scratch home>/.config/splice/splice.toml"
+      }
+    }
+  ]
+}

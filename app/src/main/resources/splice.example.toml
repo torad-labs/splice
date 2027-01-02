@@ -105,6 +105,12 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # [remote.claude]
 # url = "http://devbox.lan:3097/door"
 
+# ── a gateway on another of your machines ──
+# On the gateway: `splice server key create --person <you> --device laptop` prints a key for this machine. Here,
+# `splice join http://devbox.lan:3443 --key-stdin` checks it and writes this table. The key is never in this file.
+# [join.devbox]
+# url = "http://devbox.lan:3443"
+
 # ── team server: this machine as a team's front door (docs/specs/server-mode.md) ──
 # Also how your own other machine reaches this one, with a device key. The commands it serves a team must be
 # providers here, on API-key or self-hosted providers only. The full table is in the spec; the two

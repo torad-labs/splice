@@ -52,6 +52,8 @@ public data class Topology(
     val share: RetiredShare? = null,
     /** LAN share: commands another machine's splice serves, by the command each runs as here. */
     val remote: Map<String, RemoteConfig> = emptyMap(),
+    /** The gateways on other machines this one joined, by the name each goes by here. */
+    val join: Map<String, JoinConfig> = emptyMap(),
     /** Server mode (docs/specs/server-mode.md): this machine as a team's front door, answering only keys. */
     val server: ServerConfig = ServerConfig(),
     /** custom-provider (issue #680): the door's own settings, today its named commands. */

@@ -269,7 +269,7 @@ public class TailnetPeerInbox(
 internal const val REPEAT_FIELD: String = "unconfirmed"
 
 // why: the sender a session sees for a message from a machine's shell, with no registered peer behind it.
-private const val SHELL_SENDER = "shell"
+internal const val SHELL_SENDER: String = "shell"
 
 // why: the fields a caller on another machine may read of a session here; anything else (sockets, keys, pids,
 // webhooks, scopes) stays on this machine.

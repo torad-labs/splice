@@ -17,12 +17,12 @@ internal class RetiredShareCheck(private val topology: Topology) {
     )
 }
 
-// What a file that still turns share mode on is told. It names what this machine does, and no command for the other
-// machine, so it stays true whatever that machine presents the key with.
+// What a file that still turns share mode on is told: the key made on this machine, then the join on each other one.
 private const val SHARE_REMOVED =
     "share mode is removed, so this machine no longer answers another machine by its address; each of your other " +
-        "machines now uses this one's server listener with a device key made here (`splice server key create " +
-        "--person <owner> --device <name>`); then remove the [share] table"
+        "machines now joins this one's server listener with a device key made here: `splice server key create " +
+        "--person <owner> --device <name>` here, then `splice join <this machine's address> --key-stdin` there " +
+        "with the key it prints; then remove the [share] table"
 
 private const val SHARE_REMOVED_UNUSED =
     "share mode is removed, and this table had it off, so it sets nothing; remove the [share] table"

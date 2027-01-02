@@ -96,6 +96,7 @@ core/src/main/kotlin/splice/core/config/ConfigService.kt (coerceRejects, lines 2
 | `[projects."<root>"]` | map of project tables | standing prompts by working directory |
 | `[capabilities.<name>]` | map of capability tables | work splice runs before a session's first turn goes upstream (section 10) |
 | `[remote.<command>]` | map of tables | a command that runs on another machine's splice (below) |
+| `[join.<name>]` | map of tables | a gateway on another of the person's machines, by `url`, its server alone; written by `splice join`, which keeps the key in an owner-only state file |
 
 `[remote.<command>]` is written by `splice remote` (cli.md, "remote"), which also restarts a running daemon; the daemon
 reads it only at its start. `[share]` is no longer a setting: share mode is removed, and `splice check-config` reports the

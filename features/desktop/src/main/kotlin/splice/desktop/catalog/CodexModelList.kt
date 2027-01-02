@@ -35,8 +35,7 @@ internal class CodexModelList {
      *  the rest since Codex starts a thread on the entry listed first, then each under the id its provider runs it
      *  as, hidden, then every other model Codex ships, hidden. */
     fun page(door: List<ServedModel>, first: String?): JsonObject {
-        val answering = door.filter { it.provider.responses != null }
-        val shown = answering.filter { leads(it, first) } + answering.filterNot { leads(it, first) }
+        val shown = shown(door, first)
         val listed = shown.map { it.desktopId }.toSet()
         val own = shown.filter { it.canonicalId !in listed }.distinctBy { it.canonicalId }
         val shipped = CODEX_SHIPPED_SLUGS - listed - own.map { it.canonicalId }.toSet()
@@ -46,6 +45,16 @@ internal class CodexModelList {
         // Codex orders its picker by priority, lowest first, and starts a thread on the first.
         val placed = entries.mapIndexed { at, row -> JsonObject(row + (PRIORITY to JsonPrimitive(at + 1))) }
         return buildJsonObject { put(CODEX_MODELS, JsonArray(placed)) }
+    }
+
+    /** The model of [door] a new thread starts on for a caller whose default is [first]: the one the list shows
+     *  first. Null when no model of the door answers a Responses request. */
+    fun leading(door: List<ServedModel>, first: String?): ServedModel? = shown(door, first).firstOrNull()
+
+    /** The models of [door] that answer a Responses request, [first] ahead of the rest. */
+    private fun shown(door: List<ServedModel>, first: String?): List<ServedModel> {
+        val answering = door.filter { it.provider.responses != null }
+        return answering.filter { leads(it, first) } + answering.filterNot { leads(it, first) }
     }
 
     private fun leads(model: ServedModel, first: String?): Boolean =

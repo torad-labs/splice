@@ -14,6 +14,7 @@ public data class ExecutableReads(
     val lane: ClaudeLaneRead = ClaudeLaneRead { _, _ -> null },
     val tools: ToolsRead = ToolsRead { _, _ -> emptyList() },
     val codeModeHost: CodeModeHostRead = CodeModeHostRead { null },
+    val joined: JoinedGatewaysRead = JoinedGatewaysRead { _, _ -> emptyList() },
 )
 
 internal const val CHECK_DAEMON = "daemon"

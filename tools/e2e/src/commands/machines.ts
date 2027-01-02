@@ -1,19 +1,24 @@
 /**
- * `e2e machines [--list] [--row ID]... [--jar PATH --shim PATH] [--out DIR] [--slow]`: prove an upgrade on real
- * machines.
+ * `e2e machines [--list | --show ID | --coverage] [--row ID]... [--tier pr|nightly] [--jar PATH --shim PATH]
+ * [--out DIR] [--slow]`: prove an upgrade on real machines.
  *
  * Each row boots a clean virtual machine, installs a published release with that release's own installer, shapes
  * and uses the install as a person would against provider stand-ins, upgrades it to the build under test, and
  * writes a receipt: what was there before, what is there after, what the person was shown, and a verdict per
  * assertion. Nothing of the computer that runs it is used: no config, login or key.
  *
- *   --list     Print the rows and run nothing.
+ *   --list     Print the rows and run nothing: each row's name, the release it upgrades from, when it runs (`pr`
+ *              on pull requests and nightly, `nightly` only then), and whether the harness can lay it down yet.
+ *   --show ID  Print one row in words: what the install is, what the person must see, what must still work.
+ *   --coverage Print every pair of values no row has together, and fail if there is one.
  *   --row ID   Run this row (repeatable). Without it every row runs.
+ *   --tier T   Run only the rows of this tier.
  *   --jar, --shim  The build under test. Default: this checkout's app/build/libs/app-all.jar and its launcher;
  *              on a Mac build the jar with -Psplice.allPlatforms=true, since the machines are Linux.
  *   --out DIR  Where receipts go. Default: tools/e2e/receipts/machines/<tree>.
  *   --slow     Run without KVM or Hypervisor.framework (software emulation; many minutes a row).
  *
+ * A row the harness cannot lay down yet is not skipped: it gets a receipt that fails and says what is missing.
  * Exits 0 only when every row it ran passed.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,20 +26,46 @@ import { join } from "node:path";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { detectHost } from "../machines/host.ts";
 import { ensureGolden } from "../machines/image.ts";
+import { historyOf, idOf, problemsOf, type Row, seesOf, SHAPES, uncovered, worksOf } from "../machines/matrix.ts";
 import { type Candidate, candidate, checkoutTree, parseSums, published } from "../machines/releases.ts";
-import { type Bench, type Row, runRow } from "../machines/row.ts";
+import { type Bench, runRow, unbuilt } from "../machines/row.ts";
+import { NAMED, ROWS } from "../machines/rows.ts";
 import { nextPatch, stamp } from "../machines/stamp.ts";
 
-export const usage = "machines [--list] [--row ID]... [--jar P --shim P] [--out DIR] [--slow]   upgrade proofs on virtual machines";
+export const usage = "machines [--list|--show ID|--coverage] [--row ID]... [--tier T] [--jar P --shim P] [--out DIR] [--slow]   upgrade proofs on virtual machines";
 
-/** The rows. The scenario matrix replaces this list with a table of every install shape. */
-export const ROWS: readonly Row[] = [
-  {
-    id: "linux-0.9.0-gateway-idle",
-    from: "v0.9.0",
-    sees: ["activated\\s+{to}", "daemon\\s+restarted, serving {to}"],
-  },
-];
+type Tier = "pr" | "nightly";
+
+/** A named shape on Linux runs on pull requests too; every row runs nightly, and a release needs a receipt for each. */
+function tierOf(row: Row): Tier {
+  return NAMED.includes(row) && row.platform === "linux" ? "pr" : "nightly";
+}
+
+/** One row as a person would be told it. */
+function shown(row: Row): string {
+  const not = unbuilt(row);
+  return [
+    `${idOf(row)}  (${tierOf(row)})`,
+    `  upgrading from ${historyOf(row).join(", then ")}`,
+    ...Object.entries(row).filter(([axis]) => axis !== "from").map(([axis, value]) => `  ${axis}: ${value}`),
+    `  machines: ${SHAPES[row.shape].machines.join(", ")}`,
+    "  the person must see:",
+    ...seesOf(row).map((claim) => `    ${claim.id}: ${claim.claim}`),
+    "  must still work:",
+    ...worksOf(row).map((claim) => `    ${claim.id}: ${claim.claim}`),
+    ...(not.length > 0 ? [`  not run yet: the harness cannot lay down ${not.join(", ")}`] : []),
+  ].join("\n");
+}
+
+/** What is wrong with the table itself: a row that cannot exist, two rows with one name, a pair nothing covers. */
+function holes(): string[] {
+  const names = ROWS.map(idOf);
+  return [
+    ...ROWS.flatMap((row) => problemsOf(row).map((problem) => `${idOf(row)}: ${problem}`)),
+    ...names.filter((name, at) => names.indexOf(name) !== at).map((name) => `two rows are named ${name}`),
+    ...uncovered(ROWS).map((pair) => `no row has ${pair.a} together with ${pair.b}`),
+  ];
+}
 
 /** The stamped copy of a build, kept by the jar's checksum: rewriting a jar this size takes over a minute. */
 function stampedBuild(cache: string, build: Candidate, given: { jar?: string; shim?: string }): ReturnType<Bench["stamped"]> {
@@ -52,29 +83,36 @@ function stampedBuild(cache: string, build: Candidate, given: { jar?: string; sh
 
 interface Options {
   list: boolean;
+  coverage: boolean;
   slow: boolean;
   rows: string[];
+  show?: string;
+  tier?: Tier;
   jar?: string;
   shim?: string;
   out?: string;
 }
 
 function parse(argv: string[]): Options | string {
-  const options: Options = { list: false, slow: false, rows: [] };
+  const options: Options = { list: false, coverage: false, slow: false, rows: [] };
   for (let at = 0; at < argv.length; at++) {
     const arg = argv[at]!;
     const value = () => argv[++at];
     if (arg === "--list") options.list = true;
+    else if (arg === "--coverage") options.coverage = true;
     else if (arg === "--slow") options.slow = true;
-    else if (arg === "--row" || arg === "--jar" || arg === "--shim" || arg === "--out") {
+    else if (arg === "--row" || arg === "--show" || arg === "--tier" || arg === "--jar" || arg === "--shim" || arg === "--out") {
       const given = value();
       if (given === undefined) return `${arg} needs a value`;
       if (arg === "--row") options.rows.push(given);
-      else options[arg.slice(2) as "jar" | "shim" | "out"] = given;
+      else if (arg === "--tier") {
+        if (given !== "pr" && given !== "nightly") return `--tier is pr or nightly, not "${given}"`;
+        options.tier = given;
+      } else options[arg.slice(2) as "show" | "jar" | "shim" | "out"] = given;
     } else return `unknown argument "${arg}"`;
   }
   if ((options.jar === undefined) !== (options.shim === undefined)) return "--jar and --shim go together";
-  const unknown = options.rows.filter((id) => !ROWS.some((row) => row.id === id));
+  const unknown = [...options.rows, ...(options.show === undefined ? [] : [options.show])].filter((id) => !ROWS.some((row) => idOf(row) === id));
   if (unknown.length > 0) return `no such row: ${unknown.join(", ")} (see --list)`;
   return options;
 }
@@ -90,26 +128,42 @@ export async function machines(argv: string[]): Promise<number> {
     return 2;
   }
   if (options.list) {
-    for (const row of ROWS) console.log(`${row.id}\tfrom ${row.from}`);
+    for (const row of ROWS) console.log(`${idOf(row)}\tfrom ${row.from}\t${tierOf(row)}\t${unbuilt(row).length === 0 ? "runs" : "cannot be laid down yet"}`);
     return 0;
   }
-  const host = detectHost({ allowSlow: options.slow });
+  if (options.show !== undefined) {
+    console.log(shown(ROWS.find((row) => idOf(row) === options.show)!));
+    return 0;
+  }
+  if (options.coverage) {
+    const found = holes();
+    for (const hole of found) console.log(hole);
+    console.log(`${ROWS.length} rows, ${NAMED.length} of them named shapes; ${found.length === 0 ? "every pair of values an install can have together is in a row" : `${found.length} hole(s)`}`);
+    return found.length === 0 ? 0 : 1;
+  }
+  const rows = ROWS.filter((row) => (options.rows.length === 0 || options.rows.includes(idOf(row))) && (options.tier === undefined || tierOf(row) === options.tier));
+  // The emulator is looked for before anything is staged, and only when a row is going to start a machine.
+  const host = rows.some((row) => unbuilt(row).length === 0) ? detectHost({ allowSlow: options.slow }) : undefined;
   if (host instanceof Error) {
     console.error(host.message);
     return 2;
   }
   const say = (line: string) => console.log(line);
-  const golden = await ensureGolden(host, say);
   const given = options.jar && options.shim ? { jar: options.jar, shim: options.shim } : {};
   const out = options.out ?? join(layout().repoRoot, "tools/e2e/receipts/machines", checkoutTree().slice(0, 12));
   const build = candidate(join(out, "build", "candidate"), given);
   let stamped: ReturnType<Bench["stamped"]> | undefined;
-  const bench: Bench = {
-    host, golden, candidate: build, out, say,
-    stamped: () => stamped ??= stampedBuild(host.cache, build, given),
-    release: (tag) => published(host, tag),
+  let golden: ReturnType<typeof ensureGolden> | undefined;
+  const machine = (): NonNullable<typeof host> => {
+    if (!host) throw new Error("machines: a row asked for a machine that no row was going to start");
+    return host;
   };
-  const rows = options.rows.length > 0 ? ROWS.filter((row) => options.rows.includes(row.id)) : ROWS;
+  const bench: Bench = {
+    candidate: build, out, say,
+    machines: async () => ({ host: machine(), golden: await (golden ??= ensureGolden(machine(), say)) }),
+    stamped: () => stamped ??= stampedBuild(machine().cache, build, given),
+    release: (tag) => published(machine(), tag),
+  };
   say(`build under test: ${build.version}, tree ${build.tree.slice(0, 12)}${build.dirty.length ? `, ${build.dirty.length} uncommitted file(s)` : ""}`);
   let failed = 0;
   for (const row of rows) {

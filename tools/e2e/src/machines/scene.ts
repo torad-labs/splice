@@ -24,7 +24,15 @@ export class Scene {
   private step = "start";
   private counted = 0;
 
-  constructor(private readonly providers: Providers, private readonly say: (line: string) => void) {}
+  /**
+   * `claims` is everything the row must show, by the id its verdict is kept under. Nothing else is recorded, and
+   * whatever of it nothing checked is a failure once the row is settled.
+   */
+  constructor(
+    private readonly providers: Providers,
+    private readonly say: (line: string) => void,
+    private readonly claims: ReadonlyMap<string, Pick<Assertion, "about" | "claim">>,
+  ) {}
 
   /** Name what the row is doing now. Turns a provider answers from here on are recorded as answered during it. */
   during(step: string): void {
@@ -70,10 +78,19 @@ export class Scene {
     return ran.code === 0 && ran.out.includes(ANSWERED);
   }
 
-  check(id: string, claim: string, problems: readonly string[]): void {
+  /** Record the verdict on one of the row's claims: it holds when `problems` is empty. */
+  check(id: string, problems: readonly string[]): void {
+    const claim = this.claims.get(id);
+    // Not every row claims everything a scenario can look at; a verdict nobody asked for is not kept.
+    if (!claim || this.assertions.some((assertion) => assertion.id === id)) return;
     const verdict = problems.length === 0 ? "pass" : "fail";
-    this.assertions.push({ id, claim, verdict, detail: problems.join("; ") });
+    this.assertions.push({ id, ...claim, verdict, detail: problems.join("; ") });
     this.say(`  ${verdict === "pass" ? "pass" : "FAIL"}  ${id}${problems.length ? `: ${problems.join("; ")}` : ""}`);
+  }
+
+  /** Every claim that has no verdict yet fails, for `why`: a claim nothing looked at is not a claim that holds. */
+  settle(why: string): void {
+    for (const id of this.claims.keys()) this.check(id, [why]);
   }
 
   finish(): void {

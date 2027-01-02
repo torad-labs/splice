@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Providers } from "../../src/machines/providers.ts";
+import type { Receipt } from "../../src/machines/receipt.ts";
 import { type Assets, type Candidate, parseSums, ReleaseServer, sha256 } from "../../src/machines/releases.ts";
 import { nextPatch, stamp } from "../../src/machines/stamp.ts";
 import { Scene } from "./scene.ts";
@@ -24,15 +25,71 @@ test("with no emulator installed the command says what to install and boots noth
   expect(run.text).toMatch(/brew install qemu|apt-get install/);
 });
 
-test("--list names each row and the release it upgrades from, and starts no machine", async () => {
+test("--list names each row, the release it upgrades from, when it runs and whether it can run yet, and starts no machine", async () => {
   using scene = new Scene();
   scene.program("qemu-system-aarch64", EMULATOR);
   scene.program("qemu-system-x86_64", EMULATOR);
   scene.program("qemu-img", EMULATOR);
   const run = await scene.run(["machines", "--list"], { PATH: scene.bin });
   expect(run.code).toBe(0);
-  expect(run.text).toMatch(/^linux-0\.9\.0-gateway-idle\tfrom v0\.9\.0$/m);
+  expect(run.text).toMatch(/^linux-0\.9\.0-gateway\tfrom v0\.9\.0\tpr\truns$/m);
+  expect(run.text).toMatch(/^linux-0\.3\.2-heads\tfrom v0\.3\.2\tpr\tcannot be laid down yet$/m);
+  expect(run.text).toMatch(/^macos-0\.9\.0-desktop-remote\tfrom v0\.9\.0\tnightly\t/m);
   expect(scene.read("started.log")).toBe("");
+});
+
+test("--show says in words what a row's install is, what the person must see and what must still work", async () => {
+  using scene = new Scene();
+  const run = await scene.run(["machines", "--show", "linux-0.9.0-share-client-remote"]);
+  expect(run.code).toBe(0);
+  // The shape was last made by 0.6.4, so the install the row upgrades began there.
+  expect(run.text).toContain("upgrading from v0.6.4, then v0.9.0");
+  expect(run.text).toContain("machines: client, host");
+  expect(run.text).toContain("sees-joined: Told that it joined the gateway it had used and holds a device key, with nothing to type");
+  expect(run.text).toContain("sees-resume-list: Every session that has to be resumed is listed");
+  expect(run.text).toContain("tailnet-key-untyped:");
+  expect(run.text).toContain("nothing-sent: No provider was sent a turn by the install, the upgrade or the rollback");
+});
+
+test("a row whose right outcome is that the upgrade does not happen claims the old version still works, and nothing of the move", async () => {
+  using scene = new Scene();
+  const list = await scene.run(["machines", "--list"]);
+  const readOnly = list.text.split("\n").map((line) => line.split("\t")[0]!).find((name) => name.endsWith("-read-only"));
+  expect(readOnly).toBeDefined();
+  const run = await scene.run(["machines", "--show", readOnly!]);
+  expect(run.text).toContain("sees-read-only: Told that splice.toml cannot be written and that nothing was changed");
+  expect(run.text).toContain("stays-old: The machine goes on running the version it had");
+  expect(run.text).toContain("sessions-kept-bytes:");
+  expect(run.text).not.toContain("upgraded:");
+  expect(run.text).not.toContain("rollback-exact:");
+});
+
+test("the table has no row that cannot exist, no two rows with one name, and no pair of values without a row", async () => {
+  using scene = new Scene();
+  const run = await scene.run(["machines", "--coverage"]);
+  expect(run.text).toMatch(/^\d+ rows, 30 of them named shapes; every pair of values an install can have together is in a row$/m);
+  expect(run.code).toBe(0);
+});
+
+test("a row the harness cannot lay down yet is not skipped: its receipt fails every claim and names what is missing", async () => {
+  using scene = new Scene();
+  const jar = scene.write("app.jar", "not a jar: this row starts nothing that would open it");
+  const shim = join(import.meta.dir, "../../../../app/src/main/dist/bin/splice-launch");
+  const out = scene.path("receipts");
+  // No emulator is on PATH: a row that starts no machine needs none.
+  const run = await scene.run(["machines", "--row", "linux-0.9.0-heads", "--jar", jar, "--shim", shim, "--out", out]);
+  expect(run.text).toContain("0 of 1 row(s) passed");
+  expect(run.code).toBe(1);
+  const receipt = JSON.parse(readFileSync(join(out, "linux-0.9.0-heads", "receipt.json"), "utf8")) as Receipt;
+  expect(receipt.verdict).toBe("fail");
+  expect(receipt.aborted).toContain('not run: the harness cannot lay down shape "heads"');
+  expect(receipt.build.jarSha256).toBe(sha256(readFileSync(jar)));
+  expect(receipt.scenario.shape).toContain("Heads only");
+  const verdicts = new Map(receipt.assertions.map((assertion) => [assertion.id, `${assertion.about} ${assertion.verdict} ${assertion.detail}`]));
+  expect(verdicts.get("sees-head-commands")).toBe("sees fail not run");
+  expect(verdicts.get("old-names-resolve")).toBe("works fail not run");
+  expect(verdicts.get("rollback-exact")).toBe("works fail not run");
+  expect([...verdicts.values()].every((verdict) => verdict.endsWith("fail not run"))).toBe(true);
 });
 
 test("a row nobody defined is refused before an image is fetched or a machine started", async () => {

@@ -12,7 +12,6 @@ import splice.core.client.AGENT_HEADER
 import splice.core.parse.AnthropicTurnBody
 import splice.core.util.JsonWire
 import splice.head.compact.SessionProjectLookup
-import splice.head.port.HarnessRequest
 import splice.head.port.HarnessRequests
 import splice.head.port.HarnessShape
 import splice.head.port.HarnessTurn

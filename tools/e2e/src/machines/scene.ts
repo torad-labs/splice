@@ -12,7 +12,10 @@ const QUIET = "DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING
 export const ANSWERED = "END";
 
 export interface Turn {
-  readonly model: string;
+  /** The model the person names. A head command has its own and is given none. */
+  readonly model?: string;
+  /** The command the person runs, when it is a head's own and not `claude-splice`. */
+  readonly command?: string;
   /** Start a session under this id, or continue the one that has it. */
   readonly session: string;
   readonly resume?: boolean;
@@ -77,10 +80,11 @@ export class Scene {
   async turn(machine: Machine, turn: Turn): Promise<boolean> {
     const session = turn.resume ? `--resume ${turn.session}` : `--session-id ${turn.session}`;
     // Plain Claude Code keeps its own list of authorities; the row's is named to it as a company's would be.
-    const command = turn.own ? `NODE_EXTRA_CA_CERTS=${CA_PATH} timeout 170 claude` : "timeout 170 claude-splice";
+    const command = turn.own ? `NODE_EXTRA_CA_CERTS=${CA_PATH} timeout 170 claude` : `timeout 170 ${turn.command ?? "claude-splice"}`;
+    const model = turn.model === undefined ? "" : ` --model ${turn.model}`;
     const ran = await this.person(
       machine,
-      `cd ~/work && ${command} --model ${turn.model} ${session} -p "Count from 1 to 3 then say ${ANSWERED}." --output-format text`,
+      `cd ~/work && ${command}${model} ${session} -p "Count from 1 to 3 then say ${ANSWERED}." --output-format text`,
       { timeoutS: 180, env: QUIET },
     );
     return ran.code === 0 && ran.out.includes(ANSWERED);

@@ -45,6 +45,8 @@ const NOT_CHECKED = "the harness does not look at this yet";
 interface Laid {
   /** A model the install serves, under the name the person picks it by. */
   readonly model: string;
+  /** The head command the person ran it with before the upgrade, where the install has heads. */
+  readonly head?: string;
 }
 
 interface Stage {
@@ -69,7 +71,7 @@ context_window = 200000
 `;
 
 /** How each install shape is laid down on a machine that has just had the old release installed. */
-const LAYS: { readonly [S in ShapeId]?: (stage: Stage) => Promise<Laid> } = {
+const LAYS: { [S in ShapeId]?: (stage: Stage) => Promise<Laid> } = {
   "gateway": async ({ machine, scene, key, claude, fail }) => {
     scene.during("set up a gateway with one provider on an API key");
     await machine.put("person", "/home/person/.config/splice/splice.toml", gatewayConfig);
@@ -84,6 +86,33 @@ const LAYS: { readonly [S in ShapeId]?: (stage: Stage) => Promise<Laid> } = {
     if (started.code !== 0) fail("the old daemon did not start", started.out);
     return { model: "claude-acme--mock-chat" };
   },
+};
+
+/** One head of the person's own on the API-key provider: its command, its port and the names it gives its models. */
+const HEAD = "claude-work";
+const headsConfig = `${gatewayConfig}
+[heads.${HEAD}]
+provider = "acme"
+port = 3099
+discovery_prefix = "${HEAD}--"
+pinned_model = "mock-chat"
+
+[heads.${HEAD}.claude]
+command = "${HEAD}"
+`;
+
+LAYS.heads = async ({ machine, scene, key, fail }) => {
+  scene.during("set up one head on a provider with an API key");
+  await machine.put("person", "/home/person/.config/splice/splice.toml", headsConfig);
+  const stored = await machine.run("person", "splice key set ACME_API_KEY --stdin", { input: key });
+  if (stored.code !== 0) fail("splice key set failed", stored.out + stored.err);
+  const linked = await scene.person(machine, "splice install --all");
+  if (linked.code !== 0) fail("splice install --all failed", linked.out);
+  const started = await scene.person(machine, "splice restart");
+  if (started.code !== 0) fail("the old daemon did not start", started.out);
+  const there = await machine.run("person", `test -x ~/.local/bin/${HEAD}`);
+  if (there.code !== 0) fail(`the old release did not link ${HEAD}`, linked.out);
+  return { model: `${HEAD}--mock-chat`, head: HEAD };
 };
 
 /** What this row needs that the harness cannot lay down or do yet. A row that needs any of it is not run, and fails. */
@@ -101,7 +130,8 @@ export function unbuilt(row: Row): string[] {
   if (row.order !== "once") value("order", row.order, ORDERS[row.order].is);
   if (row.network !== "none") value("network", row.network, NETWORKS[row.network].is);
   if (row.question !== "none") value("question", row.question, QUESTIONS[row.question].is);
-  if (row.claude === "login-and-account") value("Claude Code login", row.claude, CLAUDE[row.claude].is);
+  // A signed-in machine is laid down for a gateway only: a head on the session's own login is not, and neither is an account added to Splice.
+  if (row.claude === "login-and-account" || (row.claude !== "none" && row.shape !== "gateway")) value("Claude Code login", row.claude, CLAUDE[row.claude].is);
   return not;
 }
 
@@ -176,13 +206,15 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
   const installed = await scene.person(machine, `curl -fsSL http://127.0.0.1:${RELEASES}/${row.from}/install.sh | ${base(row.from)} bash`, { timeoutS: 900 });
   if (installed.code !== 0) fail(`the ${row.from} installer exited ${installed.code}`, installed.out);
 
-  const { model } = await LAYS[row.shape]!({ machine, scene, key, claude: claude !== undefined, fail });
+  const { model, head } = await LAYS[row.shape]!({ machine, scene, key, claude: claude !== undefined, fail });
+  // On the old install the person runs the head's own command where there is one, and names a model where not.
+  const old = head === undefined ? { model } : { command: head };
 
   scene.during("use it: two sessions, one turn each");
   const sessions = [randomUUID(), randomUUID()];
   await machine.run("person", "mkdir -p ~/work");
   for (const session of sessions) {
-    if (!await scene.turn(machine, { model, session })) fail("a turn on the old install was not answered", scene.shown.at(-1)!.output);
+    if (!await scene.turn(machine, { ...old, session })) fail("a turn on the old install was not answered", scene.shown.at(-1)!.output);
   }
 
   // What Claude was on this machine before the upgrade: Claude Code's own turn, and a Claude model through Splice
@@ -257,6 +289,16 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
   const fresh = await scene.turn(machine, { model, session: randomUUID() });
   scene.check("models-kept", [...missing(before.models, after.models, "model"), ...(fresh ? [] : [`${model} did not answer a new session`])]);
   scene.check("sessions-resume", resumed ? [] : ["the resumed turn was not answered"]);
+  if (head !== undefined) {
+    // What the head gave, by the names it gave it, now under `claude-splice`.
+    scene.check("head-sessions-resume", resumed ? [] : [`the session made with ${head} did not resume under claude-splice`]);
+    scene.check("old-names-resolve", [
+      ...(fresh ? [] : [`${model} did not answer under claude-splice`]),
+      ...(after.config.tables.includes("gateway.selector_aliases") ? [] : ["splice.toml has no [gateway.selector_aliases]"]),
+    ]);
+    scene.check("sees-head-commands", new RegExp(`${head}\\b[^\\n]*claude-splice|claude-splice[^\\n]*\\b${head}\\b`).test(printed)
+      ? [] : [`the upgrade did not list ${head} with the claude-splice line that replaces it`]);
+  }
 
   const ownProblems: string[] = [];
   if (claude) {
@@ -311,7 +353,7 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
   const rolled = await scene.person(machine, "splice upgrade --rollback", { timeoutS: 900 });
   const back = await inventory(machine);
   scene.during("use the old version after the rollback");
-  const oldTurn = rolled.code === 0 && await scene.turn(machine, { model, session: sessions[1]!, resume: true });
+  const oldTurn = rolled.code === 0 && await scene.turn(machine, { ...old, session: sessions[1]!, resume: true });
   scene.check("rollback-exact", [
     ...(rolled.code === 0 ? [] : [`rollback exited ${rolled.code}`]),
     ...(back.config.sha256 === before.config.sha256 ? [] : ["splice.toml is not what it was"]),

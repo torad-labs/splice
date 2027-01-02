@@ -242,6 +242,7 @@ internal class ServerHandoverTest {
         val reach = ServerReach(
             ServerRelay(AuthenticatedRelay(key)::open),
             ServedTurnBoard(),
+            gateway = StandInDoor(machine.offered()),
             adopted = adopted.bootstrapFor("server"),
         )
         return ServerMode(config, state.resolve("server"), Dispatchers.IO, LogSink { }).also {

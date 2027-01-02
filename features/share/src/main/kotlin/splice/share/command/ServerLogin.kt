@@ -9,7 +9,6 @@
 // the server answers its profile to it, and says whose it is.
 package splice.share.command
 
-import splice.core.server.ProfileKey
 import splice.core.server.RemoteAnswer
 import splice.core.terminal.CYAN
 import splice.core.terminal.GREEN
@@ -21,6 +20,7 @@ import splice.daemonclient.command.VerbExit
 import splice.oauth.BrowserOpener
 import splice.oauth.OAuthLoginFlow
 import splice.oauth.SystemBrowserOpener
+import splice.share.server.IssuedKey
 import splice.share.server.LaptopLogins
 import splice.share.server.ServerProfiles
 import splice.share.server.ServerSignedIn
@@ -36,7 +36,7 @@ public class ServerLogin(
 ) {
     private val logins = LaptopLogins(env).logins
     private val signins = ServerSignins(ProcessDispatchers().io())
-    private val profiles = ServerProfiles(ProcessDispatchers().io())
+    private val issued = IssuedKey(ServerProfiles(ProcessDispatchers().io()))
 
     /** Whether [word], the argument of `splice login` or `logout`, names a server rather than a head. */
     public fun names(word: String): Boolean = word.startsWith("http://") || word.startsWith("https://")
@@ -61,7 +61,7 @@ public class ServerLogin(
     public suspend fun keep(server: String, given: String): Int {
         val origin = logins.origin(server) ?: return refused(notServer(server), LOGIN)
         val key = given.trim()
-        val holder = when (val read = holder(origin, key)) {
+        val holder = when (val read = issued.holder(origin, key)) {
             is RemoteAnswer.Refused -> return refused(read.why, LOGIN)
             is RemoteAnswer.Had -> read.value
         }
@@ -71,20 +71,6 @@ public class ServerLogin(
         out.line("$GREEN✓$RESET kept ${holder.person}'s key ${holder.prefix} for $origin on this laptop$until")
         out.line("  its commands: ${CYAN}splice remote add $origin$RESET")
         return VerbExit.DONE
-    }
-
-    /** Whose [key] is, as [origin]'s profile answers it; or why it is no key that server accepts. */
-    private suspend fun holder(origin: String, key: String): RemoteAnswer<ProfileKey> {
-        if (key.isEmpty()) {
-            return RemoteAnswer.Refused("no key arrived on stdin; pipe in the one the server's operator issued")
-        }
-        if (key.any { it !in '!'..'~' }) {
-            return RemoteAnswer.Refused("what arrived on stdin is no key: it has a character no key holds")
-        }
-        return when (val read = profiles.read(origin, key)) {
-            is RemoteAnswer.Refused -> RemoteAnswer.Refused("${read.why}; nothing of the key was kept")
-            is RemoteAnswer.Had -> RemoteAnswer.Had(read.value.key)
-        }
     }
 
     /** The key [origin] mints [device] once its person signs in at the identity provider the server names. */

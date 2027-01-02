@@ -30,6 +30,7 @@ import splice.setup.LoginAsk
 import splice.setup.MachineVerbs
 import splice.setup.SetupVerbs
 import splice.setup.status.CONSOLE_NO_BROWSER
+import splice.share.command.JoinCommand
 import splice.share.command.RemoteCommand
 import splice.share.command.ServerLogin
 import splice.topology.TopologyLoader
@@ -118,6 +119,13 @@ public sealed class Command {
     public data class Remote(val args: List<String>) : Command() {
         override suspend fun run(): Int =
             RemoteCommand(printed, warned, environment) { LifecycleWiring.restart() }.run(args)
+    }
+
+    /** `splice join <address> --key-stdin`: join the gateway on another of the person's machines with the key it
+     *  issued for this one, or leave it. */
+    public data class Join(val args: List<String>) : Command() {
+        override suspend fun run(): Int =
+            JoinCommand(printed, warned, environment) { LifecycleWiring.restart() }.run(args) { readlnOrNull() }
     }
 
     /** The boot findings pass of this build against the person's splice.toml (ConfigPreflight); with [fix], the fix

@@ -184,8 +184,13 @@ other refusal is in that shape too.
   not the gateway's.
 - A model whose provider does not speak Responses, and a name no provider serves, are each refused by name with
   nothing sent. No setting maps one model name onto another (`[door.selector_aliases]` maps an old selector prefix to
-  a provider), so a name Codex asks for on its own, such as the small model it titles a thread with, runs only where
-  a signed-in provider lists it.
+  a provider). One request is answered under a name nobody serves: the one Codex titles a thread with, which it
+  makes for a small model it names itself (`turn_trigger: "thread_title"` in `x-codex-turn-metadata`, the header or
+  its copy in the body's `client_metadata`). Where a provider serves that model it runs there. Where none does, the
+  model the thread is using answers (`ThreadTitles`): the one the same installation asked for in the turn that began
+  beside the title, which the gateway waits up to 5 s for since a title can arrive ahead of its thread's first turn;
+  else the one that installation asked for last; else the first model the caller is listed. The request is otherwise
+  sent as it came. Every other request for a name nobody serves is refused by name.
 - A relayed request has no hold, no move to another login after a refusal, no continuation and no limit on the wait
   for its first output. The client retries. A client that hangs up ends the send, which gives the place in the gate
   back; one that hangs up after the response's last event was answered, and is recorded so.

@@ -54,6 +54,7 @@ public class DoctorCommand(
     private val lane = ClaudeLaneCheck(reads.lane)
     private val tools = DoctorToolChecks(reads.tools)
     private val codeMode = DoctorCodeModeCheck(reads.codeModeHost)
+    private val joined = DoctorJoinedChecks(reads.joined)
     private val findingRenderer = DoctorFindingRenderer(output)
 
     private val doctorRuntime = DoctorRuntime()
@@ -269,7 +270,8 @@ public class DoctorCommand(
                 config.configurationChecks(topo, configPath, live, runningTrace, unmapped) +
                     DoctorTierChecks.unread(tiers) + stillOff(snapshot, topology) + lane.checks(topology, envReader)
             },
-            CHECK_DAEMON to guarded { daemon.daemonChecks(snapshot, envReader, topology, configPath) },
+            CHECK_DAEMON to guarded { daemon.daemonChecks(snapshot, envReader, topology, configPath) } +
+                guarded { joined.checks(topology, envReader) },
             "auth" to authChecks,
             // v0.4.0 (FEATURES.md §11): which account each pooled head is on, and when every one is out.
             "accounts" to guarded {

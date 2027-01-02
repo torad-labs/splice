@@ -1010,11 +1010,39 @@ gateway.
   whoever asks.
 - The key list shows it with the source `device` and the device's name.
 - It opens the gateway's peer routes, which a teammate's key is refused with a 403. `GET /gateway/peers` lists the
-  sessions on the gateway's machine, each with the `device` it runs on. `POST /gateway/peers/send` with
-  `{"to": "<session>", "text": "…"}` sends one of them a message, which arrives marked as from your device: the
-  name on the key, never one the request claims.
+  sessions on the gateway's machine and on each of your other machines, each with the `device` it runs on.
+  `POST /gateway/peers/send` with `{"to": "<session>", "text": "…"}` sends a session on the gateway's machine a
+  message, which arrives marked as from your device: the name on the key, never one the request claims.
+- A machine says which sessions it runs with `PUT /gateway/peers/sessions` and is here while it holds
+  `GET /gateway/peers/stream`, a stream of server-sent events the gateway keeps open. Its sessions are listed as
+  `"alive": false` while it holds none, or has published nothing for 45 seconds. Revoking its key ends its stream
+  and takes its sessions off the list.
+- `POST /gateway/peers/send` with `{"to": "<session>@<device>", "text": "…"}` sends a session on another of your
+  machines a message. The gateway hands it to the stream that machine holds, and answers what that machine said of
+  the delivery. A plain `<session>` is a session on the gateway's machine first, and otherwise the one session on
+  another machine with that name; when more than one machine has it, the answer is a 409 that lists each address.
+- A machine that is away gets nothing: the answer is a 503 with `"status": "unavailable"` at once, and the gateway
+  keeps no message for its return. Send it again when the machine is back. A machine that took a message and did
+  not say how it went within 15 seconds is answered as a 502 that says the message may have arrived; a repeat under
+  the same `id` reaches a session at most once.
+- A machine reads each `message` event on its stream as `{"delivery", "device", "message"}`, delivers `message` to
+  its own session as from `device`, and answers with `POST /gateway/peers/stream` and
+  `{"delivery", "status", "body"}`.
 
 A plan login is for one person. Give a device key only to a machine of your own.
+
+On that machine, join this gateway with the key. It is read from standard input, so it stays out of your shell history:
+
+```sh
+splice join https://gateway.example:3443 --key-stdin
+```
+
+Splice checks that the gateway answers and takes the key before it writes anything. Then `splice.toml` names the
+gateway's address in `[join.<name>]`, and the key is kept apart in an owner-only file. `splice join`,
+`splice status` and `splice doctor` say whether the gateway still answers and takes the key. `splice join --leave
+<name>` removes both; revoke the key here as well if the machine is gone. This build does not list the gateway's
+models on the joined machine yet. See
+[Join another machine's gateway](cli-reference.md#join-another-machines-gateway).
 
 | Exit | Meaning |
 | --- | --- |

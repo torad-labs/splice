@@ -45,7 +45,13 @@ internal fun interface BodyReader<T> {
     operator fun invoke(body: String): T?
 }
 
-internal class ShareHttp(private val io: CoroutineDispatcher) {
+internal class ShareHttp(
+    private val io: CoroutineDispatcher,
+    /** What to check on a machine whose port refuses. */
+    private val unheard: String =
+        "share mode is removed, so a machine that has upgraded answers only at its server listener, " +
+            "with a key made on it",
+) {
     private val http: HttpClient = HttpClients().jdk(
         version = HttpClient.Version.HTTP_1_1,
         connectTimeout = Duration.ofMillis(SHARE_CONNECT_MS),
@@ -57,7 +63,11 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
 
     /** [uri]'s answer; with [key], a key a server issued this laptop (server mode, F2), sent as its bearer. A read of
      *  another machine's sessions for the directory waits [answerMs], shorter than a read's default. */
-    suspend fun get(uri: URI, key: String? = null, answerMs: Long = SHARE_ANSWER_MS): ShareAnswer {
+    suspend fun get(uri: URI, key: String? = null, answerMs: Long = SHARE_ANSWER_MS): ShareAnswer =
+        withContext(io) { getNow(uri, key, answerMs) }
+
+    /** [get] on the calling thread, for a command that checks one machine after another (status, doctor). */
+    fun getNow(uri: URI, key: String? = null, answerMs: Long = SHARE_ANSWER_MS): ShareAnswer {
         val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(answerMs)).GET()
         if (key != null) builder.header("authorization", "Bearer $key")
         return sent(uri, builder.build(), answerMs)
@@ -70,13 +80,11 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
             .header("content-type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()
-        return sent(uri, request, answerMs)
+        return withContext(io) { sent(uri, request, answerMs) }
     }
 
-    private suspend fun sent(uri: URI, request: HttpRequest, answerMs: Long): ShareAnswer {
-        val sent = withContext(io) {
-            Cancellables.runCatchingCancellable { http.send(request, HttpResponse.BodyHandlers.ofString()) }
-        }
+    private fun sent(uri: URI, request: HttpRequest, answerMs: Long): ShareAnswer {
+        val sent = Cancellables.runCatchingCancellable { http.send(request, HttpResponse.BodyHandlers.ofString()) }
         return sent.fold(
             onSuccess = { ShareAnswer.Answered(it.statusCode(), it.body()) },
             // java.net.http throws these two for a connection that was never made, and for nothing else.
@@ -114,8 +122,7 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
             causes.any { it is NoRouteToHostException } -> "this network has no route to $host"
             os?.message != null -> "this machine can't reach $host: ${os.message}"
             failure is ConnectException ->
-                "nothing is listening on ${uri.authority}; share mode is removed, so a machine that has upgraded " +
-                    "answers only at its server listener, with a key made on it"
+                "nothing is listening on ${uri.authority}; $unheard"
             else -> SafeFailureText.render(failure)
         }
     }

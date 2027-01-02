@@ -68,12 +68,16 @@ public object RemoteAddresses {
      *  literal. */
     public fun hostOf(server: String): String = URI.create(server).host?.removeSurrounding("[", "]") ?: server
 
+    /** What is wrong with [text] as the address of a whole server (`http://devbox.lan:3443`), or null when nothing
+     *  is: a joined gateway is named by its server alone, with no command, login or models after it. */
+    public fun serverRefusal(text: String): String? {
+        val uri = parsed(text) ?: return NOT_AN_ADDRESS
+        val more = uri.rawPath.orEmpty().trim('/').isNotEmpty() || uri.rawQuery != null || uri.rawFragment != null
+        return serverProblem(uri) ?: "it must name the server alone, as in $EXAMPLE_GATEWAY".takeIf { more }
+    }
+
     public fun read(text: String): RemoteAddressRead {
-        // URI.create, not the constructor: its parse failure is an IllegalArgumentException, which is caught here.
-        val uri = Cancellables.runCatchingCancellable { URI.create(text.trim()) }.getOrElse { failure ->
-            HandledFailures.record("remote_addresses.parse_uri", failure)
-            return refused("it is not an address")
-        }
+        val uri = parsed(text) ?: return refused(NOT_AN_ADDRESS)
         // A % that starts no escape (IllegalArgumentException, URLDecoder's own) is refused as that.
         val params = Cancellables.runCatchingCancellable { query(uri.rawQuery.orEmpty()) }.getOrElse { failure ->
             HandledFailures.record("remote_addresses.decode_query", failure)
@@ -82,6 +86,12 @@ public object RemoteAddresses {
         val why = serverProblem(uri) ?: pathProblem(uri) ?: queryProblem(params)
         return if (why != null) refused(why) else RemoteAddressRead.Read(address(uri, params))
     }
+
+    /** [text] as a URI, or null when it is none. URI.create, not the constructor: its parse failure is an
+     *  IllegalArgumentException, which is caught here. */
+    private fun parsed(text: String): URI? = Cancellables.runCatchingCancellable { URI.create(text.trim()) }
+        .onFailure { HandledFailures.record("remote_addresses.parse_uri", it) }
+        .getOrNull()
 
     /** What is wrong with the server [uri] names, or null when nothing is. */
     private fun serverProblem(uri: URI): String? = when {
@@ -166,6 +176,8 @@ public const val SHARE_MODELS_PARAM: String = "models"
 public const val SHARE_NODE_TOKEN: String = "splice-lan"
 
 private const val EXAMPLE = "http://devbox.lan:3097/claudex"
+private const val EXAMPLE_GATEWAY = "http://devbox.lan:3443"
+private const val NOT_AN_ADDRESS = "it is not an address"
 
 /** The port a share listener answered on when its file named none: what a `[remote.<command>]` address that names no
  *  port is read with, for a machine still on a build that has one. */

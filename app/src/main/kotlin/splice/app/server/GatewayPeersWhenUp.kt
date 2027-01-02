@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.server.GatewayPeerAnswer
+import splice.core.server.GatewayPeerStream
 import splice.core.server.GatewayPeers
 import splice.core.wire.HttpStatus
 
@@ -21,6 +22,18 @@ internal class GatewayPeersWhenUp(private val source: GatewayPeersSource) : Gate
 
     override suspend fun send(device: String, body: JsonObject?): GatewayPeerAnswer =
         source()?.send(device, body) ?: notUp()
+
+    override suspend fun publish(device: String, body: JsonObject?): GatewayPeerAnswer =
+        source()?.publish(device, body) ?: notUp()
+
+    override suspend fun outcome(device: String, body: JsonObject?): GatewayPeerAnswer =
+        source()?.outcome(device, body) ?: notUp()
+
+    override suspend fun open(device: String): GatewayPeerStream? = source()?.open(device)
+
+    override suspend fun keep(devices: Set<String>) {
+        source()?.keep(devices)
+    }
 
     private fun notUp(): GatewayPeerAnswer {
         val reason = "Peer routes did not open on the gateway. No message was dispatched. Check splice status there."

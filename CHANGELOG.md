@@ -7,6 +7,17 @@
   of it works. Splice withholds that one thing, says what is missing at install, in `splice mod list`, `splice doctor`
   and the console, and gives the command that grants it: `splice mod enable <name> --grant <capability>`. Mods already
   installed keep everything they had and are asked nothing.
+- **`splice join <address> --key-stdin` joins the gateway on another of your machines** with the device key it issued.
+  It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
+  `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join
+  --leave <name>` undoes it. The gateway's models are not listed on the joined machine yet.
+- **Your own machines reach each other's sessions through the gateway.** A machine with a device key lists the
+  sessions on the gateway's machine and on each of your other machines (`GET /gateway/peers`), says which sessions it
+  runs, holds one stream to the gateway, and sends a session on another machine a message with
+  `POST /gateway/peers/send`. The gateway hands the message to the stream that machine holds and answers what it
+  said. A machine that is away is answered as `unavailable` at once, and no message is kept for it. A teammate's key
+  is refused these routes. The daemon does not hold that stream for a joined machine yet, so `splice peer` does not
+  list another machine's sessions until it does.
 - **A mod's manifest can say more.** `mod.json` takes `hooks` (each event's time limit, failure rule and order), tools
   written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
   them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod
@@ -35,6 +46,9 @@
   are not read or changed. The launch says which app and Codex version it found, and says so when the app did not
   open on the profile it was given. That copy runs with the app's own updater off: an app that updates itself
   opens again as your own ChatGPT app. The app still updates when you run it yourself.
+- **A thread in the ChatGPT app gets its title.** The app asks for a thread's title from a small model it names
+  itself. Where no provider serves that model, the gateway answers the title with the model the thread is using.
+  Every other request for a model no provider serves is still refused by name.
 - **A message to a sleeping Project thread no longer waits for Claude Desktop to be opened.** With Desktop closed, the
   signed phone command in the Project mod (`desktoppeers.jar`) starts the thread's own session in a seatd seat for one
   turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.
@@ -45,14 +59,17 @@
   prints each change, each finding in `splice.toml` it left to you, and where the report is kept;
   `splice upgrade --report` prints it again. `splice upgrade --check` prints the same as a plan before anything
   changes. Both take `--json`. The upgrade moves nothing in `splice.toml` by itself yet.
+- **The installer can say what a release would change before you install it.**
+  `curl -fsSL https://splice.torad.ai/download/install.sh | bash -s -- --check` downloads and checks the release, asks
+  it for its plan on this machine, and installs nothing. Add `--json` for the plan as data.
 
 ### Removed
 - **Share mode is removed.** `splice share` is gone, and a machine no longer answers another machine by its address:
   nothing listens on the share port (3097), so the door, the model list and the peer messages it answered there have
   stopped. A `[share]` table still in `splice.toml` is a `splice check-config` finding that says so: the start
   leaves the table out, and a restart or an upgrade asks first when it had sharing on. Another machine now presents a
-  device key at this machine's server listener (`splice server key create --person <owner> --device <name>`). A
-  `[server]` beside an old `[share]` now opens, where before neither did.
+  device key at this machine's server listener (`splice server key create --person <owner> --device <name>`),
+  joined there with `splice join`. A `[server]` beside an old `[share]` now opens, where before neither did.
 - **Peers no longer reach another machine through Tailscale.** `splice peer send <peer>@<machine>` is answered as
   unavailable, `splice peer list --machine` is gone, and Splice no longer runs the `tailscale` command for peers.
   Peers on one machine are unchanged.

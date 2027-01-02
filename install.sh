@@ -10,6 +10,7 @@
 #   SPLICE_JAR=/path/to.jar SPLICE_SHIM=/path/to/splice-launch ./install.sh
 #   curl -fsSL https://splice.torad.ai/download/install.sh | bash   # release mode: downloads from splice.torad.ai/download
 #   SPLICE_VERSION=v0.4.0 bash install.sh                   # release mode, pinned to one release
+#   curl -fsSL .../install.sh | bash -s -- --check [--json]  # what that release would change here; installs nothing
 #   SPLICE_SEATD=yes|no         install seatd or go without it, overriding the remembered answer
 set -euo pipefail
 
@@ -849,8 +850,64 @@ ensure_java() {
 #    mode) download from splice.torad.ai/download — the repo intentionally ships no binaries. Releases
 #    have been served there since Oct 31, 2026: /download/latest/ follows the newest stable release,
 #    and /download/v<version>/ holds each release as published.
+RELEASE_SITE="https://splice.torad.ai/download"
+
+# fetch_release_jar <file> — this platform's jar of the release this run names (SPLICE_RELEASE_BASE_URL, else the
+# release SPLICE_VERSION pins, else the newest), checked against its published sum. Leaves RELEASE_BASE and SUMS_TMP
+# for the files fetched after it.
+fetch_release_jar() {
+  if [ -n "${SPLICE_RELEASE_BASE_URL:-}" ]; then
+    RELEASE_BASE="${SPLICE_RELEASE_BASE_URL%/}"
+  elif [ -n "${SPLICE_VERSION:-}" ]; then
+    RELEASE_BASE="${RELEASE_SITE}/v${SPLICE_VERSION#v}"
+  else
+    RELEASE_BASE="${RELEASE_SITE}/latest"
+  fi
+  SUMS_URL="${RELEASE_BASE}/sha256sums.txt"
+  SUMS_TMP="$(mktemp)"
+  download "$SUMS_URL" "$SUMS_TMP"
+  # ONE JAR PER PLATFORM (Nov 12, 2026). splice.jar holds the pinned native code-mode host of all four platforms;
+  # a release also lists each platform's own jar with only that host. This platform's is taken when the release lists it.
+  # A release before that, and a platform with no jar of its own, take splice.jar as every install did.
+  JAR_ASSET="splice.jar"
+  PLATFORM_JAR="$(platform_jar)"
+  if [ -n "$PLATFORM_JAR" ] && grep -Eq "[[:space:]]${PLATFORM_JAR//./\\.}\$" "$SUMS_TMP"; then
+    JAR_ASSET="$PLATFORM_JAR"
+  fi
+  JAR_URL="${RELEASE_BASE}/${JAR_ASSET}"
+  echo "splice: downloading $JAR_URL"
+  download "$JAR_URL" "$1"
+  echo "splice: verifying sha256 against $SUMS_URL"
+  verify_sum "$1" "$SUMS_TMP" "$JAR_ASSET"
+}
+
+# --check: what installing this release would change on this machine, asked of the release itself (its own
+# `splice upgrade --check`), with nothing installed. The jar is fetched and checked in a temp folder of its own, which
+# is removed when this ends; the share folder and the command folder are not touched, and no Java is downloaded. What
+# this script says goes to stderr, so stdout holds what the release answered: with --json, the plan alone.
+check_only() {
+  JAVA_BIN="$(pick_java)"
+  if [ -z "$JAVA_BIN" ]; then
+    echo "splice: --check asks the release itself what it would change, and that takes Java 21+; none was found" >&2
+    echo "splice: nothing was installed. Install Java 21+ and run this again, or run the installer without --check:" >&2
+    echo "splice: it downloads a Java runtime for splice alone" >&2
+    exit 1
+  fi
+  CHECK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/splice-check.XXXXXX")"
+  SUMS_TMP=""
+  trap 'rm -rf "$CHECK_DIR"; [ -z "$SUMS_TMP" ] || rm -f "$SUMS_TMP"' EXIT
+  if [ -n "${SPLICE_JAR:-}" ]; then
+    cp "$SPLICE_JAR" "$CHECK_DIR/splice.jar"
+  elif [ -n "$REPO_ROOT" ]; then
+    echo "splice: in a checkout, --check needs a built jar to ask: SPLICE_JAR=<jar> ./install.sh --check" >&2
+    exit 1
+  else
+    fetch_release_jar "$CHECK_DIR/splice.jar" >&2
+  fi
+  run_jar "$CHECK_DIR/splice.jar" upgrade --check "$@"
+}
+
 obtain_jar() {
-  RELEASE_SITE="https://splice.torad.ai/download"
   if [ -n "${SPLICE_JAR:-}" ]; then
     echo "splice: installing jar from $SPLICE_JAR"
     cp "$SPLICE_JAR" "$JAR_TMP"
@@ -886,29 +943,7 @@ obtain_jar() {
     [ -f "$BUILT" ] || { echo "splice: build produced no fat jar at $BUILT" >&2; exit 1; }
     cp "$BUILT" "$JAR_TMP"
   else
-    if [ -n "${SPLICE_RELEASE_BASE_URL:-}" ]; then
-      RELEASE_BASE="${SPLICE_RELEASE_BASE_URL%/}"
-    elif [ -n "${SPLICE_VERSION:-}" ]; then
-      RELEASE_BASE="${RELEASE_SITE}/v${SPLICE_VERSION#v}"
-    else
-      RELEASE_BASE="${RELEASE_SITE}/latest"
-    fi
-    SUMS_URL="${RELEASE_BASE}/sha256sums.txt"
-    SUMS_TMP="$(mktemp)"
-    download "$SUMS_URL" "$SUMS_TMP"
-    # ONE JAR PER PLATFORM (Nov 12, 2026). splice.jar holds the pinned native code-mode host of all four platforms;
-    # a release also lists each platform's own jar with only that host. This platform's is taken when the release lists it.
-    # A release before that, and a platform with no jar of its own, take splice.jar as every install did.
-    JAR_ASSET="splice.jar"
-    PLATFORM_JAR="$(platform_jar)"
-    if [ -n "$PLATFORM_JAR" ] && grep -Eq "[[:space:]]${PLATFORM_JAR//./\\.}\$" "$SUMS_TMP"; then
-      JAR_ASSET="$PLATFORM_JAR"
-    fi
-    JAR_URL="${RELEASE_BASE}/${JAR_ASSET}"
-    echo "splice: downloading $JAR_URL"
-    download "$JAR_URL" "$JAR_TMP"
-    echo "splice: verifying sha256 against $SUMS_URL"
-    verify_sum "$JAR_TMP" "$SUMS_TMP" "$JAR_ASSET"
+    fetch_release_jar "$JAR_TMP"
 
     # The launch shim is a release asset too — without it every wrapper symlink dangles.
     SHIM_URL="${RELEASE_BASE}/splice-launch"
@@ -1511,6 +1546,11 @@ post_install() {
 }
 
 main() {
+  if [ "${1:-}" = "--check" ]; then
+    shift
+    check_only "$@"
+    return
+  fi
   echo "splice: checking this machine's prerequisites…"
   resolve_java
   require_perl

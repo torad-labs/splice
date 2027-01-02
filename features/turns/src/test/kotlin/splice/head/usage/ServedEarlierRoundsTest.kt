@@ -18,8 +18,8 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
@@ -121,7 +121,7 @@ class ServedEarlierRoundsTest {
         )
     }
 
-    private fun head(deps: HeadDeps): HeadServer = HeadServer(
+    private fun head(deps: HeadDeps): GatewayHead = GatewayHead(
         provider = AskedTwice(
             TestResponsesProvider(
                 tuning = ProviderTuning(
@@ -139,7 +139,6 @@ class ServedEarlierRoundsTest {
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
         ),
-        listenPort = 0,
         deps = deps,
     )
 }

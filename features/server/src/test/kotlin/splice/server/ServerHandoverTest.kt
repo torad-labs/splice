@@ -132,7 +132,7 @@ internal class ServerHandoverTest {
     private fun turnRequest(port: Int, key: String, content: String): HttpRequest {
         val stream = content == "hold-me"
         val body = """{"model":"m","max_tokens":8,"stream":$stream,"messages":[{"role":"user","content":"$content"}]}"""
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/claude-team/v1/messages"))
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/door/v1/messages"))
             .header("Content-Type", "application/json")
             .header("x-api-key", key)
             .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -142,7 +142,7 @@ internal class ServerHandoverTest {
     private fun connectDuringTransfer(port: Int, key: String): Socket = Socket("127.0.0.1", port).apply {
         soTimeout = 10_000
         val body = """{"model":"m","messages":[{"role":"user","content":"fresh"}]}"""
-        val request = "POST /claude-team/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
+        val request = "POST /door/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n" +
             "x-api-key: $key\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n" +
             "Connection: close\r\n\r\n$body"
         getOutputStream().write(request.toByteArray())
@@ -242,6 +242,7 @@ internal class ServerHandoverTest {
         val reach = ServerReach(
             ServerRelay(AuthenticatedRelay(key)::open),
             ServedTurnBoard(),
+            gateway = StandInDoor(machine.offered()),
             adopted = adopted.bootstrapFor("server"),
         )
         return ServerMode(config, state.resolve("server"), Dispatchers.IO, LogSink { }).also {

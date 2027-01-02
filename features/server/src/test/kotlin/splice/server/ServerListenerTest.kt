@@ -271,7 +271,7 @@ internal class ServerListenerTest {
         }
         // No head reads these as its turn. One that reached a head as the turn would be answered 200, past the cap.
         val noTurn = listOf(
-            "/claude-team/v1/messages#x",
+            "/door/v1/messages#x",
             "/claude-team/v1/./messages",
             "/claude-team/v1/x/../messages",
             "/claude-team/v1/%zzessages",
@@ -353,7 +353,7 @@ internal class ServerListenerTest {
     }
 }
 
-private const val TURN_PATH = "/claude-team/v1/messages"
+private const val TURN_PATH = "/door/v1/messages"
 private const val HOLD = "hold this turn"
 private const val TURN = """{"model":"team-model","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}"""
 private const val HELD_TURN =

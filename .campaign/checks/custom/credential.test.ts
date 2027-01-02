@@ -54,6 +54,32 @@ describe("cp-credential", () => {
     expect(cli.issued()).toContain(t.tried[0]!);
   });
 
+  test("the first catalog read after a command refresh sees the new sign-in state", async () => {
+    const refresh = async () => {
+      const response = await s.api("/api/auth/acme/refresh", { method: "POST" });
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { ok: boolean }).ok;
+    };
+    const providers = async () => {
+      const response = await s.api("/api/models");
+      expect(response.status).toBe(200);
+      const catalog = (await response.json()) as { models?: { provider: string }[] };
+      return (catalog.models ?? []).map((row) => row.provider);
+    };
+    expect(await providers()).toContain("acme");
+    cli.signOut();
+    try {
+      expect(await refresh()).toBe(false);
+      const signedOut = await providers();
+      cli.signIn();
+      expect(await refresh()).toBe(true);
+      const signedIn = await providers();
+      expect({ signedOut, signedIn }).toEqual({ signedOut: [], signedIn: ["acme"] });
+    } finally {
+      if (!cli.signedIn()) signIn();
+    }
+  });
+
   test("a key far from its expiry is used again", async () => {
     const a = await turn();
     const b = await turn();

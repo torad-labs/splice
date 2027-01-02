@@ -19,6 +19,9 @@
 //   GET  /server/metrics           each person's traffic, live, as Prometheus text, for an admin's key (F6)
 //   ANY  /server/mod/<name>/...    a mode whose `[modes.<name>] server_routes` is true, told who is asking and never
 //                                  the key; with `server_admin_only` only an admin's key reaches it (ModRoute)
+//   GET  /gateway/peers, POST /gateway/peers/send
+//                                  peer messaging between the machines of the gateway's owner, for a device key
+//                                  alone (GatewayPeerRoute)
 //   POST /server/otlp/v1/{logs,metrics,traces}
 //                                  a laptop's Claude Code telemetry, stamped with the key's person and team and relayed
 //                                  to the collector `[server.telemetry] forward_to` names; no such path without one (F8)
@@ -95,6 +98,7 @@ import splice.server.profile.ServerCredentials
 import splice.server.profile.ServerKey
 import splice.server.profile.ServerParts
 import splice.server.routes.AdminReads
+import splice.server.routes.GatewayPeerRoute
 import splice.server.routes.HeadCommandRoute
 import splice.server.routes.HeadRouting
 import splice.server.routes.KeyApi
@@ -173,6 +177,8 @@ internal class ServerRequests(
     private val mods =
         ModRoute(optional.mods, server.teams, parts.people, adminAccess, voice, io, ServerCredentials(parts.keys))
 
+    private val peers = GatewayPeerRoute(optional.peers, voice)
+
     /** The path the telemetry relay answers under (F8). */
     private val otlpRoute = listOf(SERVER_ROOT, OTLP_ROUTE)
 
@@ -202,9 +208,10 @@ internal class ServerRequests(
         }
     }
 
-    /** [path] is none of the listener's own routes: the server's admin API or its modes, the team's door, or one of its
-     *  commands. */
+    /** [path] is none of the listener's own routes: the gateway's peer routes, the server's admin API or its modes,
+     *  the team's door, or one of its commands. */
     private suspend fun beyond(call: ApplicationCall, key: ServerKey, path: List<String>, chat: OpenAiRoute.Api?) {
+        if (peers.asks(path)) return peers.answer(call, key, path)
         val name = path.first()
         val rest = path.drop(1)
         if (name == SERVER_ROOT) {

@@ -5,6 +5,7 @@
 package splice.server.profile
 
 import kotlinx.coroutines.CoroutineDispatcher
+import splice.core.server.GatewayPeers
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.server.SharedHeads
@@ -42,8 +43,9 @@ public fun interface ServerRelay {
 
 /** How the listener reaches this machine's heads: the relay, and the board they say on how each turn the
  *  listener handed them went (F5); the environment a bucket export's key is read from (F5); the [gateway] that
- *  serves a team's turns at `/door` on the providers, with no head, once the daemon opened it; and the [mods] that
- *  answer key holders under `/server/mod/<name>/...`, when the daemon carries modes. */
+ *  serves a team's turns at `/door` on the providers, with no head, once the daemon opened it; the [mods] that
+ *  answer key holders under `/server/mod/<name>/...`, when the daemon carries modes; and the [peers] a device key
+ *  reaches under `/gateway/peers`, when the daemon runs peer routes. */
 public data class ServerReach(
     val relay: ServerRelay,
     val served: ServedTurnBoard = ServedTurnBoard(),
@@ -51,6 +53,7 @@ public data class ServerReach(
     val gateway: TeamGateway? = null,
     val mods: ServerModRoutes? = null,
     val adopted: AdoptedBootstrap? = null,
+    val peers: GatewayPeers? = null,
 )
 
 public class ServerMode(

@@ -1,6 +1,7 @@
 // NEW: server mode (docs/specs/server-mode.md). Built by ServerMode as it opens a listener.
 package splice.server.profile
 
+import splice.core.server.GatewayPeers
 import splice.core.server.ServerModRoutes
 import splice.core.server.SharedHeads
 import splice.http.relay.HttpTurnRelay
@@ -31,9 +32,11 @@ internal data class TurnCarriers(val relay: HttpTurnRelay, val gateway: TeamGate
  *  tokens of each person's turns that ended in the last minute (F12). */
 internal data class ServerBooks(val turns: TurnLedger, val budgets: BudgetGate, val tokens: MinuteTokens)
 
-/** The listener's optional sign-ins and the modes the daemon offers under `/server/mod/...`. */
+/** The listener's optional sign-ins, the modes the daemon offers under `/server/mod/...`, and the peer routes a device
+ *  key reaches under `/gateway/peers`. */
 internal data class OptionalRoutes(
     val signins: ListenerSignins,
     val mods: ServerModRoutes?,
     val nativeChat: NativeChatAccess = NativeChatAccess(),
+    val peers: GatewayPeers? = null,
 )

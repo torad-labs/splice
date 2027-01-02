@@ -62,6 +62,7 @@ import splice.app.peer.PeersWiring
 import splice.app.provider.ServedTargets
 import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
+import splice.core.server.GatewayPeers
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.desktop.steer.DesktopPeerDirectDelivery
@@ -226,6 +227,9 @@ internal class ControlServer(
 
     /** Peer messaging as the share listener reaches it (peers on the tailnet), or null with no peer routes here. */
     internal val sharePeers: SharePeers? get() = peers?.sharePeers
+
+    /** Peer messaging as the gateway's keyed listener reaches it, or null with no peer routes here. */
+    internal val gatewayPeers: GatewayPeers? get() = peers?.gatewayPeers
 
     private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
     private val launch = LaunchMount(

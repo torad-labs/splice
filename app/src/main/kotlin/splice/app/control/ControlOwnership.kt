@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
+import splice.core.server.GatewayPeers
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.lifecycle.restart.ShutdownDaemon
@@ -48,6 +49,12 @@ internal class ControlOwnership(
     suspend fun peers(): SharePeers? {
         if (!ready.isCompleted) withTimeoutOrNull(PEER_START_GRACE_MS) { ready.await() }
         return synchronized(gate) { owned?.takeIf { !closed && it.bound }?.sharePeers }
+    }
+
+    /** The peer routes the gateway's keyed listener reaches, held back until binding as [peers] is. */
+    suspend fun gatewayPeers(): GatewayPeers? {
+        if (!ready.isCompleted) withTimeoutOrNull(PEER_START_GRACE_MS) { ready.await() }
+        return synchronized(gate) { owned?.takeIf { !closed && it.bound }?.gatewayPeers }
     }
 
     /** Takes the control port: [server] is adopted first, then bound. A port another process holds is not a crash: the

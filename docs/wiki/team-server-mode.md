@@ -1009,6 +1009,10 @@ gateway.
 - Only this command issues one, on the machine that runs the gateway. The listener's own key API refuses a `device`,
   whoever asks.
 - The key list shows it with the source `device` and the device's name.
+- It opens the gateway's peer routes, which a teammate's key is refused with a 403. `GET /gateway/peers` lists the
+  sessions on the gateway's machine, each with the `device` it runs on. `POST /gateway/peers/send` with
+  `{"to": "<session>", "text": "…"}` sends one of them a message, which arrives marked as from your device: the
+  name on the key, never one the request claims.
 
 A plan login is for one person. Give a device key only to a machine of your own.
 

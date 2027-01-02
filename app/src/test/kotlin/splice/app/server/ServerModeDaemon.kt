@@ -28,16 +28,22 @@ import java.time.Duration
 private const val CHECK_AGAIN_MS = 50L
 
 /** A daemon over [toml], kept as [dir]'s splice.toml beside its state folder. [ports] are the ones [toml] names, which
- *  [start] waits for. */
+ *  [start] waits for. With a [home], the daemon reads that folder as its person's home and nothing else of the
+ *  environment, so the Claude Code sessions it sees are the ones registered there. */
 internal class ServerModeDaemon(
     private val dir: Path,
     toml: String,
     private vararg val ports: Int,
     log: LogSink = LogSink { },
+    home: Path? = null,
 ) {
     private val config = Files.writeString(dir.resolve("splice.toml"), toml)
     private val stateDir = dir.resolve("state")
-    val paths = StatePaths(baseOverride = stateDir)
+    val paths = if (home == null) {
+        StatePaths(baseOverride = stateDir)
+    } else {
+        StatePaths(baseOverride = stateDir, envReader = EnvReader { name -> "$home".takeIf { name == "HOME" } })
+    }
     private val daemon = Daemon(TopologyLoader.parse(toml), statePaths = paths, log = log, topologyPath = config)
 
     suspend fun start() {

@@ -15,6 +15,9 @@
 // Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): the list another machine reads also
 // holds this machine's plain Claude Code sessions (TailnetSessionRows), and such a session on another machine is sent
 // to by its session id and shows its senders by their session names.
+//
+// Jan 2, 2027 (peers through the gateway): the same delivery, reached from the keyed listener for a device key
+// (GatewayPeerInbox), which names the sender's machine by the key it presented.
 package splice.app.control.peer
 
 import io.ktor.server.routing.Route
@@ -25,10 +28,12 @@ import io.ktor.server.routing.put
 import kotlinx.coroutines.launch
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
+import splice.core.server.GatewayPeers
 import splice.core.util.EnvReader
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchCaller
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peercontrol.GatewayPeerInbox
 import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
 import splice.sessions.peercontrol.PEER_MCP_RELAY_ENDPOINT
@@ -51,6 +56,7 @@ import splice.sessions.peercontrol.TailnetStandIns
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.sessions.peerhost.StdioMgmtKey
 import splice.sessions.peerhost.owner.DesktopProjectChatDiscovery
+import splice.share.server.ShareMachine
 import splice.share.server.SharePeers
 
 internal class PeersMount(
@@ -79,6 +85,10 @@ internal class PeersMount(
 
     /** Peer messaging as another machine of this machine's owner reaches it: its messages, delivered here. */
     val sharePeers: SharePeers get() = tailnetInbox
+
+    /** Peer messaging as the gateway's keyed listener reaches it: messages a device key brought from another of the
+     *  owner's machines. This machine's name is read once, when the first of them asks. */
+    val gatewayPeers: GatewayPeers by lazy { GatewayPeerInbox(tailnetInbox, ShareMachine(parts.log).name()) }
 
     /** Starts keeping the stand-ins for the sessions on the owner's other machines, in the daemon's scope; nothing
      *  while the services hold no places for them. */

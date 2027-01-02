@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.client.AGENT_HEADER
 import splice.core.parse.AnthropicTurnBody
 import splice.core.util.JsonWire
+import splice.core.wire.ANTHROPIC_ASSISTANT_ROLE
 import splice.head.compact.SessionProjectLookup
 import splice.head.port.HarnessRequests
 import splice.head.port.HarnessShape
@@ -31,7 +32,7 @@ internal class GatewayAdds(private val harness: TurnHarness?, private val folder
             // A count is of the turn its client is about to send, which streams.
             streams = true,
             tools = body.typed.tools.isNotEmpty(),
-            answered = body.typed.messages.any { it.role == ASSISTANT },
+            answered = body.typed.messages.any { it.role == ANTHROPIC_ASSISTANT_ROLE },
             workedFor = relay.workedFor,
             door = relay.door,
         )
@@ -60,5 +61,3 @@ internal class GatewayAdds(private val harness: TurnHarness?, private val folder
         override suspend fun release(held: Held): Unit = Unit
     }
 }
-
-private const val ASSISTANT = "assistant"

@@ -18,6 +18,10 @@
   written as objects, and `config` (settings an administrator fills, secrets included). Splice checks them and lists
   them in `GET /api/mods` and the console. It does not act on them yet, and says so when such a mod loads. A mod
   written for 0.9 loads unchanged.
+- **The usage ledger says when a limit ended a turn.** A row's `ended_by_limit` names the budget or token cap that
+  ended the turn between two of its rounds, and is `null` otherwise; its status and outcome are unchanged.
+  `splice server usage rows` prints it with `ROUNDS`, `TOOL_CALLS` and `TOOL_MS`, `splice server usage report` counts
+  those turns in a new last column, and `/server/metrics` has `splice_server_ended_by_limit_total`.
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.

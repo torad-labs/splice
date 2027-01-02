@@ -1,8 +1,8 @@
 // A turn in which splice answers a tool is several requests to its provider (docs/specs/harness.md, decision 15). Its
 // head asks the listener between them whether it may go on, with what the turn has billed so far, and is told why it
 // ends once that has spent a budget that blocks or reached the tokens its person may use in a minute; its one row
-// says how many rounds it was, the calls splice answered and their time. Over real HTTP on loopback, in front of a
-// head that plays a turn of two rounds, on a clock the test moves.
+// says how many rounds it was, the calls splice answered, their time and the limit that ended it. Over real HTTP on
+// loopback, in front of a head that plays a turn of two rounds, on a clock the test moves.
 package splice.server
 
 import com.sun.net.httpserver.HttpServer
@@ -29,6 +29,7 @@ import splice.core.server.TurnLoop
 import splice.core.server.TurnPace
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
+import splice.core.topology.ServerTeams
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.server.profile.ServerMode
 import splice.server.routes.ServerAnswer
@@ -62,10 +63,11 @@ internal class ServerTurnRoundsTest {
             exchange.requestBody.use { it.readBytes() }
             // As a head does: it asks after each round that ends on calls splice answers, then says how the turn went.
             val id = exchange.requestHeaders.getFirst(SERVED_TURN_HEADER).orEmpty()
-            told += rig.board.ends(id, AFTER_ONE).orEmpty()
+            told += rig.board.ends(id, AFTER_ONE)?.why.orEmpty()
             clock.pass(toolSeconds)
-            told += rig.board.ends(id, AFTER_TWO).orEmpty()
-            rig.board.ended(id, ENDED)
+            val end = rig.board.ends(id, AFTER_TWO)
+            told += end?.why.orEmpty()
+            rig.board.ended(id, ENDED.copy(loop = ENDED.loop.copy(endedBy = end?.limit)))
             val answer = """{"type":"message","content":[{"type":"text","text":"from the box"}]}""".toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, answer.size.toLong())
@@ -92,10 +94,10 @@ internal class ServerTurnRoundsTest {
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun budget(mode: ServerMode, person: String, action: String) {
+    private fun budget(mode: ServerMode, name: String, action: String, scope: String = "person") {
         val asked = buildJsonObject {
-            put("scope", "person")
-            put("name", person)
+            put("scope", scope)
+            put("name", name)
             put("daily_usd", 1.0)
             put("action", action)
         }
@@ -182,6 +184,30 @@ internal class ServerTurnRoundsTest {
         val row = rows(mode, "ada@team.example", 1).single()
         assertEquals(listOf("2", "1", "640"), said(row, "rounds", "tool_calls", "tool_ms"))
         assertEquals(listOf("2400", "60"), said(row, "prompt_tokens", "completion_tokens"))
+        assertEquals(JsonNull, row["ended_by_limit"], "no limit ended it")
+    }
+
+    @Test
+    fun `a turn's row names the limit that ended it, and is still an answered request`() {
+        val teams = ServerTeams(byDomain = mapOf("team.example" to "core"))
+        val mode = serve(rig.config.copy(teams = teams))
+        budget(mode, "ada@team.example", "block")
+        budget(mode, "core", "block", scope = "team")
+        runBlocking {
+            val capped = buildJsonObject { put("tpm", CAP) }
+            assertInstanceOf(ServerAnswer.Done::class.java, mode.personApi.set("cy@elsewhere.example", capped))
+        }
+
+        for ((person, limit) in LIMITS) {
+            assertEquals(200, turn(rig.keyFor(person)).statusCode())
+            val row = rows(mode, person, 1).single()
+            assertEquals(listOf("200", "ok", limit), said(row, "status", "outcome", "ended_by_limit"))
+        }
+        // A report counts them apart from errors, which they are not.
+        val report = runBlocking { mode.books.usageApi.report(Parameters.build { append("by", "team") }) }
+        val core = assertInstanceOf(ServerAnswer.Done::class.java, report).body.getValue("groups").jsonArray
+            .map { it.jsonObject }.single { it.getValue("key").jsonPrimitive.content == "core" }
+        assertEquals(listOf("2", "0", "2"), said(core, "requests", "errors", "ended_by_limit"))
     }
 
     @Test
@@ -199,13 +225,21 @@ internal class ServerTurnRoundsTest {
 
         val old = rows(mode, "old@team.example", 1).single()
         assertEquals(listOf("1200"), said(old, "prompt_tokens"))
-        assertEquals(listOf(JsonNull, JsonNull, JsonNull), listOf("rounds", "tool_calls", "tool_ms").map(old::get))
+        val later = listOf("rounds", "tool_calls", "tool_ms", "ended_by_limit")
+        assertEquals(later.map { JsonNull }, later.map(old::get))
         assertNull(told.firstOrNull { it.isNotEmpty() }, "nothing held eve to a budget or a token cap")
     }
 }
 
 // Two rounds of 1230 tokens reach it; one does not.
 private const val CAP = 2_000
+
+/** Whose limit ends each person's turn: one over their own budget, one over their team's, one at their token cap. */
+private val LIMITS = mapOf(
+    "ada@team.example" to "person_budget",
+    "bob@team.example" to "team_budget",
+    "cy@elsewhere.example" to "tokens_per_minute",
+)
 private const val OVER_A_MINUTE_S = 61L
 private const val WITHIN_S = 20L
 private const val POLL_MS = 20L

@@ -25,20 +25,21 @@ internal object UsageTables {
     // Every column of a group, in the order each shape prints them.
     private val columns = listOf(
         "key", "requests", "errors", "client_gone", "prompt_tokens", "cached_tokens", "completion_tokens",
-        "cost_usd", "reference_cost_usd",
+        "cost_usd", "reference_cost_usd", "ended_by_limit",
     )
 
     /** One group as the JSON report carries it. */
     internal fun json(group: UsageGroup): JsonObject = buildJsonObject {
         put("key", group.key)
         put("requests", group.requests)
-        put("errors", group.errors)
-        put("client_gone", group.clientGone)
+        put("errors", group.ends.errors)
+        put("client_gone", group.ends.clientGone)
         put("prompt_tokens", group.tokens.prompt)
         put("cached_tokens", group.tokens.cached)
         put("completion_tokens", group.tokens.completion)
         put("cost_usd", group.costUsd)
         put("reference_cost_usd", group.referenceCostUsd)
+        put("ended_by_limit", group.ends.byLimit)
     }
 
     /** [report] in [format]: the JSON itself, or a CSV or markdown table of its groups. */

@@ -3,8 +3,8 @@
 // were in then, the device by its key's prefix), what they asked (the command, the model, the route), where it went
 // (the upstream that took it), how it ended (the status the row stands for and its outcome), what it used (tokens as
 // the provider billed them) and cost (at the model's rate card), how fast it went, and what it was beyond one request
-// to its provider: its rounds, the calls of tools splice answers, and their time (docs/specs/harness.md, decision 15). Never a word of the prompt or
-// of the answer.
+// to its provider: its rounds, the calls of tools splice answers, their time, and the limit that ended it between two
+// rounds (docs/specs/harness.md, decision 15). Never a word of the prompt or of the answer.
 package splice.server.ledger
 
 import kotlinx.serialization.SerialName
@@ -45,6 +45,9 @@ internal data class LedgerRow(
     @SerialName("tool_calls") val toolCalls: Long? = null,
     /** How long the turn waited for those calls, in all; null on a row written before it was recorded. */
     @SerialName("tool_ms") val toolMs: Long? = null,
+    /** The limit that ended the turn between two of its rounds, by its name in [splice.core.server.TurnLimit]; null for
+     *  a turn none ended, and on a row written before it was recorded. The turn's [outcome] is still `ok`. */
+    @SerialName("ended_by_limit") val endedByLimit: String? = null,
 )
 
 /** The route of a turn Claude Code sends, Anthropic's Messages API. */

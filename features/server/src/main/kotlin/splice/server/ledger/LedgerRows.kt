@@ -53,6 +53,7 @@ internal class LedgerRows(private val parts: LedgerParts) {
             rounds = heard.loop.rounds,
             toolCalls = heard.loop.toolCalls,
             toolMs = heard.loop.toolMs,
+            endedByLimit = heard.loop.endedBy?.wire,
         )
     }
 

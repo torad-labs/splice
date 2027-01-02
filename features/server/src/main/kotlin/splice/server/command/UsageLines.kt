@@ -11,10 +11,15 @@ import java.time.format.DateTimeFormatter
 
 internal class UsageLines(private val zone: ZoneId = ZoneId.systemDefault()) {
     private val second = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-    private val table =
-        TextTable(listOf("AT", "PERSON", "DEVICE", "MODEL", "ROUTE", "STATUS", "OUTCOME", "TOKENS", "MS"))
+    private val table = TextTable(
+        listOf(
+            "AT", "PERSON", "DEVICE", "MODEL", "ROUTE", "STATUS", "OUTCOME", "TOKENS", "MS",
+            "ROUNDS", "TOOL_CALLS", "TOOL_MS", "ENDED_BY_LIMIT",
+        ),
+    )
 
-    /** The window's rows as a table, oldest first; tokens as prompt/cached/completion. */
+    /** The window's rows as a table, oldest first; tokens as prompt/cached/completion, and what a row does not say
+     *  (a turn no limit ended, or a field from before rows had it) as [NONE]. */
     fun rows(reply: JsonObject): String {
         val rows = (reply["rows"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         if (rows.isEmpty()) return "no requests in this window"
@@ -26,15 +31,22 @@ internal class UsageLines(private val zone: ZoneId = ZoneId.systemDefault()) {
                     JsonScalars.str(row, "device").orEmpty(),
                     JsonScalars.str(row, "model") ?: NONE,
                     JsonScalars.str(row, "route").orEmpty(),
-                    JsonScalars.long(row, "status")?.toString() ?: NONE,
+                    count(row, "status"),
                     JsonScalars.str(row, "outcome").orEmpty(),
                     listOf("prompt_tokens", "cached_tokens", "completion_tokens")
                         .joinToString("/") { (JsonScalars.long(row, it) ?: 0).toString() },
-                    JsonScalars.long(row, "duration_ms")?.toString() ?: NONE,
+                    count(row, "duration_ms"),
+                    count(row, "rounds"),
+                    count(row, "tool_calls"),
+                    count(row, "tool_ms"),
+                    JsonScalars.str(row, "ended_by_limit") ?: NONE,
                 )
             },
         )
     }
+
+    /** The whole number [row] has under [field], or [NONE]. */
+    private fun count(row: JsonObject, field: String): String = JsonScalars.long(row, field)?.toString() ?: NONE
 
     /** What an export wrote. */
     fun exported(reply: JsonObject): String {

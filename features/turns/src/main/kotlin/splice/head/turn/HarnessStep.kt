@@ -171,6 +171,7 @@ internal class HarnessStep(
 
         override fun spentOut(): String? =
             spend.ends(drive.meta, drive.rawRoundUsage(), drive.accountLabel.of(drive.account?.account?.label))
+                ?.also { drive.recordEndedBy(it.limit) }?.why
 
         /** True while the turn is held: a progress line its worker's reader hears after the wait was cut says nothing,
          *  so a turn gone on never shows a message from its hold. Guarded by this. */

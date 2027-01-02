@@ -61,6 +61,7 @@ Each SDK export uses an explicit policy of at most two attempts, 750 ms per atte
 A daemon with a `[server]` listener keeps a second, separate set of families about the people it serves (docs/specs/server-mode.md, F6). Unlike everything above, these carry `person` and `team` labels by design; they never enter the identity-free families, their scrape or their budget.
 
 - `splice_server_requests_total{person,team,command,status_class}` and `splice_server_tokens_total{person,team,kind}` (`prompt`, `cached`, `completion`, as the provider billed them).
+- `splice_server_ended_by_limit_total{person,team,limit}`: the turns a limit ended between two of their rounds (`person_budget`, `team_budget`, `tokens_per_minute`, `provider_budget`). Each is a `2xx` request in the count above too.
 - Histograms by `{person,team}`: `splice_server_ttft_seconds`, `splice_server_duration_seconds` (every request the server did not refuse), `splice_server_prefill_tokens_per_second` and `splice_server_decode_tokens_per_second` (from the model server's own timings), and `splice_server_stream_stall_seconds` (the longest wait for the upstream's next words after the first).
 - Gauges by `{person}`: `splice_server_inflight` and `splice_server_inflight_limit` (`+Inf` where no cap applies).
 

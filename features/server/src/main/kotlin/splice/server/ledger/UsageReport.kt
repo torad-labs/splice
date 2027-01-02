@@ -1,8 +1,9 @@
 // NEW: server mode (docs/specs/server-mode.md, F5, ledger-reports). Who used what, and what it cost: the ledger's rows
 // over a window, grouped by person, by team (the one each row ran under, or each person's team today), by day (on the
 // server's clock), by model or by device. Each group counts its requests, its errors (every request that was not
-// served, apart from those whose client left) and the clients that left, sums its tokens, prices them at the models'
-// rate cards and, when `[server.reference]` is set, at the rates a hosted model would have charged for the same tokens.
+// served, apart from those whose client left), the clients that left and the turns a limit ended between their rounds,
+// sums its tokens, prices them at the models' rate cards and, when `[server.reference]` is set, at the rates a hosted
+// model would have charged for the same tokens.
 package splice.server.ledger
 
 import kotlinx.serialization.json.JsonObject
@@ -22,12 +23,15 @@ import java.time.ZoneId
 internal data class UsageGroup(
     val key: String,
     val requests: Int,
-    val errors: Int,
-    val clientGone: Int,
+    val ends: ReportEnds,
     val tokens: ReportTokens,
     val costUsd: Double?,
     val referenceCostUsd: Double?,
 )
+
+/** How a group's requests ended beyond a plain answer: the errors, the clients that left, and the turns a budget or a
+ *  token cap ended between two of their rounds, which are not errors. */
+internal data class ReportEnds(val errors: Int, val clientGone: Int, val byLimit: Int)
 
 /** The tokens a group used: every prompt token, the share of them read from cache, and the answers'. */
 internal data class ReportTokens(val prompt: Long, val cached: Long, val completion: Long)
@@ -106,8 +110,11 @@ internal class UsageReport(
         return UsageGroup(
             key = key,
             requests = rows.size,
-            errors = rows.count { RowOutcome.isError(it.outcome) },
-            clientGone = rows.count { it.outcome == Outcome.CLIENT_GONE.wire },
+            ends = ReportEnds(
+                errors = rows.count { RowOutcome.isError(it.outcome) },
+                clientGone = rows.count { it.outcome == Outcome.CLIENT_GONE.wire },
+                byLimit = rows.count { it.endedByLimit != null },
+            ),
             tokens = tokens,
             costUsd = costs.takeIf { it.isNotEmpty() }?.sum(),
             referenceCostUsd = referenceRates?.let { rates -> rows.sumOf { referenceUsd(it, rates) } },

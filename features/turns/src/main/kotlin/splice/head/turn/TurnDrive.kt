@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.PerfKeys
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
+import splice.core.server.TurnLimit
 import splice.core.server.TurnSpeed
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
@@ -81,6 +82,8 @@ internal data class TurnDrive(
         @Volatile var meta: TurnMeta = inputs.built.meta
 
         @Volatile var speed: TurnSpeed? = null
+
+        @Volatile var endedBy: TurnLimit? = null
 
         @Volatile var served: ServedWeights = ServedWeights.Unknown
 
@@ -222,6 +225,14 @@ internal data class TurnDrive(
 
     internal fun recordSpeed(speed: TurnSpeed) {
         progress.speed = speed
+    }
+
+    /** The limit that ended the turn between two of its rounds (docs/specs/harness.md, decision 15); null while none
+     *  has. No round follows one: a mode's `on_stop` hook is not asked about a turn a limit ended. */
+    internal val endedBy: TurnLimit? get() = progress.endedBy
+
+    internal fun recordEndedBy(limit: TurnLimit) {
+        progress.endedBy = limit
     }
 
     /** The weights the turn's latest answer reported. */

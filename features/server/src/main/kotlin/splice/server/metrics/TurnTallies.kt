@@ -1,13 +1,14 @@
 // NEW: server mode (docs/specs/server-mode.md, F6). What the server counted of the requests it ended since the daemon
 // started, per person and team, from each request's ledger row as it is written: requests by command and status
-// class, tokens by kind, and the latency, speed and stall histograms. Nothing is read back from the ledger at boot, so
-// every series starts at zero with the daemon; a person with a live key gets every series at zero before their first
-// request (present), so a dashboard shows everyone.
+// class, tokens by kind, turns a limit ended by which one, and the latency, speed and stall histograms. Nothing is
+// read back from the ledger at boot, so every series starts at zero with the daemon; a person with a live key gets
+// every series at zero before their first request (present), so a dashboard shows everyone.
 package splice.server.metrics
 
 import splice.core.server.MetricFamily
 import splice.core.server.MetricLabels
 import splice.core.server.MetricPoint
+import splice.core.server.TurnLimit
 import splice.server.ledger.LedgerRow
 import splice.server.ledger.Outcome
 import java.util.concurrent.ConcurrentHashMap
@@ -18,6 +19,7 @@ import kotlin.time.DurationUnit
 internal class TurnTallies {
     private val requests = ConcurrentHashMap<MetricLabels, LongAdder>()
     private val tokens = ConcurrentHashMap<MetricLabels, LongAdder>()
+    private val limits = ConcurrentHashMap<MetricLabels, LongAdder>()
     private val histograms = TurnHistogram.entries.associateWith { ConcurrentHashMap<MetricLabels, Buckets>() }
 
     /** One request that ended as [row] says, its answer having stalled [stallMs] at most after its first word. */
@@ -27,6 +29,7 @@ internal class TurnTallies {
         tally(tokens, tokenLabels(row.person, team, KIND_PROMPT)).add(row.promptTokens)
         tally(tokens, tokenLabels(row.person, team, KIND_CACHED)).add(row.cachedTokens)
         tally(tokens, tokenLabels(row.person, team, KIND_COMPLETION)).add(row.completionTokens)
+        row.endedByLimit?.let { tally(limits, limitLabels(row.person, team, it)).increment() }
         val who = whoLabels(row.person, team)
         if (row.outcome != Outcome.REFUSED.wire) observe(TurnHistogram.DURATION, who, seconds(row.durationMs))
         row.ttftMs?.let { observe(TurnHistogram.TTFT, who, seconds(it)) }
@@ -36,11 +39,12 @@ internal class TurnTallies {
     }
 
     /** Makes sure [person], on [team] (empty for none), has every series, at zero where nothing was counted yet: a
-     *  request series for each of [commands] and each status class, a token series of each kind, and each
-     *  histogram. */
+     *  request series for each of [commands] and each status class, a token series of each kind, a series
+     *  of each limit that can end a turn, and each histogram. */
     fun present(person: String, team: String, commands: Collection<String>) {
         for (command in commands) STATUS_CLASSES.forEach { tally(requests, requestLabels(person, team, command, it)) }
         TOKEN_KINDS.forEach { tally(tokens, tokenLabels(person, team, it)) }
+        TurnLimit.entries.forEach { tally(limits, limitLabels(person, team, it.wire)) }
         val who = whoLabels(person, team)
         TurnHistogram.entries.forEach { histogram -> series(histogram, who) }
     }
@@ -50,6 +54,7 @@ internal class TurnTallies {
         val counters = listOf(
             MetricFamily.Counter(REQUESTS_METRIC, REQUESTS_HELP, UNIT_REQUESTS, points(requests, shown)),
             MetricFamily.Counter(TOKENS_METRIC, TOKENS_HELP, UNIT_TOKENS, points(tokens, shown)),
+            MetricFamily.Counter(LIMITS_METRIC, LIMITS_HELP, UNIT_REQUESTS, points(limits, shown)),
         )
         val histogramFamilies = TurnHistogram.entries.map { histogram ->
             val points = histograms.getValue(histogram).filterKeys { it.of(LABEL_PERSON) in shown }
@@ -82,6 +87,9 @@ internal class TurnTallies {
     private fun tokenLabels(person: String, team: String, kind: String) =
         MetricLabels(listOf(LABEL_PERSON to person, LABEL_TEAM to team, "kind" to kind))
 
+    private fun limitLabels(person: String, team: String, limit: String) =
+        MetricLabels(listOf(LABEL_PERSON to person, LABEL_TEAM to team, "limit" to limit))
+
     private fun whoLabels(person: String, team: String) =
         MetricLabels(listOf(LABEL_PERSON to person, LABEL_TEAM to team))
 
@@ -107,6 +115,10 @@ private const val TOKENS_HELP =
     "Tokens the provider billed, by person, team and kind: prompt (every prompt token), cached (the share of them " +
         "read from the prompt cache) and completion."
 private const val UNIT_TOKENS = "{token}"
+private const val LIMITS_METRIC = "splice_server_ended_by_limit_total"
+private const val LIMITS_HELP =
+    "Turns a budget or a token cap ended between two of their rounds, by person, team and limit; each is counted as " +
+        "a 2xx request too."
 private const val KIND_PROMPT = "prompt"
 private const val KIND_CACHED = "cached"
 private const val KIND_COMPLETION = "completion"

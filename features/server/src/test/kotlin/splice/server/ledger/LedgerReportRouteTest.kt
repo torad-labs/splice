@@ -65,7 +65,7 @@ internal class LedgerReportRouteTest {
         )
         // The heading, the rule under it, and a row for each model.
         assertEquals(4, lines.size, lines.toString())
-        assertEquals("""| a<br>b<br>c<br>d\|e | 1 | 0 | 0 | 1200 | 0 | 0 |  |  |""", lines[2])
-        assertEquals("| plain | 1 | 0 | 0 | 1200 | 0 | 0 |  |  |", lines[3])
+        assertEquals("""| a<br>b<br>c<br>d\|e | 1 | 0 | 0 | 1200 | 0 | 0 |  |  | 0 |""", lines[2])
+        assertEquals("| plain | 1 | 0 | 0 | 1200 | 0 | 0 |  |  | 0 |", lines[3])
     }
 }

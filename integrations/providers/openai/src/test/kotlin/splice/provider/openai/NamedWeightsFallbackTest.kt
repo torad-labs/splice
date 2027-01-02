@@ -51,6 +51,7 @@ import kotlin.time.Duration.Companion.seconds
 private const val ASKED_MODEL = "asked-model"
 private const val ROOMY_MODEL = "roomy-model"
 private const val SAID_WORDS = "invented-words"
+private const val MOVES = "goes on under a model that has room"
 private const val DAY_SECONDS = 86_400L
 private val named = "a".repeat(64)
 private val others = "b".repeat(64)
@@ -171,24 +172,28 @@ class NamedWeightsFallbackTest {
         return http.send(request, HttpResponse.BodyHandlers.ofString())
     }
 
+    /** A turn sent while every login is held for the model it asks for. An answered turn ends that hold, so each call
+     *  renews it. */
+    private fun heldTurn(pin: String?, streamed: Boolean): HttpResponse<String> {
+        cooldowns.keys.forEach { holdAskedModel(it, days = 5) }
+        sent.clear()
+        return turn(pin, streamed)
+    }
+
     @Test
     fun `a turn that names its weights is never moved to a model with room, and is asked for once`() {
-        listOf("first", "second").forEach { holdAskedModel(it, days = 5) }
         for (streamed in listOf(true, false)) {
-            sent.clear()
             reports = named
-            assertEquals(200, turn(pin = null, streamed).statusCode())
+            assertEquals(200, heldTurn(pin = null, streamed).statusCode())
             assertEquals(listOf(Sent(ROOMY_MODEL, null)), sent.toList(), "an ordinary turn moves: streamed=$streamed")
 
-            sent.clear()
-            val proved = turn(named, streamed)
+            val proved = heldTurn(named, streamed)
             assertEquals(200, proved.statusCode(), proved.body())
             assertTrue(SAID_WORDS in proved.body(), proved.body())
             assertEquals(listOf(Sent(ASKED_MODEL, named)), sent.toList(), "streamed=$streamed")
 
-            sent.clear()
             reports = others
-            val withheld = turn(named, streamed)
+            val withheld = heldTurn(named, streamed)
             assertEquals(502, withheld.statusCode(), withheld.body())
             assertTrue("model_mismatch" in withheld.body(), withheld.body())
             assertFalse(SAID_WORDS in withheld.body(), withheld.body())
@@ -201,11 +206,12 @@ class NamedWeightsFallbackTest {
         holdAskedModel("second", days = 6)
         limits = true
         val ordinary = turn(pin = null, streamed = false)
-        assertEquals(529, ordinary.statusCode(), "sent again at once, under the model with room: ${ordinary.body()}")
+        assertTrue(MOVES in ordinary.body(), ordinary.body())
 
         sent.clear()
         val pinned = turn(named, streamed = false)
         assertEquals(429, pinned.statusCode(), pinned.body())
+        assertFalse(MOVES in pinned.body(), pinned.body())
         assertEquals(listOf("unknown"), pinned.headers().allValues("X-Torad-Served-Model-SHA256"))
         assertEquals(listOf(Sent(ASKED_MODEL, named)), sent.toList(), "one call, for the named weights")
     }

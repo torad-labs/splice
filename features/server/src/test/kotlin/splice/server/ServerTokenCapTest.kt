@@ -71,7 +71,7 @@ internal class ServerTokenCapTest {
     }
 
     private fun turn(key: String): HttpResponse<String> {
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/claude-team/v1/messages"))
+        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${rig.port}/door/v1/messages"))
             .header("Content-Type", "application/json")
             .header("x-api-key", key)
             .POST(HttpRequest.BodyPublishers.ofString(TURN_BODY))

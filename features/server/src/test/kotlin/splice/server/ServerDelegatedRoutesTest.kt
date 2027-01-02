@@ -133,7 +133,7 @@ internal class ServerDelegatedRoutesTest {
             "/door/v1/messages/count_tokens" to "{}",
             "/native/v1/messages" to "{}",
             "/unknown/v1/messages" to "{}",
-            "/claude-team/v1/messages" to null,
+            "/door/v1/messages" to null,
         ).forEach { (path, body) ->
             assertEquals(HttpStatus.FORBIDDEN, ask(path, service, body, listOf(TARGET)).statusCode(), path)
         }

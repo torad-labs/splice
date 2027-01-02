@@ -1,4 +1,4 @@
-// A client that forces one tool by name on a head whose upstream caps tool names, through the real HeadServer and a
+// A client that forces one tool by name on a head whose upstream caps tool names, through the real GatewayHead and a
 // real HTTP upstream. The head shortens the tool's declaration, so the choice has to name the tool as it was offered:
 // the upstream here refuses a choice that names no offered tool, as the vendor's does.
 package splice.head
@@ -60,7 +60,7 @@ class HeadServerPassthroughToolChoiceNameTest {
     private val received = CopyOnWriteArrayList<JsonObject>()
     private val upstream: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
@@ -84,9 +84,8 @@ class HeadServerPassthroughToolChoiceNameTest {
                 request = PassthroughRequestQuirks(toolNameCap = NAME_CAP),
             ),
         )
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(tmp = tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000)),
         )
         runBlocking { head.start() }

@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const RECEIPT_KIND = "splice-machine-upgrade";
-export const RECEIPT_SCHEMA = 1;
+export const RECEIPT_SCHEMA = 2;
 
 /** The build a receipt is for. Two receipts are for the same build when `tree` and `jarSha256` are equal. */
 export interface Build {
@@ -54,6 +54,8 @@ export interface Shown {
 
 export interface Assertion {
   readonly id: string;
+  /** Whether it is about what the person was shown by the upgrade, or about what still works after it. */
+  readonly about: "sees" | "works";
   /** What must be true, in the words of the row. */
   readonly claim: string;
   readonly verdict: "pass" | "fail";
@@ -64,11 +66,14 @@ export interface Receipt {
   readonly kind: typeof RECEIPT_KIND;
   readonly schema: typeof RECEIPT_SCHEMA;
   readonly row: string;
+  /** What the row is: the release, and one value on each axis of the matrix, each in words. */
+  readonly scenario: Readonly<Record<string, string>>;
   readonly at: string;
   readonly seconds: number;
   readonly build: Build;
   readonly from: { readonly release: string; readonly origin: string };
-  readonly host: {
+  /** What the machines ran on. Absent when the row started none. */
+  readonly host?: {
     readonly os: string; readonly arch: string; readonly accel: string; readonly qemu: string;
     readonly image: string; readonly baked: string; readonly claudeCode: string;
   };

@@ -95,7 +95,8 @@ on Activity like any other.
 ### OpenCode, Pi and other OpenAI Chat Completions clients
 
 A program that speaks OpenAI Chat Completions uses the gateway at the same address, `http://127.0.0.1:<control
-port>/gateway/v1`, with the terminal's key or Claude Desktop's as the bearer token:
+port>/gateway/v1`, with the terminal's key or Claude Desktop's as the bearer token. The ChatGPT app's key opens the
+Responses route only and is refused here.
 
 - `POST /gateway/v1/chat/completions` runs the request as a turn on the model it names, on any provider the gateway
   serves: a Claude login, a ChatGPT sign-in, Grok, a local model. Name a model by any id `splice claude` lists.

@@ -39,6 +39,10 @@ internal class ChatCompletionsDoor(
      *  gateway does not hold). */
     suspend fun answer(call: ApplicationCall, caller: DoorCaller?) {
         val from = keys.admitted(call, caller) ?: return
+        // A key that opens the Responses route alone (the ChatGPT app's) is told so, as the routes Claude Code speaks
+        // tell it: a chat completion is a turn through the same pipeline as theirs.
+        val narrow = from.notOverMessages
+        if (narrow != null) return keys.voice.refuse(call, HttpStatus.FORBIDDEN, narrow)
         val request = body.read(call, keys.voice, providers.lineup().providers, NO_CHAT_PROVIDER) ?: return
         when (val asked = requests.read(request, call.request.headers)) {
             is ChatAsked.Refused -> keys.voice.refuse(call, HttpStatus.BAD_REQUEST, asked.why)

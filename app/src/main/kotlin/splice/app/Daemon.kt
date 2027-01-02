@@ -44,6 +44,7 @@ import splice.app.provider.AntigravityJoin
 import splice.app.provider.CredentialChanged
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
+import splice.app.server.GatewayPeersWhenUp
 import splice.app.share.DaemonRemotes
 import splice.auth.ProviderHoldMigration
 import splice.auth.claude.ClaudeAccountMigration
@@ -493,7 +494,14 @@ public class Daemon internal constructor(
             launchSpecFactory.remotePolicy(),
         )
         // And the server listener, with its keys: `splice server key create` asks the control plane for them.
-        server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
+        server.open(
+            heads,
+            headServerFactory.served,
+            desktop.team,
+            modes?.let(::ModeServerRoutes),
+            adopted.server(),
+            GatewayPeersWhenUp(controlPlane.ownership::gatewayPeers),
+        )
         openDesktop(controlPort)
         joinAntigravity()
         controlPlane.start(

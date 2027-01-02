@@ -88,6 +88,7 @@ internal class ScriptedDoor(
             ingress.install(this)
             routing {
                 post("/v1/messages") { relay(call) }
+                post("/v1/messages/count_tokens") { count(call) }
             }
         }
         engine.start(wait = false)
@@ -103,16 +104,28 @@ internal class ScriptedDoor(
 
     /** [call]'s turn, handed to the runtime as the terminal's `claude` at the gateway's door hands one (DoorRelay). */
     private suspend fun relay(call: ApplicationCall) {
+        val turn = turn(call) ?: return
+        runtime.serve(call, turn)
+    }
+
+    /** [call]'s token count, which the runtime scales as it does a turn's. */
+    private suspend fun count(call: ApplicationCall) {
+        val turn = turn(call) ?: return
+        runtime.countTokens(call, turn)
+    }
+
+    /** What the door read of [call]'s body, or null once it has answered that the body is no JSON object. */
+    private suspend fun turn(call: ApplicationCall): GatewayTurn? {
         val request = JsonScalars.objectOrNull(Json, call.receiveText())
         if (request == null) {
             call.respondText(NOT_AN_OBJECT, ContentType.Application.Json, HttpStatusCode.BadRequest)
-            return
+            return null
         }
         val asked = JsonScalars.str(request, MODEL_FIELD).orEmpty()
         val asking = JsonObject(
             ActiveHistory().project(request) + (MODEL_FIELD to JsonPrimitive(asked.removePrefix(discoveryPrefix))),
         )
         val read = GatewayRead(asked = asked, request = asking, intent = GatewayIntent(call.request.headers, request))
-        runtime.serve(call, GatewayTurn(JsonWire.bytes(asking), TERMINAL_DOOR, clientWindow = null, read = read))
+        return GatewayTurn(JsonWire.bytes(asking), TERMINAL_DOOR, clientWindow = null, read = read)
     }
 }

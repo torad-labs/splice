@@ -28,8 +28,8 @@ import splice.app.provider.UpstreamFaultPlan
 import splice.core.auth.RefreshAttempt
 import splice.core.turn.WatchdogBudget
 import splice.core.util.WallClock
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -104,12 +104,11 @@ class SessionHeardFromLiveTurnTest {
         mock: MockChatGptUpstream,
         publisher: ConsoleEventPublisher,
         turns: LiveTurns,
-    ): HeadServer {
+    ): GatewayHead {
         val authFile = root.resolve("auth.json")
         Files.writeString(authFile, """{"tokens":{"access_token":"tok-1","account_id":"acct-1","refresh_token":"r"}}""")
-        return HeadServer(
+        return GatewayHead(
             provider = codex(root, mock.baseUrl, authFile),
-            listenPort = 0,
             deps = headDeps(
                 tmp = root,
                 upstream = UpstreamClient(totalTimeoutMs = 60_000),

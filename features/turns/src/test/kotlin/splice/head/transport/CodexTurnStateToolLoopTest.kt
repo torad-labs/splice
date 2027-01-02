@@ -43,7 +43,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
@@ -436,9 +436,8 @@ class CodexTurnStateToolLoopTest {
         } else {
             null
         }
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = provider(backend.baseUrl, webSocket, LogSink { logs += it }, replay),
-            listenPort = 0,
             deps = headDeps(dir, upstream = UpstreamClient(totalTimeoutMs = 30_000), log = { logs += it })
                 .copy(stores = headStores(dir, trace = trace)),
         )
@@ -449,7 +448,7 @@ class CodexTurnStateToolLoopTest {
     /** A started head, its backend, and a client that posts to it as Claude Code does in [SESSION]. */
     private class Rig(
         val backend: ScriptedProvider,
-        private val head: HeadServer,
+        private val head: GatewayHead,
         private val logs: List<String>,
         private val dir: Path,
     ) {

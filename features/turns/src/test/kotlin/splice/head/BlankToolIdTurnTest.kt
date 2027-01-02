@@ -59,9 +59,8 @@ class BlankToolIdTurnTest {
         }
         val providerClient = HttpClient(CIO)
         val client = HttpClient(CIO)
-        val head = HeadServer(
+        val head = GatewayHead(
             passthrough(provider.address.port),
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000, client = providerClient),

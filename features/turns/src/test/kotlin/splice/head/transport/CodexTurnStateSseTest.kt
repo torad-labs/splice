@@ -28,7 +28,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.TurnMeta
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.headDeps
 import splice.provider.codex.CodexProvider
 import splice.provider.codex.CodexQuirks
@@ -101,9 +101,8 @@ class CodexTurnStateSseTest {
         val logs = CopyOnWriteArrayList<String>()
         val runner = wsState?.let(::CapturedStateFallback)
         val server = upstreamServer(headers, httpState, eventState, retry)
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = withFallback(provider(server), runner),
-            listenPort = 0,
             deps = headDeps(
                 tempDir,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

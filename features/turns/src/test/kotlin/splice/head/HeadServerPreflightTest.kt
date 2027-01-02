@@ -83,7 +83,7 @@ class HeadServerPreflightTest {
         window: Long = 272_000,
         stats: PerfStats = PerfStats(root.resolve("perf-preflight.jsonl")),
         model: String = "gpt-5.6-sol",
-    ): HeadServer {
+    ): GatewayHead {
         val catalog = ModelCatalog(
             discoveryPrefix = "claude-codex--",
             models = listOf(ModelEntry(model, contextWindow = window)),
@@ -102,7 +102,7 @@ class HeadServerPreflightTest {
         stats: PerfStats,
         configured: Long,
         served: Long,
-    ): HeadServer {
+    ): GatewayHead {
         val model = "gpt-5.6-sol"
         val catalog = ProviderConfig(
             dialect = Dialect.OPENAI_RESPONSES,
@@ -122,7 +122,7 @@ class HeadServerPreflightTest {
         catalog: ModelCatalog,
         stats: PerfStats,
         model: String,
-    ): HeadServer {
+    ): GatewayHead {
         val provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -143,7 +143,7 @@ class HeadServerPreflightTest {
         val stores = headStores(root, suffix = "-preflight").let {
             it.copy(captures = it.captures.copy(trace = trace), perfStats = stats)
         }
-        return HeadServer(provider, 0, headDeps(root).copy(stores = stores))
+        return GatewayHead(provider, headDeps(root).copy(stores = stores))
     }
 
     internal suspend fun send(

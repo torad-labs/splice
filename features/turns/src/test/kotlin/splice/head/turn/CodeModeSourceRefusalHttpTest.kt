@@ -35,7 +35,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.wire.HttpStatus
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -152,7 +152,7 @@ class CodeModeSourceRefusalHttpTest {
         baseUrl: String,
         bridge: CodexCodeModeBridge,
         log: (String) -> Unit = {},
-    ): HeadServer {
+    ): GatewayHead {
         val base = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "fixture-head", label = "fixture-head"),
@@ -184,9 +184,8 @@ class CodeModeSourceRefusalHttpTest {
                 return built.copy(roundInterceptor = bridge.interceptor(turn, disableParallel = false))
             }
         }
-        return HeadServer(
+        return GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(
                 tmp = tempDir,
                 upstream = UpstreamClient(totalTimeoutMs = HTTP_UPSTREAM_TIMEOUT_MS),

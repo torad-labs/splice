@@ -1,5 +1,5 @@
 // NEW: grok provider — the multi-provider abstraction proof, now on OAuth (SuperGrok/X-Premium+).
-// A HeadServer wired with GrokProvider + GrokAuthProvider (reading ~/.grok/auth.json) serves a real
+// A GatewayHead wired with GrokProvider + GrokAuthProvider (reading ~/.grok/auth.json) serves a real
 // turn (same dialect + machine as codex, only quirks + oauth-vs-chatgpt-oauth differ). Plus grok
 // quirks pinned (session-id cache key, effort clamp, detailed summary for full thinking) and OAuth.
 package splice.provider.grok
@@ -31,8 +31,8 @@ import splice.core.parse.AnthropicParse
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
 import splice.head.compact.CompactStats
@@ -59,7 +59,7 @@ class GrokProviderTest {
         defaultRequest { bearerAuth("test-inference-token") }
     }
     private val port: Int get() = head.port
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
     private lateinit var tmp: Path
 
     private val catalog = ModelCatalog(
@@ -99,9 +99,8 @@ class GrokProviderTest {
     @BeforeAll
     fun setUp(@TempDir tempDir: Path) = runBlocking {
         tmp = tempDir
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider(oauthAuth(tmp)),
-            listenPort = 0,
             deps = testDeps(tmp),
         )
         head.start()

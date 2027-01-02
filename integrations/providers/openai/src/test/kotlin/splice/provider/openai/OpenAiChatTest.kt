@@ -1,4 +1,4 @@
-// NEW: the openai-chat dialect proof — a HeadServer wired with OpenAiChatProvider against a mock
+// NEW: the openai-chat dialect proof — a GatewayHead wired with OpenAiChatProvider against a mock
 // Chat Completions upstream serves a real turn (text + reasoning_content + tool_calls + finish),
 // proving "any OpenAI-compatible vendor, zero new translator code". Request-builder shape pinned.
 package splice.provider.openai
@@ -26,7 +26,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.HandledFailures
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.upstream.ProviderLocations
@@ -88,7 +88,7 @@ class OpenAiChatTest {
         defaultRequest { bearerAuth("test-inference-token") }
     }
     private val port: Int get() = head.port
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) = runBlocking {
@@ -107,9 +107,8 @@ class OpenAiChatTest {
             ),
             quirks = ChatQuirks(providerTag = "openrouter"),
         )
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(tmp),
         )
         head.start()

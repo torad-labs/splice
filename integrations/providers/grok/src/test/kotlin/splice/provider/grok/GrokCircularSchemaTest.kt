@@ -1,4 +1,4 @@
-// A caller's output schema on a Grok head, through the real HeadServer and an HTTP upstream. xAI's strict mode refuses
+// A caller's output schema on a Grok head, through the real GatewayHead and an HTTP upstream. xAI's strict mode refuses
 // a circular $ref, so a schema that reaches itself goes as written with strict false, wherever the circle closes.
 package splice.provider.grok
 
@@ -25,7 +25,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
 class GrokCircularSchemaTest {
     private val mock = MockChatGptUpstream()
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) = runBlocking {
@@ -59,7 +59,7 @@ class GrokCircularSchemaTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", null),
         )
-        head = HeadServer(provider = provider, listenPort = 0, deps = headDeps(tmp))
+        head = GatewayHead(provider = provider, deps = headDeps(tmp))
         head.start()
         awaitListening(head.port)
     }

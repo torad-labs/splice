@@ -24,8 +24,8 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.dialect.responses.ReasoningSettings
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
@@ -109,9 +109,8 @@ class LiveTurnWebSocketIdleTest {
                 ANSWER.forEach { emit(Json.parseToJsonElement(it).jsonObject) }
             }
             val deps = headDeps(tmp, seams = HeadDeps.HeadSeams(clock = clock))
-            val head = HeadServer(
+            val head = GatewayHead(
                 provider(events),
-                listenPort = 0,
                 deps = deps.copy(traffic = deps.traffic.copy(liveTurns = turns)),
             )
             head.start()

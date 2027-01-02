@@ -2,6 +2,9 @@
 # with that release's own installer, uses it against provider stand-ins, upgrades it to the build of this commit and
 # writes a receipt (tools/e2e/src/commands/machines.ts).
 #
+# A pull request that touches the harness runs the named install shapes on Linux; the nightly run and a run by hand
+# run every row of the matrix (tools/e2e/src/machines/rows.ts).
+#
 # This is not one of `gate`'s checks. A row whose migration is not built fails, and says which assertion failed; it
 # is never skipped or marked as expected. A red run here is the list of what is still to do before a release, and a
 # release is not cut without a passing receipt for every row on its exact build.
@@ -11,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       rows:
-        description: Rows to run, separated by spaces. Empty runs every row.
+        description: Rows to run, separated by spaces. Empty runs every row of the matrix.
         required: false
         type: string
   schedule:
@@ -62,14 +65,19 @@ jobs:
       # The pinned Ubuntu image, the image baked from it and the published releases. The key is everything a bake reads.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/splice-machines
+          path: |
+            ~/.cache/splice-machines/images
+            ~/.cache/splice-machines/golden
+            ~/.cache/splice-machines/releases
           key: splice-machines-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/e2e/src/machines/image.ts', 'core/src/main/kotlin/splice/core/Versions.kt') }}
       - name: upgrade rows
         env:
           ROWS: ${{ inputs.rows }}
+          TIER: ${{ github.event_name == 'pull_request' && 'pr' || '' }}
         run: |
           args=()
           for row in $ROWS; do args+=(--row "$row"); done
+          if [ -n "$TIER" ]; then args+=(--tier "$TIER"); fi
           bun tools/e2e machines --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch \
             --out tools/e2e/receipts/machines "${args[@]}"
       - name: keep the receipts

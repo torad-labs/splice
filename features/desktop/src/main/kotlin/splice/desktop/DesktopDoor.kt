@@ -60,7 +60,7 @@ public class DesktopDoor(
     private val overResponses = ResponsesDoor(providers, desktop)
     private val openAiKeys = GatewayKeys()
     private val overChat = ChatCompletionsDoor(providers, clock) { call, caller, request ->
-        turn(call, caller, DoorRequest(providers.lineup(), request), counting = false, local = false)
+        turn(call, caller, DoorRequest(providers.lineup(), request), counting = false)
     }
 
     /** `POST /door/v1/messages`, with or without `?beta=true`. */
@@ -137,18 +137,12 @@ public class DesktopDoor(
     private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean) {
         val lineup = providers.lineup()
         val request = read(call, caller, lineup) ?: return
-        turn(call, caller, DoorRequest(lineup, request), counting, local)
+        turn(call, caller, DoorRequest(lineup, request), counting)
     }
 
     /** [asked], a request [caller] made on [call], sent to the provider the model it names picks: the way every
      *  turn of the door takes, whichever API its client spoke it in. */
-    private suspend fun turn(
-        call: ApplicationCall,
-        caller: DoorCaller,
-        asked: DoorRequest,
-        counting: Boolean,
-        local: Boolean,
-    ) {
+    private suspend fun turn(call: ApplicationCall, caller: DoorCaller, asked: DoorRequest, counting: Boolean) {
         val lineup = asked.lineup
         val request = asked.request
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
@@ -231,7 +225,7 @@ public class DesktopDoor(
             voice.refuse(call, DOOR_REFUSAL_STATUS, NO_DOOR_KEY)
             return null
         }
-        val shut = caller.closed() ?: return caller
+        val shut = caller.closed() ?: caller.notOverMessages ?: return caller
         caller.voice.refuse(call, DOOR_REFUSAL_STATUS, shut)
         return null
     }

@@ -32,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
+import splice.desktop.chatgpt.ChatGptKey
 import splice.head.awaitListening
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
@@ -231,6 +232,18 @@ internal class GatewayChatCompletionsRouteTest {
             assertEquals("invalid_request_error", error.str("type"))
             assertTrue(error.str("message").startsWith("splice gateway: "), error.str("message"))
         }
+        assertEquals(0, beta.turns.size, "no turn reached the provider")
+    }
+
+    @Test
+    fun `the ChatGPT app's key, which opens the Responses route alone, is refused a chat completion`() = runBlocking {
+        val app = ChatGptKey(statePaths.chatgptKeyFile) {}.get()
+
+        val response = chat(ask("claude-beta--beta-1", stream = true), app)
+
+        assertEquals(403, response.status.value)
+        val error = json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonObject
+        assertTrue("Responses route" in error.str("message"), error.str("message"))
         assertEquals(0, beta.turns.size, "no turn reached the provider")
     }
 

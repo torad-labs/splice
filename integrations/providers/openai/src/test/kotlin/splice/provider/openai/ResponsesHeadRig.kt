@@ -22,7 +22,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesQuirks
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.upstream.ProviderLocations
@@ -46,7 +46,7 @@ internal class ResponsesHeadRig(tmp: Path, quirks: ResponsesQuirks = OpenAiQuirk
         start()
     }
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = OpenAiResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "openai", label = "openai"),
@@ -63,7 +63,6 @@ internal class ResponsesHeadRig(tmp: Path, quirks: ResponsesQuirks = OpenAiQuirk
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             quirks = quirks,
         ),
-        listenPort = 0,
         deps = headDeps(tmp),
     )
 

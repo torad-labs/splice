@@ -23,13 +23,13 @@ import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.PeerManagementRoutes
 import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSendRate
 import splice.sessions.peercontrol.PeerSendRoute
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
-import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource

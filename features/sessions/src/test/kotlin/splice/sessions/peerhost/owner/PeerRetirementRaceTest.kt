@@ -25,6 +25,7 @@ import splice.sessions.peer.store.PeerLabel
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.PeerManagementRoutes
 import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerSendRate
@@ -34,7 +35,6 @@ import splice.sessions.peercontrol.ProcessSeatdCommandRunner
 import splice.sessions.peercontrol.SeatdCommandRunner
 import splice.sessions.peercontrol.SeatdExecResult
 import splice.sessions.peercontrol.SeatdPeerBridge
-import splice.sessions.peercontrol.LocalPeerSends
 import splice.sessions.peercontrol.TailnetPeerRows
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord

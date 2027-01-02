@@ -81,7 +81,7 @@ public sealed class TailnetPeerReply {
 }
 
 /** One DNS label: what a peer address's `@<machine>` must be. */
-public const val MACHINE_NAME_PATTERN: String = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+internal const val MACHINE_NAME_PATTERN: String = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
 
 /** Why no message goes to another machine: said to whoever addressed one. */
 public const val NO_PEER_MACHINES: String =

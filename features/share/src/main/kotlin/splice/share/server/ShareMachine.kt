@@ -6,11 +6,6 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import java.net.InetAddress
 
-/** Resolves a candidate host name to its addresses, as [InetAddress.getAllByName] does. */
-public fun interface HostLookup {
-    public operator fun invoke(name: String): Array<InetAddress>
-}
-
 /** This machine's name as the OS gives it. */
 public class ShareMachine(private val log: LogSink) {
     public fun name(): String = Cancellables.runCatchingCancellable { InetAddress.getLocalHost().hostName }

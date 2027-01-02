@@ -22,6 +22,9 @@
   are not read or changed. The launch says which app and Codex version it found, and says so when the app did not
   open on the profile it was given. That copy runs with the app's own updater off: an app that updates itself
   opens again as your own ChatGPT app. The app still updates when you run it yourself.
+- **A thread in the ChatGPT app gets its title.** The app asks for a thread's title from a small model it names
+  itself. Where no provider serves that model, the gateway answers the title with the model the thread is using.
+  Every other request for a model no provider serves is still refused by name.
 - **A message to a sleeping Project thread no longer waits for Claude Desktop to be opened.** With Desktop closed, the
   signed phone command in the Project mod (`desktoppeers.jar`) starts the thread's own session in a seatd seat for one
   turn, with its model, folders and project instructions, and answers once the thread's transcript holds the message.

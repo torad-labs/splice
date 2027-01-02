@@ -11,7 +11,8 @@
 // says how its upstream takes one (DoorProvider.responses); a model of any other provider is refused by name, since a
 // Responses request is not yet rewritten for another API, nor routed as a provider that moves each conversation
 // itself would route it. A name no provider serves is refused by name too: which model should answer for one the door
-// does not serve is nobody's to guess.
+// does not serve is nobody's to guess. One request is not a guess: the one Codex titles a thread with, under a small
+// model it names itself, is answered by the model that thread is using (ThreadTitles).
 package splice.desktop
 
 import io.ktor.http.HttpStatusCode
@@ -36,6 +37,8 @@ internal class ResponsesDoor(private val providers: DesktopProviders, private va
     private val voice = RefusalVoice(GATEWAY_ERROR_PREFIX, RefusalShape.OPENAI)
     private val body = DoorBody()
     private val codex = CodexModelList()
+    private val turns = CodexTurns()
+    private val titles = ThreadTitles()
 
     /** `GET /gateway/v1/models?client_version=…`: the door's models as Codex's list, for [caller], whose key the
      *  request presented (null for a key the door does not hold). */
@@ -53,9 +56,13 @@ internal class ResponsesDoor(private val providers: DesktopProviders, private va
         val answering = lineup.providers.filter { it.responses != null }
         val request = body.read(call, voice, answering, NO_RESPONSES_PROVIDER) ?: return
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
-        val (provider, upstream) = served(lineup, model) ?: return unserved(call, from, lineup, model)
+        val turn = turns.of(call.request.headers, request)
+        val (provider, upstream) = served(lineup, model)
+            ?: titled(turn, lineup, from)
+            ?: return unserved(call, from, lineup, model)
         val relay = provider.responses
             ?: return voice.refuse(call, HttpStatus.BAD_REQUEST, "model \"$model\" $NOT_OVER_RESPONSES")
+        if (!turn.title) titles.turned(turn, model)
         val asked = JsonObject(request + (REQUEST_MODEL to JsonPrimitive(upstream)))
         relay.relay(call, GatewayTurn(JsonWire.bytes(asked), from.named, clientWindow = null))
     }
@@ -66,6 +73,21 @@ internal class ResponsesDoor(private val providers: DesktopProviders, private va
         lineup.find(model)?.let { (provider, found) -> provider to found.upstream }
             ?: DoorCatalog(lineup, desktop).door.firstOrNull { it.desktopId == model }
                 ?.let { it.provider to it.canonicalId }
+
+    /** The model that answers [turn] when it asks for a thread's title under a name the door serves nobody by: the
+     *  one that thread is using, or, for an installation no turn was seen of, the one a new thread of [caller]
+     *  starts on. Null for every other request, which is refused by name. */
+    private suspend fun titled(
+        turn: CodexTurn,
+        lineup: DesktopLineup,
+        caller: DoorCaller,
+    ): Pair<DoorProvider, String>? {
+        if (!turn.title) return null
+        val thread = titles.modelOf(turn)?.let { served(lineup, it) }
+        if (thread != null && thread.first.responses != null) return thread
+        val starts = codex.leading(DoorCatalog(lineup, desktop).door, caller.default(lineup))
+        return starts?.let { it.provider to it.canonicalId }
+    }
 
     private suspend fun admitted(call: ApplicationCall, caller: DoorCaller?): DoorCaller? {
         if (caller == null) {

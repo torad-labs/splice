@@ -603,8 +603,8 @@ public class Daemon internal constructor(
 
     /** #523: the hand-over to the next daemon, which is the stop below with one difference: a head whose provider
      *  can finish an answer beside another daemon keeps the turns already answering. Everything else this process
-     *  holds that the next daemon needs is closed here, in the stop's own order (the share listener, the control
-     *  server, the probes and sign-ins, the performance recorder), but for what rides on the control server, which
+     *  holds that the next daemon needs is closed here, in the stop's own order (the control server, the probes and
+     *  sign-ins, the performance recorder), but for what rides on the control server, which
      *  stops first, and the control server's engine: here it stops taking connections, and it stops in [finish]. When
      *  this returns the caller releases the daemon lock and the next daemon boots; [finish] then waits for the kept
      *  turns. Returns how many were kept.

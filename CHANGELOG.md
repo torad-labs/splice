@@ -22,6 +22,9 @@
   leaves the table out, and a restart or an upgrade asks first when it had sharing on. Another machine now presents a
   device key at this machine's server listener (`splice server key create --person <owner> --device <name>`). A
   `[server]` beside an old `[share]` now opens, where before neither did.
+- **Peers no longer reach another machine through Tailscale.** `splice peer send <peer>@<machine>` is answered as
+  unavailable, `splice peer list --machine` is gone, and Splice no longer runs the `tailscale` command for peers.
+  Peers on one machine are unchanged.
 
 ### Fixed
 - **The console no longer calls a session on the gateway "Direct" or "Not through Splice"** when it has no provider

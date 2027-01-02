@@ -4,7 +4,8 @@
 > admission by source address or `Host`, the `splice share` command, the `[share]` setting, and the door and the peer
 > routes answered on the share listener. What remains is the client side: `[remote.<command>]` (`splice remote`) and
 > its address grammar, with `splice desktop on --door`; both reach only a machine on an older build that still shares. `[share]` in `splice.toml` is now a `check-config` finding. Another machine presents a key
-> to the [server listener](server-mode.md).
+> to the [server listener](server-mode.md). The sending side of section 7 (peers on the tailnet: the Tailscale
+> lookups, the client that posted to another machine's share listener, `splice peer list --machine`) is removed too.
 
 ## Historical record
 

@@ -51,7 +51,7 @@ class PeerRouteRig(
     }
 
     private val sending by lazy {
-        PeerSendRoute(parts, PeerSendRate(), PeerLimits(store), ShareTailnetSends(parts))
+        PeerSendRoute(parts, PeerSendRate(), PeerLimits(store), LocalPeerSends(parts))
     }
 
     /** Peers registered 20 days ago with no mail since; call before [store] is read. */

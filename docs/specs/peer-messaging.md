@@ -203,8 +203,7 @@ output is shut down and the connection closed.
 
 The frame may also carry `"status_detail":"<at most 200 chars>"`. Claude Code writes `"drop_reason"` on a
 `dropped` receipt, and Splice reads either field as the detail. The status is one of `held`, `denied`,
-`expired`, `delivered`, `refused`, `dropped` or Splice's `unconfirmed`, for a lost Codex reply or a message that
-another machine may have taken without an answer.
+`expired`, `delivered`, `refused`, `dropped` or Splice's `unconfirmed`, for a lost Codex reply.
 Splice records whichever of these it receives. From a Claude Code recipient, no receipt is
 the normal case: it sends one only for `held`, `expired` or `dropped`. A peer send therefore reads as
 `submitted, no problem reported` until one of those arrives, and never claims `delivered` on its own.

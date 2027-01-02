@@ -11,12 +11,12 @@ public const val PEER_USAGE: String =
     "register <name> [--cwd DIR] [--send-to A,B] [--owner PID] [--display-name NAME] [--seat SEAT] | " +
         "attach [<name>] [--name NAME] [--cwd DIR] [--send-to A,B] [--owner PID] [--harness NAME] " +
         "[--env] [--json] [--hook] | " +
-        "list [--machine M] [--json] | prune [--stale-days N] [--purge] [--dry-run] [--json] | " +
+        "list [--json] | prune [--stale-days N] [--purge] [--dry-run] [--json] | " +
         "revoke <name> [--purge] | " +
         "rotate <name> | " +
         "webhook set <name> <url> [--bearer-file F] | webhook clear <name> | webhook test <name> | " +
         "limit <name> <per-minute> <burst> | limit <name> --default | " +
-        "send [--as <name>] [--id ID] [--pid P [--proc-start S]] [--json] <to|peer@machine> <text|-> | " +
+        "send [--as <name>] [--id ID] [--pid P [--proc-start S]] [--json] <to> <text|-> | " +
         "update [--as <name>] [--json] <to> <task> <revision> <text|-> | " +
         "updates [--as <name>] [--json] [task] | " +
         "inbox [--as <name>] [--after N] [--limit N] [--ack] [--json] [--follow] | " +

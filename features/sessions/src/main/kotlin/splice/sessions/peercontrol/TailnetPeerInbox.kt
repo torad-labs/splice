@@ -20,6 +20,9 @@
 // need be no peer name then (an envelope attribute must carry it as written), and the id must be one. It is shown by
 // that name (or `<name>@<machine>` on a collision), listed by its id at once, so a reply by name or through its
 // stand-in reaches that one session, and its rate and ids are counted by its id.
+//
+// Jan 2, 2027: the share listener is removed, so nothing brings such a message in on this build. The delivery stays
+// behind SharePeers for whatever carries one from another machine next.
 package splice.sessions.peercontrol
 
 import io.ktor.http.HttpStatusCode

@@ -203,35 +203,14 @@ the child program automatically. Gemini Code runs under `seatd-pipe --agy`, not 
 
 ## Message a session on another machine
 
-Share mode is removed. A machine on this build no longer answers peers from another machine, and peers between machines
-are not carried in this build. What follows is the sending side, which only a machine on an older build that still
-shares answers.
+Share mode carried messages between machines and is removed, so this build reaches no session on another machine.
 
-A session on this machine can message a session or peer on such a machine over Tailscale. Address it as
-`<peer>@<machine>`, where `<machine>` is the other machine's Tailscale name (its MagicDNS short name, as
-`tailscale status` shows it):
+The address form `<peer>@<machine>` is still read. A target naming this machine, by its host name or `localhost`, is an
+ordinary local send. A send to any other machine is answered `unavailable` (503), and nothing is sent. The reason is:
+`<machine> takes no peer messages from this machine: share mode carried them between machines and is removed`. A bound
+peer's send is still checked first against its `sendTo` (`*` or the whole address) and its send rate.
 
-```
-splice peer send --as gary walk-a@build-box "is the build green?"     # as the peer gary on this machine
-splice peer send walk-a@build-box "is the build green?"               # from a shell: arrives as shell@laptop
-splice peer list --machine build-box                                  # the sessions build-box takes messages for
-```
-
-The session on build-box sees the message as from `gary`, or as from `gary@laptop` when a session on build-box has that
-name too. A send from a shell with no peer bound and no `--as` arrives as `shell@laptop`. A reply cannot come back,
-because this machine no longer takes messages from another. A target naming this machine is an ordinary local send.
-
-- **The sending side.** A bound peer's send goes through this machine's daemon, which checks the peer's `sendTo` (it
-  must hold `*` or the whole address, `walk-a@build-box`) and its send rate, then posts to build-box's share listener
-  with `from` set to the peer's own name, never anything the request says. A send from a shell goes straight to
-  build-box with no `from`. The machine name must resolve to a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48):
-  a name that resolves anywhere else is refused before anything is sent. A machine that does not answer is
-  `unavailable` (503), and the reason says so when the message went out and may have arrived; its own
-  refusals (404 for no such session, 409, 413, 429) are passed back as it gave them. An `--id` whose send may have
-  arrived is not sent again to a machine whose Splice is too old to tell a repeat from a new message, a Splice peer
-  there included: the answer (409) says what is known of the first send. Look it up with `splice peer status`, update
-  Splice there, or send under a new id.
-- **What it lists.** `splice peer list --machine build-box` reads the sessions the older machine takes messages for.
+`splice peer list --machine` is gone.
 
 ## Sessions on your other machines
 

@@ -3,13 +3,13 @@
 // pusher to these, so the routes read the same whichever file a part lives in.
 //
 // Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): where the daemon keeps its stand-ins for the
-// sessions on the owner's other machines (StandInPlaces), present only with `[share] enabled`.
+// sessions on the owner's other machines (StandInPlaces). Share mode listed those sessions and is removed (Jan 2,
+// 2027), so nothing builds the places in this build.
 package splice.sessions.peercontrol
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonObject
 import splice.core.harness.HarnessCatalog
-import splice.core.topology.SHARE_DEFAULT_PORT
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.journal.AcknowledgedMessage
@@ -141,11 +141,7 @@ public data class PeerServices(
     public val harnesses: HarnessCatalog = HarnessCatalog(),
     /** The daemon's one subscription to seatd's events, which every seat reader shares while it holds. */
     public val seats: SeatdSeatEvents? = null,
-    /** `[share] port`, which a send to `<peer>@<machine>` posts to on the other machine (peers on the tailnet). */
-    public val sharePort: Int = SHARE_DEFAULT_PORT,
-    /** `[share] enabled` as booted: whether the owner's other machines' sessions are listed and reached by name. */
-    public val shareEnabled: Boolean = false,
-    /** Where the stand-ins for the sessions on the owner's other machines live; null with `[share]` off. */
+    /** Where the stand-ins for the sessions on the owner's other machines live; null while none is listed. */
     public val standIns: StandInPlaces? = null,
 )
 

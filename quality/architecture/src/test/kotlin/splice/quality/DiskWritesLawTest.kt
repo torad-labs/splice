@@ -615,6 +615,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.copy(" to 1,
         "Files.move(" to 1,
     ),
+    // The report an upgrade keeps (upgrade-report.json in the state dir), replaced whole.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/report/UpgradeReports.kt" to
+        mapOf("writeAtomic0600(" to 1),
     // Oct 13: the second write and move are RejectedReleases' whole-file replace of upgrade-rejected in the state dir.
     "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeLayout.kt" to mapOf(
         "Files.copy(" to 3,

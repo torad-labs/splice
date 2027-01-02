@@ -8,6 +8,12 @@
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
 - **A call can name the exact weights it needs.** On a provider with `model_stamp = true`, an answer that does not prove
   the digest in `X-Torad-Requested-Model-SHA256` is withheld as `model_mismatch` or `model_unknown`. Off by default.
+- **The gateway answers OpenAI Chat Completions clients.** `POST /gateway/v1/chat/completions` runs a Chat Completions
+  request as a turn on any model the gateway serves, whatever API its provider speaks, and answers in Chat
+  Completions: streamed chunks or one object, with tool calls, thinking as `reasoning_content`, and usage. OpenCode,
+  Pi and programs built on an OpenAI SDK can use it with the terminal's key. `GET /gateway/v1/models` answers them
+  in OpenAI's list shape, and every refusal on these routes is OpenAI's error object. See
+  docs/wiki/door-and-launchers.md.
 - **The gateway answers OpenAI Responses clients.** `POST /gateway/v1/responses` sends a Responses request to the
   provider of the model it names and returns that provider's own answer, a stream or the whole response, for a
   ChatGPT sign-in and for OpenAI-compatible API providers. `GET /gateway/v1/models?client_version=` lists those

@@ -21,6 +21,7 @@ import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.core.weights.REQUESTED_MODEL_HEADER
+import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DOOR_MODEL_WAITING
 import splice.desktop.catalog.DesktopLineup
@@ -57,6 +58,10 @@ public class DesktopDoor(
     private val gatewayModels = GatewayModels()
     private val projects = DoorProjects(UserHome.dir())
     private val overResponses = ResponsesDoor(providers, desktop)
+    private val openAiKeys = GatewayKeys()
+    private val overChat = ChatCompletionsDoor(providers, clock) { call, caller, request ->
+        turn(call, caller, DoorRequest(providers.lineup(), request), counting = false, local = false)
+    }
 
     /** `POST /door/v1/messages`, with or without `?beta=true`. */
     public suspend fun messages(call: ApplicationCall): Unit = answer(call, counting = false)
@@ -79,6 +84,22 @@ public class DesktopDoor(
             JsonReply(HttpStatusCode.OK, catalog.discovery(default, ModelDiscovery.DESKTOP).toString()).send(call)
             return
         }
+        listed(call, lineup)
+    }
+
+    /** `GET /gateway/v1/models`: the gateway's list for whoever asks. Codex says which list it reads by how it asks
+     *  and Claude's clients by the version header every request of theirs carries ([models]); any other client is
+     *  one of OpenAI's APIs, admitted and refused as those are (GatewayKeys) and given the gateway's one list, whose
+     *  page an OpenAI client reads as its own. */
+    public suspend fun gatewayModels(call: ApplicationCall) {
+        val codex = call.request.queryParameters[CODEX_CLIENT_VERSION] != null
+        if (codex || ANTHROPIC_VERSION_HEADER in call.request.headers) return models(call)
+        openAiKeys.admitted(call, keyed(call)) ?: return
+        listed(call, providers.lineup())
+    }
+
+    /** One page of the gateway's one list ([lineup]'s), as [call]'s `limit` and `after_id` ask. */
+    private suspend fun listed(call: ApplicationCall, lineup: DesktopLineup) {
         val query = call.request.queryParameters
         val page = discovery.page(
             gatewayModels.of(lineup),
@@ -87,6 +108,10 @@ public class DesktopDoor(
         )
         JsonReply(HttpStatusCode.OK, page.toString()).send(call)
     }
+
+    /** `POST /gateway/v1/chat/completions`: an OpenAI Chat Completions request, answered by the turn every caller
+     *  of the gateway gets and said back in Chat Completions (ChatCompletionsDoor). */
+    public suspend fun chatCompletions(call: ApplicationCall): Unit = overChat.answer(call, keyed(call))
 
     /** `POST /gateway/v1/responses`: an OpenAI Responses request, sent on as it came to the provider of the model it
      *  names (ResponsesDoor). */
@@ -112,6 +137,20 @@ public class DesktopDoor(
     private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean) {
         val lineup = providers.lineup()
         val request = read(call, caller, lineup) ?: return
+        turn(call, caller, DoorRequest(lineup, request), counting, local)
+    }
+
+    /** [asked], a request [caller] made on [call], sent to the provider the model it names picks: the way every
+     *  turn of the door takes, whichever API its client spoke it in. */
+    private suspend fun turn(
+        call: ApplicationCall,
+        caller: DoorCaller,
+        asked: DoorRequest,
+        counting: Boolean,
+        local: Boolean,
+    ) {
+        val lineup = asked.lineup
+        val request = asked.request
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
         val headers = call.request.headers
         val intent = GatewayIntent(headers, request, counting)
@@ -203,6 +242,9 @@ public class DesktopDoor(
         return body.read(call, caller.voice, candidates, caller.noHead)
     }
 }
+
+/** A request the door read, and the providers it was read for. */
+private data class DoorRequest(val lineup: DesktopLineup, val request: JsonObject)
 
 /** What every refusal the door answers Desktop with starts with, so a person reading it in the Code tab knows where to
  *  look. */

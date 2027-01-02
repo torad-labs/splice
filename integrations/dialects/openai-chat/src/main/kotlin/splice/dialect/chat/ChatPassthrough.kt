@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
+import splice.core.wire.INCLUDE_USAGE
 
 /** One chat request as it goes on to the server: its [body], and whether its answer is a stream. */
 public class PassedChat internal constructor(

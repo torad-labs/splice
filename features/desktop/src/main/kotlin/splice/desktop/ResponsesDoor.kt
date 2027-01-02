@@ -2,9 +2,7 @@
 // which runs Codex. It asks for the model list in Codex's shape and sends `POST /gateway/v1/responses`.
 //
 // The door admits it as it admits every caller, by one of the keys the door holds, and refuses in OpenAI's error
-// shape, which is the one this client reads a message out of. A key the door does not hold is a 401: Codex answers a
-// 401 by asking its key command again, which is the recovery a replaced key needs. (Claude Code's callers get a 400 for
-// the same refusal, for a reason that is Claude Code's alone: DOOR_REFUSAL_STATUS.)
+// shape, which is the one this client reads a message out of (GatewayKeys).
 //
 // The model a request names picks the provider as it does for every caller (DesktopLineup.find: a selector, a readable
 // name, or the id the provider runs it as). The request then goes to that provider as it came, for a provider that
@@ -29,18 +27,17 @@ import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
 import splice.head.GatewayTurn
 import splice.http.JsonReply
-import splice.http.RefusalShape
-import splice.http.RefusalVoice
 
 internal class ResponsesDoor(private val providers: DesktopProviders, private val desktop: DesktopConfig) {
-    private val voice = RefusalVoice(GATEWAY_ERROR_PREFIX, RefusalShape.OPENAI)
+    private val keys = GatewayKeys()
+    private val voice = keys.voice
     private val body = DoorBody()
     private val codex = CodexModelList()
 
     /** `GET /gateway/v1/models?client_version=…`: the door's models as Codex's list, for [caller], whose key the
      *  request presented (null for a key the door does not hold). */
     suspend fun models(call: ApplicationCall, caller: DoorCaller?) {
-        val from = admitted(call, caller) ?: return
+        val from = keys.admitted(call, caller) ?: return
         val lineup = providers.lineup()
         val page = codex.page(DoorCatalog(lineup, desktop).door, from.default(lineup))
         JsonReply(HttpStatusCode.OK, JsonWire.string(page)).send(call)
@@ -48,7 +45,7 @@ internal class ResponsesDoor(private val providers: DesktopProviders, private va
 
     /** `POST /gateway/v1/responses`: the request sent on to the provider of the model it names, as it came. */
     suspend fun relay(call: ApplicationCall, caller: DoorCaller?) {
-        val from = admitted(call, caller) ?: return
+        val from = keys.admitted(call, caller) ?: return
         val lineup = providers.lineup()
         val answering = lineup.providers.filter { it.responses != null }
         val request = body.read(call, voice, answering, NO_RESPONSES_PROVIDER) ?: return
@@ -67,16 +64,6 @@ internal class ResponsesDoor(private val providers: DesktopProviders, private va
             ?: DoorCatalog(lineup, desktop).door.firstOrNull { it.desktopId == model }
                 ?.let { it.provider to it.canonicalId }
 
-    private suspend fun admitted(call: ApplicationCall, caller: DoorCaller?): DoorCaller? {
-        if (caller == null) {
-            voice.refuse(call, HttpStatus.UNAUTHORIZED, NO_GATEWAY_KEY)
-            return null
-        }
-        val shut = caller.closed() ?: return caller
-        voice.refuse(call, HttpStatus.FORBIDDEN, shut)
-        return null
-    }
-
     /** Why the door serves no [model], in the words it gives every caller for the same reason. */
     private suspend fun unserved(call: ApplicationCall, caller: DoorCaller, lineup: DesktopLineup, model: String) {
         val off = lineup.offReason(model)
@@ -92,14 +79,8 @@ internal class ResponsesDoor(private val providers: DesktopProviders, private va
     }
 }
 
-/** What every refusal the gateway answers a Responses client with starts with. */
-private const val GATEWAY_ERROR_PREFIX: String = "splice gateway: "
-
 /** The query Codex asks the model list with, which says the list it reads: its own shape, and no other client's. */
 internal const val CODEX_CLIENT_VERSION: String = "client_version"
-
-private const val NO_GATEWAY_KEY =
-    "this request's key is not one the Splice gateway holds: it takes the terminal's key and Claude Desktop's"
 
 private const val NO_RESPONSES_PROVIDER =
     "no signed-in provider takes OpenAI Responses requests; `splice status` lists the providers and their logins"

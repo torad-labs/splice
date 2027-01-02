@@ -22,6 +22,7 @@ import splice.core.wire.REQUESTED_MODEL_HEADER
 
 internal object RelayHeaders {
     private val noticeText = ServedNoticeText()
+    private val stamps = ModelStamps()
 
     /** What a head's relay says of [call]'s turn. A head sits behind a relay that strips these headers from the caller
      *  and sets its own, so its call's headers are the relay's: the server its person prefers among the provider's
@@ -71,7 +72,7 @@ internal object RelayHeaders {
     /** The weights [call] names. A caller's to say on any route, since it can only narrow what answers it. */
     fun pin(call: ApplicationCall): ModelPin = pin(call.request.headers)
 
-    private fun pin(headers: Headers): ModelPin = ModelStamps.pin(headers.getAll(REQUESTED_MODEL_HEADER))
+    private fun pin(headers: Headers): ModelPin = stamps.pin(headers.getAll(REQUESTED_MODEL_HEADER))
 
     private fun digest(headers: Headers): String? = (pin(headers) as? ModelPin.Pinned)?.digest
 

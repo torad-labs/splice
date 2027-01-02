@@ -113,6 +113,7 @@ internal class HeadAnswers(
     private val log: LogSink,
 ) {
     private val errors get() = speaker.errors
+    private val stamps = ModelStamps()
 
     /** [sent] as [call]'s answer: the answer that was given, or that no one is answering. */
     suspend fun given(call: ApplicationCall, sent: Sent, wait: ClientWait) {
@@ -172,7 +173,7 @@ internal class HeadAnswers(
         val response = answered.response
         val whole = whole(answered)
         val status = HttpStatusCode.fromValue(response.statusCode())
-        val served = if (whole == null || wait.stamps == null) ServedModel.Unknown else ModelStamps.served(String(whole))
+        val served = if (whole == null || wait.stamps == null) ServedModel.Unknown else stamps.served(String(whole))
         val why = unproven(call, served, wait, status.isSuccess())
         if (whole == null) return errors.refuse(call, HttpStatus.BAD_GATEWAY, answered.cut)
         if (why != null) return withheld(call, answered, why)

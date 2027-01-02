@@ -4,14 +4,13 @@
 // translates the answer. The digests and words are invented.
 package splice.app.server
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
@@ -33,6 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.LockSupport
 
 private val D = "a".repeat(64)
 private val E = "b".repeat(64)
@@ -120,9 +120,7 @@ class NamedWeightsDaemonTest {
         daemon = ServerModeDaemon(tmp, toml(keyFile), control, listen, log = LogSink { log += it })
         runBlocking { daemon.start() }
         key = daemon.command("key", "create", "--person", PERSON)
-        runBlocking {
-            withTimeout(20_000) { while (ask(Way.CHAT).statusCode() != 200) delay(50) }
-        }
+        await("the pool serves") { ask(Way.CHAT).statusCode() == 200 }
     }
 
     @AfterAll
@@ -169,6 +167,15 @@ class NamedWeightsDaemonTest {
     private fun ask(way: Way, vararg pins: String, command: String = "claude-team", session: String? = null) =
         later(way, *pins, command = command, session = session).get(30, TimeUnit.SECONDS)
 
+    /** Waits until [met], looking again every few milliseconds, for what a test just set in motion. */
+    private fun await(what: String, met: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (!met()) {
+            check(System.nanoTime() < deadline) { "never happened: $what" }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20))
+        }
+    }
+
     private fun served(answer: HttpResponse<*>): List<String> = answer.headers().allValues(SERVED_HEADER)
 
     private fun assertWithheld(answer: HttpResponse<String>, code: String, served: String, about: String) {
@@ -207,12 +214,9 @@ class NamedWeightsDaemonTest {
         assertEquals(200, ask(way, D, session = "r-$way").statusCode(), "$way")
         a.stop()
         a = StampServer("gpu-a", a.port, E)
-        runBlocking { withTimeout(20_000) { while (!healthy()) delay(50) } }
+        await("gpu-a answers again") { ask(Way.CHAT).statusCode() == 200 && a.asked.isNotEmpty() }
         assertWithheld(ask(way, D, session = "r-$way"), "model_mismatch", E, "$way")
     }
-
-    /** Whether an unpinned call reaches the server that now stands at gpu-a's address. */
-    private fun healthy(): Boolean = ask(Way.CHAT).statusCode() == 200 && a.asked.isNotEmpty()
 
     @Test
     fun `no readable stamp is unknown, whatever the name, the request or a header says`() {
@@ -334,13 +338,8 @@ class NamedWeightsDaemonTest {
             HttpResponse.BodyHandlers.ofInputStream(),
         )
         // Longer than the second a silent stream is opened after, and than the keepalive's interval.
-        val early = try {
-            headers.get(3, TimeUnit.SECONDS).statusCode()
-        } catch (_: TimeoutException) {
-            null
-        }
+        assertThrows(TimeoutException::class.java, { headers.get(3, TimeUnit.SECONDS) }, "$way")
         gate.countDown()
-        assertEquals(null, early, "$way: a status went out before the proof")
         assertEquals(502, headers.get(20, TimeUnit.SECONDS).statusCode(), "$way")
     }
 
@@ -349,9 +348,9 @@ class NamedWeightsDaemonTest {
         val gate = CountDownLatch(1).also { a.gate = it }
         a.pieces = listOf(": waiting\n\n", a.first(), WORD_PIECE, END_PIECE)
         val right = later(way, D)
-        runBlocking { withTimeout(10_000) { while (a.asked.isEmpty()) delay(20) } }
+        await("the first call arrives") { a.asked.isNotEmpty() }
         val wrong = later(way, E)
-        runBlocking { withTimeout(10_000) { while (a.asked.size < 2) delay(20) } }
+        await("the second call arrives") { a.asked.size == 2 }
         gate.countDown()
         assertEquals(200, right.get(20, TimeUnit.SECONDS).statusCode(), "$way")
         assertWithheld(wrong.get(20, TimeUnit.SECONDS), "model_mismatch", D, "$way")

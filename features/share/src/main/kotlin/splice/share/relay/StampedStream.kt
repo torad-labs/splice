@@ -15,6 +15,7 @@ import splice.http.RefusalVoice
 /** The pieces of a stream as they are read ahead, up to its first event with data, which alone may report the weights. */
 internal class FirstEvent {
     private val held = HeldEvents()
+    private val stamps = ModelStamps()
 
     var served: ServedModel = ServedModel.Unknown
         private set
@@ -23,8 +24,8 @@ internal class FirstEvent {
     fun completedBy(piece: ByteArray): Boolean {
         held.add(piece, piece.size)
         while (true) {
-            val data = ModelStamps.data(held.next() ?: return false) ?: continue
-            served = ModelStamps.served(data)
+            val data = stamps.data(held.next() ?: return false) ?: continue
+            served = stamps.served(data)
             return true
         }
     }
@@ -46,12 +47,13 @@ internal class StampedEdit(
     private val inner: StreamEdit?,
     private val words: WithheldWords,
 ) : StreamEdit {
+    private val stamps = ModelStamps()
     private var broken: StreamRefusal? = null
 
     override val refusal: StreamRefusal? get() = broken ?: inner?.refusal
 
     override fun event(event: String): String? {
-        val why = ModelStamps.data(event)?.let(ModelStamps::restated)?.let(rule::unproven)
+        val why = stamps.data(event)?.let(stamps::restated)?.let(rule::unproven)
         if (why != null) {
             broken = StreamRefusal(HttpStatus.BAD_GATEWAY, words.event(why))
             return null

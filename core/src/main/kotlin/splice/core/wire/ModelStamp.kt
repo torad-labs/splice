@@ -70,7 +70,7 @@ public data class StampRule(val pin: String?) {
 }
 
 /** Reads the two headers' sources: a call's pin and an answer's stamp. */
-public object ModelStamps {
+public class ModelStamps {
     private val digest = Regex("[0-9a-f]{64}")
     private val name = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
     private val fields = setOf("execution", "model", "instance", "generation", "weakest_basis", "attestation")

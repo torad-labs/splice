@@ -66,6 +66,7 @@ internal class OpenAiRoute(
     private val chatPath = listOf(HEAD_API_ROOT, "chat", "completions")
     private val modelsPath = listOf(HEAD_API_ROOT, "models")
     private val notice = OpenAiNotice()
+    private val stamps = ModelStamps()
     private val poolModels = PoolModelListing(voice)
     private val listing = ProviderModelListing(parts, voice)
 
@@ -147,7 +148,7 @@ internal class OpenAiRoute(
         /** Reads the weights [call] names; true once it is refused, for a name that is no digest or a provider whose
          *  answers could not prove it. */
         private suspend fun refusesPin(): Boolean {
-            val named = ModelStamps.pin(call.request.headers.getAll(REQUESTED_MODEL_HEADER))
+            val named = stamps.pin(call.request.headers.getAll(REQUESTED_MODEL_HEADER))
             pin = (named as? ModelPin.Pinned)?.digest
             val why = when {
                 named == ModelPin.Malformed -> PIN_MALFORMED

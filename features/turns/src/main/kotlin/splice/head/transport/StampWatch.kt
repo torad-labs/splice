@@ -17,6 +17,7 @@ import splice.core.wire.Unproven
 import splice.head.turn.TurnDrive
 
 internal class StampWatch(private val rule: StampRule, private val drive: TurnDrive, private val log: LogSink) {
+    private val stamps = ModelStamps()
     private var settled = false
 
     /** Why the attempt's answer is withheld; null while nothing speaks against it. */
@@ -26,9 +27,9 @@ internal class StampWatch(private val rule: StampRule, private val drive: TurnDr
 
     /** [payload], the data of the stream's next event. The first one alone may prove the weights. */
     fun read(payload: String) {
-        if (!settled) return settle(ModelStamps.served(payload))
+        if (!settled) return settle(stamps.served(payload))
         if (rule.pin == null || withheld != null) return
-        val again = ModelStamps.restated(payload) ?: return
+        val again = stamps.restated(payload) ?: return
         withheld = rule.unproven(again)?.also { log("${rule.line(again)}\n") }
     }
 

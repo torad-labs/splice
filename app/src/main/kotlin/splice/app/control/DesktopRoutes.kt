@@ -12,6 +12,10 @@
 //   POST /gateway/v1/responses                          an OpenAI Responses request, sent on as it came to the
 //                                                       provider of the model it names when that provider's upstream
 //                                                       speaks Responses (ResponsesDoor), behind the same two keys
+//   POST /gateway/v1/chat/completions                   an OpenAI Chat Completions request, answered by the turn
+//                                                       every caller of the gateway gets, whatever API the model's
+//                                                       provider speaks, and said back in Chat Completions
+//                                                       (ChatCompletionsDoor), behind the same two keys
 //   ... /desktop/v1/...                                 the same three routes at the door's path before it had two
 //                                                       callers, for a Desktop set up then
 //   ... /remote-door/v1/...                             the same three routes, relayed to another machine's door
@@ -122,7 +126,11 @@ internal class DesktopRoutes(
         }
         route.get("$GATEWAY_MOUNT/v1/models") {
             val desktop = atDoor(call) ?: return@get
-            desktop.door.models(call)
+            desktop.door.gatewayModels(call)
+        }
+        route.post("$GATEWAY_MOUNT/v1/chat/completions") {
+            val desktop = atDoor(call) ?: return@post
+            desktop.door.chatCompletions(call)
         }
         route.post("$GATEWAY_MOUNT/v1/responses") {
             val desktop = atDoor(call) ?: return@post

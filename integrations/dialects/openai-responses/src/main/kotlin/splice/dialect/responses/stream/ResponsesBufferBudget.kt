@@ -17,14 +17,22 @@ internal class ResponsesBufferBudget {
         val retained = state.reasoningEnvelopes.sumOf { it.length.toLong() } + state.bufferedToolArgsChars +
             (state.nativePrefix?.retainedChars ?: 0L) + state.nativeOutput.retainedChars +
             heldChars + state.textBuf.length + state.thinkingBuf.length
-        val exceeded = BufferCapacity.over(
+        return withinLimits(
             state.textBuf.length,
             state.thinkingBuf.length,
             toolIndexCount = state.blocks.size,
             pendingArgsLen = minOf(Int.MAX_VALUE.toLong(), retained).toInt(),
         )
-        if (exceeded) failure = RESPONSES_BUFFER_CAPACITY_MESSAGE
-        return !exceeded
+    }
+
+    /** Calls awaiting their tool name have no downstream blocks yet. Their limit ends the same round. */
+    fun withinCaller(count: Int, chars: Int): Boolean = withinLimits(0, 0, count, chars)
+
+    private fun withinLimits(text: Int, thinking: Int, toolIndexCount: Int, pendingArgsLen: Int): Boolean {
+        if (BufferCapacity.over(text, thinking, toolIndexCount, pendingArgsLen)) {
+            failure = RESPONSES_BUFFER_CAPACITY_MESSAGE
+        }
+        return failure == null
     }
 }
 

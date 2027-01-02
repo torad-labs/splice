@@ -5,29 +5,14 @@
 package splice.dialect.responses.stream
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.core.turn.TurnOutcome
 import splice.core.util.JsonScalars
 import splice.core.wire.FIELD_TYPE
 import splice.dialect.responses.tools.NamedCall
 import splice.dialect.responses.tools.TOOL_CALLER_NAME
 import splice.dialect.responses.tools.ToolCaller
-import splice.upstream.StreamTranslator
-import splice.upstream.sse.WireSink
-import splice.upstream.transport.BufferCapacity
-
-/** A round's translator, reading the backend's stream with the caller's calls already turned into the calls they
- *  name. */
-internal class ResponsesCallerTranslator(private val round: StreamTranslator) : StreamTranslator {
-    override fun prepareSink(sink: WireSink) = round.prepareSink(sink)
-
-    override suspend fun driveTurn(upstream: Flow<JsonObject>, sink: WireSink): TurnOutcome {
-        val calls = ResponsesCallerCalls()
-        return round.driveTurn(upstream.transform { event -> calls.asMeant(event).forEach { emit(it) } }, sink)
-    }
-}
 
 /**
  * One round's calls of the caller. The name of the tool a call is for sits inside its arguments, and Claude Code is
@@ -38,8 +23,8 @@ internal class ResponsesCallerTranslator(private val round: StreamTranslator) : 
  * its arguments in one piece: there is no tool to hand it to, the fold judges it as it judges any call, and Claude Code
  * refuses a tool it does not have, which tells the model what it did.
  *
- * What is held meets the same caps as what the fold holds (BufferCapacity). A backend that passes one has its held
- * calls handed on, and the fold's own guard ends the round on them.
+ * The round's size guard stops collection at the event that fills this buffer. Replaying unfinished calls
+ * to trigger the guard downstream would expose them to the client and race the watchdog.
  */
 internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller()) {
 
@@ -47,9 +32,17 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
     private val held = hashMapOf<Int, HeldCall>()
     private var heldArgumentChars = 0
 
+    fun translate(upstream: Flow<JsonObject>, budget: ResponsesBufferBudget): Flow<JsonObject> =
+        upstream.transformWhile { event ->
+            val events = asMeant(event)
+            if (!budget.withinCaller(held.size, heldArgumentChars)) return@transformWhile false
+            events.forEach { emit(it) }
+            true
+        }
+
     /** [event] as the model meant it: nothing while a call of the caller is still arriving, that call as a call of
      *  the tool it names once it is whole, and any other event as it came. */
-    fun asMeant(event: JsonObject): List<JsonObject> {
+    private fun asMeant(event: JsonObject): List<JsonObject> {
         val type = JsonScalars.strOrEmpty(event[FIELD_TYPE])
         val at = JsonScalars.int(event, OUTPUT_INDEX)
         val call = at?.let(held::get)
@@ -71,28 +64,17 @@ internal class ResponsesCallerCalls(private val caller: ToolCaller = ToolCaller(
     private fun hold(at: Int, event: JsonObject): List<JsonObject> {
         release(at)
         held[at] = HeldCall(event)
-        return pastCapacity()
+        return emptyList()
     }
 
     private fun release(at: Int) {
         held.remove(at)?.let { heldArgumentChars -= it.arguments.length }
     }
 
-    /** The held calls once they pass what a round may hold, so the fold judges them; nothing while they are within. */
-    private fun pastCapacity(): List<JsonObject> {
-        val past = BufferCapacity.over(
-            textLen = 0,
-            thinkingLen = 0,
-            toolIndexCount = held.size,
-            pendingArgsLen = heldArgumentChars,
-        )
-        return if (past) unfinished() else emptyList()
-    }
-
     /** One delta of [call]'s arguments, which go on to Claude Code only once the call is whole. */
     private fun arrive(call: HeldCall, delta: JsonObject): List<JsonObject> {
         heldArgumentChars += call.take(delta)
-        return pastCapacity()
+        return emptyList()
     }
 
     /** The next event of the held call [call]. */

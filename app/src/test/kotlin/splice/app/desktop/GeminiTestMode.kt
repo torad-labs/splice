@@ -1,10 +1,11 @@
 package splice.app.desktop
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import splice.core.capability.ToolLimits
+import splice.core.mode.ModeSetting
 import splice.core.turn.ToolSurfacePolicy
 import splice.core.util.LogSink
 import splice.harness.capabilities.HarnessInputs
@@ -34,10 +35,19 @@ import splice.modeshost.ModeTools
 import splice.modeshost.ModesNow
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import splice.modeshost.ModeHooks as DoorHooks
 
-/** A Desktop-only door tool whose notice and answer both identify the requesting session. */
-internal class GeminiTestMode(state: Path) : Mode, ModeHooks, ModeToolSurfaceProvider {
+/** A Desktop-only door tool whose notice and answer both identify the requesting session. Its table in splice.toml
+ *  sets [limits]. Asked to wait, it waits for what never comes and says in [waited] what ended its wait. */
+internal class GeminiTestMode(state: Path, limits: ToolLimits = ToolLimits()) :
+    Mode,
+    ModeHooks,
+    ModeToolSurfaceProvider {
+    val waited = CompletableFuture<String>()
+    private val never = CountDownLatch(1)
     private val name = "mcp__example__read"
     private val offer = ModeOffer(false, emptyList(), emptyList(), emptyList(), listOf(ModeCaller.DESKTOP))
     private val mode = FoundMode(
@@ -49,10 +59,10 @@ internal class GeminiTestMode(state: Path) : Mode, ModeHooks, ModeToolSurfacePro
         listOf(ModeHook(ModeHookMoment.REQUEST, 5, true, null)),
     )
     private val catalog = ModeCatalog(listOf(mode), emptyList(), emptyList())
-    private val modes = DaemonModes(catalog, emptyMap(), emptyList(), state)
+    private val modes = DaemonModes(catalog, mapOf("example" to ModeSetting(limits = limits)), emptyList(), state)
     val policies = ModePolicyResolver(ModesNow { modes }).desktop()
 
-    fun direct(scope: CoroutineScope) = HeadHarness().direct(
+    fun direct() = HeadHarness().direct(
         ANTIGRAVITY_KEY,
         HarnessInputs(
             emptyList(),
@@ -61,7 +71,6 @@ internal class GeminiTestMode(state: Path) : Mode, ModeHooks, ModeToolSurfacePro
             tools = ModeTools(modes, ANTIGRAVITY_KEY),
             hooks = DoorHooks(modes, ANTIGRAVITY_KEY),
         ),
-        scope,
         LogSink {},
     )
 
@@ -78,10 +87,22 @@ internal class GeminiTestMode(state: Path) : Mode, ModeHooks, ModeToolSurfacePro
         return ModeHookAnswer.Rewrite(JsonObject(call.body + ("tools" to JsonArray(kept))))
     }
 
-    override fun answer(call: ModeCall): ModeAnswer =
-        if (call.input["action"] == JsonPrimitive("inbox") && call.tool == "read") {
-            ModeAnswer.Text("answer-${call.session.id}")
-        } else {
-            ModeAnswer.Error("wrong call")
+    override fun answer(call: ModeCall): ModeAnswer = when {
+        call.tool != "read" -> ModeAnswer.Error("wrong call")
+        call.input["action"] == JsonPrimitive("inbox") -> ModeAnswer.Text("answer-${call.session.id}")
+        call.input["action"] == JsonPrimitive("wait") -> awaited()
+        else -> ModeAnswer.Error("wrong call")
+    }
+
+    private fun awaited(): ModeAnswer {
+        try {
+            never.await(WAIT_S, TimeUnit.SECONDS)
+            waited.complete("waited to the end")
+        } catch (stopped: InterruptedException) {
+            waited.complete("interrupted: ${stopped.message}")
         }
+        return ModeAnswer.Text("awake")
+    }
 }
+
+private const val WAIT_S = 60L

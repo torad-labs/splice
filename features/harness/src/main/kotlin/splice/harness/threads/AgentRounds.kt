@@ -5,7 +5,8 @@
 // response, as many times as the answer calls it again. The response ends once, with the last answer's ending, and its
 // usage is the last request's input and cache counts with every round's output. What the provider produced is kept
 // before the response ends. A message that calls it beside the client's tools ends as the client's calls, and the
-// worker runs while the client runs them.
+// worker runs while the client runs them. Nothing caps the rounds unless a tool sets `max_rounds` (decision 14): then
+// the calls past the cap are not worked, the model is told so in their results, and its next message ends the turn.
 package splice.harness.threads
 
 import kotlinx.serialization.json.JsonObject
@@ -47,6 +48,14 @@ internal class AgentRounds(
     private val wire = AgentWire()
     private val marks = CacheMarks()
 
+    /** The rounds of one request splice answers calls in, when a tool it answers sets `max_rounds`: the smallest
+     *  set. Null, as it is unless someone sets one, is no cap. */
+    private val cap: Int? = tools.values.mapNotNull { it.limits.maxRounds }.minOrNull()
+
+    /** The rounds splice has answered calls in, over the whole request: a mode's `on_stop` hook that continues the
+     *  turn passes the request through here again, and the cap is the request's, not each pass's. */
+    private var worked = 0
+
     override suspend fun intercept(bodyJson: String, sink: WireSink, postRound: InterceptedRoundPost): RoundResult =
         intercept(RoundBody.Text(bodyJson), sink, postRound)
 
@@ -73,8 +82,34 @@ internal class AgentRounds(
         return when {
             asked.isEmpty() || outcome.incomplete -> Step.Ended(ended(turn, made))
             made.message.any(::clients) -> Step.Ended(beside(turn, made, asked))
-            else -> answered(turn, body, made.message, answers.answer(asked, on)) ?: Step.Ended(ended(turn, made))
+            turn.capped -> Step.Ended(ended(turn, unrun(turn, made, sink)))
+            else -> answered(turn, body, made.message, worked(turn, asked)) ?: Step.Ended(ended(turn, made))
         }
+    }
+
+    /** The results of [asked]: each call worked, or, when the request's rounds have reached the cap, none of them, and
+     *  the model told so. */
+    private suspend fun worked(turn: SoFar, asked: List<ModelCall>): Answered {
+        val limit = cap
+        if (limit == null || worked < limit) {
+            worked++
+            return answers.answer(asked, on)
+        }
+        turn.capped = true
+        return answers.notRun(asked, limit)
+    }
+
+    /** The model was told the cap was reached and called again. Its calls are left out, the person is told why the
+     *  turn ends here, and the turn ends as an answer: no call of the client's is in it. */
+    private suspend fun unrun(turn: SoFar, made: Made, sink: WireSink): Made {
+        val note = "[splice: this turn reached its limit of $cap rounds of tool calls (max_rounds), and the model's " +
+            "last calls were not run. Ask it to continue, or raise max_rounds.]"
+        sink.addTextBlock(note)
+        val block = wire.text(note)
+        turn.client += block
+        val text = made.outcome.text.copy(bodyText = made.outcome.text.bodyText + note, emittedText = true)
+        val shown = made.shown.dropLastWhile(wire::isThinking) + block
+        return made.copy(shown = shown, outcome = made.outcome.copy(hasToolUse = false, text = text))
     }
 
     /** A round that did not succeed ends the turn as it ended; after an answered call it is not carried on. */
@@ -176,6 +211,9 @@ internal class AgentRounds(
         val client = mutableListOf<JsonObject>()
         val produced = mutableListOf<JsonObject>()
         private var output = 0L
+
+        /** The cap on the request's rounds was reached and the model told so: its next message ends the turn. */
+        var capped = false
 
         val answered: Boolean get() = produced.isNotEmpty()
 

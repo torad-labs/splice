@@ -61,6 +61,12 @@ internal class AgentWire {
     fun resultFor(block: JsonObject): String? =
         JsonScalars.str(block, TOOL_USE_ID).takeIf { type(block) == TOOL_RESULT }
 
+    /** A block of [text], as a message carries one. */
+    fun text(text: String): JsonObject = buildJsonObject {
+        put(TYPE, TEXT)
+        put(TEXT, text)
+    }
+
     /** The result of call [id]: the worker's [text], or what went wrong when [error]. */
     fun result(id: String, text: String, error: Boolean): JsonObject = buildJsonObject {
         put(TYPE, TOOL_RESULT)

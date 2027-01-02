@@ -416,7 +416,7 @@ public class Daemon internal constructor(
                 tools = ModeTools(modes, ANTIGRAVITY_KEY),
                 hooks = ModeHooks(modes, ANTIGRAVITY_KEY),
             )
-            HeadHarness().direct(ANTIGRAVITY_KEY, inputs, controlPlane.probeScope, log)
+            HeadHarness().direct(ANTIGRAVITY_KEY, inputs, log)
         },
     )
     private val stopLock = Mutex()

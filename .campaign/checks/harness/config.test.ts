@@ -45,6 +45,9 @@ function table(name: string, url: string, change: Record<string, string | null> 
   return `\n[capabilities.${name}]\n${lines.join("\n")}\n`;
 }
 
+/** A tool a capability the model calls offers, as an inline table. */
+const TOOL = '{ name = "ask_check", description = "Ask for a check.", input = { type = "object" } }';
+
 /** Wrong declarations, and the word its finding has to carry beside the capability's name. */
 const WRONG: { name: string; change: Record<string, string | null>; says: string }[] = [
   { name: "extra-key", change: { colour: '"cyan"' }, says: "colour" },
@@ -57,6 +60,12 @@ const WRONG: { name: string; change: Record<string, string | null>; says: string
   { name: "odd-color", change: { color: '"ultraviolet"' }, says: "color" },
   { name: "no-time", change: { timeout_s: "0" }, says: "timeout_s" },
   { name: "all-day", change: { timeout_s: "86400" }, says: "timeout_s" },
+  // the bounds of a tool the model calls (decision 14): a rule's capability has no tool to bound
+  { name: "tiny-result", change: { call: '"agent"', tool: TOOL, place: null, when: null, max_result_bytes: "12" }, says: "max_result_bytes" },
+  { name: "no-rounds", change: { call: '"agent"', tool: TOOL, place: null, when: null, max_rounds: "0" }, says: "max_rounds" },
+  { name: "worded-rounds", change: { call: '"agent"', tool: TOOL, place: null, when: null, max_rounds: '"three"' }, says: "max_rounds" },
+  { name: "rule-rounds", change: { max_rounds: "3" }, says: "max_rounds" },
+  { name: "rule-result", change: { max_result_bytes: "4096" }, says: "max_result_bytes" },
   { name: "odd-failure", change: { on_failure: '"maybe"' }, says: "on_failure" },
   { name: "odd-field", change: { send: '["first_user_message", "api_key"]' }, says: "api_key" },
   { name: "text-nowhere", change: { place: '"none"', may: '"add"' }, says: "place" },

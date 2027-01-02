@@ -4,8 +4,6 @@
 package splice.core.capability
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import splice.core.topology.TopologyFinding
 
 /** The built-in workers splice ships, by name: the Context Getter's is the first (decision 9). */
@@ -50,6 +48,7 @@ private class CapabilityCheck(
     private val builtins: Set<String>,
     private val messages: Set<String>?,
 ) {
+    private val ranges = ToolLimitRanges()
     private val keys = values.table.keys
     private val name = values.table.name
     val capability: Capability? = read()
@@ -82,8 +81,18 @@ private class CapabilityCheck(
         values.choice("color", keys["color"], COLORS, DEFAULT_COLOR) ?: DEFAULT_COLOR,
     )
 
-    private fun limits(worker: CapabilityWorker?) =
-        CapabilityLimits(timeout(worker), values.choice("on_failure", keys["on_failure"], FAILURES, OPEN) ?: OPEN)
+    private fun limits(worker: CapabilityWorker?) = CapabilityLimits(
+        timeout(worker),
+        values.choice("on_failure", keys["on_failure"], FAILURES, OPEN) ?: OPEN,
+        whole(MAX_RESULT_BYTES_KEY, "bytes", ranges.resultBytes) ?: DEFAULT_MAX_RESULT_BYTES,
+        whole(MAX_ROUNDS_KEY, "rounds", ranges.rounds),
+    )
+
+    /** The whole number at [key] within [range], counted in [unit]; absent is null, and anything else a finding. */
+    private fun whole(key: String, unit: String, range: LongRange): Int? {
+        val value = keys[key] ?: return null
+        return ranges.whole(value, range) ?: null.also { values.fault(key, ranges.mustBe(unit, range)) }
+    }
 
     private fun shape() {
         if (!NAME.matches(name)) values.fault("", "a capability's name is lowercase letters, digits and -")
@@ -130,15 +139,12 @@ private class CapabilityCheck(
     /** `timeout_s`, or where it is absent the built-in worker's own default, else every capability's. */
     private fun timeout(worker: CapabilityWorker?): Int {
         val builtin = (worker as? CapabilityWorker.Builtin)?.name
-        val default = builtin?.let(CapabilityBuiltins::timeoutS) ?: DEFAULT_TIMEOUT_S
-        val value = keys["timeout_s"] ?: return default
-        val seconds = (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-        if (seconds != null && seconds in TIMEOUT_RANGE) return seconds.toInt()
-        values.fault(
-            "timeout_s",
-            "must be a whole number of seconds from ${TIMEOUT_RANGE.first} to ${TIMEOUT_RANGE.last}",
-        )
-        return DEFAULT_TIMEOUT_S
+        val default = builtin?.let(CapabilityBuiltins::timeoutS) ?: DEFAULT_TOOL_TIMEOUT_S
+        return if (TIMEOUT_S_KEY in keys) {
+            whole(TIMEOUT_S_KEY, "seconds", ranges.timeouts) ?: DEFAULT_TOOL_TIMEOUT_S
+        } else {
+            default
+        }
     }
 }
 
@@ -179,7 +185,7 @@ private val NAME = Regex("[a-z0-9-]+")
 private val KEYS =
     setOf(
         "heads", "call", "tool", "when", "place", "may", "message", "color",
-        "timeout_s", "on_failure", "send", "worker",
+        "timeout_s", "on_failure", "send", "worker", MAX_RESULT_BYTES_KEY, MAX_ROUNDS_KEY,
     )
 private val RULE_KEYS = setOf("turn", "thread", "mode", "models")
 private val TURNS = CapabilityTurn.entries.associateBy { it.wire }
@@ -194,14 +200,6 @@ private val OPEN = CapabilityFailure.OPEN
 /** The colour names a capability may declare: the ones the status line can draw. */
 private val COLORS = CapabilityColors.escapes.keys.associateWith { it }
 
-// why: an hour, the longest hold seen to draw no retry and no second request from Claude Code (2.1.326, a worker
-// that answered after 59 min 50 s; docs/specs/harness.md, Seen with Claude Code).
-private const val MAX_TIMEOUT_S = 3600L
-private val TIMEOUT_RANGE = 1L..MAX_TIMEOUT_S
-
-// why: the minute decision 1 of docs/specs/harness.md declares in its example. A capability whose worker needs
-// longer names its own `timeout_s`, and a built-in worker has its own default (CapabilityBuiltins.timeoutS).
-private const val DEFAULT_TIMEOUT_S = 60
 private const val DEFAULT_COLOR = "cyan"
 private const val WHEN_TURN_KEY = "when.turn"
 private const val EVERY_TURN_PLACES =

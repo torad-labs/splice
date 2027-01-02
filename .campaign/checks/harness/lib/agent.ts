@@ -109,6 +109,14 @@ interface Script {
   replies: Reply[];
 }
 
+/** A model that answers every request carrying `marker` from the request itself: its bytes, and how many requests
+ *  with the marker came before it. */
+interface Always {
+  marker: string;
+  reply: (raw: string, before: number) => Reply;
+  asked: number;
+}
+
 /** A provider that speaks Anthropic's Messages API. A request whose bytes hold a planned marker is answered with that
  *  plan's next reply, in order; any other request, and one whose plan is spent, is answered `ok from <name>`. A
  *  request the real API would refuse for its shape is refused with 400 and recorded in `refused`. */
@@ -117,6 +125,7 @@ export class AgentProvider {
   readonly turns: SeenTurn[] = [];
   readonly refused: { turn: SeenTurn; why: string }[] = [];
   private scripts: Script[] = [];
+  private always: Always[] = [];
   private server: Server | null = null;
 
   constructor(name: string) {
@@ -145,6 +154,12 @@ export class AgentProvider {
     this.scripts.push({ marker, replies: [...replies] });
   }
 
+  /** Answer every request that carries `marker` with what `reply` makes of it, for as long as they come: a model
+   *  that can call a tool forever. */
+  loop(marker: string, reply: (raw: string, before: number) => Reply): void {
+    this.always.push({ marker, reply, asked: 0 });
+  }
+
   /** The requests it accepted whose bytes hold `marker`, oldest first. */
   with(marker: string): SeenTurn[] {
     return this.turns.filter((t) => t.raw.includes(marker));
@@ -156,6 +171,9 @@ export class AgentProvider {
   }
 
   private next(raw: string): Reply {
+    for (const a of this.always) {
+      if (raw.includes(a.marker)) return a.reply(raw, a.asked++);
+    }
     for (const s of this.scripts) {
       if (raw.includes(s.marker) && s.replies.length) return s.replies.shift()!;
     }

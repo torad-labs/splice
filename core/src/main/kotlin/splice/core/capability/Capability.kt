@@ -34,8 +34,18 @@ public data class CapabilityResult(
  *  declaration names none: the harness then says a built-in worker's own message, else the capability's name. */
 public data class CapabilityNotice(val message: String?, val color: String)
 
-/** `timeout_s` and `on_failure`: how long the work may take, and what a failure does to the turn. */
-public data class CapabilityLimits(val timeoutS: Int, val onFailure: CapabilityFailure)
+/** `timeout_s` and `on_failure`: how long the work may take, and what a failure does to the turn. [maxResultBytes]
+ *  and [maxRounds] are `max_result_bytes` and `max_rounds`, which bound the tool a capability the model calls is
+ *  offered as (decision 14): the size of one result, and the rounds of one request splice answers. */
+public data class CapabilityLimits(
+    val timeoutS: Int,
+    val onFailure: CapabilityFailure,
+    val maxResultBytes: Int = DEFAULT_MAX_RESULT_BYTES,
+    val maxRounds: Int? = null,
+) {
+    /** The limits as the tool's own. */
+    public val tool: ToolLimits get() = ToolLimits(timeoutS, maxResultBytes, maxRounds)
+}
 
 /** What runs the work, and the fields it is sent: a worker gets nothing its declaration does not name. */
 public data class CapabilityWork(val worker: CapabilityWorker, val send: List<CapabilityField>)

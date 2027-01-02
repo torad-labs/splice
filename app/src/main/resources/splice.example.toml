@@ -211,6 +211,9 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # on = true                   # on for every provider
 # server_routes = true        # with [server]: key holders reach the mode at /server/mod/template/... (default false)
 # server_admin_only = true    # and only the people [server] admins names (default false)
+# timeout_s = 120             # one call of one of its tools: 1 to 3600 seconds (default 60)
+# max_result_bytes = 65536    # one result of one of its tools; a larger one is cut there and says so (default 262144)
+# max_rounds = 50             # the rounds of one request that carries its tools; the smallest set applies (default: no cap)
 
 # ── ChatGPT Codex subscription via OAuth ───────────────────────────────────
 [providers.codex]

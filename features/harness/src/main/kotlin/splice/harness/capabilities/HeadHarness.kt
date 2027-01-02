@@ -3,10 +3,10 @@
 // runs by.
 package splice.harness.capabilities
 
-import kotlinx.coroutines.CoroutineScope
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.harness.agent.DirectModeTools
+import splice.harness.agent.ToolBounds
 import splice.harness.hook.HookRuns
 import splice.harness.threads.AgentAnswers
 import splice.harness.threads.AgentBeside
@@ -39,12 +39,18 @@ public class HeadHarness(
     )
 
     /** Desktop's direct transport needs no head records, hold queue or HTTP round interceptor. */
-    public fun direct(head: String, inputs: HarnessInputs, scope: CoroutineScope, log: LogSink): DirectModes {
+    public fun direct(head: String, inputs: HarnessInputs, log: LogSink): DirectModes {
         val client = workerClient()
         val io = ProcessDispatchers().io()
         val http = HttpWorker(client, io, inputs.keys)
         val mcp = McpWorker(inputs.mcpServers, client, io)
-        return DirectModeTools(head, inputs.tools, HookRuns(head, inputs.hooks, http, mcp, scope, log))
+        // A tool's handler and a mode's hook run in a scope of this harness's own, as [of]'s do, and never in one the
+        // daemon ends with its background work: a daemon that hands over closes that work while the replies it keeps
+        // are still answering, and a reply kept there calls its tools until it ends. Nothing runs here but one job a
+        // call, which ends with its call or at its time limit, so there is nothing left to end with the daemon.
+        val scope = LifecycleScope(io)
+        val hooks = HookRuns(head, inputs.hooks, http, mcp, scope, log)
+        return DirectModeTools(head, inputs.tools, hooks, ToolBounds(head, scope, log))
     }
 
     /** The harness of head [head] over [inputs], logging to [log] and timing its holds by [clock]. */

@@ -9,7 +9,8 @@ import java.util.concurrent.TimeUnit
 
 internal data class VerbRan(val exit: Int, val output: String)
 
-internal class SpliceVerb(private val tmp: Path) {
+/** [extra] is set over the child's environment last: a PATH of the test's own, or a variable the verb reads. */
+internal class SpliceVerb(private val tmp: Path, private val extra: Map<String, String> = emptyMap()) {
     val home: Path = Files.createDirectories(tmp.resolve("home"))
 
     fun run(vararg args: String): VerbRan {
@@ -29,6 +30,7 @@ internal class SpliceVerb(private val tmp: Path) {
             put("SPLICE_NONINTERACTIVE", "1")
             // A port nothing listens on, so the verb finds no daemon.
             put("SPLICE_CONTROL_PORT", TestPorts.reserve().toString())
+            putAll(extra)
         }
         val process = builder.start()
         try {

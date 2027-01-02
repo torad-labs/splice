@@ -219,6 +219,41 @@ list shape, `{"models":[…]}` (`CodexModelList`), a projection of the same cata
   shipped ids are a snapshot (`CODEX_SHIPPED_SLUGS`, from `codex debug models` of 0.180.0); update it when Codex ships a
   model no signed-in ChatGPT login lists.
 
+## Clients that speak OpenAI Chat Completions (OpenCode, Pi, OpenAI SDKs)
+
+`POST /gateway/v1/chat/completions` on the control port, behind the same two keys as the door (`ChatCompletionsDoor`,
+`GatewayKeys`). The ChatGPT app's key opens the Responses route alone and is refused here with a 403, as the routes
+Claude Code speaks refuse it. Unlike the Responses route above it is a **translation, not a relay**:
+
+- The request is read as the Messages request it asks for (`CompletionRequest`, `ChatMessages`) and takes the way every
+  turn of the gateway takes (`DesktopDoor.turn`): the model it names picks the provider, whatever API that provider
+  speaks, and the turn runs with its admission, logins, holds, modes and the tools Splice answers inside a turn. Do
+  not give this route a sender of its own: a client of OpenAI's shapes must get what every other caller gets.
+- The answer is said back in Chat Completions as the turn writes it (`ChatReplyCall`, `ChatReplyContent`): the call
+  the turn answers into is the client's call with one difference, that every answer made into it, a stream, a whole
+  message or an error with its status, is rewritten on its way out (`ChatChunks`, `ChatCompletion`, `ChatErrors`).
+  The turn knows nothing of this client's language, so every refusal it can make reaches the client in OpenAI's shape.
+- A chunk is written when its event is. A ping of the turn's is an SSE comment line. A stream ends on `finish_reason`,
+  the usage chunk where `stream_options.include_usage` asked for one, and `data: [DONE]`, only after the turn's own
+  clean stop: an answer that broke says no `finish_reason` and no `[DONE]`, and an error is one `data: {"error":…}`
+  event with nothing after it. Never invent an ending here.
+- `system` and `developer` messages are the system prompt. A `tool` message is the tool result of the call its
+  `tool_call_id` names. An assistant's `tool_calls` are tool uses, with arguments that are not a JSON object carried
+  under one `arguments` key so a replayed conversation still runs. Neighbouring messages of one role are one message.
+- What a Messages request cannot carry is refused by name with a 400 (`n` above 1, a tool that is not a function, a
+  content part that is neither text nor an image, a `json_object` format); sampling hints and bookkeeping fields no
+  turn reads are left out.
+- Thinking is `reasoning_content`. `prompt_tokens` is the input, cache reads and cache writes together, and
+  `prompt_tokens_details.cached_tokens` the cache reads.
+- The session is the first of the `x-session-id`, `session-id`, `session_id` and `x-session-affinity` headers, else
+  `prompt_cache_key`; it rides to the turn as `metadata.user_id`.
+- While a daemon is stopping, a Claude Code caller's connection is dropped so it sends the turn again; a call through
+  this route is answered the stopping refusal as a 529 in OpenAI's shape, which OpenAI's SDKs retry.
+
+`GET /gateway/v1/models` without `client_version` and without Anthropic's version header is an OpenAI client's: it is
+admitted and refused as these routes are and given the gateway's one list, whose page both APIs' clients read
+(`ModelListWire`).
+
 ## Control plane
 
 The control plane is centralized. `spliced` (`ControlServer.kt`, loopback

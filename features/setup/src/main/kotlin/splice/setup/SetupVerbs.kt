@@ -6,6 +6,7 @@ import splice.setup.beside.ChatGptDesktop
 import splice.setup.beside.SideBySideDesktop
 import splice.setup.claude.ClaudeCommand
 import splice.setup.desktop.DesktopCommand
+import splice.setup.harness.HarnessCommand
 import splice.setup.mcp.McpServiceCommand
 import splice.setup.wizard.DesktopOfferCommand
 import splice.setup.wizard.SeatdStep
@@ -34,6 +35,9 @@ public class SetupVerbs(private val host: SetupHost, private val env: EnvReader)
         DesktopOfferCommand(host, env).run(showOnly, quiet)
 
     public fun claude(args: List<String>): Int = ClaudeCommand(env, host.out, host.err, host.recovery).run(args)
+
+    /** `splice harness`: the coding harnesses other than Claude Code that run on the gateway. */
+    public fun harness(args: List<String>): Int = HarnessCommand(env, host.out, host.err).run(args)
 
     public suspend fun mcp(args: List<String>): Int = McpServiceCommand(host.out, host.err, env).run(args)
 

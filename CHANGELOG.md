@@ -10,8 +10,17 @@
 - **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
   TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
   how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
+- **`splice harness` lists the other coding harnesses that run on the gateway.** OpenCode, Pi and Codex CLI: whether
+  each is installed, the API it speaks, where its own config lives, how that config names the gateway, and what is
+  known not to work. `--json` for a script. It only reads. See docs/wiki/coding-harnesses.md.
 - **A call can name the exact weights it needs.** On a provider with `model_stamp = true`, an answer that does not prove
   the digest in `X-Torad-Requested-Model-SHA256` is withheld as `model_mismatch` or `model_unknown`. Off by default.
+- **The gateway answers OpenAI Chat Completions clients.** `POST /gateway/v1/chat/completions` runs a Chat Completions
+  request as a turn on any model the gateway serves, whatever API its provider speaks, and answers in Chat
+  Completions: streamed chunks or one object, with tool calls, thinking as `reasoning_content`, and usage. OpenCode,
+  Pi and programs built on an OpenAI SDK can use it with the terminal's key. `GET /gateway/v1/models` answers them
+  in OpenAI's list shape, and every refusal on these routes is OpenAI's error object. See
+  docs/wiki/door-and-launchers.md.
 - **The gateway answers OpenAI Responses clients.** `POST /gateway/v1/responses` sends a Responses request to the
   provider of the model it names and returns that provider's own answer, a stream or the whole response, for a
   ChatGPT sign-in and for OpenAI-compatible API providers. `GET /gateway/v1/models?client_version=` lists those

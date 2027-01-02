@@ -13,11 +13,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.wire.AnthropicRequest
+import splice.core.wire.INCLUDE_USAGE
 import splice.core.wire.ToolChoiceMapping
 import splice.upstream.ReasoningRoom
-
-/** The one spelling of the stream option that makes an OpenAI-compatible chat stream carry a usage frame. */
-internal const val INCLUDE_USAGE: String = "include_usage"
 
 /** The per-request knobs threaded to [ChatRequestAssembler.chatRequestObject] (LongParameterList budget). [raw] is the
  *  client's own JSON, which the sampling and output-format controls are read from: AnthropicRequest models neither. */

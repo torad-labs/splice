@@ -22,6 +22,7 @@ Every verb the parser accepts, grouped by what you are doing. `splice <verb> --h
 | Launch Claude Desktop | `launch claude-desktop` | [Side-by-side Desktop](#side-by-side-desktop-splice-launch-claude-desktop) |
 | Seats | `session list\|read\|screen\|stop\|resume` | [`splice session`](#splice-session) |
 | Claude Desktop | `desktop [--json]`, `desktop on\|off\|rotate-key\|credential\|launch\|acp\|wrapper`, the managed-policy offer | [Claude Desktop](#claude-desktop-splice-desktop) |
+| Other coding harnesses | `harness [--json]`, `harness <name>` | [Coding harnesses](#coding-harnesses-splice-harness) |
 | The `claude` command | `claude`, `claude door\|head\|retire\|restore\|check` | [The `claude` lane](#the-claude-lane-splice-claude) |
 | Remote doors and commands | `remote [list]\|add\|refresh\|set\|remove` | [Remote commands](#remote-commands) |
 | Status and diagnostics | `status`, `doctor`, `logs`, `sessions [--json]`, `sessions relaunch`, `usage --json`, `fallback`, `limit-reset`, `feed`, `wire`, `trace`, `console`, `record-launch` | [Status, diagnostics, and console controls](#status-diagnostics-and-console-controls) |
@@ -579,6 +580,18 @@ splice desktop wrapper --check
 - `one_list` is true when every start gets the gateway's list and `lists` is empty.
 - In `lists`, `splice` is true for a file in splice's own head folder (retiring that head removes it).
 - `keys` names the model-list settings the file sets: `availableModels`, `enforceAvailableModels`, `modelPicker`, `modelOverrides`, and `env.<VAR>` for the model tier variables, `ANTHROPIC_SMALL_FAST_MODEL` and `ANTHROPIC_CUSTOM_MODEL_OPTION*`. In `.claude.json` it is `additionalModelOptionsCache`.
+
+### Coding harnesses: `splice harness`
+
+`splice harness` lists the coding harnesses other than Claude Code that run on the gateway: OpenCode, Pi and Codex CLI. It only reads, and it answers with the daemon stopped. See [Other coding harnesses on the gateway](coding-harnesses.md).
+
+| Invocation | Arguments, defaults and effect | Source |
+| --- | --- | --- |
+| `splice harness` | Prints the gateway's address for OpenAI clients, then one row per harness: its name, whether its command is on `PATH` (`installed` or `not installed`), the API it speaks, and the config file it reads on this machine, which follows `XDG_CONFIG_HOME`, `PI_CODING_AGENT_DIR` and `CODEX_HOME`. | [HarnessCommand.kt](../../features/setup/src/main/kotlin/splice/setup/harness/HarnessCommand.kt), [ClientHarness.kt](../../features/setup/src/main/kotlin/splice/setup/harness/ClientHarness.kt) |
+| `splice harness <name>` | One harness (`opencode`, `pi`, `codex`): where its command was found, the gateway address that answers its API, its config file and whether it is there yet, the variable that moves it, the version its facts were read at, how its config names a gateway, and what is known not to work. | Same |
+| `splice harness --json` | The same facts as one line of JSON: `gateway`, and `harnesses[]` with `id`, `title`, `installed` (the path; left out when the command is not on `PATH`), `api` (`chat-completions` or `responses`), `endpoint`, `config`, `config_exists`, `config_variable`, `tested`, `pointed`, `limits`. | Same |
+
+**Exit codes.** 0 when it printed; 2 for a name it does not know (`splice: no harness is named ...`) or a line it cannot read (`usage: splice harness [--json] \| <name>`).
 
 ### Remote commands
 

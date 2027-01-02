@@ -92,6 +92,33 @@ with the terminal's key or Claude Desktop's as the bearer token:
 Splice does not set Codex up to use these routes yet. A request on them counts against the provider's plan and shows
 on Activity like any other.
 
+### OpenCode, Pi and other OpenAI Chat Completions clients
+
+A program that speaks OpenAI Chat Completions uses the gateway at the same address, `http://127.0.0.1:<control
+port>/gateway/v1`, with the terminal's key or Claude Desktop's as the bearer token. The ChatGPT app's key opens the
+Responses route only and is refused here.
+
+- `POST /gateway/v1/chat/completions` runs the request as a turn on the model it names, on any provider the gateway
+  serves: a Claude login, a ChatGPT sign-in, Grok, a local model. Name a model by any id `splice claude` lists.
+  The answer comes back in Chat Completions: chunks ending in `data: [DONE]` for `"stream": true`, one
+  `chat.completion` object otherwise.
+- Text, images (`image_url` parts), tools (`tools`, `tool_choice`, `tool_calls` and `tool` messages),
+  `reasoning_effort`, `max_tokens` or `max_completion_tokens`, `temperature`, `top_p`, `stop` and a
+  `json_schema` `response_format` are carried. A model's thinking arrives as `reasoning_content`.
+  With `stream_options.include_usage` the stream ends on a usage chunk; `prompt_tokens` counts cached input too, and
+  `prompt_tokens_details.cached_tokens` says how much of it was read from a cache.
+- `n` above 1, a tool that is not a `function`, a content part that is neither `text` nor `image_url`, and a
+  `json_object` `response_format` are refused with a 400 that names the field. `seed`, the penalties,
+  `logit_bias`, `logprobs`, `store`, `metadata`, `user` and `service_tier` are accepted and not used.
+- Every refusal is OpenAI's error object, `{"error":{"message","type","param","code"}}`, under the status the
+  refusal has. A key the gateway does not hold is a 401 with `code: "invalid_api_key"`. An error after the stream
+  has started is one `data: {"error":…}` event and the stream then ends with no `[DONE]`.
+- `GET /gateway/v1/models` lists the models in OpenAI's list shape (`object: "list"`, each row an `object:
+  "model"` with `id`, `created` and `owned_by`).
+
+The conversation a request belongs to is read from the `x-session-id`, `session-id` or `x-session-affinity`
+header, or the `prompt_cache_key` field, whichever the program sends.
+
 ### Which models a provider lists: latest, all, none
 
 A signed-in provider can offer dozens of models, most of them older versions of the same few. Each provider in the door has a **serving mode** that decides which of its models the lists show. A provider you haven't set is in `latest` mode, whatever kind it is: a subscription sign-in, a Claude login, an API key, a command or a local runtime, and Antigravity in Claude Desktop.

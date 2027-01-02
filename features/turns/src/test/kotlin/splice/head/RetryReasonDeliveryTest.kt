@@ -193,9 +193,8 @@ class RetryReasonDeliveryTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000)),
         )
         val client = HttpClient(CIO) { engine { requestTimeout = 0 } }

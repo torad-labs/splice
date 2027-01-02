@@ -14,8 +14,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.parse.AnthropicTurnBody
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.openAiProvider
 import splice.upstream.BuiltTurn
@@ -48,9 +48,8 @@ class CompactionHoldLeaseTest {
     ) = runBlocking {
         val held = CompletableDeferred<Unit>()
         val provider = Leasing(openAiProvider())
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

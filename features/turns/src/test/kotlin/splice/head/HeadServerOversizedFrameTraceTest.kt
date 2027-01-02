@@ -53,9 +53,8 @@ class HeadServerOversizedFrameTraceTest {
         val traceDir = tmp.resolve("trace")
         val trace = splice.head.syntheticTraceStore(ActivityDays(traceDir, "codex", 7, ownerOnly = true), "codex", 4096)
         val logged = CopyOnWriteArrayList<String>()
-        val head = HeadServer(
+        val head = GatewayHead(
             provider(mock),
-            0,
             headDeps(tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000), log = { logged.add(it) })
                 .copy(stores = headStores(tmp, trace = trace)),
         )

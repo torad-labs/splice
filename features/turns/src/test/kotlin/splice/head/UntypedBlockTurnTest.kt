@@ -32,7 +32,7 @@ class UntypedBlockTurnTest {
     @Test
     fun `a block whose type is null is told to the model as an unknown block`(@TempDir tmp: Path) = runBlocking {
         val provider = MockChatGptUpstream()
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -45,7 +45,6 @@ class UntypedBlockTurnTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = headDeps(tmp = tmp),
         )
         val client = HttpClient(CIO)

@@ -16,7 +16,7 @@ import splice.core.turn.WatchdogBudget
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
 import splice.dialect.chat.SlotAffinity
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.awaitListening
 import splice.head.headDeps
 import splice.upstream.ProviderLocations
@@ -53,7 +53,7 @@ internal class ChatHeadRig(
         }
         server.start()
     }
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = OpenAiChatProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "openrouter", label = "openrouter"),
@@ -71,7 +71,6 @@ internal class ChatHeadRig(
             display = display,
             affinity = affinity,
         ),
-        listenPort = 0,
         deps = headDeps(tmp),
     )
     private val http = HttpClient.newHttpClient()

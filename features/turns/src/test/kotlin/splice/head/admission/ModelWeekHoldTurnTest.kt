@@ -38,8 +38,8 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.headDeps
 import splice.head.quotaFor
 import splice.head.syntheticSuccessWire
@@ -231,7 +231,7 @@ private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
         WallClock { System.currentTimeMillis() },
     ).also { it.order = labels }
     private val providerClient = HttpClient(CIO)
-    private val head = HeadServer(
+    private val head = GatewayHead(
         PassthroughProvider(
             ProviderTuning(
                 name = ProviderName(key = "claude-splice", label = "claude-splice"),
@@ -250,7 +250,6 @@ private class WeekRig(directory: Path, refusals: Map<String, WeekRefusal>) {
             ),
             PassthroughQuirks(providerTag = "claude-splice"),
         ),
-        listenPort = 0,
         deps = headDeps(
             tmp = directory,
             upstream = UpstreamClient(totalTimeoutMs = 30_000, client = providerClient),

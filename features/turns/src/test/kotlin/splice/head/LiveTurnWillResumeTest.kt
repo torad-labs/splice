@@ -54,7 +54,7 @@ class LiveTurnWillResumeTest {
         val turns = LiveTurns()
         private val routes = codexLiveRoutes(turns)
         private val client = sessionClient()
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = "codex", label = "claudex"),
@@ -67,7 +67,6 @@ class LiveTurnWillResumeTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 60_000),

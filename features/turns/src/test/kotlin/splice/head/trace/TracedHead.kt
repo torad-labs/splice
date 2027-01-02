@@ -20,7 +20,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -78,7 +78,7 @@ internal class TracedHead(
         start()
     }
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = TRACED_HEAD, label = TRACED_HEAD),
@@ -94,7 +94,6 @@ internal class TracedHead(
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000, pacing = RetryPacing(waiter = Waiter { })),

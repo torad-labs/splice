@@ -4,7 +4,7 @@
 // The Codex outage of 2026-09-25 closed every socket with 1011 after codex.rate_limits and
 // codex.response.metadata, before any output. The head read that tear as a truncated round and
 // re-anchored it five times on the same transport; Claude Code showed overloaded, and the upstream's
-// words never reached it. These drive a real HeadServer whose websocket rounds run the real transport
+// words never reached it. These drive a real GatewayHead whose websocket rounds run the real transport
 // (WsUpstream and its listener) against sockets that close exactly that way; the runner is the only
 // stand-in, because the Responses runner that owns chaining is internal to its dialect.
 package splice.head
@@ -135,9 +135,8 @@ class WsPeerCloseFallbackTest(@param:TempDir private val tmp: Path) {
     private fun turnAgainst(events: List<String>): Run {
         val logs = CopyOnWriteArrayList<String>()
         val runner = ClosingRunner(events, LogSink { logs += it })
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = ClosingWsProvider(provider(), runner),
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

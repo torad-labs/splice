@@ -20,7 +20,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -51,7 +51,7 @@ class ToolCutHealthTest {
         start()
     }
 
-    private fun head(tmp: Path): HeadServer = HeadServer(
+    private fun head(tmp: Path): GatewayHead = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "synthetic", label = "Synthetic"),
@@ -67,7 +67,6 @@ class ToolCutHealthTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
-        listenPort = 0,
         deps = headDeps(tmp),
     )
 

@@ -76,7 +76,7 @@ private class FailedHead(tmp: Path, status: Int, body: String) {
     private val perfFile = tmp.resolve("perf.jsonl")
     private val upstream = jsonAnswerServer(status, body)
     private val client = HttpClient(CIO)
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "synthetic", label = "Synthetic"),
@@ -93,7 +93,6 @@ private class FailedHead(tmp: Path, status: Int, body: String) {
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             replies = Replies(ResponsesReplies, PlanBodyReader),
         ),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             // The engine's waits are taken at once: this case is about the ending a spent schedule records.

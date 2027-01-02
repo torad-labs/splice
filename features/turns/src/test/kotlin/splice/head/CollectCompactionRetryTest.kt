@@ -1,7 +1,7 @@
 // NEW (2026-10-24): an interrupted NON-STREAM compaction must hold its collected
 // answer for the byte-identical retry instead of throwing the whole prefill away with the call. Since
 // 2026-11-09 every non-stream turn with a session is held the same way, and its re-send is answered too.
-// Drives the REAL production path: HeadServer on an ephemeral port, a raw socket client that
+// Drives the REAL production path: GatewayHead on an ephemeral port, a raw socket client that
 // hangs up mid-compaction (the Esc), and a held upstream whose release lets the detached drive
 // finish cleanly. The retry then arrives while the upstream is parked again: answered from the
 // hold with NO new upstream turn — exactly what a head never got from the collect path.
@@ -46,7 +46,7 @@ private class CollectRetryAuth : RefreshableAuthProvider {
 private data class HeldHead(
     val mock: MockChatGptUpstream,
     val gate: InflightGate,
-    val head: HeadServer,
+    val head: GatewayHead,
     val lines: CopyOnWriteArrayList<String>,
 )
 
@@ -76,7 +76,7 @@ class CollectCompactionRetryTest {
 
     private suspend fun waitFor(capMs: Long, cond: () -> Boolean): Boolean = pollUntil(capMs, POLL_MS, cond)
 
-    /** The real production wiring this scenario drives: an ephemeral-port HeadServer whose only
+    /** The real production wiring this scenario drives: an ephemeral-port GatewayHead whose only
      *  upstream is a held MockChatGptUpstream behind a four-slot admission gate, with every log
      *  line captured for the serving assertions. */
     private suspend fun startHeldHead(tmp: Path): HeldHead {
@@ -86,7 +86,7 @@ class CollectCompactionRetryTest {
         }
         val gate = InflightGate({ 4 }, { 4 })
         val lines = CopyOnWriteArrayList<String>()
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = splice.upstream.ProviderName(key = "codex", label = "claudex"),
@@ -99,7 +99,6 @@ class CollectCompactionRetryTest {
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 900_000),

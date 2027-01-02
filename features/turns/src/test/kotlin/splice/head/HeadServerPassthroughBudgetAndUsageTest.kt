@@ -1,4 +1,4 @@
-// Two numbers a passthrough head carries across the wire, each through the real HeadServer and a real HTTP upstream:
+// Two numbers a passthrough head carries across the wire, each through the real GatewayHead and a real HTTP upstream:
 // the effort a thinking budget becomes on a vendor's own rungs, and the cache write Claude Code is told of when the
 // vendor reports it only by time to live.
 package splice.head
@@ -95,9 +95,8 @@ class HeadServerPassthroughBudgetAndUsageTest {
             ex.responseBody.use { it.write(body) }
         }
         upstream.start()
-        val head = HeadServer(
+        val head = GatewayHead(
             provider = provider(quirks, upstream.address.port),
-            listenPort = 0,
             deps = headDeps(tmp = tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000)),
         )
         val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }

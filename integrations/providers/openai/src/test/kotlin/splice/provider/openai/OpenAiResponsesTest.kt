@@ -1,6 +1,6 @@
 // NEW: openai-platform provider — proves the openai-responses dialect is reused across a THIRD
 // auth/quirk profile (api-key, no account header, summary supported). A real turn through a
-// HeadServer wired with OpenAiResponsesProvider against the shared Responses mock upstream.
+// GatewayHead wired with OpenAiResponsesProvider against the shared Responses mock upstream.
 package splice.provider.openai
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -27,7 +27,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
 import splice.head.headDeps
@@ -46,7 +46,7 @@ class OpenAiResponsesTest {
         defaultRequest { bearerAuth("test-inference-token") }
     }
     private val port: Int get() = head.port
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) = runBlocking {
@@ -65,9 +65,8 @@ class OpenAiResponsesTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         )
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(tmp),
         )
         head.start()

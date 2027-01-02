@@ -16,7 +16,7 @@ import splice.core.perf.PerfSessionTotal
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.awaitListening
@@ -56,7 +56,7 @@ class SharedTagTotalsTest {
         val books = PerfStats(tmp.resolve("scripted-perf.jsonl"), totals = SessionTotals(file, TurnPrice(null)))
         if (retired) books.retired.retire()
         val deps = headDeps(tmp)
-        val head = HeadServer(
+        val head = GatewayHead(
             TestResponsesProvider(
                 ProviderTuning(
                     name = ProviderName(key = "scripted", label = "scripted"),
@@ -72,7 +72,6 @@ class SharedTagTotalsTest {
                 ),
                 ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = deps.copy(stores = deps.stores.copy(perfStats = books)),
         )
         head.start()

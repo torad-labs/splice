@@ -1,4 +1,4 @@
-// v0.4.0 spec section 13 on the openai-chat wire, through the real HeadServer and a mock Chat Completions upstream.
+// v0.4.0 spec section 13 on the openai-chat wire, through the real GatewayHead and a mock Chat Completions upstream.
 // Chat has no system field and no cache breakpoints (the vendor caches the longest shared prefix), so the check is the
 // prefix: the head, project and project-head prompts are system messages in that order after the client's own system
 // messages and before the first user message, at the same place on every turn.
@@ -33,8 +33,8 @@ import splice.core.topology.ProjectHeadPrompt
 import splice.core.turn.WatchdogBudget
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.OpenAiChatProvider
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
@@ -73,7 +73,7 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
     }
     private val project: Path = Files.createDirectories(root.resolve("repo"))
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head: HeadServer = runBlocking {
+    private val head: GatewayHead = runBlocking {
         val layers = SystemPromptLayers(
             HeadSystemPrompt(text = HEAD_RULES, source = "head:$HEAD_KEY"),
             projects = mapOf(
@@ -84,7 +84,7 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
             ),
             headKey = HEAD_KEY,
         )
-        val server = HeadServer(
+        val server = GatewayHead(
             provider = OpenAiChatProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = HEAD_KEY, label = HEAD_KEY),
@@ -100,7 +100,6 @@ class OpenAiChatProjectPromptTest(@param:TempDir private val root: Path) {
                 ),
                 quirks = ChatQuirks(providerTag = HEAD_KEY),
             ),
-            listenPort = 0,
             deps = headDeps(
                 tmp = Files.createDirectories(root.resolve("head")),
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

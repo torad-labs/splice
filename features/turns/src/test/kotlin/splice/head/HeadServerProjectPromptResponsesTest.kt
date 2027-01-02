@@ -1,4 +1,4 @@
-// v0.4.0 spec section 13 on the openai-responses wire, through the REAL HeadServer and a mock Responses upstream: the
+// v0.4.0 spec section 13 on the openai-responses wire, through the REAL GatewayHead and a mock Responses upstream: the
 // head, project and project-head prompts ride as developer items in that order, the client's own system text is not
 // touched, and the prompts sit at the same place in the input on every turn so the cached prefix stays stable.
 package splice.head
@@ -63,7 +63,7 @@ class HeadServerProjectPromptResponsesTest(@param:TempDir private val root: Path
     private val mock = MockChatGptUpstream()
     private val project: Path = Files.createDirectories(root.resolve("bot"))
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head: HeadServer = runBlocking {
+    private val head: GatewayHead = runBlocking {
         val layers = SystemPromptLayers(
             HeadSystemPrompt(text = HEAD_RULES, source = "head:$HEAD_KEY"),
             projects = mapOf(
@@ -74,7 +74,7 @@ class HeadServerProjectPromptResponsesTest(@param:TempDir private val root: Path
             ),
             headKey = HEAD_KEY,
         )
-        val server = HeadServer(
+        val server = GatewayHead(
             provider = TestResponsesProvider(
                 tuning = ProviderTuning(
                     name = ProviderName(key = HEAD_KEY, label = "claudex"),
@@ -86,7 +86,6 @@ class HeadServerProjectPromptResponsesTest(@param:TempDir private val root: Path
                 ),
                 reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
             ),
-            listenPort = 0,
             deps = headDeps(
                 tmp = Files.createDirectories(root.resolve("head")),
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),

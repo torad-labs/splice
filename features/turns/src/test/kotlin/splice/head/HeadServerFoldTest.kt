@@ -1,5 +1,5 @@
 // PORT-analog of HeadServerIntegrationTest for reasoning-continuation folding (codex 518n-2): a real
-// HeadServer (TestResponsesProvider with codex's fold and codex's reading of a cut round + mock ChatGPT
+// GatewayHead (TestResponsesProvider with codex's fold and codex's reading of a cut round + mock ChatGPT
 // upstream) driven over HTTP. Failure-handling slice 4: the round is read as cut by CodexReplies and
 // continued by RetryEngine on the turn's ledger, and the fold's knobs are gone. Pins:
 // fold-and-continue (a truncated round + a clean round fold into ONE downstream response, the
@@ -64,7 +64,7 @@ class HeadServerFoldTest {
         defaultRequest { bearerAuth("test-inference-token") }
     }
     private val port: Int get() = head.port
-    private lateinit var head: HeadServer
+    private lateinit var head: GatewayHead
     private lateinit var tmp: java.nio.file.Path
 
     /** Codex's fold for luna: sol is deliberately NOT in the set (passthrough parity). */
@@ -99,9 +99,8 @@ class HeadServerFoldTest {
             fold = fold,
             replies = codexReplies,
         )
-        head = HeadServer(
+        head = GatewayHead(
             provider = provider,
-            listenPort = 0,
             deps = headDeps(
                 tmp = tmp,
                 upstream = UpstreamClient(totalTimeoutMs = 30_000),
@@ -159,7 +158,7 @@ class HeadServerFoldTest {
     // SharedSummaryParts to two translators by hand; nothing pinned the WIRING that makes rounds
     // share it in production. A meta rebuilt per round — or an explicit copy(summaryParts = ...)
     // slipped into the fold loop — keeps every unit test green and brings the mirror duplication
-    // straight back. This drives the real head: HeadServer -> TurnDriver -> per-round translator.
+    // straight back. This drives the real head: GatewayHead -> TurnDriver -> per-round translator.
     @Test
     fun `turn-scoped summary dedup - a continuation round's re-titled section reaches the client once`() = runTest {
         val before = mock.upstreamBodies.size
@@ -213,7 +212,7 @@ class HeadServerFoldTest {
      *  CancellationSeal branches that write zero bytes — clientGone → abandon, emitError IOException
      *  → abandon, and already-sealed → nothing — are indistinguishable from the wire alone, and a CI
      *  failure with log = {} costs a whole diagnostic round trip to tell them apart (2026-09-06). */
-    private fun tightCapHead(gate: InflightGate, log: (String) -> Unit = {}): HeadServer = HeadServer(
+    private fun tightCapHead(gate: InflightGate, log: (String) -> Unit = {}): GatewayHead = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -226,7 +225,6 @@ class HeadServerFoldTest {
             ),
             reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed"),
         ),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 20_000),
@@ -238,7 +236,7 @@ class HeadServerFoldTest {
     /** DR-7's acceptance rig: a SHORT streamIdle (1s) with generous firstByte and totalCap, so the
      *  only thing that can fire is the mid-stream idle watchdog. The fold head above cannot express
      *  this — its 3s idle is longer than the stall is useful for. */
-    private fun stallHead(): HeadServer = HeadServer(
+    private fun stallHead(): GatewayHead = GatewayHead(
         provider = TestResponsesProvider(
             tuning = ProviderTuning(
                 name = ProviderName(key = "codex", label = "claudex"),
@@ -253,7 +251,6 @@ class HeadServerFoldTest {
             fold = fold,
             replies = codexReplies,
         ),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 60_000),
@@ -267,7 +264,7 @@ class HeadServerFoldTest {
     // ReanchorContinuation) vetoed unconditionally on watchdogFired. The client got a stalled
     // terminal and the reasoning it had already been shown was orphaned.
     //
-    // This drives the REAL production path — HeadServer over HTTP, two upstream POSTs, one client
+    // This drives the REAL production path — GatewayHead over HTTP, two upstream POSTs, one client
     // stream — because the direct-controller version of this test is the fake that let the gap
     // survive: it proved the controller would continue if asked, while nothing ever asked it.
     @Test

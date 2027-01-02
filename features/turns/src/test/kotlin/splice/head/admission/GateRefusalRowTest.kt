@@ -40,7 +40,7 @@ import splice.core.perf.OutcomeTag
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import splice.head.SignedInAuth
 import splice.head.TestResponsesProvider
 import splice.head.headDeps
@@ -87,9 +87,8 @@ private class FullGateHead(tmp: Path) {
     private val gate = InflightGate(maxInflight = { 1 }, maxQueued = { 1 })
     private val perfFile: Path = tmp.resolve("perf.jsonl")
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
-    private val head = HeadServer(
+    private val head = GatewayHead(
         provider = openAiProvider("http://127.0.0.1:${upstream.address.port}"),
-        listenPort = 0,
         deps = headDeps(
             tmp = tmp,
             upstream = UpstreamClient(totalTimeoutMs = 30_000),

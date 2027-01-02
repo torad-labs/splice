@@ -148,7 +148,7 @@ internal class HeadWaiter(private val time: VirtualTime) : Waiter {
  * memory. A listener's head keeps its one life through a restart. A provider the gateway serves gets a new one at
  * [ScriptedHead.restart], as the next daemon builds its own over the files the last one left.
  */
-internal class HeadLife(
+internal data class HeadLife(
     val serving: HeadServing,
     val waiter: HeadWaiter,
     val liveTurns: LiveTurns,
@@ -594,7 +594,12 @@ public class ScriptedHeads internal constructor(private val rig: ScriptedRig, pr
     /** One daemon's life of the head [plan] names: every store opened from the files under its suffix, and nothing
      *  in memory from a life before it. */
     private fun life(plan: HeadPlan, log: LogSink, build: (ProviderTuning, LogSink) -> Provider): HeadLife {
-        val (key, kind, suffix, shape, accounts, says) = plan
+        val key = plan.key
+        val kind = plan.kind
+        val suffix = plan.suffix
+        val shape = plan.shape
+        val accounts = plan.accounts
+        val says = plan.says
         val waiter = HeadWaiter(time)
         val gate = InflightGate({ shape.maxInflight }, { shape.maxQueued }, time.elapsed)
         val liveTurns = LiveTurns(time.elapsed)

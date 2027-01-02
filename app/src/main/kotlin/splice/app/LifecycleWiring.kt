@@ -171,6 +171,7 @@ internal object LifecycleWiring {
             ask = UpgradeConfirm(ConsoleConfirm()::invoke).takeIf {
                 System.console() != null && env("SPLICE_NONINTERACTIVE") != "1"
             },
+            planning = UpgradeLeftToPerson(env),
         )
     }
 

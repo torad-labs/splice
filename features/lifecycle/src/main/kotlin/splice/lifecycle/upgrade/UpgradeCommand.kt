@@ -25,6 +25,12 @@ import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
+import splice.lifecycle.upgrade.report.CHECK_FLAG
+import splice.lifecycle.upgrade.report.JSON_FLAG
+import splice.lifecycle.upgrade.report.REPORT_FLAG
+import splice.lifecycle.upgrade.report.UpgradePlan
+import splice.lifecycle.upgrade.report.UpgradePlanning
+import splice.lifecycle.upgrade.report.UpgradeReports
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.io.IOException
@@ -53,17 +59,50 @@ public class UpgradeVerb(
      *  its list of what is not set up yet. */
     private val aftercare: UpgradeAftercare = UpgradeAftercare(output),
     private val ask: UpgradeConfirm? = null,
+    /** What upgrading changes on this machine and what it leaves to the person, as the executable reads it. */
+    private val planning: UpgradePlanning = UpgradePlanning { UpgradePlan() },
 ) {
-    public fun upgrade(args: List<String>): Int {
-        if (args == listOf("--check")) return exit(UpgradeCheckLine(output, env, channel).answer())
-        // Run by the upgrade that just activated this jar, never by hand: `--auto` keeps it to the maintenance alone.
-        // Exactly `--aftercare` or `--aftercare --auto`: any other word after it is a command line nothing wrote.
-        val aftercareAuto = when (args) {
-            listOf(AFTERCARE_FLAG) -> false
-            listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG) -> true
-            else -> null
+    public fun upgrade(args: List<String>): Int = alone(args) ?: release(args)
+
+    /** The forms that stand alone and touch no release, each exactly as written here: any other word beside one is a
+     *  command line nothing wrote. The aftercare is run by the upgrade that just activated this jar, never by hand;
+     *  `--auto` keeps it to the maintenance. */
+    private fun alone(args: List<String>): Int? = when (args) {
+        listOf(CHECK_FLAG) -> exit(check().answer().also { reports().sayPlan() })
+        listOf(CHECK_FLAG, JSON_FLAG) -> exit(planned())
+        listOf(REPORT_FLAG) -> exit(reports().show(asJson = false))
+        listOf(REPORT_FLAG, JSON_FLAG) -> exit(reports().show(asJson = true))
+        listOf(AFTERCARE_FLAG) -> exit(cared(auto = false))
+        listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG) -> exit(cared(auto = true))
+        else -> null
+    }
+
+    private fun check(): UpgradeCheckLine = UpgradeCheckLine(output, env, channel)
+
+    private fun reports(): UpgradeReports =
+        UpgradeReports(output, TopologyStatePaths(env).current().upgradeReportFile, planning)
+
+    /** The plan as data. It is the plan that was asked for, so a newest release that could not be read is a null in it
+     *  and not a failure. */
+    private fun planned(): Boolean {
+        val line = check()
+        reports().sayPlanJson(line.installed(), line.latest())
+        return true
+    }
+
+    /** What the upgrade changed is kept and said first; then the maintenance. Neither can undo an upgrade that passed,
+     *  so a report that could not be kept is said and fails nothing. */
+    private fun cared(auto: Boolean): Boolean {
+        Cancellables.runCatchingBestEffort {
+            val layout = UpgradeLayout(env)
+            reports().keep(layout.pointedVersion(layout.previous), layout.installedVersion())
+        }.onFailure {
+            output.line("  ! ${"report".padEnd(UPGRADE_PAD)} was not kept (${SafeFailureText.render(it)})")
         }
-        if (aftercareAuto != null) return exit(aftercare.run(auto = aftercareAuto))
+        return aftercare.run(auto)
+    }
+
+    private fun release(args: List<String>): Int {
         val settings = DaemonSettings(errors)
         val port = settings.controlPort(env)
         val daemon = UpgradeDaemon(

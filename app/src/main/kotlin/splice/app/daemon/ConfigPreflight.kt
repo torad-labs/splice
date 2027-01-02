@@ -98,10 +98,13 @@ internal class ConfigPreflight(
         val topology: Topology? = null,
     ) {
         fun sayOff(output: TerminalOutput) {
-            topology?.off?.forEach { part ->
-                val reason = if (part.inert) "unused setting: " + part.reason else part.reason
-                output.line("splice: off: " + TopologyFinding(part.part, reason, part.line).text())
-            }
+            offLines().forEach { output.line("splice: off: $it") }
+        }
+
+        /** Each part a start would leave out, as one line: the part, its line in the file, and why. */
+        fun offLines(): List<String> = topology?.off.orEmpty().map { part ->
+            val reason = if (part.inert) "unused setting: " + part.reason else part.reason
+            TopologyFinding(part.part, reason, part.line).text()
         }
     }
 

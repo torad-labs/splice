@@ -326,6 +326,10 @@ public class StatePaths(
      *  splice.toml, whose directory can be linked into a dotfiles repo. */
     public val configBackupsDir: Path = stateDir.resolve("config-backups")
 
+    /** What the last upgrade changed on this machine and what it left to the person, as `splice upgrade --report`
+     *  prints it. One file: the report for the release the machine is on. */
+    public val upgradeReportFile: Path = stateDir.resolve("upgrade-report.json")
+
     /** head-catalog: what retiring a head moved out of its command link and its Claude folder, one dated backup per
      *  retirement under the head's key (`splice claude retire`), which `splice claude restore` puts back. */
     public val headBackupsDir: Path = stateDir.resolve("head-backups")

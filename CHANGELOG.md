@@ -18,6 +18,11 @@
   It runs without Desktop's own tools and approves nothing. A caller asks for this with `--seat`; see
   tools/cowork/README.md.
 
+- **An upgrade says what it changed on the machine and keeps a report.** Once the new release serves, `splice upgrade`
+  prints each change, each finding in `splice.toml` it left to you, and where the report is kept;
+  `splice upgrade --report` prints it again. `splice upgrade --check` prints the same as a plan before anything
+  changes. Both take `--json`. The upgrade moves nothing in `splice.toml` by itself yet.
+
 ### Removed
 - **Share mode is removed.** `splice share` is gone, and a machine no longer answers another machine by its address:
   nothing listens on the share port (3097), so the door, the model list and the peer messages it answered there have

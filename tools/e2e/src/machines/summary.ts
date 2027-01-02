@@ -2,7 +2,7 @@
 // build, which fail and on what, and which have no receipt at all. A release is cut on this page being all "pass".
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONFIGS, historyOf, idOf, NETWORKS, ORDERS, PLATFORMS, QUESTIONS, ROOTS, type Row, rowOf, RUNNING, SHAPES } from "./matrix.ts";
+import { CLAUDE, CONFIGS, historyOf, idOf, NETWORKS, ORDERS, PLATFORMS, QUESTIONS, ROOTS, type Row, rowOf, RUNNING, SHAPES } from "./matrix.ts";
 import { type Receipt, receiptProblems } from "./receipt.ts";
 
 export interface Filed {
@@ -49,6 +49,7 @@ function besides(row: Row): string {
   if (row.order !== plain.order) said.push(ORDERS[row.order].is);
   if (row.network !== plain.network) said.push(NETWORKS[row.network].is);
   if (row.question !== plain.question) said.push(QUESTIONS[row.question].is);
+  if (row.claude !== plain.claude) said.push(CLAUDE[row.claude].is);
   return said.join("; ");
 }
 

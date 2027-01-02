@@ -346,6 +346,29 @@ export const QUESTIONS = {
 } as const satisfies Record<string, Value>;
 export type QuestionId = keyof typeof QUESTIONS;
 
+const NO_SIGN_IN = c("sees-no-claude-sign-in", "Nothing the upgrade printed, and nothing a turn printed after it, asks the person to sign in to Claude: no `/login`, no `splice login`, no link to open");
+const ON_MACHINE_LOGIN = c("claude-on-machine-login", "A turn on one of Claude's own models is answered through `claude-splice` on the Claude login the machine already had, and so is a Claude session from before the upgrade where the old release had answered one");
+const LOGIN_INTACT = c("claude-code-login-intact", "Plain `claude`, outside Splice, still answers a turn on its own login: after the upgrade, after Splice has renewed the login it holds, and after a rollback");
+
+/** Whether Claude Code itself is signed in on the machine. Installing or upgrading Splice never asks for that sign-in again. */
+export const CLAUDE = {
+  "none": { is: "Claude Code is not signed in on this machine" },
+  "login": {
+    is: "Claude Code is signed in, and no Claude account was added to Splice",
+    sees: [NO_SIGN_IN],
+    works: [ON_MACHINE_LOGIN, LOGIN_INTACT],
+  },
+  "login-and-account": {
+    is: "Claude Code is signed in, and another Claude account was added to Splice",
+    sees: [NO_SIGN_IN],
+    works: [
+      ON_MACHINE_LOGIN, LOGIN_INTACT,
+      c("claude-accounts-pooled", "The Claude account added to Splice and the machine's own login are both in the pool, each listed once, and each answers a turn"),
+    ],
+  },
+} as const satisfies Record<string, Value>;
+export type ClaudeId = keyof typeof CLAUDE;
+
 /** What every row must show when the upgrade is to go through. */
 const MOVED: { readonly sees: readonly Claim[]; readonly works: readonly Claim[] } = {
   sees: [
@@ -387,11 +410,12 @@ export interface Row {
   readonly order: OrderId;
   readonly network: NetworkId;
   readonly question: QuestionId;
+  readonly claude: ClaudeId;
 }
 
 export const AXES = {
   from: RELEASES, platform: keysOf(PLATFORMS), root: keysOf(ROOTS), shape: keysOf(SHAPES), config: keysOf(CONFIGS),
-  running: keysOf(RUNNING), order: keysOf(ORDERS), network: keysOf(NETWORKS), question: keysOf(QUESTIONS),
+  running: keysOf(RUNNING), order: keysOf(ORDERS), network: keysOf(NETWORKS), question: keysOf(QUESTIONS), claude: keysOf(CLAUDE),
 } as const satisfies { readonly [K in keyof Row]: readonly Row[K][] };
 export type Axis = keyof Row;
 
@@ -415,7 +439,7 @@ export function problemsOf(row: Partial<Row>): string[] {
   const no = (when: boolean | undefined, why: string) => {
     if (when) problems.push(why);
   };
-  const { from, platform, root, shape, config, running, order, network, question } = row;
+  const { from, platform, root, shape, config, running, order, network, question, claude } = row;
   const kind = shape === undefined ? undefined : SHAPES[shape] as Shape;
   const two = shape === undefined ? undefined : twoMachines({ shape });
   if (from && kind) no(!since({ from }, kind.since), `${shape} did not exist in ${from}`);
@@ -441,6 +465,7 @@ export function problemsOf(row: Partial<Row>): string[] {
   if (shape && network) no(shape === "team-laptop" && !LAPTOP_NETWORKS.includes(network) && network !== "none", "a team laptop holds a member key; no device key is issued to it");
   if (kind && config) no(!kind.heads && ["rich-head", "retired-heads", "colliding-selectors"].includes(config), `${config} needs an install with heads`);
   if (from && config) no(config === "retired-heads" && !since({ from }, "v0.7.3"), "heads could not be retired before 0.7");
+  if (from && claude) no(claude === "login-and-account" && from === "v0.3.2", "0.3.2 held no Claude account of its own: a head forwarded the session's login");
   if (from && running) no(running === "peers-unread" && !since({ from }, "v0.8.1"), "peers between sessions are read from 0.8 on");
   // One reason at a time for an upgrade that must not happen, and no accident laid over one.
   const stays = [config && CONFIGS[config], order && ORDERS[order], network && NETWORKS[network]].filter((value) => value && "staysOld" in value);
@@ -454,13 +479,13 @@ export function problemsOf(row: Partial<Row>): string[] {
   return problems;
 }
 
-/** The order and network a row has when nothing is said: one machine once, or two on a tailnet with the host first. */
+/** What a row has when nothing is said: one machine once, or two on a tailnet with the host first, and Claude Code not signed in. */
 export function rowOf(given: Pick<Row, "from" | "shape"> & Partial<Row>): Row {
   const two = twoMachines(given);
   const desktop = Boolean(shapeOf(given).desktop);
   return {
     platform: desktop ? "macos" : "linux", root: given.from === "v0.3.2" ? "legacy" : "home", config: "plain", running: "nothing",
-    order: two ? "host-first" : "once", network: two ? "tailnet" : "none", question: desktop ? "closed" : "none",
+    order: two ? "host-first" : "once", network: two ? "tailnet" : "none", question: desktop ? "closed" : "none", claude: "none",
     ...given,
   };
 }
@@ -468,7 +493,7 @@ export function rowOf(given: Pick<Row, "from" | "shape"> & Partial<Row>): Row {
 /** A row's name: its platform, release and shape, then every value that is not what `rowOf` would give. */
 export function idOf(row: Row): string {
   const plain = rowOf({ from: row.from, shape: row.shape });
-  const extra = (["root", "config", "running", "order", "network", "question"] as const)
+  const extra = (["root", "config", "running", "order", "network", "question", "claude"] as const)
     .filter((axis) => row[axis] !== plain[axis]).map((axis) => row[axis]);
   return [row.platform, row.from.replace(/^v/, ""), row.shape, ...extra].join("-");
 }
@@ -490,7 +515,7 @@ export function staysOld(row: Row): boolean {
 function gathered(row: Row, part: "sees" | "works"): Claim[] {
   const values: Value[] = [
     SHAPES[row.shape], PLATFORMS[row.platform], ROOTS[row.root], CONFIGS[row.config], RUNNING[row.running],
-    ORDERS[row.order], NETWORKS[row.network], QUESTIONS[row.question],
+    ORDERS[row.order], NETWORKS[row.network], QUESTIONS[row.question], CLAUDE[row.claude],
   ];
   const base = staysOld(row) ? STAYED : MOVED;
   const all = [...base[part], ...values.flatMap((value) => value[part] ?? [])];

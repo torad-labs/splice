@@ -11,7 +11,7 @@ import type { Golden } from "./image.ts";
 import { inventory } from "./inventory.ts";
 import { Machine } from "./machine.ts";
 import {
-  CONFIGS, historyOf, idOf, NETWORKS, ORDERS, PLATFORMS, QUESTIONS, ROOTS, type Row, RUNNING, seesOf, SHAPES, type ShapeId, worksOf,
+  CLAUDE, CONFIGS, historyOf, idOf, NETWORKS, ORDERS, PLATFORMS, QUESTIONS, ROOTS, type Row, RUNNING, seesOf, SHAPES, type ShapeId, worksOf,
 } from "./matrix.ts";
 import { Providers } from "./providers.ts";
 import { type Assertion, type Build, type Inventory, plain, type Receipt, RECEIPT_KIND, RECEIPT_SCHEMA, verdictOf, writeReceipt } from "./receipt.ts";
@@ -92,6 +92,7 @@ export function unbuilt(row: Row): string[] {
   if (row.order !== "once") value("order", row.order, ORDERS[row.order].is);
   if (row.network !== "none") value("network", row.network, NETWORKS[row.network].is);
   if (row.question !== "none") value("question", row.question, QUESTIONS[row.question].is);
+  if (row.claude !== "none") value("Claude Code login", row.claude, CLAUDE[row.claude].is);
   return not;
 }
 
@@ -103,6 +104,7 @@ function scenarioOf(row: Row): Record<string, string> {
     root: `${row.root}: ${ROOTS[row.root].is}`, config: `${row.config}: ${CONFIGS[row.config].is}`,
     running: `${row.running}: ${RUNNING[row.running].is}`, order: `${row.order}: ${ORDERS[row.order].is}`,
     network: `${row.network}: ${NETWORKS[row.network].is}`, question: `${row.question}: ${QUESTIONS[row.question].is}`,
+    claude: `${row.claude}: ${CLAUDE[row.claude].is}`,
   };
 }
 

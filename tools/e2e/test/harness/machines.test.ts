@@ -51,6 +51,28 @@ test("--show says in words what a row's install is, what the person must see and
   expect(run.text).toContain("nothing-sent: No provider was sent a turn by the install, the upgrade or the rollback");
 });
 
+test("where Claude Code is signed in, a row claims that nobody is asked to sign in to Claude again and that Claude Code's own login still works", async () => {
+  using scene = new Scene();
+  const signedIn = await scene.run(["machines", "--show", "linux-0.9.0-gateway-login"]);
+  expect(signedIn.code).toBe(0);
+  expect(signedIn.text).toContain("claude: login");
+  expect(signedIn.text).toContain("sees-no-claude-sign-in: Nothing the upgrade printed, and nothing a turn printed after it, asks the person to sign in to Claude");
+  expect(signedIn.text).toContain("claude-on-machine-login: A turn on one of Claude's own models is answered through `claude-splice` on the Claude login the machine already had");
+  expect(signedIn.text).toContain("claude-code-login-intact: Plain `claude`, outside Splice, still answers a turn on its own login");
+  expect(signedIn.text).not.toContain("claude-accounts-pooled:");
+  // An account added to Splice as well stays in the pool beside the machine's own login.
+  const both = await scene.run(["machines", "--show", "linux-0.9.0-gateway-login-and-account"]);
+  expect(both.text).toContain("claude-accounts-pooled: The Claude account added to Splice and the machine's own login are both in the pool");
+  // A machine with no Claude login claims none of it, and every such row runs on pull requests beside the named shapes.
+  const plain = await scene.run(["machines", "--show", "linux-0.9.0-gateway"]);
+  expect(plain.text).toContain("claude: none");
+  expect(plain.text).not.toContain("claude-on-machine-login:");
+  const list = (await scene.run(["machines", "--list"])).text.split("\n").map((line) => line.split("\t"));
+  for (const id of ["linux-0.7.3-gateway-login", "linux-0.9.0-gateway-login", "linux-main-gateway-login", "linux-0.3.2-heads-login", "linux-0.9.0-heads-login"]) {
+    expect(list.find(([name]) => name === id)?.[2]).toBe("pr");
+  }
+});
+
 test("a row whose right outcome is that the upgrade does not happen claims the old version still works, and nothing of the move", async () => {
   using scene = new Scene();
   const list = await scene.run(["machines", "--list"]);

@@ -60,8 +60,8 @@ internal class ControlServerParts(
         // take this daemon's environment: a daemon selected by HOME or SPLICE_CONFIG keeps its peers to itself.
         return PeersWiring(
             env,
-        ).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log, topology.shareEnabled)
-            .copy(harnesses = topology.launches.harnesses, sharePort = topology.sharePort)
+        ).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log)
+            .copy(harnesses = topology.launches.harnesses)
     }
 
     /** The cold successor reuses this daemon's jar, home, config, state, and bound control port. */

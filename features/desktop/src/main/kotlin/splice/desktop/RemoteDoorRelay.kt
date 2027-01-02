@@ -80,7 +80,8 @@ private class OneDoor(private val door: OutwardServer) : OutwardWay {
     override fun next(): OutwardServer? = door.takeUnless { asked }.also { asked = true }
 
     override fun noneTook(): String =
-        "${door.name} at ${door.target.authority} took no connection; is `splice share on` running there?"
+        "${door.name} at ${door.target.authority} took no connection; share mode is removed, so a machine that " +
+            "has upgraded no longer answers there, and a device key made on it replaces this door"
 }
 
 /** Where the relay to another machine's door is answered on the control port. */

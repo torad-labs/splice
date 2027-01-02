@@ -58,14 +58,13 @@ class ServerConfigFindingsTest : TeamServerConfigFixture() {
         )
     }
 
+    // Share mode is removed, and with it the rule that a server beside an enabled share opened neither. The table is
+    // a finding of its own now, and the listener beside it is judged alone.
     @Test
-    fun `a server beside an enabled share is refused, naming both, and beside a share that is off it boots`() {
-        val both = refused("[share]\nenabled = true\n\n" + server() + head())
-        assertEquals(listOf("server"), both.map { it.path })
-        assertTrue(listOf("[server]", "[share]").all(both.single().message::contains), both.single().message)
-        val shareOff = "[share]\nenabled = false\n\n" + server() + head()
-        val off = ConfigFindings.read(shareOff, directory, configDir = directory)
-        assertInstanceOf(ConfigRead.Ready::class.java, off, off.toString())
+    fun `a share table beside the server is the only finding, and says share mode is removed`() {
+        val both = refused("[share]\nenabled = true\n\n" + server() + head(), part = "")
+        assertEquals(listOf("share"), both.map { it.path })
+        assertTrue("share mode is removed" in both.single().message, both.single().message)
     }
 
     @Test

@@ -11,7 +11,7 @@ dependencies {
     implementation(project(":integrations-topology"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-http"))
-    // `splice share` and `splice remote` ask whether a daemon runs before they restart it.
+    // `splice remote` asks whether a daemon runs before it restarts it.
     implementation(project(":integrations-daemon-client"))
     // `splice login <server>` signs in at the identity provider the server names.
     implementation(project(":integrations-oauth"))

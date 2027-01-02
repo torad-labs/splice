@@ -1,6 +1,6 @@
 // LAN share (docs/specs/lan-share.md). `splice remote`, a node's side: the commands
 // this machine runs as Claude Code pointed at another machine's heads. Each is one `[remote.<command>]` line in
-// splice.toml holding the address `splice share status` printed there, and a command link like every other; nothing
+// splice.toml holding the address of the command on that machine, and a command link like every other; nothing
 // else is kept, no credential and no copy of the server's models. `add` checks the address against the server first
 // (RemoteAdd), `remove` takes a command and its link out, and the bare verb lists them, each with whether its server
 // answers now. On a team's server (docs/specs/server-mode.md, F7) `refresh` follows the commands it adds and drops
@@ -136,6 +136,6 @@ private const val AS_ARGS = 3
 // why: `set <command> --window <tokens>` is three words after the verb.
 private const val SET_ARGS = 3
 
-// why: the command column of `splice remote` and `splice share status`: `claude-` and a head name of up to eleven
+// why: the command column of `splice remote`: `claude-` and a head name of up to eleven
 // characters line their addresses up, and a longer command pushes only its own row.
 internal const val COMMAND_PAD = 18

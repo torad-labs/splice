@@ -1,8 +1,8 @@
-// NEW: LAN share (docs/specs/lan-share.md). The two tables splice.toml carries for it:
-// `[share]` on a machine that offers its heads to the person's other machines on its LAN, and `[remote.<command>]` on
-// a machine that runs one of them. A remote command holds the server's address and nothing else: no credential, no
-// token and no copy of the server's models. What the address names (the head, which of the server's logins, which
-// models) the server reads back from it and applies.
+// `[remote.<command>]` in splice.toml: a command this machine runs on another machine's splice. A remote command holds
+// the server's address and nothing else: no credential, no token and no copy of the server's models. What the address
+// names (the head, which of the server's logins, which models) the server reads back from it and applies.
+// `[share]`, the table that opened an unkeyed listener for such machines, is retired with share mode: it is read only
+// so a file that still has it is told so (RetiredShare).
 // door-sessions (Nov 20, 2026): LaunchDoors reads which door a launch's base URL names, this machine's or the one a
 // `[remote.<command>]` address names, in one place, so the launch record (`splice record-launch`) and the session's row
 // (ProcessEnvironment.route) can never disagree. This machine's door is the control port at /door or /desktop.
@@ -15,19 +15,18 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
-/** `[share]`: whether this machine offers its heads on its LAN, on which port, and which further names a request may
- *  give this machine in its Host. Off unless the file turns it on. */
+/** `[share]` as an older file wrote it. Share mode is removed: no listener opens on it and no machine is admitted by
+ *  its address. The table still decodes, with the three keys it had, so a start names it by key path and says what
+ *  replaces it (TopologyChecks.retiredShare) instead of calling it a table splice never knew. Nothing else reads it. */
 @Serializable
-public data class ShareConfig(
+public data class RetiredShare(
     val enabled: Boolean = false,
     val port: Int = SHARE_DEFAULT_PORT,
-    /** Names of this machine beyond its own host name, `.local`, `.lan`, `.home` and `.internal`: a name the router
-     *  hands out under another domain, for one. */
     val hostnames: List<String> = emptyList(),
 )
 
 /** `[remote.<command>]`: a command this machine runs as Claude Code pointed at another machine's head, by [url], the
- *  address that machine's `splice share status` prints, with `auth=` and `models=` when the person chose them; and the
+ *  address that machine serves it at, with `auth=` and `models=` when the person chose them; and the
  *  context [window] this machine pinned for it (`splice remote set <command> --window N`, server mode F7), which its
  *  launch takes in place of the server's; null takes the server's. */
 @Serializable
@@ -168,8 +167,9 @@ public const val SHARE_NODE_TOKEN: String = "splice-lan"
 
 private const val EXAMPLE = "http://devbox.lan:3097/claudex"
 
-/** The port `[share]` listens on when the file names none. */
-internal const val SHARE_DEFAULT_PORT: Int = 3097
+/** The port a share listener answered on when its file named none: what a `[remote.<command>]` address that names no
+ *  port is read with, for a machine still on a build that has one. */
+public const val SHARE_DEFAULT_PORT: Int = 3097
 
 /** The two paths this machine's door is answered at on the control port, one door either way: `/door`, the one every
  *  launch is given, and `/desktop`, which a Claude Desktop or a `claude` session set up before it still holds. They

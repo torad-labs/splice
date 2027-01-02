@@ -1,4 +1,4 @@
-// NEW: LAN share (docs/specs/lan-share.md). splice.toml as `splice share` and `splice remote` read and change it:
+// NEW: LAN share (docs/specs/lan-share.md). splice.toml as `splice remote` reads and changes it:
 // parsed fresh, and written through the one TopologyWriter (backup first; an edit that brings a finding is refused and
 // said, leaving the file byte-identical).
 package splice.share.command
@@ -14,7 +14,7 @@ import splice.topology.TopologyParse
 import splice.topology.TopologyStatePaths
 import splice.topology.TopologyWriter
 
-/** [verb] prefixes every line said on [err] (`splice share`, `splice remote`). */
+/** [verb] prefixes every line said on [err] (`splice remote`). */
 internal class ShareTopologyFile(
     private val err: TerminalOutput,
     private val verb: String,

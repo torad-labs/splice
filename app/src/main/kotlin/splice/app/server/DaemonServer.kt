@@ -117,12 +117,6 @@ internal class DaemonServer(
     override suspend fun startLive(topology: Topology): ServerLifecycleOutcome = lifecycleLock.withLock {
         val attached = attachments
         when {
-            topology.share.enabled -> ServerLifecycleOutcome(
-                started = false,
-                running = running != null,
-                restartRequired = false,
-                reason = SHARE_CONFLICT_REASON,
-            )
             topology.server.address == null -> ServerLifecycleOutcome(
                 started = false,
                 running = running != null,
@@ -268,5 +262,3 @@ private const val STOPPED_REASON = "server mode is stopped"
 private const val NO_LISTEN_REASON = "splice.toml has no [server] listen address configured"
 private const val PROBE_RESTART_REASON =
     "[server.probe] and added or removed [server.upstreams] tables take effect after splice restart"
-private const val SHARE_CONFLICT_REASON =
-    "[server] cannot run beside an enabled [share]: turn sharing off (`splice share off`) first"

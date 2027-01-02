@@ -31,7 +31,6 @@ import splice.setup.SetupVerbs
 import splice.setup.status.CONSOLE_NO_BROWSER
 import splice.share.command.RemoteCommand
 import splice.share.command.ServerLogin
-import splice.share.command.ShareCommand
 import splice.topology.TopologyLoader
 
 /** The splice CLI verbs as a closed, exhaustively-dispatched hierarchy: argv is parsed into a typed
@@ -84,13 +83,6 @@ public sealed class Command {
      *  (docs/specs/server-mode.md). */
     public data class Server(val args: List<String>) : Command() {
         override suspend fun run(): Int = ServerCommand(printed, warned, environment).run(args)
-    }
-
-    /** `splice share <verb>`: offer this machine's commands to the person's other machines on its LAN
-     *  (docs/specs/lan-share.md). */
-    public data class Share(val args: List<String>) : Command() {
-        override suspend fun run(): Int =
-            ShareCommand(printed, warned, environment, { LifecycleWiring.restart() }).run(args)
     }
 
     /** `splice desktop [<verb>]`: point Claude Desktop's Code tab at splice, or back (docs/specs/desktop-door.md). */

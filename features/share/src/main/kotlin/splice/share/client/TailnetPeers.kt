@@ -229,8 +229,8 @@ public class TailnetPeerClient(
             answered.status == HttpStatus.NOT_FOUND -> TailnetPeerReply.Answered(
                 HttpStatus.NOT_FOUND,
                 error(
-                    "$machine takes no peer messages: it needs a splice with peers on the tailnet, " +
-                        "and `splice share on`",
+                    "$machine takes no peer messages: share mode is removed, and a machine that has upgraded " +
+                        "no longer answers them at its address",
                 ),
             )
             body != null ->

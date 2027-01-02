@@ -8,8 +8,7 @@
 //
 // The window (decision 5): a caller's Claude Code holds one window for the whole session, the one its door declared.
 // The provider scales a turn's counts, and a `count_tokens` answer, to the window the turn names. A request of Claude
-// Desktop's app mode says its own window (DoorAppWindows), whichever caller it is answered as: another machine's
-// Desktop comes in as that machine (NetworkCaller), whose terminal sessions' window is none of Desktop's.
+// Desktop's app mode says its own window (DoorAppWindows), whichever caller it is answered as.
 package splice.desktop
 
 import io.ktor.server.application.ApplicationCall

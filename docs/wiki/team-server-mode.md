@@ -1017,6 +1017,17 @@ gateway.
   `GET /gateway/peers/stream`, a stream of server-sent events the gateway keeps open. Its sessions are listed as
   `"alive": false` while it holds none, or has published nothing for 45 seconds. Revoking its key ends its stream
   and takes its sessions off the list.
+- `POST /gateway/peers/send` with `{"to": "<session>@<device>", "text": "…"}` sends a session on another of your
+  machines a message. The gateway hands it to the stream that machine holds, and answers what that machine said of
+  the delivery. A plain `<session>` is a session on the gateway's machine first, and otherwise the one session on
+  another machine with that name; when more than one machine has it, the answer is a 409 that lists each address.
+- A machine that is away gets nothing: the answer is a 503 with `"status": "unavailable"` at once, and the gateway
+  keeps no message for its return. Send it again when the machine is back. A machine that took a message and did
+  not say how it went within 15 seconds is answered as a 502 that says the message may have arrived; a repeat under
+  the same `id` reaches a session at most once.
+- A machine reads each `message` event on its stream as `{"delivery", "device", "message"}`, delivers `message` to
+  its own session as from `device`, and answers with `POST /gateway/peers/stream` and
+  `{"delivery", "status", "body"}`.
 
 A plan login is for one person. Give a device key only to a machine of your own.
 

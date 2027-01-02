@@ -22,7 +22,7 @@ import splice.share.server.SharePeers
  *  machine's name as its OS gives it. */
 public class GatewayPeerInbox(private val local: SharePeers, host: String) {
     /** This machine's name among the owner's devices. */
-    private val machine: String = host.lowercase().trimEnd('.').substringBefore('.').ifEmpty { UNNAMED_MACHINE }
+    internal val machine: String = host.lowercase().trimEnd('.').substringBefore('.').ifEmpty { UNNAMED_MACHINE }
 
     /** This machine's sessions, each with this machine as its `device`, and the names the answer is read by: the
      *  `gateway`, this machine, and the `device` the caller's key names. */
@@ -66,7 +66,7 @@ public class GatewayPeerInbox(private val local: SharePeers, host: String) {
 internal const val PEERS_FIELD: String = "peers"
 internal const val PEER_DEVICE_FIELD: String = "device"
 private const val GATEWAY_FIELD = "gateway"
-private const val TO_FIELD = "to"
+internal const val TO_FIELD: String = "to"
 
 // why: a machine whose OS gives it no name still lists its sessions under one, so a caller can address them.
 private const val UNNAMED_MACHINE = "gateway"

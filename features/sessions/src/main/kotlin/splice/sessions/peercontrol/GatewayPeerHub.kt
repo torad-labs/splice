@@ -15,13 +15,17 @@ import kotlinx.serialization.json.put
 import splice.core.server.GatewayPeerAnswer
 import splice.core.server.GatewayPeerStream
 import splice.core.server.GatewayPeers
+import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.share.client.RemotePeer
 import splice.share.client.SESSION_SOURCE
 
 /** The gateway's peer routes: [local] is its own machine's sessions and the delivery to them. */
 public class GatewayPeerHub(private val local: GatewayPeerInbox) : GatewayPeers {
-    private val devices = GatewayDevices()
+    private val deliveries = GatewayDeliveries()
+    private val devices = GatewayDevices(deliveries)
+    private val relay = GatewayRelay(devices, deliveries)
+    private val addressing = PeerAddressing()
     private val entries = GatewayPeerEntries()
 
     /** The gateway machine's sessions, then every device's. */
@@ -32,7 +36,40 @@ public class GatewayPeerHub(private val local: GatewayPeerInbox) : GatewayPeers 
         return here.copy(body = JsonObject(here.body + (PEERS_FIELD to all)))
     }
 
-    override suspend fun send(device: String, body: JsonObject?): GatewayPeerAnswer = local.send(device, body)
+    /** A message from a session on [device]. `<name>@<machine>` goes to that machine: here, or down the connection
+     *  another device holds. A plain name is a session here first, and, when none here answers to it, the one session
+     *  on another device that does. */
+    override suspend fun send(device: String, body: JsonObject?): GatewayPeerAnswer {
+        val to = body?.let(addressing::of) ?: return local.send(device, body)
+        val machine = to.substringAfterLast('@', "").lowercase()
+        val name = to.substringBeforeLast('@')
+        return when {
+            '@' !in to -> plain(device, to, body)
+            machine == local.machine || machine.isEmpty() || name.isEmpty() -> local.send(device, body)
+            else -> relay.send(device, machine, name, body)
+        }
+    }
+
+    private suspend fun plain(device: String, to: String, body: JsonObject): GatewayPeerAnswer {
+        val here = local.send(device, body)
+        if (here.status != HttpStatus.NOT_FOUND) return here
+        val found = relay.named(device, to)
+        return when (found.size) {
+            0 -> here
+            1 -> relay.send(device, found.single().machine, found.single().target, body)
+            else -> relay.choices(to, found)
+        }
+    }
+
+    /** [device] says how a delivery handed to its connection went. A delivery nobody waits for, or one that went to
+     *  another device, is none to answer. */
+    override suspend fun outcome(device: String, body: JsonObject?): GatewayPeerAnswer {
+        val taken = deliveries.answered(device, body)
+        val said = buildJsonObject {
+            if (taken) put(DELIVERY_FIELD, JsonScalars.str(body, DELIVERY_FIELD)) else put("error", NO_SUCH_DELIVERY)
+        }
+        return GatewayPeerAnswer(if (taken) HttpStatus.OK else HttpStatus.NOT_FOUND, said)
+    }
 
     override suspend fun publish(device: String, body: JsonObject?): GatewayPeerAnswer {
         val rows = body?.get(PEERS_FIELD) as? JsonArray
@@ -67,6 +104,9 @@ public class GatewayPeerHub(private val local: GatewayPeerInbox) : GatewayPeers 
         put(PEER_DEVICE_FIELD, peer.machine)
     }
 }
+
+private const val NO_SUCH_DELIVERY =
+    "no delivery under that id waits for this device's answer: it was answered already, or its sender stopped waiting"
 
 // why: far past the sessions one machine runs at once (the largest seen is 119), and a bound on what one device can
 // make the gateway keep and every other device read.

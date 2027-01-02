@@ -26,6 +26,9 @@ internal class GatewayPeersWhenUp(private val source: GatewayPeersSource) : Gate
     override suspend fun publish(device: String, body: JsonObject?): GatewayPeerAnswer =
         source()?.publish(device, body) ?: notUp()
 
+    override suspend fun outcome(device: String, body: JsonObject?): GatewayPeerAnswer =
+        source()?.outcome(device, body) ?: notUp()
+
     override suspend fun open(device: String): GatewayPeerStream? = source()?.open(device)
 
     override suspend fun keep(devices: Set<String>) {

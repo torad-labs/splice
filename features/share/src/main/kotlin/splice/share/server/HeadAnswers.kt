@@ -32,6 +32,10 @@
 // event and never with the ending of a whole one. Each is said in the log, and a relay that was cancelled broke nothing
 // off.
 //
+// A server whose answers say which weights gave them (splice.core.weights.ModelStamp) has its answer read for that before
+// the client's status is chosen, and the client is told in a header. A call that names its weights gets an answer only
+// when the server reported them: no status, keepalive or word goes out before that.
+//
 // A head's answer goes back with the head's own headers: the head is this machine's, and what it sends back it means
 // for its client. A provider's own server is not (F4, "the provider's own response headers stay at the server"): what
 // it sends beside its answer (a cookie, its request ids, its rate-limit counts) is its business with this machine and
@@ -53,14 +57,22 @@ import splice.core.server.WholeAnswer
 import splice.core.server.WholeEdit
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.core.weights.ModelStamps
+import splice.core.weights.SERVED_MODEL_HEADER
+import splice.core.weights.ServedWeights
+import splice.core.weights.StampRule
+import splice.core.weights.Unproven
 import splice.core.wire.HttpStatus
 import splice.http.SseChannelResponse
 import splice.http.relay.AnsweredStatus
 import splice.http.relay.RelaySpeaker
 import splice.share.relay.EditedWire
+import splice.share.relay.FirstEvent
 import splice.share.relay.QuietWire
 import splice.share.relay.RelayClock
+import splice.share.relay.StampedEdit
 import splice.share.relay.StreamIdle
+import splice.share.relay.WithheldWords
 import splice.upstream.failure.ReplyFacts.RETRY_AFTER_HEADER
 import java.net.http.HttpResponse
 import java.util.concurrent.TimeUnit
@@ -70,13 +82,16 @@ import kotlin.time.Duration
  *  none), and a streamed answer as [edit] reads it (null: byte for byte), or one that is no stream as [whole] does
  *  (null: as it is). [outside] says the answer is a server's that is no part of this machine, whose own headers stay
  *  here. A streamed answer silent for [idleMs] after its first word is ended with an error event (StreamIdle; 0: it is
- *  waited on however long). */
+ *  waited on however long). [stamps] reads which weights answered (null: nothing is asked of them), and a [pinned]
+ *  call, one that names its weights, has no stream opened before its server answers. */
 internal data class ClientWait(
     val every: Duration? = null,
     val edit: StreamEdit? = null,
     val whole: WholeEdit? = null,
     val outside: Boolean = false,
     val idleMs: Long = 0L,
+    val stamps: StampRule? = null,
+    val pinned: Boolean = false,
 )
 
 /** How asking for an answer ended. */
@@ -98,15 +113,22 @@ internal class HeadAnswers(
     private val log: LogSink,
 ) {
     private val errors get() = speaker.errors
+    private val stamps = ModelStamps()
 
     /** [sent] as [call]'s answer: the answer that was given, or that no one is answering. */
     suspend fun given(call: ApplicationCall, sent: Sent, wait: ClientWait) {
         val answered = when (sent) {
-            is Sent.Silent -> return errors.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, sent.why)
+            is Sent.Silent -> {
+                unproven(call, ServedWeights.Unknown, wait, completed = false)
+                return errors.refuse(call, HttpStatus.SERVICE_UNAVAILABLE, sent.why)
+            }
             is Sent.Answered -> sent
         }
         val response = answered.response
         if (!typeOf(response).match(ContentType.Text.EventStream)) return unstreamed(call, answered, wait)
+        val completed = HttpStatusCode.fromValue(response.statusCode()).isSuccess()
+        val served = if (wait.stamps == null) ServedWeights.Unknown else first(answered)
+        unproven(call, served, wait, completed)?.let { return withheld(call, answered, it) }
         returned(call, response, wait)
         call.response.status(HttpStatusCode.fromValue(response.statusCode()))
         call.respond(SseChannelResponse { out -> pump(call, answered, quiet(out, wait), wait) })
@@ -114,12 +136,39 @@ internal class HeadAnswers(
 
     /** [sent], back once its answer has started: an event stream when its first bytes have come, or it has ended or
      *  broken off without any, and whatever else [sent] is, as it stands. A relay that keeps its client alive waits
-     *  on this, so a server that sent its response headers and then fell silent is still one that has not answered. */
-    suspend fun started(sent: Sent): Sent {
+     *  on this, so a server that sent its response headers and then fell silent is still one that has not answered.
+     *  Where [wait] asks which weights answer, the answer has started with the event that may say so. */
+    suspend fun started(sent: Sent, wait: ClientWait): Sent {
         if (sent is Sent.Answered && typeOf(sent.response).match(ContentType.Text.EventStream)) {
-            sent.response.body().begin()
+            if (wait.stamps == null) sent.response.body().begin() else first(sent)
         }
         return sent
+    }
+
+    /** The weights the first event of [answered]'s stream reports. What is read for it is still relayed. */
+    private suspend fun first(answered: Sent.Answered): ServedWeights {
+        val event = FirstEvent()
+        answered.response.body().readAhead(event::completedBy)
+        return event.served
+    }
+
+    /** Tells [call]'s client which weights were [served], and says why an answer the server [completed] is withheld.
+     *  One it refused is no answer of any weights, and goes back as the server gave it. */
+    private fun unproven(
+        call: ApplicationCall,
+        served: ServedWeights,
+        wait: ClientWait,
+        completed: Boolean,
+    ): Unproven? {
+        val rule = wait.stamps ?: return null
+        call.response.headers.append(SERVED_MODEL_HEADER, served.header)
+        if (rule.pin != null) log("[${speaker.tag}] ${rule.line(served)}\n")
+        return rule.unproven(served).takeIf { completed }
+    }
+
+    private suspend fun withheld(call: ApplicationCall, answered: Sent.Answered, why: Unproven) {
+        val words = WithheldWords(errors, answered.who)
+        errors.refuse(call, HttpStatus.BAD_GATEWAY, words.message(why), why.code)
     }
 
     /** An answer that is no stream, given to [call]. It is read whole before any of it is given, so one that breaks
@@ -127,8 +176,12 @@ internal class HeadAnswers(
      *  answers reads it, when it has one. */
     private suspend fun unstreamed(call: ApplicationCall, answered: Sent.Answered, wait: ClientWait) {
         val response = answered.response
-        val whole = whole(answered) ?: return errors.refuse(call, HttpStatus.BAD_GATEWAY, answered.cut)
+        val whole = whole(answered)
         val status = HttpStatusCode.fromValue(response.statusCode())
+        val served = if (whole == null || wait.stamps == null) ServedWeights.Unknown else stamps.served(String(whole))
+        val why = unproven(call, served, wait, status.isSuccess())
+        if (whole == null) return errors.refuse(call, HttpStatus.BAD_GATEWAY, answered.cut)
+        if (why != null) return withheld(call, answered, why)
         val edit = wait.whole?.takeIf { status.isSuccess() }
         when (val read = edit?.read(whole) ?: WholeAnswer.Given(whole)) {
             is WholeAnswer.Refused -> errors.refuse(call, read.status, read.why)
@@ -142,6 +195,8 @@ internal class HeadAnswers(
     /** [call]'s stream opened now, before anyone has answered, and kept alive until [sending] ends: then the answer's
      *  events, or a refusal or a silence as the stream's error event. */
     suspend fun early(call: ApplicationCall, sending: Deferred<Sent>, wait: ClientWait) {
+        // The headers go out before anyone has answered, so they can name no weights.
+        unproven(call, ServedWeights.Unknown, wait, completed = false)
         call.respond(
             SseChannelResponse { out ->
                 val wire = quiet(out, wait)
@@ -202,7 +257,7 @@ internal class HeadAnswers(
      *  silent for [ClientWait.idleMs] after its first word is hung up on, and ends with the relay's error event
      *  ([idled]). */
     private suspend fun pump(call: ApplicationCall, answered: Sent.Answered, wire: QuietWire, wait: ClientWait) {
-        val edited = wait.edit?.let { EditedWire(wire, it) }
+        val edited = edit(answered, wait)?.let { EditedWire(wire, it) }
         answered.response.body().use { body ->
             coroutineScope {
                 val idle = StreamIdle(wait.idleMs, clock, this)
@@ -224,6 +279,12 @@ internal class HeadAnswers(
                 }
             }
         }
+    }
+
+    /** What reads [answered]'s events: [wait]'s edit, behind the check of a call that names its weights. */
+    private fun edit(answered: Sent.Answered, wait: ClientWait): StreamEdit? {
+        val rule = wait.stamps?.takeIf { it.pin != null } ?: return wait.edit
+        return StampedEdit(rule, wait.edit, WithheldWords(errors, answered.who))
     }
 
     /** [answered]'s stream fell silent for [idleMs] after its answer began (`[server] stream_idle_seconds`): its server

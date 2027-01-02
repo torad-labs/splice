@@ -5,6 +5,7 @@ package splice.topology
 
 import splice.core.config.UserHome
 import splice.core.topology.AuthConfig
+import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirkReaders
 import splice.core.topology.Topology
@@ -86,6 +87,7 @@ internal class CustomProviderChecks(private val topology: Topology, private val 
             caFile(key, provider),
             errorMessages(key, provider),
             servedWindow(key, provider),
+            modelStamp(key, provider),
         ) + outputs(key, provider)
     }
 
@@ -129,6 +131,19 @@ internal class CustomProviderChecks(private val topology: Topology, private val 
         return why.takeIf { it.isNotEmpty() }?.let {
             TopologyFinding("providers.$key.served_window", it.joinToString("; "))
         }
+    }
+
+    private fun modelStamp(key: String, provider: ProviderConfig): TopologyFinding? {
+        if (!provider.modelStamp) return null
+        val why = when {
+            provider.dialect != Dialect.OPENAI_CHAT ->
+                "goes only with dialect = \"openai-chat\", whose answers can carry the stamp; remove it"
+            provider.quirks.slotAffinity == true ->
+                "does not go with quirks.slot_affinity, which keeps a conversation's slot whatever weights it names; " +
+                    "remove one of them"
+            else -> return null
+        }
+        return TopologyFinding("providers.$key.model_stamp", why)
     }
 
     private fun outputs(key: String, provider: ProviderConfig): List<TopologyFinding> =

@@ -93,6 +93,7 @@ internal class SseEventAssembler(
     private val onMalformed: MalformedLine,
     private val maxLineChars: Int,
     private val maxEventChars: Int,
+    private val onPayload: EventPayload,
 ) {
     // Joined `data:` field values for the event not yet dispatched. A single `data:` line with an
     // EMPTY value is a no-op append (spec-literal "append then strip one trailing LF" is skipped):
@@ -130,6 +131,7 @@ internal class SseEventAssembler(
         if (dataBuffer.isEmpty()) return
         val payload = dataBuffer.toString()
         dataBuffer.setLength(0)
+        onPayload(payload)
         if (payload == DONE_SENTINEL) return
         Cancellables.runCatchingCancellable { lenient.parseToJsonElement(payload).jsonObject }
             .onFailure { failure ->

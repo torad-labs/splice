@@ -250,6 +250,9 @@ public data class ProviderConfig(
     /** True = every request to this provider carries a Via line naming splice and its version ([SPLICE_VIA]). Off by
      *  default, so a provider sees nothing of splice unless its table asks. */
     @SerialName("send_version") val sendVersion: Boolean = false,
+    /** True = this provider's servers stamp every answer with the weights that gave it, so a call may name the weights
+     *  it needs and is answered by those alone (splice.core.weights.ModelStamp). Chat Completions only. */
+    @SerialName("model_stamp") val modelStamp: Boolean = false,
     val models: List<ModelEntry> = emptyList(),
     @SerialName("extra_windows") val extraWindows: List<ExtraWindow> = emptyList(),
     @SerialName("window_rules") val windowRules: List<WindowRule> = emptyList(),

@@ -14,6 +14,7 @@ import splice.core.failure.Stall
 import splice.core.failure.StoppedBy
 import splice.core.failure.Tear
 import splice.core.failure.Unreach
+import splice.core.weights.Unproven
 import java.time.Instant
 
 /** One of every leaf, deterministic ones included. A leaf missing here fails every test that walks it. */
@@ -41,6 +42,7 @@ internal val everyLeaf: List<FailureCause> = listOf<FailureCause>(
     FailureCause.Splice.TurnBudgetSpent(budgetMs = 900_000L, beforeFirstAttempt = false),
     FailureCause.Splice.HoldOutlasted(Outlast.MAX_HOLD, FailureCause.Provider.Limited(Lift.Unstated, null), null),
     FailureCause.Splice.CompactionUnfinished,
+    FailureCause.Splice.WeightsUnproven(Unproven.UNKNOWN),
     FailureCause.Splice.Stopped(StoppedBy.CONSOLE),
     FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE),
     FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_START),

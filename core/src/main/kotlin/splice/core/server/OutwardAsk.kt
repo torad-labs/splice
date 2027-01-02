@@ -9,6 +9,7 @@
 package splice.core.server
 
 import splice.core.turn.TurnLifecycleObserver
+import splice.core.weights.StampRule
 import java.net.URI
 import kotlin.time.Duration
 
@@ -17,7 +18,7 @@ import kotlin.time.Duration
  *  answer that is no stream ([whole]; null: it goes back as it is), how often its client is sent a [keepalive]
  *  while a streamed answer is silent (null: never, and the client waits on the server), and how long a streamed
  *  answer may fall silent after its first word before it is ended with an error event ([streamIdleMs]; 0: however
- *  long). */
+ *  long). [stamps] checks which weights answered, where the server's answers say so; null asks nothing of them. */
 public data class OutwardAsk(
     val body: ByteArray,
     val headers: OutwardHeaders,
@@ -26,6 +27,7 @@ public data class OutwardAsk(
     val keepalive: Duration? = null,
     val streamIdleMs: Long = 0L,
     val lifecycle: TurnLifecycleObserver? = null,
+    val stamps: StampRule? = null,
 )
 
 /** What a request to a server that is no head of this machine carries: of the caller's own headers the ones named

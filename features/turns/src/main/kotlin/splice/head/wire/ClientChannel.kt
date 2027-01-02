@@ -65,9 +65,12 @@ internal fun interface Heartbeat {
 }
 
 /** The HTTP status gate in front of a streaming turn's response. [open] answers 200 now, for a turn whose
- *  upstream round is already live, so there is no upstream status left to wait for. */
+ *  upstream round is already live, so there is no upstream status left to wait for. A turn that names its weights
+ *  stays held through that, and answers once they are [proved]. */
 internal interface StatusGate {
     fun open()
+
+    fun proved()
 }
 
 // HEAD-008: 10s left a dead-without-FIN client (and the paid upstream stream + inflight

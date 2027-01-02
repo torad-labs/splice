@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.turn.ErrorType
+import splice.core.weights.Unproven
 import splice.core.wire.HttpStatus
 import java.io.File
 import java.time.Instant
@@ -86,6 +87,7 @@ private fun spliceCauses(): List<FailureCause> = buildList {
     DECLINES.forEach { add(FailureCause.Splice.Declined(it)) }
     BOOLS.forEach { add(FailureCause.Splice.TurnBudgetSpent(budgetMs = 900_000L, beforeFirstAttempt = it)) }
     add(FailureCause.Splice.CompactionUnfinished)
+    Unproven.entries.forEach { add(FailureCause.Splice.WeightsUnproven(it)) }
     StoppedBy.entries.forEach { add(FailureCause.Splice.Stopped(it)) }
     ProtocolFault.entries.forEach { add(FailureCause.Splice.Protocol(it)) }
     BOOLS.forEach { escaped -> BOOLS.forEach { add(FailureCause.Splice.Internal(escaped, permanent = it)) } }
@@ -145,6 +147,7 @@ private object Section11 {
         is FailureCause.Splice.Stopped -> permanent(cause.by !in listOf(StoppedBy.RESTART, StoppedBy.HEAD_STOPPING))
         is FailureCause.Splice.Protocol -> permanent(cause.fault != ProtocolFault.CODE_MODE_START)
         is FailureCause.Splice.HoldOutlasted -> outlasted(cause)
+        is FailureCause.Splice.WeightsUnproven -> Fam.P
         // A failure inside splice the same request earns again is permanent, whatever its words (V4-81's base_url).
         is FailureCause.Splice.Internal -> permanent(cause.permanent)
         is FailureCause.Splice.AtCapacity, is FailureCause.Splice.TurnBudgetSpent,
@@ -230,6 +233,8 @@ private val HTTP_CASES: Map<Int, Pair<String?, String?>> = mapOf(
     HttpStatus.CONTENT_TOO_LARGE to ("http-413" to "http-413"),
     HttpStatus.TOO_MANY_REQUESTS to ("http-429-retry-after-30s" to "http-429-should-retry-false"),
     HttpStatus.SERVICE_UNAVAILABLE to (null to "http-503-should-retry-false"),
+    // Read from the 503 row, which says that the header stops a re-send for any 5xx; a 502 itself was not observed.
+    HttpStatus.BAD_GATEWAY to (null to "http-503-should-retry-false"),
 )
 
 /** The record's case for an answer that is an HTTP status. */

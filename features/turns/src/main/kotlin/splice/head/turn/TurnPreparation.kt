@@ -37,10 +37,12 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CompletableDeferred
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
+import splice.core.failure.RequestFeature
 import splice.core.model.UsageSizing
 import splice.core.perf.PerfKeys
 import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
+import splice.core.weights.ModelPin
 import splice.head.AnthropicBodyParse
 import splice.head.HeadDeps
 import splice.head.OtherAnswer
@@ -165,7 +167,10 @@ internal class TurnPreparation(
             is DecodedRequest.TooLarge -> Materialized.TooLarge(decoded.limit)
             is DecodedRequest.Refused -> Materialized.Done(decoded.preparation)
             is DecodedRequest.Relayed -> Materialized.Done(Preparation.Relayed(decoded.answer))
-            is DecodedRequest.Ready -> Materialized.Done(preparedParsed(call, perf, decoded))
+            is DecodedRequest.Ready -> {
+                val refused = pinRefusal(call)?.let { Preparation.Rejected(it, decoded.asked) }
+                Materialized.Done(refused ?: preparedParsed(call, perf, decoded))
+            }
         }
 
     private fun preparedParsed(
@@ -191,7 +196,9 @@ internal class TurnPreparation(
             )
         }
         // Before anything reads the model: a refusal past here names the model the turn would have gone upstream as.
-        val parsed = guards.fallback(received, named.sessionId, RelayHeaders.of(call).door)
+        // A turn that names its weights never goes on under another model, and is never answered by splice itself.
+        val pinned = RelayHeaders.pin(call) != ModelPin.None
+        val parsed = if (pinned) received else guards.fallback(received, named.sessionId, RelayHeaders.of(call).door)
         val asked = named.copy(model = parsed.typed.model)
         val sessionId = asked.sessionId
         guards.refusalOf(parsed, asked)?.let { return it }
@@ -200,9 +207,21 @@ internal class TurnPreparation(
         val refused = admission.refusal?.cause ?: unknownRefusal(leftOut)
         if (refused != null) return Preparation.Rejected(refused, asked)
         guards.observeMessages(parsed, sessionId)
-        guards.activity(parsed, sessionId, perf)?.let { return it }
+        if (!pinned) guards.activity(parsed, sessionId, perf)?.let { return it }
         val arrival = TurnArrival(sessionId, asked.inbound, shape.surface, leftOut)
         return builder.build(call, parsed, arrival, perf, admission.build)
+    }
+
+    /** Why a turn that names its weights is refused before it is sent: a name that is no digest, servers that do not say
+     *  which weights answer, or a notice that splice would answer with itself. */
+    private fun pinRefusal(call: ApplicationCall): FailureCause.Splice.Declined? {
+        val provable = provider.stampsModel && RelayHeaders.notice(call) == null
+        val what = when (RelayHeaders.pin(call)) {
+            ModelPin.None -> null
+            ModelPin.Malformed -> RequestFeature.WEIGHTS_DIGEST
+            is ModelPin.Pinned -> RequestFeature.NAMED_WEIGHTS.takeUnless { provable }
+        }
+        return what?.let { FailureCause.Splice.Declined(Decline.Untranslatable(it)) }
     }
 
     /** Why a turn that would run without [leftOut] is refused instead: only when the person turned that off. */

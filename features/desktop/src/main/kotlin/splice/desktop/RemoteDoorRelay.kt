@@ -27,6 +27,7 @@ import splice.core.server.OutwardHeaders
 import splice.core.server.OutwardServer
 import splice.core.server.OutwardWay
 import splice.core.topology.SHARE_NODE_TOKEN
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.record.DesktopRecords
 import splice.http.CappedBodies
@@ -48,7 +49,7 @@ public class RemoteDoorRelay(
         val headers = call.request.headers
         val presented = headers[HttpHeaders.Authorization] ?: headers[DOOR_API_KEY_HEADER]?.let { "Bearer $it" }
         if (!caller.presents(presented)) return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, NO_DOOR_KEY)
-        caller.closed()?.let { return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, it) }
+        closed(call)?.let { return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, it) }
         val remote = records.get().remoteDoor ?: return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, NOT_REMOTE)
         if (app.app(headers[APP_MODE_HEADER])) caller.appSeen(headers[CONFIG_REVISION_HEADER])
         val body = if (call.request.httpMethod == HttpMethod.Post) {
@@ -65,6 +66,11 @@ public class RemoteDoorRelay(
         val ask = OutwardAsk(body, OutwardHeaders(carried, own))
         relay.outward(call, ask, OneDoor(OutwardServer(target, "${remote.machine}'s door")))
     }
+
+    /** Why [call] goes nowhere. One that names its weights is no exception: the other machine's splice may be too old to
+     *  check them, and nothing here could tell. */
+    private fun closed(call: ApplicationCall): String? =
+        caller.closed() ?: NO_PIN.takeIf { REQUESTED_MODEL_HEADER in call.request.headers }
 }
 
 /** The one door a relayed request is asked of. */
@@ -79,6 +85,8 @@ private class OneDoor(private val door: OutwardServer) : OutwardWay {
 
 /** Where the relay to another machine's door is answered on the control port. */
 public const val REMOTE_DOOR_PATH: String = "/remote-door"
+
+private const val NO_PIN = "another machine's door cannot be asked for an answer by named weights"
 
 // What the relay says while Claude (Splice) is on this machine's own door.
 private const val NOT_REMOTE = "Claude (Splice) is on this machine's own door, not another machine's; " +

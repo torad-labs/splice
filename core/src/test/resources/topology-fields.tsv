@@ -149,6 +149,7 @@ providers.*.hourly_usd
 providers.*.local	
 providers.*.model_slots	
 providers.*.model_slots.*	
+providers.*.model_stamp	
 providers.*.models	
 providers.*.models[].client_model	
 providers.*.models[].compaction_reserve_tokens	

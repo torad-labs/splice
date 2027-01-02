@@ -179,6 +179,16 @@ class RemoteDoorDaemonTest {
         val unkeyed = client.post(url) { setBody(turn) }
         assertEquals(400, unkeyed.status.value, unkeyed.bodyAsText())
         assertTrue(other.turns.isEmpty(), "nothing reaches the other machine without the key")
+        for (path in listOf("messages", "messages/count_tokens")) {
+            val pinned = client.post("http://127.0.0.1:$controlPort/remote-door/v1/$path") {
+                header("x-api-key", desktopKey)
+                header("X-Torad-Requested-Model-SHA256", "a".repeat(64))
+                setBody(turn)
+            }
+            assertEquals(400, pinned.status.value, pinned.bodyAsText())
+            assertTrue("named weights" in pinned.bodyAsText(), pinned.bodyAsText())
+        }
+        assertTrue(other.turns.isEmpty(), "a call that names its weights never goes to the other machine")
         val bearer = client.post(url) {
             header("Authorization", "Bearer $desktopKey")
             header("x-splice-desktop", "app")

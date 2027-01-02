@@ -14,6 +14,11 @@ import splice.core.server.OutwardAsk
 import splice.core.server.OutwardHeaders
 import splice.core.turn.TurnLifecycleDecision
 import splice.core.util.LogSink
+import splice.core.weights.ModelPin
+import splice.core.weights.ModelStamps
+import splice.core.weights.REQUESTED_MODEL_HEADER
+import splice.core.weights.StampRule
+import splice.core.weights.Unproven
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
 import splice.core.wire.SHOULD_RETRY_HEADER
@@ -61,6 +66,7 @@ internal class OpenAiRoute(
     private val chatPath = listOf(HEAD_API_ROOT, "chat", "completions")
     private val modelsPath = listOf(HEAD_API_ROOT, "models")
     private val notice = OpenAiNotice()
+    private val stamps = ModelStamps()
     private val poolModels = PoolModelListing(voice)
     private val listing = ProviderModelListing(parts, voice)
 
@@ -113,6 +119,10 @@ internal class OpenAiRoute(
         if (admission.refusesAccess(call, asked.key, asked.command)) return
         val denied = admission.refusesNotice(call, asked.key, asked.command)
         if (denied || routing.minimum.refused(call, voice, told)) return
+        // The notice is splice's own text in a completion's place, which no weights gave.
+        if (REQUESTED_MODEL_HEADER in call.request.headers) {
+            return voice.refuse(call, HttpStatus.BAD_GATEWAY, told, Unproven.UNKNOWN.code)
+        }
         val sent = sent(call, asked.endpoint) ?: return
         notice.answer(call, sent, told)
     }
@@ -130,7 +140,26 @@ internal class OpenAiRoute(
         private var parsed: ChatAsk? = null
         private var placement: PoolModelTurn? = null
 
-        override suspend fun prepare(): TurnPreparation? {
+        /** The weights the client named, or null when it named none. */
+        private var pin: String? = null
+
+        override suspend fun prepare(): TurnPreparation? = if (refusesPin()) null else placed()
+
+        /** Reads the weights [call] names; true once it is refused, for a name that is no digest or a provider whose
+         *  answers could not prove it. */
+        private suspend fun refusesPin(): Boolean {
+            val named = stamps.pin(call.request.headers.getAll(REQUESTED_MODEL_HEADER))
+            pin = (named as? ModelPin.Pinned)?.digest
+            val why = when {
+                named == ModelPin.Malformed -> PIN_MALFORMED
+                pin != null && !asked.endpoint.server.stampsModel -> PIN_UNPROVABLE
+                else -> return false
+            }
+            voice.refuse(call, HttpStatus.BAD_REQUEST, why)
+            return true
+        }
+
+        private suspend fun placed(): TurnPreparation? {
             val pool = parts.upstreams.pool(asked.command)?.takeIf { parts.upstreams.observation(it) != null }
                 ?: return ordinaryPreparation
             val chat = readChat() ?: return null
@@ -172,12 +201,13 @@ internal class OpenAiRoute(
             val every = routing.keepalive?.takeIf { observed.stream != null }
             val ask = OutwardAsk(
                 outgoing.body,
-                headers(call, asked),
+                headers(call, asked, pin),
                 outgoing.stream,
                 outgoing.whole,
                 every,
                 routing.streamIdleMs,
                 outgoing.lifecycle,
+                StampRule(pin).takeIf { asked.endpoint.server.stampsModel },
             )
             forward(turn, ask)
         }
@@ -216,11 +246,17 @@ internal class OpenAiRoute(
         }
     }
 
-    private suspend fun headers(call: ApplicationCall, asked: Asked): OutwardHeaders {
+    private suspend fun headers(call: ApplicationCall, asked: Asked, pin: String?): OutwardHeaders {
         val own = withContext(io) { asked.endpoint.server.headers() }
-        return bound.headers(call, asked.endpoint.forwarded, own)
+        val named = pin?.let { mapOf(REQUESTED_MODEL_HEADER to it) }.orEmpty()
+        return bound.headers(call, asked.endpoint.forwarded, own + named)
     }
 }
 
 private const val CHAT_API = "/chat/completions"
 private const val MODELS_API = "/models"
+
+private const val PIN_MALFORMED =
+    "$REQUESTED_MODEL_HEADER must be sent once, as the 64 lowercase hex digits of one SHA-256"
+private const val PIN_UNPROVABLE = "this provider's answers do not say which weights gave them, so it cannot serve a " +
+    "call that names its weights; a provider whose servers stamp their answers sets model_stamp = true"

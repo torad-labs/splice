@@ -22,6 +22,12 @@ public fun interface MalformedLine {
     public operator fun invoke(line: String)
 }
 
+/** Reads the data of each event as the server wrote it, before it is parsed and handed on, the closing `[DONE]` and a
+ *  malformed one included. */
+public fun interface EventPayload {
+    public operator fun invoke(payload: String)
+}
+
 /**
  * Opt-in observer of the FULL decoded body text as it arrives — every character, not only the
  * `data:`-prefixed lines the event flow yields.

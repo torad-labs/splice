@@ -28,6 +28,9 @@ public data class TurnRelay(
      *  itself; a turn a relay hands to a head says it in [ASKED_MODEL_HEADER]. The live route's turn names it
      *  (reply-stream). Null for every turn that came straight to its head. */
     val askedModel: String? = null,
+    /** The digest of the weights the caller needs ([splice.core.weights.REQUESTED_MODEL_HEADER]); null when it named
+     *  none. */
+    val modelPin: String? = null,
 )
 
 /** The Claude Code agent a turn came from: [id] the subagent (x-claude-code-agent-id) and [parent] the agent that

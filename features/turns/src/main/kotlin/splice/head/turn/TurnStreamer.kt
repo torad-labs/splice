@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.core.model.ModelTierSuffix
 import splice.core.perf.PerfKeys
+import splice.core.weights.SERVED_MODEL_HEADER
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.HeadDeps
 import splice.head.compact.CompactionReplay
@@ -179,6 +180,7 @@ internal class TurnStreamer(
         recording,
         live = inputs.live,
         wall = deps.traffic.upstream.retryWall,
+        pinned = inputs.built.meta.route.relay.modelPin != null,
     )
 
     /** The quota windows the client reads. The turn's login is fixed once the provider accepted a request on it
@@ -194,7 +196,9 @@ internal class TurnStreamer(
         running: Deferred<Boolean>,
         drive: TurnDrive,
     ) {
-        when (val choice = pending.decide()) {
+        val choice = pending.decide()
+        if (provider.stampsModel) call.response.header(SERVED_MODEL_HEADER, drive.served.header)
+        when (choice) {
             PendingSse.Decision.Stream -> {
                 applyQuotaHeaders(call, drive)
                 call.respond(

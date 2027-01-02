@@ -72,6 +72,9 @@ public interface ChatServer {
     /** Its API root without a trailing slash, used only when it has no pool. */
     public val base: String
 
+    /** Whether its answers say which weights gave them (`model_stamp`). Only then can a call name its weights. */
+    public val stampsModel: Boolean get() = false
+
     /** What a request to it carries in place of the caller's key: the provider's configured headers and its own key
      *  as it stands now. Blocking: the key may be read from its file. */
     public suspend fun headers(): Map<String, String>

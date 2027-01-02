@@ -29,4 +29,6 @@ public enum class PersistedCause {
     COMPACTION_UNFINISHED,
     DECLINED,
     STOPPED,
+    MODEL_MISMATCH,
+    MODEL_UNKNOWN,
 }

@@ -46,11 +46,14 @@ internal class CompactionReplay(
      *  BEFORE the compaction tail when the preparation recorded one (TurnMeta.compaction):
      *  a project resolved late or an instructions file edited between attempts changes the tail,
      *  never the client's bytes, and the client is retrying THIS compaction (review 2026-09-14).
-     *  A recorded reply carries the first request's usage units; only replay it to a request using the same units. */
-    fun key(meta: TurnMeta, upstreamBody: JsonObject, usage: UsageSizing, policyDigest: String? = null): String? =
-        key(meta.scope.sessionId, upstreamBody, meta.compaction.requestHash)?.let {
+     *  A recorded reply carries the first request's usage units; only replay it to a request using the same units.
+     *  Null, too, for a turn that names its weights: each of its answers has to prove them itself. */
+    fun key(meta: TurnMeta, upstreamBody: JsonObject, usage: UsageSizing, policyDigest: String? = null): String? {
+        if (meta.route.relay.modelPin != null) return null
+        return key(meta.scope.sessionId, upstreamBody, meta.compaction.requestHash)?.let {
             "$it:${usage.contextWindow}:${usage.factor}" + (policyDigest?.let { digest -> ":$digest" } ?: "")
         }
+    }
 
     fun key(sessionId: String?, upstreamBody: JsonObject, bodyHash: String? = null): String? {
         val session = sessionId?.takeIf { it.isNotBlank() } ?: return null

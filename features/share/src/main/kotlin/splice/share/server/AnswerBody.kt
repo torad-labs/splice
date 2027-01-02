@@ -21,6 +21,11 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.Flow
 
+/** Sees each piece of an answer as it is read ahead: true once it needs no more. */
+internal fun interface PieceReader {
+    fun completedBy(piece: ByteArray): Boolean
+}
+
 /** The body of one answer, subscribed to what the JDK client publishes of it (RelayClient). */
 internal class AnswerBody : Flow.Subscriber<List<ByteBuffer>>, AutoCloseable {
     private val subscribed = CompletableDeferred<Unit>()
@@ -37,8 +42,8 @@ internal class AnswerBody : Flow.Subscriber<List<ByteBuffer>>, AutoCloseable {
     @Volatile
     private var closed = false
 
-    // The piece asked for ahead, until it is given.
-    private var ahead: Result<ByteArray?>? = null
+    // What was read ahead, until it is given.
+    private val ahead = ArrayDeque<Result<ByteArray?>>()
 
     override fun onSubscribe(subscription: Flow.Subscription) {
         arriving = subscription
@@ -72,12 +77,22 @@ internal class AnswerBody : Flow.Subscriber<List<ByteBuffer>>, AutoCloseable {
     /** Asks for the first piece now. Back once the answer has started: its first bytes have come, or it has ended or
      *  broken off without any, which the first [next] then says. */
     suspend fun begin() {
-        ahead = arrived()
+        ahead += arrived()
     }
+
+    /** Reads ahead until [enough] has seen what it needs, or the answer ends or breaks off first. All of it is still
+     *  given by [next], in order. */
+    suspend fun readAhead(enough: PieceReader) {
+        for (came in ahead.toList()) if (isEnough(came, enough)) return
+        while (true) if (isEnough(arrived().also(ahead::add), enough)) return
+    }
+
+    private fun isEnough(came: Result<ByteArray?>, enough: PieceReader): Boolean =
+        came.isFailure || came.getOrThrow()?.let(enough::completedBy) ?: true
 
     /** The bytes that came next, null where the answer ended, or what it broke off with. A piece asked for ahead is
      *  given first, at once. */
-    suspend fun next(): Result<ByteArray?> = ahead?.also { ahead = null } ?: arrived()
+    suspend fun next(): Result<ByteArray?> = ahead.removeFirstOrNull() ?: arrived()
 
     /** The whole of the answer from here on, or what it broke off with before its end. */
     suspend fun whole(): Result<ByteArray> {

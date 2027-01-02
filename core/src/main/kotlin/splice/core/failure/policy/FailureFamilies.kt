@@ -43,6 +43,7 @@ internal object FailureFamilies {
         is FailureCause.Splice.NoLogin -> ClientWire.Family.HELD_LOGIN
         is FailureCause.Splice.Declined -> declined(cause.why)
         is FailureCause.Splice.HoldOutlasted -> outlasted(cause)
+        is FailureCause.Splice.WeightsUnproven -> ClientWire.Family.P
         is FailureCause.Splice.Stopped -> again(cause.by.resendable)
         is FailureCause.Splice.Protocol -> again(cause.fault == ProtocolFault.CODE_MODE_START)
         // A failure inside splice that the same request earns again is P, not R: an unparseable base_url throws

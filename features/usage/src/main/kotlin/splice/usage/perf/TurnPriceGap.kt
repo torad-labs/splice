@@ -65,6 +65,8 @@ private object ProviderRefusal {
         PersistedCause.CONNECT_REFUSED, PersistedCause.DECLINED, PersistedCause.STOPPED,
         PersistedCause.HOLD_OUTLASTED, PersistedCause.COMPACTION_UNFINISHED,
         -> false
+        // The model answered, and splice withheld what it said.
+        PersistedCause.MODEL_MISMATCH, PersistedCause.MODEL_UNKNOWN -> false
     }
 }
 

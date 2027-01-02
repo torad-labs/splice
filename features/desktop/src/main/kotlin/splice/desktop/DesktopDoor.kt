@@ -21,6 +21,7 @@ import splice.core.config.UserHome
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
+import splice.core.weights.REQUESTED_MODEL_HEADER
 import splice.core.wire.HttpStatus
 import splice.desktop.catalog.DOOR_MODEL_WAITING
 import splice.desktop.catalog.DesktopLineup
@@ -144,6 +145,8 @@ public class DesktopDoor(
     }
 
     private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String?): Boolean {
+        // A helper's step is splice's own answer, so a turn that names its weights goes on to its provider.
+        if (REQUESTED_MODEL_HEADER in call.request.headers) return false
         if (cli == null || caller !is DesktopCaller) return false
         return helpers?.answer(call, ask, cli) == true
     }

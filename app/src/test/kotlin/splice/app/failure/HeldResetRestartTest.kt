@@ -31,6 +31,10 @@ import java.time.format.DateTimeFormatter
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+// heads removal, gap 6: what these proved of a held turn by restarting a head on its own port, they prove on the
+// gateway's path by restarting the daemon. The runtime that holds the turn is stopped as the daemon stops one, and the
+// next daemon's runtime opens over the same files with nothing kept in memory (ScriptedHead.restart). The row a cut
+// turn leaves, the time it names and the send that is served afterwards are asserted unchanged.
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class HeldResetRestartTest : HoldRouteFixtures() {
     // GOOD TEST: it caught a real mistake (Nov 28 to Dec 28, 2026).
@@ -43,7 +47,7 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
                 openAiErrorBody("upstream_error", "Model temporarily off.", "")
             }
             provider.script(refused, refused, refused, reply { chatAnswer("back") })
-            val head = listeners.chat()
+            val head = chat()
             val leader = launched(ClientRequest(text = "leader"))
             val follower = launched(ClientRequest(text = "follower"))
             val first = head.client.open(leader)
@@ -85,7 +89,7 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
     }
 
     @Test
-    fun `a head restart retains retry timing on disk and a served retry clears it`(@TempDir tmp: Path) = runTest {
+    fun `a daemon restart retains retry timing on disk and a served retry clears it`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, VirtualTime()) {
             val start = Instant.ofEpochMilli(time.wall())
             val advertised = start.plusSeconds(61_000)
@@ -100,7 +104,7 @@ internal class HeldResetRestartTest : HoldRouteFixtures() {
                 },
                 reply { chatAnswer("the retry was served") },
             )
-            val head = listeners.chat()
+            val head = chat()
             val id = "01000000-0000-7000-8000-000000000001"
             val request = ClientRequest(session = id, headers = mapOf("x-splice-client-wall-ms" to "606660000"))
             val stream = head.client.open(request)

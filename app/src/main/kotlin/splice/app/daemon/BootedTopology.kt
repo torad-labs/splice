@@ -7,6 +7,7 @@ import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
 import splice.core.topology.SwitchedOff
 import splice.models.roster.DeclaredHeads
+import splice.modeshost.DeclaredExtensions
 import splice.topology.TopologySnapshot
 import java.nio.file.Path
 
@@ -28,6 +29,9 @@ internal data class BootedTopology(
     val reservedPeerNames: Set<String> = emptySet(),
     val launches: LaunchTopology = LaunchTopology(),
     val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
+    /** The capability tables as booted, and the file they are in: what GET /api/mods lists beside the mods and the
+     *  modes. */
+    val extensions: DeclaredExtensions? = null,
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }

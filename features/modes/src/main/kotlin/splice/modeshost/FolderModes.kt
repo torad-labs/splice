@@ -45,7 +45,13 @@ public class FolderModes(
     @Volatile public var catalog: ModeCatalog = fixed
         private set
 
+    // The archive each mode of [catalog] that this folder added was loaded from, published with it.
+    @Volatile private var sources: Map<String, Path> = emptyMap()
+
     public fun discovered(mode: FoundMode): Boolean = fixed.mode(mode.name) == null
+
+    /** The archive of this folder [mode] was loaded from, or null when the folder did not add it. */
+    public fun source(mode: FoundMode): Path? = sources[mode.name]
 
     public suspend fun watch(log: LogSink, reserved: InstalledModNames, publish: DesktopRosterRefresh) {
         val waiter = ProcessWaiter()
@@ -73,7 +79,7 @@ public class FolderModes(
         val taken = reserved?.names().orEmpty()
         inspected.keys.retainAll(files)
         clashed.keys.retainAll(files)
-        if (active.keys.retainAll(files)) catalog = merge(active.values)
+        if (active.keys.retainAll(files)) publish(merge(active.values))
         for (path in files) {
             Cancellables.runCatchingBestEffort { inspect(path, taken) }.onFailure { reject(path, it) }
         }
@@ -123,6 +129,11 @@ public class FolderModes(
         require(claims.of(next, paths).isEmpty())
         clashed.remove(path)
         active[path] = candidate
+        publish(next)
+    }
+
+    private fun publish(next: ModeCatalog) {
+        sources = active.flatMap { (path, jar) -> jar.catalog.modes.map { it.name to path } }.toMap()
         catalog = next
     }
 

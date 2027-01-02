@@ -39,7 +39,15 @@
       ],
       "runtime": "ts",
       "enabled": true,
-      "state": "running"
+      "state": "running",
+      "id": "mod:reviews",
+      "extension": "mod",
+      "runs": "its own Bun process",
+      "declared": {
+        "where": "installed",
+        "path": "/home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json",
+        "text": "/home/you/.splice/state/mods/installed/reviews/.splice-mod/mod.json (installed copy)"
+      }
     },
     {
       "name": "campaignboard",
@@ -59,7 +67,50 @@
       ],
       "runtime": "ts",
       "enabled": false,
-      "state": "disabled"
+      "state": "disabled",
+      "id": "mod:campaignboard",
+      "extension": "mod",
+      "runs": "its own Bun process",
+      "declared": {
+        "where": "linked",
+        "path": "/home/you/dev/campaignboard/.splice-mod/mod.json",
+        "text": "/home/you/dev/campaignboard/.splice-mod/mod.json (linked)"
+      }
+    },
+    {
+      "name": "gather",
+      "display_name": "Context Gatherer",
+      "summary": "Gathers compact project context from the workspace on a session's first turn (request lifecycle only, no UI or tools).",
+      "kind": "door",
+      "id": "mode:gather",
+      "extension": "mode",
+      "runtime": "builtin",
+      "runs": "part of the Splice daemon, built in",
+      "declared": {
+        "where": "splice.jar",
+        "text": "splice.jar"
+      }
+    },
+    {
+      "name": "ledger",
+      "enabled": true,
+      "heads": [
+        "codex"
+      ],
+      "worker": {
+        "kind": "http",
+        "url": "http://127.0.0.1:8998/apply"
+      },
+      "id": "capability:ledger",
+      "extension": "capability",
+      "runtime": "http",
+      "runs": "an HTTP service Splice calls",
+      "declared": {
+        "where": "splice.toml",
+        "path": "/home/you/.splice/splice.toml",
+        "table": "capabilities.ledger",
+        "text": "[capabilities.ledger] in /home/you/.splice/splice.toml"
+      }
     }
   ]
 }

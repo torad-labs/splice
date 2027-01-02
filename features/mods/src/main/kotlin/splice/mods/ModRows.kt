@@ -11,6 +11,7 @@ import splice.mods.handover.MOD_HANDOVER_DROPPED
 import splice.mods.install.BUN_NOT_FOUND
 import splice.mods.install.InstalledMod
 import splice.mods.install.InstalledMods
+import java.nio.file.Path
 
 internal const val MOD_RUNTIME_STATE_FIELD: String = "state"
 
@@ -35,7 +36,7 @@ public class ModRows(private val mods: InstalledMods) {
                 put("name", mod.name)
                 put("project", it.root.toString())
             }
-            put("runtime", "ts")
+            entry(mod).putInto(this)
             put("enabled", mod.enabled)
             put("linked", mod.linked)
             if (mod.linked) put("linkedPath", mod.root.toString())
@@ -50,6 +51,22 @@ public class ModRows(private val mods: InstalledMods) {
             if (mod.linked) put("linkNotice", "Linked files are not hash-checked.")
             putDiagnostics(this, runtime)
         }
+    }
+
+    /** What the mod shares with every other kind of extension: it runs in its own Bun process, and its manifest is
+     *  the copy `splice mod install` made, the author's folder, or a folder dropped into a mods folder. */
+    private fun entry(mod: InstalledMod): ExtensionEntry {
+        val dropped = mod.generation != null
+        val manifest = (if (dropped) Path.of(mod.source) else mod.root).resolve(MOD_MANIFEST_PATH).toString()
+        val project = mod.project?.root?.toString()
+        val (place, note) = when {
+            project != null -> ExtensionPlace.PROJECT to "project $project"
+            dropped -> ExtensionPlace.MODS_FOLDER to "mods folder"
+            mod.linked -> ExtensionPlace.LINKED to "linked"
+            else -> ExtensionPlace.INSTALLED to "installed copy"
+        }
+        val declared = ExtensionDeclared(place, "$manifest ($note)", manifest, project = project)
+        return ExtensionEntry(ExtensionKind.MOD, mod.name, ExtensionRuntime.TS, declared)
     }
 
     private fun putDiagnostics(out: JsonObjectBuilder, runtime: ModRuntime) = with(out) {

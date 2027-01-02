@@ -13,12 +13,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.control.ModPorts
+import splice.app.control.ModeMountPorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
+import splice.modeshost.ExtensionCatalog
 import splice.mods.ModRequests
 import splice.mods.ModRows
 import splice.mods.command.MOD_CATALOG_PATH
@@ -31,7 +32,7 @@ import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 
 internal class ModsMount(
-    private val ports: ModPorts,
+    private val ports: ModeMountPorts,
     private val guard: ControlGuard,
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {
@@ -77,7 +78,9 @@ internal class ModsMount(
             val mod = mods.find(name) ?: throw ModRefusal("no installed mod named $name", ModRefusal.Kind.MISSING)
             rows.row(mod)
         }
-        answer(call, ModRowNotices.catalog(call, ports.modRunner?.revision, body))
+        val noted = ModRowNotices.catalog(call, ports.modRunner?.revision, body)
+        // One catalog: the whole list goes on with the modes, the served projects' archives and the capabilities.
+        answer(call, if (name == null) ExtensionCatalog(ports.modes, ports.declaredExtensions).all(noted) else noted)
     }
 
     private suspend fun revision(call: ApplicationCall) {

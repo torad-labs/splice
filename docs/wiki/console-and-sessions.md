@@ -651,7 +651,7 @@ the **Restart · N** float counts what waits for a restart.
 | Stalled responses | This week's stalls and the four timeouts on one scale: **First response timeout**, **Stalled stream timeout**, **Request timeout** | `#stalls` |
 | Usage alerts | **Plan usage refresh** (Off or every 1 to 15 minutes), **Alert threshold** (`usageWarnPct`), **When a budget runs out** (**Alert only** or **Block requests**, `budgetDefaultAction`; a [budget](#daily-budgets) that is not in force is named under it), **Sessions stopped by a limit** (**Only list the rest**, **Wake** or **Off**, `sessionWake`), **Send alerts to** (**Command** from `splice.toml`, **Desktop**, **Webhook**) with **Send test** | `#limits` or `#alerts` |
 | MCP servers | **Server instances** (**Shared** or **Per session**), **Connected harnesses** (**Sync all detected**, **Sync**, **Resync**), **User MCP servers** (**Import all**, **Import**), **Stop idle servers after**, and the list of servers that cannot be shared | `#mcp` |
-| Splice Mods | A full-window list of every mode splice carries, with its tools and hooks, a switch for every session and a switch per command; see [The Splice Mods window](#the-splice-mods-window) | `#modes`, `#mods` or `#splice-mods` |
+| Splice Mods | A full-window list of every mode splice carries, with its tools and hooks, a switch for every session and a switch per command, and below them every other extension splice has; see [The Splice Mods window](#the-splice-mods-window) | `#modes`, `#mods` or `#splice-mods` |
 | Claude Code Desktop Policy | Claude Desktop's policy keys, in the groups the daemon gives, each saved when picked, with **Reset** | `#desktop`, `#desktop-policy` or `#claude-code-desktop-policy` |
 | Desktop harnesses | Which program a Claude Desktop session runs on, by model family, with **Reset** | `#harnesses` or `#desktop-harnesses` |
 | Storage | **Show conversations in Sessions** (`transcriptView`), **Retention** (**Usage history**, **Conversation backups**, **Full prompts**, **Activity history**, **Agent messages**, **Code mode journal**, **Compaction summaries**, **Request timings**), **Max saved prompt size** | `#storage` or `#data` |
@@ -698,6 +698,21 @@ moments. The window lists the mods in two groups, each sorted by display name:
 - **Splice Mods**, "Active capabilities Splice adds to sessions", with **N of M on**.
 - **Starter Templates**, "Developer scaffolding and copyable examples · skipped by Enable all": the `template` and
   `templateapp` modes ([modes-and-extensions.md](modes-and-extensions.md#starter-templates)).
+
+Below them the window lists the other extensions of the one catalog, `GET /api/mods`, in up to three more groups. It
+switches none of them; each card says how it is switched:
+
+- **Project Mods**: the JAR archives of the projects splice serves now, with **N of M on**.
+- **TypeScript Mods**: the mods `splice mod` installed or a mods folder holds, with **N of M enabled** and a state
+  of **Running**, **Disabled**, **Failed** or the mod's own (`Starting`, `Restarting`, `Stuck`).
+- **Capabilities**: the `[capabilities.<name>]` tables of `splice.toml`, **On** for the providers in `heads` or
+  **Off**.
+
+Every card, a mode's included, has a badge for how it runs (**Built in**, **JAR**, **Bun process**, **HTTP worker**
+or **MCP tool**) and, once open, **Runs as** and **Declared in** in splice's own words. With other extensions listed,
+the header reads **N of M Splice Mods on** and ends with **N other extensions**, and the caption of the part on
+Settings becomes **Tools & hooks · N templates · N other extensions**; its figure still counts the modes alone. On a splice that
+does not list them, the window is as it was.
 
 A mod's display name comes from splice (`display_name` in `GET /api/modes`, with `is_template` marking a template):
 

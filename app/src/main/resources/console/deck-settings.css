@@ -240,7 +240,7 @@
 .mods-empty { padding: var(--sp-6) 0; text-align: center; }
 
 .mods-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); min-width: 0; }
-.mods-sec.is-templates { padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
+.mods-sec.is-templates, .mods-sec.is-others { padding-top: var(--sp-5); border-top: var(--hair) solid var(--hairline); }
 .mods-sec-hd { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4); }
 .mods-sec-sub { margin: var(--sp-1) 0 0; font-size: var(--fs-small); color: var(--ink-quiet); }
 .mods-count { color: var(--ink-quiet); white-space: nowrap; }
@@ -289,6 +289,13 @@
 .mod-summary { margin: 0; color: var(--ink); line-height: var(--lh); }
 .mod-meta { line-height: var(--lh); }
 .mod-callout { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-inner); background: var(--mods-badge-bg-warn); color: var(--vermilion-text); font-size: var(--fs-small); }
+/* what a catalog entry says of itself: how it runs and where it is declared. A path wraps anywhere; it is never cut. */
+.mod-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-small); line-height: var(--lh); }
+.mod-facts dt { color: var(--ink-faint); white-space: nowrap; }
+.mod-facts dd { margin: 0; color: var(--ink-quiet); overflow-wrap: anywhere; min-width: 0; }
+.mod-facts dd.mono { font-family: var(--font-data); }
+.mod-switch-words { color: var(--ink-quiet); line-height: var(--lh); overflow-wrap: anywhere; }
+.mod-switch-cmd { display: block; margin-top: var(--sp-1); font-family: var(--font-data); color: var(--ink); overflow-wrap: anywhere; }
 
 .mod-detail-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
 .mod-tools, .mod-hooks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }

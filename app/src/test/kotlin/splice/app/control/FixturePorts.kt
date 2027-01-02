@@ -61,6 +61,7 @@ internal class FixturePorts : ConsolePorts {
     override var desktop: splice.app.desktop.DaemonDesktop? = null
     override var gatewayBooks: GatewayBooksSource? = null
     override var modes: splice.modeshost.DaemonModes? = null
+    override var declaredExtensions: splice.modeshost.DeclaredExtensions? = null
     override var quotaReadFailures: QuotaReadFailureSource? = null
     override var sessionFallbacks: SessionFallbackStore? = null
     override var budgets: BudgetStore? = null

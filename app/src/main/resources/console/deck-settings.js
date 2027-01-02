@@ -126,9 +126,12 @@
     const mdReal = md ? md.filter(x => !S.isTemplateMode(x)) : null;
     const mdTpl = md ? md.filter(x => S.isTemplateMode(x)) : null;
     const mdOn = mdReal ? mdReal.filter(x => S.isModeOn(x)).length : null;
+    // the figure counts the mods this page switches; the catalog's other kinds are named beside it, never added to it
+    const mdOther = S.otherExtensions().length;
     const mdCap = !md ? 'Not read'
-      : mdTpl.length ? `Tools & hooks Splice adds · ${Deck.count(mdTpl.length, 'template')}`
-        : 'Tools & hooks Splice adds to a session';
+      : mdOther ? ['Tools & hooks', mdTpl.length ? Deck.count(mdTpl.length, 'template') : '', Deck.count(mdOther, 'other extension')].filter(Boolean).join(' · ')
+        : mdTpl.length ? `Tools & hooks Splice adds · ${Deck.count(mdTpl.length, 'template')}`
+          : 'Tools & hooks Splice adds to a session';
     fill($('[data-part="modes"]'), { part: 'modes', name: NAME.modes, fig: md ? String(mdOn) : '—', unit: md ? `of ${mdReal.length} on` : '', cap: mdCap });
     const dp = DP.summary();
     fill($('[data-part="desktop"]'), { part: 'desktop', name: NAME.desktop, fig: dp.fig, unit: dp.unit, cap: dp.cap, wait: dp.waiting, dot: dp.changed });
@@ -229,7 +232,7 @@
     if (!part) return '';
     if (part === 'desktop') return JSON.stringify({ data: DP.data, status: DP.status });
     if (part === 'harnesses') return JSON.stringify({ data: DH.data, status: DH.status });
-    if (part === 'modes') return JSON.stringify({ modes: S.modes, providers: SP.providers.map(p => [p.key, p.name]), error: modsMasterError });
+    if (part === 'modes') return JSON.stringify({ modes: S.modes, others: S.otherExtensions().map(extDigest), about: (S.modes || []).map(m => extDigest(S.catalogEntry(m))), providers: SP.providers.map(p => [p.key, p.name]), error: modsMasterError });
     return JSON.stringify({
       part, gate: gate || null, configRead: S.configRead,
       knobs: S.knobs, commands: S.commands, week: S.week, mcp: S.mcp, data: S.data,
@@ -358,12 +361,123 @@
       wrap.append(h('span', 'mod-badge', m.kind));
     }
     if (m.external) wrap.append(h('span', 'mod-badge is-external', 'External'));
+    const ext = m.runtime ? m : S.catalogEntry(m);
+    if (ext && RUNTIME_BADGE[ext.runtime]) wrap.append(h('span', 'mod-badge is-subtle', RUNTIME_BADGE[ext.runtime]));
     if (isTemplate) wrap.append(h('span', 'mod-badge is-template', 'Starter Template'));
     if (tools.length) wrap.append(h('span', 'mod-badge is-subtle', Deck.count(tools.length, 'tool')));
     if (hooks.length) wrap.append(h('span', 'mod-badge is-subtle', Deck.count(hooks.length, 'hook')));
     hooks.forEach(hk => wrap.append(h('span', 'mod-badge is-hook', hk.moment)));
     return wrap;
   }
+  /* One catalog (GET /api/mods, Jan 2, 2027): every extension Splice has is on this one page. The modes keep their
+     cards and switches; a TypeScript mod, a project's archive and a capability each get a card that says what it is,
+     how it runs, where it is declared and how it is switched. Nothing here is switched from this page. */
+  const RUNTIME_BADGE = { ts: 'Bun process', builtin: 'Built in', jar: 'JAR', http: 'HTTP worker', mcp: 'MCP tool' };
+  const EXT_SECTIONS = [
+    { id: 'project-mods', title: 'Project Mods', sub: "JAR archives in a trusted project's mods folder · offered to that project's sessions only",
+      has: e => e.extension === 'mode', on: e => S.isModeOn(e), word: 'on' },
+    { id: 'typescript', title: 'TypeScript Mods', sub: 'Folders with a manifest, each in its own Bun process · added with splice mod install or dropped into a mods folder',
+      has: e => e.extension === 'mod', on: e => !!e.enabled, word: 'enabled' },
+    { id: 'capabilities', title: 'Capabilities', sub: 'Workers splice.toml declares · called by a rule around a turn, or offered to the model as a tool',
+      has: e => e.extension === 'capability', on: e => !!e.enabled, word: 'on' },
+  ];
+  const extName = e => (e.extension === 'mode' ? S.modeDisplayName(e) : e.name);
+  /** what of a catalog entry this page shows: the glass is drawn again only when one of these changes */
+  const extDigest = e => e && [e.id, e.runtime, e.runs, e.declared && e.declared.text, e.enabled, e.state, e.why, e.lastError, e.version, e.heads, e.on, e.callers];
+  const extMatches = (e, q) => {
+    if (!q) return true;
+    const hay = [extName(e), e.name, e.description, e.summary, e.extension, e.kind, e.runs, RUNTIME_BADGE[e.runtime], e.declared && e.declared.text, e.project,
+      ...(e.tools || []).flatMap(t => (typeof t === 'string' ? [t] : [t.name, t.offered_as, t.description])),
+      ...(e.hooks || []).map(hk => hk.moment)].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  };
+  /** status lamp, word and CSS modifier for a card this page does not switch */
+  function extStatus(e) {
+    const on = { state: 'ready', color: 'var(--verdigris)', cls: 'is-on' }, off = { state: 'idle', color: 'var(--ink-faint)', cls: 'is-off' };
+    if (e.extension === 'mode') return modStatus(e, S.modeBlockedReason(e));
+    if (e.extension === 'capability') return e.enabled ? { ...on, word: 'On' } : { ...off, word: 'Off' };
+    if (e.failed) return { state: 'limit', color: 'var(--vermilion)', word: 'Failed', cls: 'is-blocked' };
+    if (!e.enabled) return { ...off, word: 'Disabled' };
+    if (e.state === 'running') return { ...on, word: 'Running' };
+    return { state: 'next', color: 'var(--ormolu)', word: e.state ? e.state[0].toUpperCase() + e.state.slice(1) : 'Enabled', cls: 'is-partial' };
+  }
+  function extBadges(e) {
+    if (e.extension === 'mode') { const wrap = modBadges(e, false); wrap.append(h('span', 'mod-badge is-external', 'Project')); return wrap; }
+    const wrap = h('div', 'mod-badges');
+    wrap.append(h('span', 'mod-badge', e.extension === 'mod' ? 'TypeScript Mod' : 'Capability'));
+    if (RUNTIME_BADGE[e.runtime]) wrap.append(h('span', 'mod-badge is-subtle', RUNTIME_BADGE[e.runtime]));
+    if (e.project) wrap.append(h('span', 'mod-badge is-external', 'Project'));
+    if (e.linked) wrap.append(h('span', 'mod-badge is-subtle', 'Linked'));
+    if (e.version) wrap.append(h('span', 'mod-badge is-subtle', e.version));
+    const tools = Array.isArray(e.tools) ? e.tools.length : e.tool ? 1 : 0;
+    if (tools) wrap.append(h('span', 'mod-badge is-subtle', Deck.count(tools, 'tool')));
+    return wrap;
+  }
+  /** a capability's worker in words: what it is and where */
+  const workerWords = w => (!w ? '' : w.kind === 'http' ? w.url : w.kind === 'mcp' ? `${w.server} · ${w.tool}` : w.name || w.kind);
+  const extSummary = e => (e.extension === 'mode' ? e.summary : e.extension === 'mod' ? e.description
+    : [e.call === 'rule' ? 'Called by its rule' : e.call === 'agent' ? 'Offered to the model as a tool' : 'Called by its rule and offered to the model', workerWords(e.worker)].filter(Boolean).join(' · ')) || extName(e);
+  /** the two facts every entry of the catalog says of itself, in the daemon's own words */
+  function aboutFacts(e) {
+    if (!e || (!e.runs && !(e.declared && e.declared.text))) return null;
+    const dl = h('dl', 'mod-facts');
+    if (e.runs) dl.append(h('dt', '', 'Runs as'), h('dd', '', e.runs));
+    if (e.declared && e.declared.text) dl.append(h('dt', '', 'Declared in'), h('dd', 'mono', e.declared.text));
+    return dl;
+  }
+  /** how a card this page does not switch is switched, and by whom */
+  function extSwitchWords(e) {
+    if (e.extension === 'capability') return { words: `Switched in splice.toml: heads in [${(e.declared && e.declared.table) || 'capabilities.' + e.name}] names the providers it is on for.` };
+    if (e.extension === 'mode') return { words: `Offered to sessions of ${e.project} only, while Claude Code trusts that folder.` };
+    const where = e.declared && e.declared.where;
+    if (where === 'project') return { words: `Served to sessions of ${e.project} only, while its folder is there and Claude Code trusts the project.` };
+    if (where === 'mods-folder') return { words: 'Runs while its folder is in the mods folder. Move the folder out to stop it.' };
+    return { words: 'Switched in a terminal:', command: `splice mod ${e.enabled ? 'disable' : 'enable'} ${e.name}` };
+  }
+  /** one collapsible card for a catalog entry this page does not switch */
+  function extCard(e, onToggle) {
+    const st = extStatus(e), name = extName(e), blocked = e.extension === 'mod' && e.failed ? (e.why || 'It is not running') : null;
+    const { card, toggle, body } = cardShell({ key: e.id, name, st, badges: extBadges(e), preview: blocked || extSummary(e), blocked, onToggle });
+    card.dataset.extCard = e.id;
+    toggle.dataset.extToggle = e.id;
+    const info = h('div', 'mod-info');
+    info.append(h('p', 'mod-summary', extSummary(e)));
+    if (blocked) info.append(h('div', 'mod-callout', blocked));
+    const facts = aboutFacts(e) || h('dl', 'mod-facts');
+    const fact = (k, v) => { if (v != null && v !== '') facts.append(h('dt', '', k), h('dd', 'mono', String(v))); };
+    if (e.extension === 'capability') {
+      fact('On for', (e.heads || []).join(', ') || 'No provider');
+      fact('Worker', [e.worker && e.worker.kind, workerWords(e.worker)].filter(Boolean).join(' · '));
+      fact('Tool', e.tool);
+      fact('Result', [e.place, e.may].filter(Boolean).join(' · '));
+      fact('Time limit', e.timeout_s == null ? null : e.timeout_s + ' s');
+      fact('On failure', e.on_failure);
+    } else if (e.extension === 'mod') {
+      fact('Why', e.failed ? null : e.why);
+      fact('Tools', (e.tools || []).join(', '));
+      fact('Pages', (e.pages || []).map(p => p.title || p.name).join(', '));
+      fact('Commands', (e.commands || []).map(c => '/' + c.name).join(', '));
+      fact('Last error', e.lastError);
+    } else {
+      fact('Tools', (e.tools || []).map(t => t.offered_as || t.name).join(', '));
+      fact('Hooks', (e.hooks || []).map(hk => hk.moment).join(', '));
+    }
+    if (facts.childElementCount) info.append(facts);
+    const controls = h('div', 'mod-controls');
+    const how = extSwitchWords(e), said = h('div', 'small mod-switch-words', how.words);
+    if (how.command) said.append(h('code', 'mod-switch-cmd', how.command));
+    controls.append(h('div', 'eyebrow', 'Switch'), said);
+    body.append(info, controls);
+    return card;
+  }
+  /** the other kinds after applying modsQuery, by section */
+  function visibleExtensions() {
+    const q = modsQuery.trim().toLowerCase();
+    const list = S.otherExtensions();
+    return EXT_SECTIONS.map(sec => ({ sec, all: list.filter(sec.has), shown: list.filter(e => sec.has(e) && extMatches(e, q)) })).filter(x => x.all.length);
+  }
+  /** every card the modal shows now, by the key its fold is kept under */
+  const shownKeys = () => { const { real, templates } = visibleMods(); return [...real, ...templates].map(m => m.name).concat(visibleExtensions().flatMap(x => x.shown.map(e => e.id))); };
   /** whether the mod [m], as splice holds it now, is on in every session: true, false, or null when only in some */
   const inEverySession = m => {
     const now = (S.modes || []).find(x => x.name === m.name) || m;
@@ -428,62 +542,71 @@
     wrap.append(c);
     return wrap;
   }
-  /** one collapsible card for a single Splice Mod */
-  function modCard(m, isTemplate, onToggle) {
-    const displayName = S.modeDisplayName(m);
-    const blocked = S.modeBlockedReason(m);
-    const stInfo = modStatus(m, blocked);
-    const isOpen = modsExpanded.has(m.name);
-    const card = h('article', 'mod-card' + (isOpen ? ' is-expanded' : '') + (blocked ? ' is-blocked' : '') + (isTemplate ? ' is-template' : ''));
-    card.dataset.modCard = m.name;
-
+  /** a card's header and its folding body, as every card of the modal has them: lamp, name, badges, a one-line preview,
+   *  the state word and the chevron. [key] is what its fold is kept under; [quick] sits before the state word. */
+  function cardShell({ key, name, st, badges, preview, blocked, cls = '', quick, onToggle }) {
+    const isOpen = modsExpanded.has(key);
+    const card = h('article', 'mod-card' + (isOpen ? ' is-expanded' : '') + (blocked ? ' is-blocked' : '') + cls);
     const hd = h('div', 'mod-card-hd');
     const toggle = h('button', 'mod-toggle');
     toggle.type = 'button';
-    toggle.dataset.modToggle = m.name;
     toggle.setAttribute('aria-expanded', String(isOpen));
     const id = h('div', 'mod-card-id');
     const titleRow = h('div', 'mod-title-row');
-    titleRow.append(Deck.lamp(stInfo.state, stInfo.color), h('h3', 'mod-name', displayName));
-    id.append(titleRow, modBadges(m, isTemplate));
-    const previewText = blocked || m.summary || displayName;
-    const preview = h('div', 'mod-preview' + (blocked ? ' is-blocked' : ''), previewText);
-    toggle.append(id, preview);
+    titleRow.append(Deck.lamp(st.state, st.color), h('h3', 'mod-name', name));
+    id.append(titleRow, badges);
+    toggle.append(id, h('div', 'mod-preview' + (blocked ? ' is-blocked' : ''), preview));
 
     const hdRight = h('div', 'mod-hd-right');
-    const pill = h('span', 'mod-state ' + stInfo.cls, stInfo.word);
+    const pill = h('span', 'mod-state ' + st.cls, st.word);
     const chev = h('button', 'mod-chev');
     chev.type = 'button';
-    chev.setAttribute('aria-label', isOpen ? `Collapse ${displayName}` : `Expand ${displayName}`);
+    chev.setAttribute('aria-label', isOpen ? `Collapse ${name}` : `Expand ${name}`);
     chev.setAttribute('aria-expanded', String(isOpen));
     chev.innerHTML = MOD_CHEV;
 
     const body = h('div', 'mod-card-body');
     body.hidden = !isOpen;
     const flip = () => {
-      const next = !modsExpanded.has(m.name);
-      if (next) modsExpanded.add(m.name); else modsExpanded.delete(m.name);
+      const next = !modsExpanded.has(key);
+      if (next) modsExpanded.add(key); else modsExpanded.delete(key);
       card.classList.toggle('is-expanded', next);
       body.hidden = !next;
       toggle.setAttribute('aria-expanded', String(next));
       chev.setAttribute('aria-expanded', String(next));
-      chev.setAttribute('aria-label', next ? `Collapse ${displayName}` : `Expand ${displayName}`);
+      chev.setAttribute('aria-label', next ? `Collapse ${name}` : `Expand ${name}`);
       if (onToggle) onToggle();
     };
     toggle.addEventListener('click', flip);
     chev.addEventListener('click', flip);
 
-    hdRight.append(modQuickToggle(m, displayName, blocked), pill, chev);
+    if (quick) hdRight.append(quick);
+    hdRight.append(pill, chev);
     hd.append(toggle, hdRight);
-    card.append(hd);
+    card.append(hd, body);
+    return { card, toggle, body };
+  }
+  /** one collapsible card for a single Splice Mod */
+  function modCard(m, isTemplate, onToggle) {
+    const displayName = S.modeDisplayName(m);
+    const blocked = S.modeBlockedReason(m);
+    const stInfo = modStatus(m, blocked);
+    const { card, toggle, body } = cardShell({
+      key: m.name, name: displayName, st: stInfo, badges: modBadges(m, isTemplate), preview: blocked || m.summary || displayName, blocked,
+      cls: isTemplate ? ' is-template' : '', quick: modQuickToggle(m, displayName, blocked), onToggle,
+    });
+    card.dataset.modCard = m.name;
+    toggle.dataset.modToggle = m.name;
     // the switch is saved; the Claude Desktop folders named here still hold the list from before it
-    if (m.not_published?.length) card.append(h('div', 'mod-callout', `Saved, but Claude Desktop was not updated: ${m.not_published.join('; ')}`));
+    if (m.not_published?.length) body.before(h('div', 'mod-callout', `Saved, but Claude Desktop was not updated: ${m.not_published.join('; ')}`));
 
     const info = h('div', 'mod-info');
     info.append(h('p', 'mod-summary', m.summary || displayName));
     const metaParts = [MODE_KIND[m.kind] || m.kind, ...(m.callers_off || []).map(c => MODE_LEFT_OUT[c])].filter(Boolean);
     if (metaParts.length) info.append(h('div', 'mod-meta faint small', metaParts.join(' · ')));
     if (blocked) info.append(h('div', 'mod-callout', blocked));
+    const facts = aboutFacts(S.catalogEntry(m));
+    if (facts) info.append(facts);
 
     const tools = m.tools || [], hooks = m.hooks || [];
     if (tools.length) {
@@ -548,7 +671,6 @@
     }
 
     body.append(info, controls);
-    card.append(body);
     return card;
   }
   /** visible mods after applying modsQuery */
@@ -567,13 +689,14 @@
     const blocked = SP.off.filter(p => /^(mods|modes)\./.test(p.part));
     bodyEl.append(...blocked.map(SP.offRow));
     const list = S.modes;
-    if (!list) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
-    if (!list.length) {
+    const others = visibleExtensions();
+    if (!list && !others.length) { bodyEl.append(h('div', 'mods-empty faint', 'Not read')); return; }
+    if (!(list || []).length && !others.length) {
       if (!blocked.length) bodyEl.append(h('div', 'mods-empty faint', 'This Splice carries no mods'));
       return;
     }
     const { real, templates } = visibleMods();
-    if (!real.length && !templates.length) {
+    if (!real.length && !templates.length && !others.some(x => x.shown.length)) {
       bodyEl.append(h('div', 'mods-empty faint', `No Splice Mods match "${modsQuery.trim()}"`));
       if (syncExpandBtn) syncExpandBtn();
       return;
@@ -603,6 +726,20 @@
       sec.append(grid);
       bodyEl.append(sec);
     }
+    // one catalog: the kinds this page does not switch, each in a section of its own
+    for (const { sec: kind, all, shown } of others) {
+      if (!shown.length) continue;
+      const sec = h('section', 'mods-sec is-others'); sec.dataset.section = kind.id;
+      const shd = h('div', 'mods-sec-hd');
+      const left = h('div');
+      left.append(h('div', 'eyebrow', kind.title), h('p', 'mods-sec-sub', kind.sub));
+      shd.append(left, h('span', 'mods-count mono small', `${all.filter(kind.on).length} of ${all.length} ${kind.word}`));
+      sec.append(shd);
+      const grid = h('div', 'mods-list');
+      shown.forEach(e => grid.append(extCard(e, syncExpandBtn)));
+      sec.append(grid);
+      bodyEl.append(sec);
+    }
     if (syncExpandBtn) syncExpandBtn();
   }
   /** render the full Splice Mods modal: sticky header, Enable-all master bar, and collapsible mod cards */
@@ -617,9 +754,12 @@
     const hd = h('header', 'mods-hd');
     const hdLeft = h('div', 'mods-hd-l');
     const title = h('h2', '', NAME.modes); title.id = 'modsModalTitle';
-    const subText = !list ? 'Not read'
-      : !list.length ? 'No mods loaded'
-        : `${realOn} of ${real.length} on` + (templates.length ? ` · ${Deck.count(templates.length, 'starter template')}` : '');
+    // with other kinds listed, the figure says what it counts: the mods this window switches
+    const others = S.otherExtensions().length;
+    const subText = !list && !others ? 'Not read'
+      : !(list || []).length && !others ? 'No mods loaded'
+        : [(list || []).length ? `${realOn} of ${real.length} ${others ? NAME.modes + ' ' : ''}on` : '',
+          templates.length ? Deck.count(templates.length, 'starter template') : '', others ? Deck.count(others, 'other extension') : ''].filter(Boolean).join(' · ');
     hdLeft.append(title, h('div', 'mods-hd-sub faint small mono', subText));
 
     const hdRight = h('div', 'mods-hd-r');
@@ -627,13 +767,12 @@
     let expandBtn = null;
     const syncExpandBtn = () => {
       if (!expandBtn) return;
-      const { real: r, templates: t } = visibleMods();
-      const shown = [...r, ...t];
-      const allOpen = shown.length > 0 && shown.every(m => modsExpanded.has(m.name));
+      const shown = shownKeys();
+      const allOpen = shown.length > 0 && shown.every(k => modsExpanded.has(k));
       expandBtn.textContent = allOpen ? 'Collapse all' : 'Expand all';
       expandBtn.disabled = !shown.length;
     };
-    if (list && list.length) {
+    if ((list && list.length) || others) {
       const search = h('input', 'lr-in mods-search');
       search.type = 'search';
       search.placeholder = 'Filter mods, tools, or hooks';
@@ -644,10 +783,9 @@
       expandBtn = h('button', 'btn quiet press mods-expand-all', 'Expand all');
       expandBtn.type = 'button';
       expandBtn.addEventListener('click', () => {
-        const { real: r, templates: t } = visibleMods();
-        const shown = [...r, ...t];
-        const allOpen = shown.length > 0 && shown.every(m => modsExpanded.has(m.name));
-        shown.forEach(m => { if (allOpen) modsExpanded.delete(m.name); else modsExpanded.add(m.name); });
+        const shown = shownKeys();
+        const allOpen = shown.length > 0 && shown.every(k => modsExpanded.has(k));
+        shown.forEach(k => { if (allOpen) modsExpanded.delete(k); else modsExpanded.add(k); });
         paintModsBody(bodyEl, syncExpandBtn);
       });
       hdRight.append(search, expandBtn);

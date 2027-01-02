@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **One list of every extension.** `GET /api/mods`, `splice mod list` and the console's Splice Mods window list
+  TypeScript mods, modes, a served project's archives and the capabilities of splice.toml together. Each entry says
+  how it runs and where it is declared. Nothing is renamed, and `GET /api/modes` answers as before.
 - **A call can name the exact weights it needs.** On a provider with `model_stamp = true`, an answer that does not prove
   the digest in `X-Torad-Requested-Model-SHA256` is withheld as `model_mismatch` or `model_unknown`. Off by default.
 - **The gateway answers OpenAI Responses clients.** `POST /gateway/v1/responses` sends a Responses request to the

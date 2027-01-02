@@ -360,7 +360,7 @@ const MOVED: { readonly sees: readonly Claim[]; readonly works: readonly Claim[]
     c("sessions-kept-bytes", "Every transcript is byte for byte what it was"),
     c("sessions-resume", "A session from before the upgrade resumes and is answered"),
     c("nothing-old-left", "No old table, no head command on PATH, no listener but loopback and the gateway's"),
-    c("plan-and-report", "`splice upgrade --check --json` gave the plan, and `splice upgrade --report --json` lists exactly those changes"),
+    c("plan-and-report", "The new release's installer, run with `--check --json`, gave the plan and changed nothing, and `splice upgrade --report --json` lists exactly those changes"),
     c("rerun-no-change", "Running the upgrade again changes nothing"),
     c("rollback-exact", "`splice upgrade --rollback` puts the config back byte for byte, and the old version starts and answers a turn"),
     c("nothing-sent", "No provider was sent a turn by the install, the upgrade or the rollback: only by the person"),

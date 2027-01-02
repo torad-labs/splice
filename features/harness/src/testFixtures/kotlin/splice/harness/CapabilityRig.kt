@@ -56,8 +56,8 @@ import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
 import splice.harness.workers.GathererHeads
+import splice.head.GatewayHead
 import splice.head.HeadDeps
-import splice.head.HeadServer
 import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
 import splice.head.port.TurnHarness
@@ -165,7 +165,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
     }
 
     /** Each head the rig started, and the folder it writes in. */
-    private val heads = LinkedHashMap<HeadServer, Path>()
+    private val heads = LinkedHashMap<GatewayHead, Path>()
     private val client = HttpClient(CIO) { defaultRequest { bearerAuth("test-inference-token") } }
 
     public val workerUrl: String get() = "http://127.0.0.1:${worker.address.port}/work"
@@ -196,7 +196,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
         folder: Path? = null,
         workers: RigWorkers = RigWorkers(),
         dialect: (ProviderTuning) -> Provider = { PassthroughProvider(it, PassthroughQuirks(providerTag = HEAD)) },
-    ): HeadServer = runBlocking {
+    ): GatewayHead = runBlocking {
         val dir = Files.createDirectories(tmp.resolve("head-${heads.size}"))
         val harness = HarnessInputs(
             capabilities,
@@ -219,9 +219,8 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
                 reports = HeadDeps.HeadReports(served = workers.served),
             ),
         )
-        val server = HeadServer(
+        val server = GatewayHead(
             provider = dialect(tuning()),
-            listenPort = 0,
             deps = deps.copy(quotaBundle = deps.quotaBundle.copy(budget = workers.budget)),
         )
         server.start()
@@ -237,7 +236,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
         )
 
     /** The perf rows [head] wrote, oldest first. */
-    public fun perfRows(head: HeadServer): List<JsonObject> {
+    public fun perfRows(head: GatewayHead): List<JsonObject> {
         val file = heads.getValue(head).resolve("perf.jsonl")
         if (!Files.exists(file)) return emptyList()
         return Files.readAllLines(file).filter(String::isNotBlank).map { Json.parseToJsonElement(it).jsonObject }
@@ -245,11 +244,11 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
 
     /** Sends [turn] to [head], with [headers] of the caller's own beside Claude Code's, and answers what the client's
      *  stream carried. */
-    public suspend fun send(head: HeadServer, turn: Turn, headers: Map<String, String> = emptyMap()): String =
+    public suspend fun send(head: GatewayHead, turn: Turn, headers: Map<String, String> = emptyMap()): String =
         response(head, turn, headers).bodyAsText()
 
     public suspend fun response(
-        head: HeadServer,
+        head: GatewayHead,
         turn: Turn,
         headers: Map<String, String> = emptyMap(),
     ): HttpResponse =
@@ -263,7 +262,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
         }
 
     /** What [head] answers a `count_tokens` of [turn], asked the way Claude Code asks before it sends one. */
-    public suspend fun counted(head: HeadServer, turn: Turn): Long {
+    public suspend fun counted(head: GatewayHead, turn: Turn): Long {
         val answer = client.post("http://127.0.0.1:${head.port}/v1/messages/count_tokens") {
             header("Content-Type", "application/json")
             header("User-Agent", turn.userAgent)

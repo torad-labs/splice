@@ -38,7 +38,7 @@ import splice.harness.hook.HookRun
 import splice.harness.hook.HookSpec
 import splice.harness.hook.HookWorker
 import splice.harness.hook.ModeHookPort
-import splice.head.HeadServer
+import splice.head.GatewayHead
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -73,10 +73,10 @@ class StopAfterAnsweredCallTest(@param:TempDir private val tmp: Path) {
     private fun workers(hooks: List<HookSpec>, served: ServedTurnBoard = ServedTurnBoard()) =
         RigWorkers(hooks = ModeHookPort { hooks }, tools = LookUp, served = served)
 
-    private fun messagesHead(vararg hooks: HookSpec): HeadServer =
+    private fun messagesHead(vararg hooks: HookSpec): GatewayHead =
         rig.head(emptyList(), workers = workers(hooks.toList()))
 
-    private fun chatHead(vararg hooks: HookSpec): HeadServer =
+    private fun chatHead(vararg hooks: HookSpec): GatewayHead =
         rig.head(emptyList(), workers = workers(hooks.toList())) { tuning ->
             OpenAiChatProvider(tuning, ChatQuirks(providerTag = HEAD))
         }
@@ -86,7 +86,7 @@ class StopAfterAnsweredCallTest(@param:TempDir private val tmp: Path) {
         rig.messages = { rounds[minOf(rig.provider.size, rounds.size) - 1] }
     }
 
-    private suspend fun ask(head: HeadServer, headers: Map<String, String> = emptyMap()): String =
+    private suspend fun ask(head: GatewayHead, headers: Map<String, String> = emptyMap()): String =
         rig.send(head, Turn("s1", opening("Look it up")), headers)
 
     /** What [moment]'s hook was told the answer's blocks are: each one's text, or the name of the tool it calls. */

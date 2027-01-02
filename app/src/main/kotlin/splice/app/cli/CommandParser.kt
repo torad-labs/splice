@@ -314,6 +314,10 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         splice.setup.claude.CLAUDE_USAGE,
         CommandFactory { a -> Command.Claude(a.drop(1)) },
     ),
+    "harness" to CommandRegistration(
+        splice.setup.harness.HARNESS_USAGE,
+        CommandFactory { a -> Command.Harness(a.drop(1)) },
+    ),
     "remote" to CommandRegistration(
         splice.share.command.REMOTE_USAGE,
         CommandFactory { a -> Command.Remote(a.drop(1)) },

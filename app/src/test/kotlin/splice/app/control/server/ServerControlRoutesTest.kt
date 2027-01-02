@@ -363,4 +363,3 @@ port = 3099
 discovery_prefix = "claude-codex--"
 pinned_model = "gpt-5.4"
 """.trimIndent() + "\n"
-

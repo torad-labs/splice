@@ -16,18 +16,14 @@ import splice.accounts.CredentialVerdictJson
 import splice.accounts.pool.AccountPoolJson
 import splice.core.auth.CommandCredential
 import splice.core.auth.RefreshableAuthProvider
+import splice.core.model.DesktopRosterRefresh
 
 private const val LOGIN_FILE_UNREADABLE = "can't read the login file"
-
-/** Finish publishing changed model visibility before acknowledging an explicit command credential refresh. */
-public fun interface CommandLoginCatalog {
-    public suspend fun publishLoginChanges()
-}
 
 public class AuthStatusRoutes(
     private val heads: Map<String, AccountHead>,
     private val resolver: AccountHeadResolver,
-    private val catalog: CommandLoginCatalog?,
+    private val catalog: DesktopRosterRefresh?,
 ) {
     /** The only provider fields the answer carries. A provider's description also holds the credential file's path,
      *  the key file's path and a read failure whose text can quote one: those stay on the machine's disk and out of
@@ -70,7 +66,7 @@ public class AuthStatusRoutes(
             // staring at a green button while 401s continue (audit 2026-07-18).
             val refreshed = refreshable.refresh()
             // A failed refresh can also remove a login. The command's lock has been released at this point.
-            if (refreshable is CommandCredential) catalog?.publishLoginChanges()
+            if (refreshable is CommandCredential) catalog?.refresh()
             call.respondText(
                 buildJsonObject {
                     put("ok", refreshed != null)

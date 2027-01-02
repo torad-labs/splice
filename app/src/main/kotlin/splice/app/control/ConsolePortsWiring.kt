@@ -1,6 +1,5 @@
 package splice.app.control
 
-import splice.accounts.status.CommandLoginCatalog
 import splice.app.AddWiring
 import splice.app.DoctorWiring
 import splice.app.LifecycleWiring
@@ -10,6 +9,7 @@ import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginSessions
+import splice.core.model.DesktopRosterRefresh
 import splice.core.model.HeadDiscoveredModels
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -29,7 +29,7 @@ internal class ConsolePortsWiring(
     private val discovered: HeadDiscoveredModels,
     private val configBackups: Path,
     private val log: LogSink,
-    catalog: CommandLoginCatalog?,
+    catalog: DesktopRosterRefresh?,
 ) {
     private val loginFlow = ConsoleLoginFlow(ProviderLoginSpecs(), catalog)
 

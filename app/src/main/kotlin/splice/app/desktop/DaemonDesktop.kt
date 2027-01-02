@@ -17,7 +17,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.accounts.status.CommandLoginCatalog
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -117,7 +116,7 @@ internal class DaemonDesktop(
     private val offParts: DesktopOffParts = DesktopOffParts { topology.off },
     /** The time the steer mailbox reads for its records and polls. */
     private val steerClock: WallClock = WallClock(System::currentTimeMillis),
-) : DesktopPolicyTarget, HarnessTarget, CommandLoginCatalog {
+) : DesktopPolicyTarget, HarnessTarget {
     fun off() = offParts()
 
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
@@ -284,7 +283,7 @@ internal class DaemonDesktop(
 
     /** Command credentials live in memory. No login file change will publish them before the next list read.
      *  Join any in-flight publication and recheck under its lock, without querying upstream model endpoints. */
-    override suspend fun publishLoginChanges() {
+    val commandLoginCatalog = DesktopRosterRefresh {
         failures.said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { republishIfDrifted() })
     }
 

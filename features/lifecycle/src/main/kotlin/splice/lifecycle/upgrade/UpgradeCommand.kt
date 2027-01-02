@@ -25,9 +25,9 @@ import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_AUTO_FLAG
 import splice.lifecycle.upgrade.aftercare.AFTERCARE_FLAG
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
-import splice.lifecycle.upgrade.report.CHECK_FLAG
-import splice.lifecycle.upgrade.report.JSON_FLAG
-import splice.lifecycle.upgrade.report.REPORT_FLAG
+import splice.lifecycle.upgrade.report.UPGRADE_CHECK_FLAG
+import splice.lifecycle.upgrade.report.UPGRADE_JSON_FLAG
+import splice.lifecycle.upgrade.report.UPGRADE_REPORT_FLAG
 import splice.lifecycle.upgrade.report.UpgradePlan
 import splice.lifecycle.upgrade.report.UpgradePlanning
 import splice.lifecycle.upgrade.report.UpgradeReports
@@ -68,10 +68,10 @@ public class UpgradeVerb(
      *  command line nothing wrote. The aftercare is run by the upgrade that just activated this jar, never by hand;
      *  `--auto` keeps it to the maintenance. */
     private fun alone(args: List<String>): Int? = when (args) {
-        listOf(CHECK_FLAG) -> exit(check().answer().also { reports().sayPlan() })
-        listOf(CHECK_FLAG, JSON_FLAG) -> exit(planned())
-        listOf(REPORT_FLAG) -> exit(reports().show(asJson = false))
-        listOf(REPORT_FLAG, JSON_FLAG) -> exit(reports().show(asJson = true))
+        listOf(UPGRADE_CHECK_FLAG) -> exit(check().answer().also { reports().sayPlan() })
+        listOf(UPGRADE_CHECK_FLAG, UPGRADE_JSON_FLAG) -> exit(planned())
+        listOf(UPGRADE_REPORT_FLAG) -> exit(reports().show(asJson = false))
+        listOf(UPGRADE_REPORT_FLAG, UPGRADE_JSON_FLAG) -> exit(reports().show(asJson = true))
         listOf(AFTERCARE_FLAG) -> exit(cared(auto = false))
         listOf(AFTERCARE_FLAG, AFTERCARE_AUTO_FLAG) -> exit(cared(auto = true))
         else -> null

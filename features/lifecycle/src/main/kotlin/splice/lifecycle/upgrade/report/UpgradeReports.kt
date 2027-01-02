@@ -100,6 +100,6 @@ internal class UpgradeReports(
     }
 }
 
-internal const val REPORT_FLAG = "--report"
-internal const val CHECK_FLAG = "--check"
-internal const val JSON_FLAG = "--json"
+internal const val UPGRADE_REPORT_FLAG = "--report"
+internal const val UPGRADE_CHECK_FLAG = "--check"
+internal const val UPGRADE_JSON_FLAG = "--json"

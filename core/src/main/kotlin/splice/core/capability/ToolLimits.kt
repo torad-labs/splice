@@ -15,32 +15,32 @@ public data class ToolLimits(
 )
 
 /** The values each limit takes, and how a table's value is read as one. */
-public class ToolLimitRanges {
-    public val timeouts: LongRange = 1L..MAX_TIMEOUT_S
-    public val resultBytes: LongRange = RESULT_BYTES_FLOOR..RESULT_BYTES_CEILING
-    public val rounds: LongRange = 1L..MAX_ROUNDS_LIMIT
+internal class ToolLimitRanges {
+    val timeouts: LongRange = 1L..MAX_TIMEOUT_S
+    val resultBytes: LongRange = RESULT_BYTES_FLOOR..RESULT_BYTES_CEILING
+    val rounds: LongRange = 1L..MAX_ROUNDS_LIMIT
 
     /** [value] as a whole number within [range]; null when it is anything else, a number written as a string too. */
-    public fun whole(value: JsonElement, range: LongRange): Int? =
+    fun whole(value: JsonElement, range: LongRange): Int? =
         (value as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it in range }?.toInt()
 
     /** What a finding says a key outside [range] must be, counted in [unit]. */
-    public fun mustBe(unit: String, range: LongRange): String =
+    fun mustBe(unit: String, range: LongRange): String =
         "must be a whole number of $unit from ${range.first} to ${range.last}"
 }
 
 /** The keys the limits are written under, in a capability's table and in a mode's. */
-public const val TIMEOUT_S_KEY: String = "timeout_s"
-public const val MAX_RESULT_BYTES_KEY: String = "max_result_bytes"
-public const val MAX_ROUNDS_KEY: String = "max_rounds"
+internal const val TIMEOUT_S_KEY: String = "timeout_s"
+internal const val MAX_RESULT_BYTES_KEY: String = "max_result_bytes"
+internal const val MAX_ROUNDS_KEY: String = "max_rounds"
 
 // why: the minute decision 1 of docs/specs/harness.md declares in its example, and the founder's ruling for every
 // tool splice answers (2027-01-01). A tool whose work needs longer names its own `timeout_s`.
-public const val DEFAULT_TOOL_TIMEOUT_S: Int = 60
+internal const val DEFAULT_TOOL_TIMEOUT_S: Int = 60
 
 // why: 256 KiB, the founder's ruling for a tool's result (2027-01-01): about 64,000 tokens of text, more than a model
 // reads usefully in one result and far under a request body's own limits.
-public const val DEFAULT_MAX_RESULT_BYTES: Int = 262_144
+internal const val DEFAULT_MAX_RESULT_BYTES: Int = 262_144
 
 // why: an hour, the longest hold seen to draw no retry and no second request from Claude Code (2.1.326, a worker
 // that answered after 59 min 50 s; docs/specs/harness.md, Seen with Claude Code).

@@ -43,6 +43,7 @@ public class TerminalDoor(
         ProcessDispatchers().io(),
         topology.heads.map { (key, head) -> HeadConfigDirs.of(key, head.claude.configDir) },
     )
+    private val joined = JoinedNotice(topology, statePaths.serverLoginsDir, ProcessDispatchers().io())
     private val doorHooks = DoorHooks(statePaths.doorLoginDir, log)
 
     /** `claude`'s launch once [open] has run; null before. */
@@ -65,10 +66,10 @@ public class TerminalDoor(
     }
 
     /** `claude`'s launch on the door; null before [open] and on the head lane. */
-    override suspend fun launch(): DoorLaunchSpec? = launched?.launch()
+    override suspend fun launch(): DoorLaunchSpec? = joined.on(launched?.launch())
 
     /** Side-by-side launch (`splice launch claude` / `claude-splice`); always on the door once [open] has run. */
-    override suspend fun launchSideBySide(): DoorLaunchSpec? = launched?.launchSideBySide()
+    override suspend fun launchSideBySide(): DoorLaunchSpec? = joined.on(launched?.launchSideBySide())
 
     /** `splice launch claude --profile <name>`: [side], the side-by-side launch as the route extended it, over the
      *  profile's folder, rebuilt first from the Claude folder [inheritedConfigDir] names when it is the person's. */
@@ -80,11 +81,11 @@ public class TerminalDoor(
      *  [open]. */
     override suspend fun launchCommand(name: String): DoorLaunchSpec? =
         topology.door.commands[name]?.let { command ->
-            launched?.launchCommand(command.providerKey(topology.heads))
+            joined.on(launched?.launchCommand(command.providerKey(topology.heads)))
         }
 
     override suspend fun launchLegacyHead(command: String): DoorLaunchSpec? =
-        launched?.launchLegacyHead(command, topology.providers.keys)
+        joined.on(launched?.launchLegacyHead(command, topology.providers.keys))
 
     /** Whether `claude` is on the door: read from the lane record, so it holds before [open] too. */
     override fun onDoor(): Boolean = records.lane(claudeHead) == DOOR_LANE

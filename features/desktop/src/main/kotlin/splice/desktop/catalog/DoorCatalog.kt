@@ -45,7 +45,9 @@ public data class ServedModel(
     public val canonicalId: String = ModelTierSuffix.strip(fact.id)
 
     /** The one canonical selector every door surface lists for this model. */
-    public val desktopId: String by lazy { claude ?: provider.catalog.names.nameOf(fact.id) }
+    public val desktopId: String by lazy {
+        rows.firstNotNullOfOrNull { it.listedAs } ?: claude ?: provider.catalog.names.nameOf(fact.id)
+    }
 
     /** Backward-compatible alias for [desktopId]. */
     public val gatewayId: String get() = desktopId
@@ -217,9 +219,11 @@ public class DoorCatalog(
             val provider = byKey[fact.provider] ?: return@mapNotNull null
             val id = ModelTierSuffix.strip(fact.id)
             val variants = byModel[fact.provider to id] ?: return@mapNotNull null
-            val claude = if (desktopOnly) null else tiers.modelOf(id)
+            // Listed beside the local provider's own row of the same model, it is that gateway's, not the tier's.
+            val beside = variants.any { it.besideAnother }
+            val claude = if (desktopOnly || beside) null else tiers.modelOf(id)
             ServedModel(
-                fact,
+                if (beside) fact.copy(label = "${fact.label} @${provider.key}") else fact,
                 provider,
                 variants,
                 claude,

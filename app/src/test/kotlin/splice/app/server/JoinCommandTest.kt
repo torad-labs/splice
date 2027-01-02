@@ -13,18 +13,9 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.DoctorWiring
-import splice.app.LifecycleWiring
-import splice.app.SetupWiring
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.util.EnvReader
-import splice.setup.MachineVerbs
-import splice.share.command.JoinCommand
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -159,69 +150,6 @@ class JoinCommandTest {
         reads.forEach { (verb, said) ->
             val all = said().replace(Regex("\\s+"), " ")
             assertTrue(Regex("gateway desk $gateway refused: .*revoked") in all, "$verb: $all")
-        }
-    }
-
-    /** Another machine: its splice.toml, its state, and the verbs run there. */
-    private class Laptop(private val home: Path) {
-        val config: Path = Files.writeString(
-            home.resolve("splice.toml"),
-            """
-            [daemon]
-            control_port = ${TestPorts.reserve()}
-
-            [providers.local]
-            dialect = "openai-chat"
-            base_url = "https://local.invalid/v1"
-            auth = { kind = "api-key", env = "LOCAL_KEY" }
-            [[providers.local.models]]
-            id = "local-1"
-            context_window = 200000
-            """.trimIndent() + "\n",
-        )
-        private val vars = mapOf(
-            "SPLICE_CONFIG" to "$config",
-            "SPLICE_STATE_DIR" to "${home.resolve("state")}",
-            "SPLICE_BIN_DIR" to "${home.resolve("bin")}",
-            "SPLICE_SHARE_DIR" to "${home.resolve("share")}",
-            "HOME" to "$home",
-            "NO_COLOR" to "1",
-        )
-        private val env = EnvReader { vars[it] }
-
-        fun join(line: String?, vararg args: String): VerbRun = ran { says ->
-            runBlocking { JoinCommand(says, says, env) { LifecycleWiring.restart() }.run(args.toList()) { line } }
-        }
-
-        fun status(): String = ran { says ->
-            MachineVerbs(SetupWiring(says, says).host(), env).status(LifecycleWiring.jar)
-            0
-        }.said
-
-        fun doctor(): String {
-            val printed = ByteArrayOutputStream()
-            val saved = System.out
-            System.setOut(PrintStream(printed))
-            try {
-                DoctorWiring.command().doctor(emptyList(), env)
-            } finally {
-                System.setOut(saved)
-            }
-            return printed.toString()
-        }
-
-        fun checkConfig(): Int = splice.app.daemon.ConfigPreflight(env).check()
-
-        fun files(): Map<Path, String> = Files.walk(home).use { all ->
-            all.filter(Files::isRegularFile).toList().associateWith { it.readText() }
-        }
-
-        fun holding(text: String): List<Path> = files().filterValues { text in it }.keys.toList()
-
-        private fun ran(verb: (TerminalOutput) -> Int): VerbRun {
-            val printed = StringBuilder()
-            val exit = verb(TerminalOutput { printed.appendLine(it) })
-            return VerbRun(exit, printed.toString())
         }
     }
 

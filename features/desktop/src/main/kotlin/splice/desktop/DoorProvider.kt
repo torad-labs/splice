@@ -32,6 +32,10 @@ public interface DoorProvider {
     /** The key under which this provider's model roster and books are indexed (BooksKeys). */
     public val booksKey: String get() = key
 
+    /** Whether it is a gateway this machine joined (`[join.<name>]`): its models keep the names that gateway gives them,
+     *  and only callers on this machine run on it. */
+    public val joined: Boolean get() = false
+
     /** The wire auth kind from splice.toml (e.g. `chatgpt-oauth`), or null for desktop-only/synthetic providers. */
     public val authKind: String? get() = null
 

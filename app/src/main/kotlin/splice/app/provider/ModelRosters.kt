@@ -60,8 +60,10 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 // why: the whole wait a vendor can add to a daemon start. ModelsHttp bounds a RESPONSE at 10s but sets
@@ -69,6 +71,10 @@ import kotlin.time.TimeSource
 // budget (about two minutes); 10s matches the response bound, and every head is asked at once, so ten
 // providers cost one wait, not ten.
 private val DISCOVERY_DEADLINE: Duration = 10.seconds
+
+// why: long enough that a client retrying a model nobody serves is not a request to every joined gateway each time, and
+// short enough that a model the gateway just added runs on a second try.
+private val JOINED_ASK_GAP: Duration = 10.seconds
 private const val NONE_KEPT = "no list was kept, so the picker is splice.toml's rows"
 
 // why: a sign-in or a key lands as a file the daemon is never told about, so each head's credential is reread on this
@@ -125,6 +131,9 @@ internal class ModelRosters(
     /** The provider each head's list is asked of, as [resolve] was handed it, so a turn's wait asks the same one. */
     private val providers = ConcurrentHashMap<String, ProviderConfig>()
 
+    /** When a miss last had the joined gateways asked. */
+    private val joinedAsked = AtomicReference<TimeMark?>(null)
+
     /** One ask per head at a time, so a refresh and a recheck never publish out of order. */
     private val asking = ConcurrentHashMap<String, Mutex>()
 
@@ -157,6 +166,18 @@ internal class ModelRosters(
     suspend fun resolve(heads: Map<String, ProviderConfig> = providers.toMap()) {
         val round = AskRound()
         coroutineScope { heads.forEach { (key, provider) -> launch { refresh(key, provider, always = true, round) } } }
+    }
+
+    /** Ask each joined gateway again, for a turn that names a model none of the lists holds. False when one was asked so
+     *  within [JOINED_ASK_GAP]: a client that keeps naming a model nobody serves costs the gateways one ask a gap. */
+    suspend fun resolveJoined(): Boolean {
+        val joined = providers.filterValues { it.joined }
+        val last = joinedAsked.get()
+        val now: TimeMark = TimeSource.Monotonic.markNow()
+        val due = joined.isNotEmpty() && (last == null || last.elapsedNow() >= JOINED_ASK_GAP)
+        if (!due || !joinedAsked.compareAndSet(last, now)) return false
+        resolve(joined)
+        return true
     }
 
     /** Ask again, at once, each head whose credential changed since its list was asked: a sign-in, another account's,

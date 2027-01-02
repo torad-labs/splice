@@ -319,6 +319,9 @@ public data class ProviderConfig(
      *  head. Absent = this provider's first declared model, or its first discovered one with none declared.
      *  `@first` instead selects the first currently published usable model, with no default while none is known. */
     @SerialName("pinned_model") val pinnedModel: String? = null,
+    /** True for a gateway this machine joined (`[join.<name>]`), which the daemon serves as a provider. Never read from
+     *  TOML: no provider table can say it. */
+    @Transient val joined: Boolean = false,
     /** gateway-no-heads: which model an Anthropic tier (opus, sonnet, haiku, fable) runs on when the gateway serves
      *  this provider with no head. Mirrors HeadConfig.modelSlots; absent = no tier map, so a tier runs the session's
      *  current model. [ModelEntry] carries no slot of its own, so the COMPETING check HeadConfig.init runs does not

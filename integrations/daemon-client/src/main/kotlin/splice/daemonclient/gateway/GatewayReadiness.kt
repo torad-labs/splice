@@ -12,10 +12,14 @@ public class GatewayReadiness(topology: Topology?, lineup: GatewayLineup?) {
         terminal.isNotEmpty() -> GatewayState.MODELS
         served.isNotEmpty() -> GatewayState.DESKTOP_ONLY
         remoteOnly -> GatewayState.REMOTE
-        topology?.providers.isNullOrEmpty() && topology?.heads.isNullOrEmpty() -> GatewayState.EMPTY
+        unconfigured(topology) -> GatewayState.EMPTY
         lineup == null -> GatewayState.UNKNOWN
         else -> GatewayState.BLOCKED
     }
+
+    /** A machine that only joined another's gateway is set up: its models are that gateway's. */
+    private fun unconfigured(topology: Topology?): Boolean =
+        topology == null || (topology.providers.isEmpty() && topology.heads.isEmpty() && topology.join.isEmpty())
 }
 
 /** The next action is advisory, never an instruction to execute automatically or a live inference check. */

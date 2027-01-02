@@ -3,6 +3,8 @@ package splice.desktop.catalog
 import splice.desktop.DoorProvider
 import splice.models.catalog.GatewayModelPolicy
 import splice.models.catalog.ModelSelection
+import splice.models.catalog.ModelServeMode
+import splice.models.catalog.ProviderModelPolicy
 
 /** The picker candidates and the one visibility decision a provider's discovery and preview share. */
 public class ProviderPicker(
@@ -11,7 +13,7 @@ public class ProviderPicker(
     policy: GatewayModelPolicy,
 ) {
     public val selection: ModelSelection = ModelSelection(
-        policy = policy.forProvider(provider.key),
+        policy = chosen(policy),
         candidateIds = models.map { it.fact.id },
         slotIds = provider.tiers.values,
         configuredPin = provider.configuredPinnedModel,
@@ -19,6 +21,15 @@ public class ProviderPicker(
         usesLogin = provider.usesLogin,
         created = models.mapNotNull { model -> model.fact.created?.let { model.fact.id to it } }.toMap(),
     )
+
+    /** What the person chose for this provider. A joined gateway already chose which of its models it lists, so all of
+     *  them are shown until the person says otherwise here. */
+    private fun chosen(policy: GatewayModelPolicy): ProviderModelPolicy =
+        if (provider.joined && provider.key !in policy.providers) {
+            ProviderModelPolicy(ModelServeMode.ALL)
+        } else {
+            policy.forProvider(provider.key)
+        }
 }
 
 /** Policy never changes the routing lineup. Apply it within one surface, before client ID deduplication. */

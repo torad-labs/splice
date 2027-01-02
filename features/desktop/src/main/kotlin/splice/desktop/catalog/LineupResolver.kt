@@ -12,6 +12,10 @@ internal class LineupResolver(private val lineup: DesktopLineup) {
 
     public fun canonicalOf(provider: DoorProvider, upstream: String): String {
         val base = ModelTierSuffix.strip(upstream)
+        if (provider.joined) {
+            lineup.models.firstOrNull { it.provider == provider.key && ModelTierSuffix.strip(it.upstream) == base }
+                ?.listedAs?.let { return it }
+        }
         return tiers.modelOf(base) ?: provider.catalog.live().names.nameOf(base)
     }
 

@@ -6,7 +6,11 @@
 - **`splice join <address> --key-stdin` joins the gateway on another of your machines** with the device key it issued.
   It checks that the gateway answers and takes the key before writing anything, keeps the key out of `splice.toml`, and
   `splice join`, `splice status` and `splice doctor` say when the gateway is off or refuses the key. `splice join
-  --leave <name>` undoes it. The gateway's models are not listed on the joined machine yet.
+  --leave <name>` undoes it.
+- **A joined gateway's models are in `/model` on this machine** under the names that gateway gives them. One this
+  machine serves itself keeps its name, and the joined one is listed as `<model>@<name>`. Sessions talk only to the
+  local gateway and never hold the key or the other machine's address. A gateway that is off or refuses the key is
+  named, with why, as a session starts.
 - **Your own machines reach each other's sessions through the gateway.** A machine with a device key lists the
   sessions on the gateway's machine and on each of your other machines (`GET /gateway/peers`), says which sessions it
   runs, holds one stream to the gateway, and sends a session on another machine a message with

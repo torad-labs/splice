@@ -99,6 +99,9 @@ public class ServerLogins(
         }
     }
 
+    /** The file [server]'s key is kept in, whether or not it holds one now; null when it is no server address. */
+    public fun keyFile(server: String): Path? = files(server)?.key
+
     /** The name this laptop signs in to [server] as: the one it used before, or a new one from [machine]'s name and
      *  a few letters, so two laptops with one host name stay two devices. */
     public fun device(server: String, machine: String): String {

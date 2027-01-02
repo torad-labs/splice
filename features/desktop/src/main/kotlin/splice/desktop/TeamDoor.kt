@@ -102,7 +102,7 @@ public class TeamDoor : TeamGateway {
         fun namesOf(provider: String): Set<String> = names[provider].orEmpty()
 
         fun allows(provider: DoorProvider, serves: ProviderFilter): Boolean =
-            serves(provider.key, namesOf(provider.key))
+            !provider.joined && serves(provider.key, namesOf(provider.key))
     }
 
     /** A turn read and routed, served once the listener has admitted it. */

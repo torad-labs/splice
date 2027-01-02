@@ -19,7 +19,11 @@ internal interface HeadServing {
 
     suspend fun start()
 
-    /** Restarts the provider alone, where that is an act at all. */
+    /** Whether the provider is restarted alone at all. Where it is not, a restart is the daemon's: this serving stops
+     *  and the next daemon's is built in its place (ScriptedHead.restart). */
+    val restartsInPlace: Boolean
+
+    /** Restarts the provider alone, where [restartsInPlace]. */
     suspend fun restart()
 
     suspend fun stop()
@@ -40,10 +44,9 @@ internal class GatewayServing(private val runtime: ProviderRuntime, private val 
 
     /** The gateway never restarts one provider in place (ProviderRuntime.head's restart is no act): its runtime
      *  carries every session's turns, and only the daemon's own restart ends them. */
-    override suspend fun restart(): Unit = error(
-        "a provider the gateway serves is not restarted in place: a test of a head's own restart builds its head " +
-            "from ScriptedHeads.listeners",
-    )
+    override val restartsInPlace: Boolean get() = false
+
+    override suspend fun restart(): Unit = error("a provider the gateway serves is not restarted in place")
 
     /** As the daemon stops: the runtime first, which cuts what still runs and writes its books, then the listener. */
     override suspend fun stop() {
@@ -65,6 +68,8 @@ internal class ListenerServing(private val server: HeadServer) : HeadServing {
         server.start()
         awaitListening(server.port)
     }
+
+    override val restartsInPlace: Boolean get() = true
 
     override suspend fun restart() {
         server.restart()

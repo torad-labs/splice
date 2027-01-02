@@ -5,6 +5,10 @@
 // door the fixture owns (ScriptedDoor), so what a test proves through a scripted head is what a gateway turn meets.
 // ScriptedHeads.listeners still builds a head on a port of its own (HeadServer), for the tests of what only a per-head
 // listener does; they are deleted with the listener.
+//
+// heads removal, gap 6: a provider the gateway serves is never restarted in place, so ScriptedHead.restart is the
+// daemon's restart for it: the runtime is stopped as the daemon stops one, and the next daemon's runtime opens over the
+// same files with nothing kept in memory (HeadLife).
 package splice.head.scripted
 
 import kotlinx.coroutines.NonCancellable
@@ -45,6 +49,7 @@ import splice.head.headStores
 import splice.head.quotaFor
 import splice.head.turn.LiveTurns
 import splice.head.usage.QuotaTracker
+import splice.storage.io.AsyncFileIo
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
@@ -138,18 +143,37 @@ internal class HeadWaiter(private val time: VirtualTime) : Waiter {
     fun passed(): Duration = time.passed()
 }
 
+/**
+ * What one daemon's life holds of a scripted head: what serves its provider, and everything that serving keeps in
+ * memory. A listener's head keeps its one life through a restart. A provider the gateway serves gets a new one at
+ * [ScriptedHead.restart], as the next daemon builds its own over the files the last one left.
+ */
+internal data class HeadLife(
+    val serving: HeadServing,
+    val waiter: HeadWaiter,
+    val liveTurns: LiveTurns,
+    val gate: InflightGate,
+    val wiring: HeadWiring,
+)
+
 /** One served provider, the client in front of it, and the seams a test drives it through. */
 public class ScriptedHead internal constructor(
-    private val serving: HeadServing,
-    private val waiter: HeadWaiter,
+    /** Builds the next daemon's life over the same files. */
+    private val lives: () -> HeadLife,
     private val model: String,
-    /** The head's running turns: what the console lists and stops. */
-    public val liveTurns: LiveTurns,
-    /** The head's admission gate. */
-    public val gate: InflightGate,
     private val lines: List<String>,
-    private val wiring: HeadWiring,
 ) {
+    @Volatile
+    private var life: HeadLife = lives()
+    private val serving: HeadServing get() = life.serving
+    private val wiring: HeadWiring get() = life.wiring
+
+    /** The head's running turns: what the console lists and stops. */
+    public val liveTurns: LiveTurns get() = life.liveTurns
+
+    /** The head's admission gate. */
+    public val gate: InflightGate get() = life.gate
+
     /** One reader per port the head listened on, so a stream opened before a restart keeps its connection. */
     private val readers = ConcurrentHashMap<Int, ClientReader>()
 
@@ -159,7 +183,7 @@ public class ScriptedHead internal constructor(
 
     /** Claude Code's side of this head, on the port it is reached on now. */
     public val client: ClientReader get() = readers.computeIfAbsent(serving.port) {
-        ClientReader(it, model, clock = waiter::passed)
+        ClientReader(it, model, clock = { life.waiter.passed() })
     }
 
     /** The turns the head holds until their cause lifts, as status reads them (failure-handling slice 5). */
@@ -207,20 +231,37 @@ public class ScriptedHead internal constructor(
         while (gate.snapshot().queued < count) yield()
     }
 
-    /** Restarts the head, as splice restarts a head: drain, end what still runs, listen again. Only a listener's head
-     *  ([ScriptedHeads.listeners]) is restarted alone; the gateway restarts no provider in place. */
+    /**
+     * Restarts what serves this provider. A listener's head ([ScriptedHeads.listeners]) restarts in place, as splice
+     * restarts a head: drain, end what still runs, listen again. A provider the gateway serves is never restarted
+     * alone, so for it this is the daemon's restart: its runtime stops as the daemon stops one (what still runs is cut
+     * with the restart line and the books are written), and the next daemon's runtime opens over the same files on a
+     * door of its own, with no hold, cooldown or running turn carried over in memory.
+     */
     public suspend fun restart() {
-        waiter.stopping = true
-        try {
-            serving.restart()
-        } finally {
-            waiter.stopping = false
+        val ending = life
+        ending.waiter.stopping = true
+        if (ending.serving.restartsInPlace) {
+            try {
+                ending.serving.restart()
+            } finally {
+                ending.waiter.stopping = false
+            }
+            return
         }
+        try {
+            ending.serving.stop()
+        } finally {
+            ending.wiring.relay?.close()
+        }
+        // The next daemon reads what the last one wrote, so every queued write lands first, as at a process's exit.
+        check(AsyncFileIo.drain()) { "the stopped daemon's queued writes did not land" }
+        life = lives().also { it.serving.start() }
     }
 
     /** Stops the head and the readers in front of it. */
     public suspend fun stop() {
-        waiter.stopping = true
+        life.waiter.stopping = true
         try {
             serving.stop()
         } finally {
@@ -343,6 +384,16 @@ internal data class HeadAccounts(
         cooldown = RateLimitCooldown(time.elapsed, time.wall),
     )
 }
+
+/** What a head is built from, which every daemon's life of it is built from again. */
+internal data class HeadPlan(
+    val key: String,
+    val kind: String,
+    val suffix: String,
+    val shape: HeadShape,
+    val accounts: HeadAccounts,
+    val says: HeadSays,
+)
 
 /** What every head of one test shares: where they store what they keep, their clock, the one provider they talk to
  *  and the heads built so far. */
@@ -532,7 +583,23 @@ public class ScriptedHeads internal constructor(private val rig: ScriptedRig, pr
         provider.start()
         val key = "scripted-$kind"
         val lines = CopyOnWriteArrayList<String>()
-        val log = LogSink { lines += it }
+        val suffix = "-$key-${built.incrementAndGet()}"
+        val plan = HeadPlan(key, kind, suffix, shape, accounts, says)
+        val head = ScriptedHead({ life(plan, LogSink { lines += it }, build) }, "claude-$key--${shape.model}", lines)
+        heads += head
+        head.start()
+        return head
+    }
+
+    /** One daemon's life of the head [plan] names: every store opened from the files under its suffix, and nothing
+     *  in memory from a life before it. */
+    private fun life(plan: HeadPlan, log: LogSink, build: (ProviderTuning, LogSink) -> Provider): HeadLife {
+        val key = plan.key
+        val kind = plan.kind
+        val suffix = plan.suffix
+        val shape = plan.shape
+        val accounts = plan.accounts
+        val says = plan.says
         val waiter = HeadWaiter(time)
         val gate = InflightGate({ shape.maxInflight }, { shape.maxQueued }, time.elapsed)
         val liveTurns = LiveTurns(time.elapsed)
@@ -549,7 +616,6 @@ public class ScriptedHeads internal constructor(private val rig: ScriptedRig, pr
             session = rig.sessions,
         )
         val base = headDeps(tmp, upstream, log, gate, seams)
-        val suffix = "-$key-${built.incrementAndGet()}"
         val pool = accounts.loginPool(time)
         val quota = if (accounts.tracksQuota) QuotaTracker(tmp.resolve("quota$suffix.json"), time.wall) else null
         val stores = headStores(tmp, suffix = suffix)
@@ -576,10 +642,7 @@ public class ScriptedHeads internal constructor(private val rig: ScriptedRig, pr
         val wiring = HeadWiring(tmp.resolve("perf$suffix.jsonl"), relay, quota, pool) { name ->
             accounts.login(name, primary = false, time)
         }
-        val head = ScriptedHead(serving, waiter, "claude-$key--${shape.model}", liveTurns, gate, lines, wiring)
-        heads += head
-        head.start()
-        return head
+        return HeadLife(serving, waiter, liveTurns, gate, wiring)
     }
 
     /** What serves [served]: the gateway's runtime behind the fixture's door, or, for [listeners], a head's own

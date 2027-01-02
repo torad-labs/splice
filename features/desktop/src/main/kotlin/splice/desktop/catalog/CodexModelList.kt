@@ -4,12 +4,13 @@
 // upstream takes a Responses request, which are the ones the gateway's Responses route serves.
 //
 // Codex takes the list whole or not at all: one entry missing a field it requires, or carrying a value it does not
-// know, and it drops the list without a word and shows only the models it ships with. So one writer fills every
-// entry, and every required field of an entry is always written.
+// know in a field of fixed values, and it drops the list without a word and shows only the models it ships with. So
+// one writer fills every entry, every required field of an entry is always written, and a row a provider wrote is
+// passed on without the values that would cost the list (CodexRowValues).
 //
 // What a model is comes from its provider. A provider whose own list is in Codex's shape (the ChatGPT backend's) has
-// its row passed on as it came, its instructions included, so Codex runs the model as it would on that backend; only
-// the id, the name, the place in the list and whether it is shown are the door's. Another provider's model gets the
+// its row passed on, its instructions included, so Codex runs the model as it would on that backend; only the id, the
+// name, the place in the list and whether it is shown are the door's. Another provider's model gets the
 // required fields from what the catalog knows of it and the values Codex's own models carry.
 //
 // Codex merges a served list into the list it ships with, by id. So a model Codex ships that is not in the door's list
@@ -22,13 +23,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.model.ModelTierSuffix
 import splice.core.util.JsonScalars
 
 internal class CodexModelList {
+    private val values = CodexRowValues()
+
     /** [door] as Codex's list: the models that answer a Responses request, [first] (the caller's default) ahead of
      *  the rest since Codex starts a thread on the entry listed first, then each under the id its provider runs it
      *  as, hidden, then every other model Codex ships, hidden. */
@@ -51,14 +53,15 @@ internal class CodexModelList {
 
     private fun entry(model: ServedModel, slug: String, visibility: String): Map<String, JsonElement> {
         val fact = model.fact
-        val row = LinkedHashMap<String, JsonElement>(fact.source?.takeIf(::codexShaped).orEmpty() - NOT_THE_DOORS)
+        val passed = fact.source?.takeIf(::codexShaped)?.let(values::taken).orEmpty()
+        val row = LinkedHashMap<String, JsonElement>(passed - NOT_THE_DOORS)
         row[SLUG] = JsonPrimitive(slug)
         row[CODEX_DISPLAY_NAME] = JsonPrimitive(fact.label.ifBlank { slug })
         row[VISIBILITY] = JsonPrimitive(visibility)
         if (fact.description.isNotBlank()) row.putIfAbsent(CODEX_DESCRIPTION, JsonPrimitive(fact.description))
         if (fact.contextWindow > 0) row.putIfAbsent(CODEX_CONTEXT_WINDOW, JsonPrimitive(fact.contextWindow))
         row.putIfAbsent(REASONING_LEVELS, levels(fact.reasoningLevels))
-        fact.defaultReasoningLevel?.takeIf { it in CODEX_EFFORTS }?.let { level ->
+        fact.defaultReasoningLevel?.takeIf { it.isNotBlank() }?.let { level ->
             row.putIfAbsent(CODEX_DEFAULT_LEVEL, JsonPrimitive(level))
         }
         val messages = messagesOf(model)
@@ -81,17 +84,10 @@ internal class CodexModelList {
     private fun codexShaped(source: JsonObject): Boolean =
         JsonScalars.str(source, SLUG) != null && JsonScalars.str(source, SHELL_TYPE) != null
 
-    /** The levels the catalog lists that Codex knows by name: one it does not know would cost the whole list. */
-    private fun levels(listed: List<String>): JsonArray = buildJsonArray {
-        listed.filter { it in CODEX_EFFORTS }.forEach { level ->
-            add(
-                buildJsonObject {
-                    put(CODEX_EFFORT, level)
-                    put(CODEX_DESCRIPTION, "$level reasoning")
-                },
-            )
-        }
-    }
+    /** The levels the catalog lists, each as Codex lists one. Codex keeps a level it has no name for, and the
+     *  provider that listed it takes it. */
+    private fun levels(listed: List<String>): JsonArray =
+        JsonArray(listed.filter { it.isNotBlank() }.map(values::level))
 
     /** The provider's own instructions for the model, which its list carried and the catalog keeps beside the row. */
     private fun messagesOf(model: ServedModel): JsonObject? =
@@ -103,16 +99,11 @@ internal class CodexModelList {
 private const val CODEX_MODELS = "models"
 private const val SLUG = "slug"
 private const val CODEX_DISPLAY_NAME = "display_name"
-private const val CODEX_DESCRIPTION = "description"
 private const val VISIBILITY = "visibility"
 private const val SHOWN = "list"
 private const val HIDDEN = "hide"
 private const val PRIORITY = "priority"
-private const val SHELL_TYPE = "shell_type"
-private const val CODEX_CONTEXT_WINDOW = "context_window"
-private const val REASONING_LEVELS = "supported_reasoning_levels"
 private const val CODEX_DEFAULT_LEVEL = "default_reasoning_level"
-private const val CODEX_EFFORT = "effort"
 private const val MODEL_MESSAGES = "model_messages"
 private const val INSTRUCTIONS_TEMPLATE = "instructions_template"
 private const val BASE_INSTRUCTIONS = "base_instructions"
@@ -125,17 +116,14 @@ private val NOT_THE_DOORS = setOf(PRIORITY, "upgrade", "availability_nux")
 /** The required fields a provider's row may not carry, with the values every model Codex 0.180 ships carries. */
 private val REQUIRED: Map<String, JsonElement> = mapOf(
     SHELL_TYPE to JsonPrimitive("unified_exec"),
-    "supported_in_api" to JsonPrimitive(true),
-    "support_verbosity" to JsonPrimitive(false),
-    "truncation_policy" to buildJsonObject {
-        put("mode", "tokens")
-        put("limit", TRUNCATION_TOKENS)
+    CODEX_IN_API to JsonPrimitive(true),
+    CODEX_VERBOSITY to JsonPrimitive(false),
+    CODEX_TRUNCATION to buildJsonObject {
+        put(TRUNCATION_MODE, "tokens")
+        put(TRUNCATION_LIMIT, TRUNCATION_TOKENS)
     },
-    "experimental_supported_tools" to JsonArray(emptyList()),
+    CODEX_TOOLS to JsonArray(emptyList()),
 )
-
-/** The reasoning levels Codex 0.180's own list names. */
-private val CODEX_EFFORTS = setOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
 
 /** The models Codex ships with, by id: its own list as `codex debug models` printed it for 0.180.0 on Jan 1, 2027.
  *  A Codex that ships a model not named here shows it in its picker until this list names it; the models a signed-in

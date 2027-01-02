@@ -1,14 +1,23 @@
 // NEW: gateway Responses. What a relayed request's client is told when there is no stream to hand it, and what the
 // provider's logins are told of how the request went. A refusal is answered as an HTTP status with an error in
-// OpenAI's shape, the one a Responses client reads a message out of. The status and the words are the ones every
-// client of splice gets for the same cause (ClientWire, the provider's voice), so a refusal reads the same whichever
-// API the client speaks. Where the status is the upstream's own, so is the error: the client that speaks Responses
-// reads its upstream's refusals (a plan limit and when it lifts) better than any line written for it.
+// OpenAI's shape, the one a Responses client reads a message out of.
+//
+// A refusal of the upstream's own goes back as the upstream sent it: its status, its error body and the wait its
+// Retry-After named. The client that speaks Responses reads those (a `code` such as `insufficient_quota` or
+// `model_not_found`, a 429 apart from a 503) and takes a different path on each, so a status and words chosen for
+// Claude Code would send it down the wrong one. The upstream's other reply headers do not come back with a refusal.
+//
+// Two of the upstream's refusals are not the client's to read: a 401 and a 403 are about the login splice holds, and
+// a Responses client that is told 401 asks for its own key again, which is not the key that was refused. Those, and
+// every refusal splice makes itself, are told with the status and the words every client of splice gets for the
+// same cause (ClientWire, the provider's voice); the upstream's body is kept only where that status is its own.
 package splice.head.relay
 
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonObject
 import splice.core.failure.ClientWire
@@ -25,6 +34,7 @@ import splice.core.perf.PerfKeys
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LoopbackOverride
+import splice.core.wire.WholeSeconds
 import splice.head.HeadDeps
 import splice.head.hold.HeadOwnLogin
 import splice.http.RefusalShape
@@ -142,17 +152,28 @@ internal class RelayAnswers(private val provider: Provider, private val deps: He
 
     private suspend fun say(call: ApplicationCall, cause: FailureCause, upstream: FailureEvidence?) {
         val answer = ClientWire.answer(cause, BEFORE_ANY_STREAM)
-        val status = answer.status ?: error("an answer before any stream is an HTTP status")
-        val line = voice.anyTurn.ending(cause, BEFORE_ANY_STREAM, answer).text
-        val own = upstream?.takeIf { it.status == status }?.body
+        val ours = answer.status ?: error("an answer before any stream is an HTTP status")
+        val theirs = upstream?.takeIf { it.status == ours || it.status !in ABOUT_THE_LOGIN }
+        val status = theirs?.status
+        val own = theirs?.body
             ?.let { JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, it) }
             ?.takeIf { it[UPSTREAM_ERROR] is JsonObject }
-        val body = own?.let(JsonWire::string) ?: shape.body(status, line)
-        call.respondText(body, ContentType.Application.Json, HttpStatusCode.fromValue(status))
+        if (status != null && own != null) {
+            theirs.retryAfterMs?.let { wait ->
+                call.response.header(HttpHeaders.RetryAfter, WholeSeconds.of(wait).toString())
+            }
+            call.respondText(JsonWire.string(own), ContentType.Application.Json, HttpStatusCode.fromValue(status))
+            return
+        }
+        val line = voice.anyTurn.ending(cause, BEFORE_ANY_STREAM, answer).text
+        call.respondText(shape.body(ours, line), ContentType.Application.Json, HttpStatusCode.fromValue(ours))
     }
 }
 
 /** Where every answer that is not the stream is told: as a status, before any stream. */
 private val BEFORE_ANY_STREAM = Position(Moment.ADMISSION, streamBegan = false)
 private const val UPSTREAM_ERROR = "error"
+
+/** The upstream's statuses that speak of the login splice sent the request on, not of the request. */
+private val ABOUT_THE_LOGIN = setOf(HttpStatusCode.Unauthorized.value, HttpStatusCode.Forbidden.value)
 private const val LOGGED_CHARS = 300

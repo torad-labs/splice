@@ -23,13 +23,16 @@ import splice.core.auth.Credentials
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
+import splice.core.failure.RequestFeature
 import splice.core.failure.StoppedBy
 import splice.core.json.SpliceJson
 import splice.core.perf.OutcomeTag
 import splice.core.perf.TurnPerf
 import splice.core.util.JsonScalars
+import splice.core.weights.ModelPin
 import splice.head.GatewayTurn
 import splice.head.HeadDeps
+import splice.head.RelayHeaders
 import splice.head.admission.AdmissionWindow
 import splice.head.usage.TurnProviderAnswers
 import splice.http.ClientConnectionClose
@@ -62,16 +65,31 @@ internal class ResponsesRelayTurns(
         val request = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, turn.body.decodeToString())
         val model = JsonScalars.str(request, RELAYED_REQUEST_MODEL).orEmpty()
         val run = RelayRun(model, request?.let(relay::session), perf)
+        val pinned = pinRefusal(call)
         try {
-            if (request == null) {
-                val unread = Decline.BadBody(turn.body.size.toLong(), null)
-                answers.refuse(call, run, FailureCause.Splice.Declined(unread), OutcomeTag.REFUSED)
-            } else {
-                gated(call, RelayedAsk(turn, request), run)
+            when {
+                request == null -> {
+                    val unread = Decline.BadBody(turn.body.size.toLong(), null)
+                    answers.refuse(call, run, FailureCause.Splice.Declined(unread), OutcomeTag.REFUSED)
+                }
+                pinned != null -> answers.refuse(call, run, pinned, OutcomeTag.REFUSED)
+                else -> gated(call, RelayedAsk(turn, request), run)
             }
         } finally {
             withContext(NonCancellable) { books.record(run) }
         }
+    }
+
+    /** Why a request that names its weights (docs/specs/server-mode.md, Named weights) is refused before it is sent.
+     *  A relayed answer is the upstream's own bytes, and nothing here reads a stamp out of them before they go on,
+     *  so no provider's answer on this route can prove the weights a request names. */
+    private fun pinRefusal(call: ApplicationCall): FailureCause.Splice.Declined? {
+        val what = when (RelayHeaders.pin(call)) {
+            ModelPin.None -> return null
+            ModelPin.Malformed -> RequestFeature.WEIGHTS_DIGEST
+            is ModelPin.Pinned -> RequestFeature.NAMED_WEIGHTS
+        }
+        return FailureCause.Splice.Declined(Decline.Untranslatable(what))
     }
 
     private suspend fun gated(call: ApplicationCall, asked: RelayedAsk, run: RelayRun) {
@@ -117,22 +135,25 @@ internal class ResponsesRelayTurns(
     }
 
     /** The send, ended the moment the client's connection closes: a request whose client has gone is hung up on at
-     *  the upstream, which stops working on an answer nobody reads, and gives its place in the gate back. */
+     *  the upstream, which stops working on an answer nobody reads, and gives its place in the gate back.
+     *
+     *  A client may close its connection as soon as it has read the response's last event. That request was
+     *  answered and is recorded as one, and the upstream is hung up on all the same: one that keeps its socket open
+     *  after its last event would otherwise hold the place in the gate until a read timed out. */
     private suspend fun watched(call: ApplicationCall, asked: RelayedAsk, run: RelayRun) {
         coroutineScope {
             val sending = launch { send(call, asked, run) }
             val gone = launch {
                 ClientConnectionClose.await(call)
-                // A client may close its connection as soon as it has read the response's last event, before the
-                // send returns: that request was answered, and is left to finish as one.
-                if (run.outcome == null && run.ended == null) {
-                    run.clientLeft = true
+                if (run.outcome == null) {
+                    if (run.ended == null) run.clientLeft = true
                     sending.cancel()
                 }
             }
             sending.join()
             gone.cancel()
         }
+        if (run.outcome == null && run.ended != null) answers.delivered(run)
     }
 
     private suspend fun send(call: ApplicationCall, asked: RelayedAsk, run: RelayRun) {

@@ -82,8 +82,11 @@ The gateway also answers clients that speak OpenAI Responses, such as Codex, at 
 with the terminal's key or Claude Desktop's as the bearer token:
 
 - `POST /gateway/v1/responses` sends the request to the provider of the model it names and returns that provider's
-  own event stream. It serves models whose provider speaks Responses: a ChatGPT sign-in, and an API provider set up
-  with `dialect = "openai-responses"`. A model of any other provider is refused by name.
+  own answer: its event stream, or the whole response as JSON for a request that asks for no stream. It serves a
+  ChatGPT sign-in and an OpenAI-compatible API provider set up with `dialect = "openai-responses"`. A model of any
+  other provider, xAI and Muse included, is refused by name.
+- An error from the provider comes back with the provider's own status and error body. The exceptions are a 401 and
+  a 403, which are about the login Splice holds and are told in Splice's words.
 - `GET /gateway/v1/models?client_version=<version>` returns those models in the list shape Codex reads, and hides the
   models Codex ships with, so its picker shows the gateway's.
 

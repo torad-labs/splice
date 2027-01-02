@@ -2,8 +2,9 @@
 // in the shape a Responses provider's upstream already takes. Such a request is not rebuilt from an Anthropic turn:
 // it goes on as it came, and the answer comes back as the upstream wrote it. What differs per provider is small and
 // is the provider's to say: the id its upstream runs the model as, the conversation a request belongs to, which of
-// the client's headers its upstream takes, which of the upstream's reply headers the client is given, and which
-// stream event says how the response ended and what it cost.
+// the client's headers its upstream takes, which of the upstream's reply headers the client is given, and how an
+// answer (a stream's last event, or the one JSON body of a request that asked for no stream) says how the response
+// ended and what it cost.
 package splice.upstream
 
 import kotlinx.serialization.json.JsonObject
@@ -32,4 +33,8 @@ public interface ResponsesRelay {
 
     /** How stream event [event] says the whole response ended, or null for an event that is not its last. */
     public fun ended(event: JsonObject): RelayedEnd?
+
+    /** How [response] ended when the upstream answered with the whole response as one JSON body, which it does for a
+     *  request that did not ask for a stream; null for a body that is not a response. */
+    public fun answered(response: JsonObject): RelayedEnd? = null
 }

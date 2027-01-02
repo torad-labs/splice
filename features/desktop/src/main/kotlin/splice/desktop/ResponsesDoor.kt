@@ -7,10 +7,11 @@
 // the same refusal, for a reason that is Claude Code's alone: DOOR_REFUSAL_STATUS.)
 //
 // The model a request names picks the provider as it does for every caller (DesktopLineup.find: a selector, a readable
-// name, or the id the provider runs it as). The request then goes to that provider as it came, for a provider whose
-// upstream speaks Responses (DoorProvider.responses); a model of any other provider is refused by name, since a
-// Responses request is not yet rewritten for another API. A name no provider serves is refused by name too: which
-// model should answer for one the door does not serve is nobody's to guess.
+// name, or the id the provider runs it as). The request then goes to that provider as it came, for a provider that
+// says how its upstream takes one (DoorProvider.responses); a model of any other provider is refused by name, since a
+// Responses request is not yet rewritten for another API, nor routed as a provider that moves each conversation
+// itself would route it. A name no provider serves is refused by name too: which model should answer for one the door
+// does not serve is nobody's to guess.
 package splice.desktop
 
 import io.ktor.http.HttpStatusCode
@@ -104,4 +105,4 @@ private const val NO_RESPONSES_PROVIDER =
     "no signed-in provider takes OpenAI Responses requests; `splice status` lists the providers and their logins"
 
 private const val NOT_OVER_RESPONSES =
-    "is served to Claude Code and Claude Desktop only: its provider does not take OpenAI Responses requests"
+    "is served to Claude Code and Claude Desktop only: the gateway does not send its provider OpenAI Responses requests"

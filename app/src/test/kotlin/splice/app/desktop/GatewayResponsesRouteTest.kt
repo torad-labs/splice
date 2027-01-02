@@ -5,8 +5,11 @@
 //   model as and on the login splice holds, never on the key the client presented.
 // - `GET /gateway/v1/models?client_version=` answers in Codex's list shape with every field Codex requires on every
 //   entry, and hides the models Codex ships that the gateway lists under other ids or does not serve.
-// - A key the gateway does not hold, a model nobody serves and a model whose provider does not speak Responses are
-//   each refused by name in OpenAI's error shape.
+// - A request that asks for no stream is answered with the backend's whole response as JSON, and counted like a stream.
+// - A row the backend wrote for a newer Codex is listed without the values that would cost an installed Codex the list.
+// - A key the gateway does not hold, a model nobody serves, a model whose provider does not relay Responses and a
+//   request that names its weights are each refused by name in OpenAI's error shape, and a refusal of the backend's
+//   own comes back as the backend sent it.
 //
 // The requests and the event stream are the ones Codex 0.180 sent and accepted on Jan 1, 2027, cut down to their
 // shape: the prompts and tool descriptions of the recorded requests are not here.
@@ -113,6 +116,7 @@ internal class GatewayResponsesRouteTest {
 
     private val backend = ScriptedBackend()
     private val claude = ScriptedBackend()
+    private val grok = ScriptedBackend()
     private val client = HttpClient(CIO)
     private lateinit var daemon: Daemon
     private lateinit var statePaths: StatePaths
@@ -123,16 +127,17 @@ internal class GatewayResponsesRouteTest {
         val controlPort = TestPorts.reserve()
         val claudePort = TestPorts.reserve()
         val codexPort = TestPorts.reserve()
+        val grokPort = TestPorts.reserve()
         statePaths = StatePaths(baseOverride = tmp.resolve("state"))
         Files.createDirectories(statePaths.stateDir)
         daemon = Daemon(
-            topology = TopologyLoader.parse(daemonToml(controlPort, claudePort, codexPort)),
+            topology = TopologyLoader.parse(daemonToml(controlPort, claudePort, codexPort, grokPort)),
             statePaths = statePaths,
             log = {},
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
         runBlocking { daemon.start() }
-        awaitListening(controlPort, claudePort, codexPort)
+        awaitListening(controlPort, claudePort, codexPort, grokPort)
         base = "http://127.0.0.1:$controlPort"
     }
 
@@ -141,6 +146,7 @@ internal class GatewayResponsesRouteTest {
         runBlocking { daemon.stop() }
         backend.stop()
         claude.stop()
+        grok.stop()
         client.close()
     }
 
@@ -253,15 +259,79 @@ internal class GatewayResponsesRouteTest {
         // instructions included, so a request Codex makes by the shipped id still knows the model it runs.
         for (entry in listOf(shown.single(), hidden.getValue("gpt-6.2-sol"))) {
             assertEquals("You are a scripted model.", entry.str("base_instructions"), entry.toString())
-            assertEquals(listOf("low", "high"), entry.getValue("supported_reasoning_levels").jsonArray.map {
-                it.jsonObject.str("effort")
-            })
-            assertEquals(listOf("clock"), entry.getValue("experimental_supported_tools").jsonArray.map {
-                it.jsonPrimitive.content
-            })
+            // A level Codex has no name for is the backend's to offer: Codex 0.180 keeps it, so the list does.
+            val levels = entry.getValue("supported_reasoning_levels").jsonArray.map { it.jsonObject.str("effort") }
+            assertEquals(listOf("low", "high", "turbo"), levels)
+            val tools = entry.getValue("experimental_supported_tools").jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(listOf("clock"), tools)
             assertFalse("upgrade" in entry, "the backend's nudge to another model names an id the gateway hides")
         }
         assertEquals("", hidden.getValue("gpt-6-luna").str("base_instructions"), "a model nobody serves is bare")
+    }
+
+    @Test
+    fun `a row written for a newer Codex is listed without what an installed Codex would not take`() = runBlocking {
+        val entry = codexModels(terminalKey()).single { it.str("visibility") == "list" }
+
+        // Each of these costs Codex 0.180 the whole list: a value it does not know in a field of fixed values, an
+        // entry it cannot read, a reasoning level without its description.
+        assertFalse("default_verbosity" in entry, "a verbosity Codex does not know is left out: $entry")
+        assertFalse("apply_patch_tool_type" in entry, "a patch tool Codex does not know is left out: $entry")
+        assertEquals("text", entry.str("web_search_tool_type"), "a value Codex knows is the backend's own")
+        assertEquals(listOf("text"), entry.getValue("input_modalities").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("priority"), entry.getValue("service_tiers").jsonArray.map { it.jsonObject.str("id") })
+        val turbo = entry.getValue("supported_reasoning_levels").jsonArray.map { it.jsonObject }.last()
+        assertEquals("turbo", turbo.str("effort"))
+        assertTrue(turbo.str("description").isNotBlank(), "a level is listed with a description: $turbo")
+        assertEquals("unified_exec", entry.str("shell_type"))
+    }
+
+    @Test
+    fun `a request that asks for no stream is answered with the whole response as JSON and counted`() = runBlocking {
+        backend.answers.add(Scripted(200, WHOLE_RESPONSE, mapOf("Content-Type" to "application/json")))
+
+        val response = responses(terminalKey(), JsonObject(turn("gpt-6.2-sol") + ("stream" to JsonPrimitive(false))))
+        val body = response.bodyAsText()
+
+        assertEquals(200, response.status.value, body)
+        val type = response.headers["Content-Type"].orEmpty()
+        assertTrue(type.startsWith("application/json"), "a JSON answer is told as JSON, answered as $type")
+        assertEquals(WHOLE_RESPONSE, body, "the response is the backend's own, byte for byte")
+        assertEquals(false, backend.received.single().body.getValue("stream").jsonPrimitive.boolean)
+
+        val row = awaitModelRows().single { it.str("key") == "gpt-6.2-sol" }
+        assertEquals(10, row.getValue("input_tokens").jsonPrimitive.int, row.toString())
+        assertEquals(1, row.getValue("output_tokens").jsonPrimitive.int, row.toString())
+        assertEquals(0, row.getValue("failed_requests").jsonPrimitive.int, "an answered request is not a failed one")
+    }
+
+    @Test
+    fun `a request that names its weights is refused and nothing is sent`() = runBlocking {
+        for (named in listOf("a".repeat(DIGEST_CHARS), "not-a-digest")) {
+            val response = client.post("$base/gateway/v1/responses") {
+                header("Authorization", "Bearer ${terminalKey()}")
+                header("Content-Type", "application/json")
+                header("X-Torad-Requested-Model-SHA256", named)
+                setBody(turn("gpt-6.2-sol").toString())
+            }
+
+            assertEquals(400, response.status.value, response.bodyAsText())
+            val error = json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonObject
+            assertTrue("weights" in error.str("message"), error.toString())
+        }
+        assertTrue(backend.received.isEmpty(), "an answer that cannot prove its weights is never asked for")
+    }
+
+    @Test
+    fun `a model of a provider that routes each conversation itself is refused by name`() = runBlocking {
+        val response = responses(terminalKey(), turn("grok-5"))
+
+        assertEquals(400, response.status.value, response.bodyAsText())
+        val message = json.parseToJsonElement(response.bodyAsText()).jsonObject
+            .getValue("error").jsonObject.str("message")
+        assertTrue("\"grok-5\"" in message && "Responses" in message, message)
+        assertTrue(grok.received.isEmpty())
+        assertFalse(codexModels(terminalKey()).any { "grok" in it.str("slug") }, "and is not in the list Codex reads")
     }
 
     @Test
@@ -315,6 +385,25 @@ internal class GatewayResponsesRouteTest {
 
         assertEquals(400, response.status.value)
         assertEquals(json.parseToJsonElement(refusal), json.parseToJsonElement(response.bodyAsText()))
+    }
+
+    @Test
+    fun `a refusal of the backend's own keeps its status and its code`() = runBlocking {
+        // A Responses client takes a different path on each of these, by the status and the `code`.
+        val missing = """{"error":{"message":"The model does not exist.","type":"invalid_request_error",""" +
+            """"param":null,"code":"model_not_found"}}"""
+        val spent = """{"error":{"message":"You exceeded your current quota.","type":"insufficient_quota",""" +
+            """"param":null,"code":"insufficient_quota"}}"""
+        for ((status, refusal) in listOf(404 to missing, 429 to spent)) {
+            val reply = mapOf("Content-Type" to "application/json", "Retry-After" to "7")
+            backend.answers.add(Scripted(status, refusal, reply))
+
+            val response = responses(terminalKey(), turn("gpt-6.2-sol"))
+
+            assertEquals(status, response.status.value, response.bodyAsText())
+            assertEquals(json.parseToJsonElement(refusal), json.parseToJsonElement(response.bodyAsText()))
+            assertEquals("7", response.headers["Retry-After"], "the wait the backend named is the client's to keep")
+        }
     }
 
     @Test
@@ -417,7 +506,8 @@ internal class GatewayResponsesRouteTest {
     private fun terminalKey(): String =
         FileHeldKey(statePaths.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
 
-    private fun daemonToml(controlPort: Int, claudePort: Int, codexPort: Int): String {
+    private fun daemonToml(controlPort: Int, claudePort: Int, codexPort: Int, grokPort: Int): String {
+        val grokKey = tmp.resolve("grok.json").also { Files.writeString(it, """{"api_key":"xai-key"}""") }
         val claudeKey = tmp.resolve("claude.json").also { Files.writeString(it, """{"api_key":"sk-claude"}""") }
         val login = tmp.resolve("codex.json").also {
             Files.writeString(it, """{"tokens":{"access_token":"codex-tok","account_id":"a","refresh_token":"r"}}""")
@@ -444,6 +534,21 @@ internal class GatewayResponsesRouteTest {
             label = "GPT-6.2 Sol"
             context_window = 400000
 
+            [providers.xai]
+            dialect = "openai-responses"
+            base_url = "${grok.baseUrl}"
+            auth = { kind = "api-key", file = "${grokKey.esc()}" }
+            [[providers.xai.models]]
+            id = "grok-5"
+            context_window = 400000
+
+            [heads.xai]
+            provider = "xai"
+            port = $grokPort
+            discovery_prefix = "claude-grok--"
+            pinned_model = "grok-5"
+            claude = { command = "claude-grok" }
+
             [heads.anthropic]
             provider = "anthropic"
             port = $claudePort
@@ -469,6 +574,8 @@ internal class GatewayResponsesRouteTest {
 
 private val SETTLES = 20.seconds
 private val POLL = 100.milliseconds
+
+private const val DIGEST_CHARS = 64
 
 private const val SESSION = "019f0000-aaaa-7bbb-8ccc-000000000001"
 private const val TURN_METADATA = """{"turn_id":"turn-1","sandbox":"none"}"""
@@ -497,6 +604,10 @@ private const val MESSAGE = """{"id":"msg_resp_1","type":"message","role":"assis
 
 private const val TOOL_CALL = """{"id":"fc_resp_1","type":"function_call","status":"completed",""" +
     """"call_id":"call_resp_1","name":"exec_command","arguments":"{\"cmd\":\"echo tool-ok\"}"}"""
+
+/** The whole response an upstream sends a request that asked for no stream. */
+private const val WHOLE_RESPONSE = """{"id":"resp_1","object":"response","status":"completed","output":[$MESSAGE],""" +
+    """"usage":$USAGE}"""
 
 /** The stream Codex 0.180 took as a finished text answer. */
 private val TEXT_STREAM = listOf(
@@ -528,7 +639,8 @@ private fun sse(event: String): String {
 }
 
 /** The backend's own model list, in the shape Codex reads: one model it serves, with its instructions, a nudge to
- *  another model, and a place in the backend's own order. */
+ *  another model, a place in the backend's own order, and what a backend writes for a Codex newer than 0.180: a
+ *  reasoning level with no description, and values 0.180 does not know. */
 private val BACKEND_MODELS = JsonObject(
     mapOf(
         "models" to JsonArray(
@@ -536,7 +648,12 @@ private val BACKEND_MODELS = JsonObject(
                 Json.parseToJsonElement(
                     """{"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","description":"A scripted model.",""" +
                         """"default_reasoning_level":"low","supported_reasoning_levels":[""" +
-                        """{"effort":"low","description":"Fast"},{"effort":"high","description":"Deep"}],""" +
+                        """{"effort":"low","description":"Fast"},{"effort":"high","description":"Deep"},""" +
+                        """{"effort":"turbo"}],""" +
+                        """"default_verbosity":"loud","apply_patch_tool_type":"function",""" +
+                        """"web_search_tool_type":"text","input_modalities":["text","hologram"],""" +
+                        """"service_tiers":[{"id":"fast"},""" +
+                        """{"id":"priority","name":"Priority","description":"Faster"}],""" +
                         """"shell_type":"unified_exec","visibility":"list","supported_in_api":true,"priority":7,""" +
                         """"upgrade":{"model":"gpt-6.3-astra"},"support_verbosity":true,""" +
                         """"truncation_policy":{"mode":"tokens","limit":10000},""" +

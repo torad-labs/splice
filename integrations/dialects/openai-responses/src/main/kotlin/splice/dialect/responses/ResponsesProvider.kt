@@ -25,7 +25,6 @@ import splice.upstream.RequestAdmission
 import splice.upstream.RequestPlacements
 import splice.upstream.RequestPlanner
 import splice.upstream.RequestRefusal
-import splice.upstream.ResponsesRelay
 import splice.upstream.StreamTranslator
 import splice.upstream.ToolNameShortener
 import splice.upstream.TurnSignals
@@ -61,10 +60,6 @@ public abstract class ResponsesProvider(
     final override val replayReasoning: Boolean get() = reasoning.now().replay
 
     final override val upstreamUrl: String = "${tuning.locations.baseUrl}/responses"
-
-    /** A Responses request a client sent goes on to this upstream as it came. Read on first use: the catalog is the
-     *  tuning's, which a subclass may not have finished building while this base is constructed. */
-    override val responsesRelay: ResponsesRelay by lazy { ResponsesNativeRelay(catalog) }
 
     private val parts = ResponsesParts(tuning, reasoning, quirks, fold, log, toolNames, replies)
     private val locations = tuning.locations

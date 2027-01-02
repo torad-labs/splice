@@ -1,11 +1,19 @@
-// NEW: gateway Responses. The answer to a relayed Responses request is the upstream's own stream, handed to the client
+// NEW: gateway Responses. The answer to a relayed Responses request is the upstream's own answer, handed to the client
 // byte for byte: the events, their order and their fields are the upstream's, and the client that asked is one that
 // reads them (Codex will not take text before `response.output_item.added`, nor an ending without its token total).
 // Nothing is written that the upstream did not write, so a stream that breaks ends where it broke and the client
-// reads it as a stream that broke. Splice reads the events as they pass for one thing: the last one, which says how
-// the response ended and what it cost.
+// reads it as a stream that broke. Splice reads the answer as it passes for one thing: how the response ended and
+// what it cost, which a stream says in its last event.
+//
+// A request that asks for no stream (`stream` false or absent, OpenAI's default) is answered by an upstream that takes
+// one with the whole response as one JSON body. The upstream says which it sent in its content type, and the client
+// is told the same: a JSON body goes on as JSON, and is read whole for its `status` and `usage` once its last byte
+// has passed.
 package splice.head.relay
 
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -18,7 +26,7 @@ import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
-import splice.http.SseChannelResponse
+import splice.http.SseChannelBody
 import splice.upstream.RelayedEnd
 import splice.upstream.ResponsesRelay
 import splice.upstream.StreamRead
@@ -54,22 +62,24 @@ internal class RelayRun(val model: String, val session: String?, val perf: TurnP
     @Volatile
     var outcome: String? = null
 
-    /** How a stream that was handed to the client went: a client that stopped reading left it, a stream whose last
-     *  event is missing or says the response failed did not end well, and any other is an answer. */
+    /** How an answer that was handed to the client went. One that said how the response ended is judged by that,
+     *  whatever its client did after: a client may hang up the moment it has read the last event. One that never
+     *  said is a client that stopped reading, or an answer that did not end well. */
     fun streamed(): OutcomeTag {
         val last = ended
         return when {
+            last != null -> if (last.failed) OutcomeTag.UPSTREAM_FAILED else OutcomeTag.OK
             clientLeft -> OutcomeTag.CLIENT_ABORT
-            last == null || last.failed -> OutcomeTag.UPSTREAM_FAILED
-            else -> OutcomeTag.OK
+            else -> OutcomeTag.UPSTREAM_FAILED
         }
     }
 }
 
-/** The upstream's stream to the client, and the reading of its last event on the way. */
+/** The upstream's answer to the client, and the reading of how the response ended on the way. */
 internal class ResponsesStreamPipe(private val relay: ResponsesRelay) {
-    /** Answers [call] with [resp]'s stream. The first bytes are read before the answer begins, so a stream that
-     *  breaks before any of it exists is told as torn with nothing sent and may be asked for again. */
+    /** Answers [call] with [resp]'s body, as the kind of answer the upstream says it is. The first bytes are read
+     *  before the answer begins, so one that breaks before any of it exists is told as torn with nothing sent and
+     *  may be asked for again. */
     suspend fun pipe(call: ApplicationCall, resp: UpstreamResponse, run: RelayRun): StreamRead<Unit> {
         val upstream = resp.bodyChannel()
         val buffer = ByteArray(PIPE_BUFFER_BYTES)
@@ -84,16 +94,44 @@ internal class ResponsesStreamPipe(private val relay: ResponsesRelay) {
         }
         run.perf.markOnce(PerfKeys.FIRST_BYTE)
         run.started = true
-        val copy = RelayCopy(upstream, RelayedEvents(relay, run), run)
-        call.respond(SseChannelResponse { client -> copy.to(client, buffer, first) })
+        val said = resp.header(HttpHeaders.ContentType).orEmpty().trim()
+        val whole = said.startsWith(WHOLE_ANSWER_TYPE, ignoreCase = true)
+        val reading = if (whole) RelayedWhole(relay, run) else RelayedEvents(relay, run)
+        val type = if (whole) ContentType.Application.Json else ContentType.Text.EventStream
+        val copy = RelayCopy(upstream, reading, run)
+        call.respond(RelayedAnswer(type) { client -> copy.to(client, buffer, first) })
         return StreamRead.Read(Unit)
     }
 }
 
-/** The copy of one answer's stream to its client, each chunk read for the response's last event as it passes. */
+/** The answer's body as the client is sent it: the upstream's bytes under the content type the upstream gave them,
+ *  closed clean in a finally as SseChannelResponse is, so a copy that ends by throwing does not cancel the channel
+ *  over bytes the engine's reader has not taken yet. */
+private class RelayedAnswer(
+    override val contentType: ContentType,
+    private val body: SseChannelBody,
+) : OutgoingContent.WriteChannelContent() {
+    override suspend fun writeTo(channel: ByteWriteChannel) {
+        try {
+            body(channel)
+        } finally {
+            channel.flushAndClose()
+        }
+    }
+}
+
+/** What reads a relayed answer's bytes as they pass, for how the response ended. */
+internal interface RelayedReading {
+    fun read(bytes: ByteArray, count: Int)
+
+    /** The answer's last byte has passed. */
+    fun finished() {}
+}
+
+/** The copy of one answer to its client, each chunk read for how the response ended as it passes. */
 private class RelayCopy(
     private val upstream: ByteReadChannel,
-    private val events: RelayedEvents,
+    private val events: RelayedReading,
     private val run: RelayRun,
 ) {
     /** [buffer] holds the stream's first [first] bytes, and is the room every later read uses. */
@@ -118,17 +156,18 @@ private class RelayCopy(
                 return
             }
         }
+        events.finished()
         run.perf.mark(PerfKeys.STREAM_END)
     }
 }
 
 /** The stream's events as its bytes pass: each `data:` line is read as the event it carries and asked whether it is
  *  the response's last. A line longer than [MAX_EVENT_BYTES] is passed on unread, as every line is. */
-internal class RelayedEvents(private val relay: ResponsesRelay, private val run: RelayRun) {
+internal class RelayedEvents(private val relay: ResponsesRelay, private val run: RelayRun) : RelayedReading {
     private val line = ByteArrayOutputStream()
     private var oversized = false
 
-    fun read(bytes: ByteArray, count: Int) {
+    override fun read(bytes: ByteArray, count: Int) {
         var from = 0
         for (at in 0 until count) {
             if (bytes[at] != EVENT_LINE_END) continue
@@ -159,7 +198,31 @@ internal class RelayedEvents(private val relay: ResponsesRelay, private val run:
     }
 }
 
+/** A whole response as its bytes pass: kept until the last one, then read for its `status` and `usage`. A body longer
+ *  than [MAX_EVENT_BYTES] is passed on unread, and its row then says the answer did not say how it ended. */
+internal class RelayedWhole(private val relay: ResponsesRelay, private val run: RelayRun) : RelayedReading {
+    private val body = ByteArrayOutputStream()
+    private var oversized = false
+
+    override fun read(bytes: ByteArray, count: Int) {
+        if (oversized) return
+        if (body.size() + count > MAX_EVENT_BYTES) {
+            oversized = true
+            body.reset()
+            return
+        }
+        body.write(bytes, 0, count)
+    }
+
+    override fun finished() {
+        if (oversized) return
+        val response = JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, body.toString(Charsets.UTF_8))
+        relay.answered(response ?: return)?.let { run.ended = it }
+    }
+}
+
 private const val PIPE_BUFFER_BYTES = 16 * 1024
+private const val WHOLE_ANSWER_TYPE = "application/json"
 private const val MAX_EVENT_BYTES = 8 * 1024 * 1024
 private const val EVENT_LINE_END = '\n'.code.toByte()
 private const val EVENT_DATA_FIELD = "data:"

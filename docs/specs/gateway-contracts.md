@@ -150,10 +150,24 @@ which Codex answers by asking its key command again; every other refusal is in t
 
 - `POST /gateway/v1/responses` is a **relay**, not a translation. The model a request names picks the provider as it
   does for every caller (`DesktopLineup.find`: a selector, a readable name, or the id the provider runs the model as).
-  For a provider whose upstream speaks Responses (`Provider.responsesRelay`), the request goes on as the client sent
-  it with `model` rewritten to the provider's id, and the answer is the upstream's stream byte for byte
-  (`ResponsesRelayTurns`, `ResponsesStreamPipe`). Splice writes no event of its own: a stream that breaks ends where
-  it broke. Do not add an event to this stream.
+  For a provider that says how (`Provider.responsesRelay`), the request goes on as the client sent it with `model`
+  rewritten to the provider's id, and the answer is the upstream's stream byte for byte (`ResponsesRelayTurns`,
+  `ResponsesStreamPipe`). Splice writes no event of its own: a stream that breaks ends where it broke. Do not add an
+  event to this stream.
+- A provider relays only by saying so. The ChatGPT sign-in and the OpenAI-compatible API provider
+  (`OpenAiResponsesProvider`) do. xAI and Muse speak Responses but route each conversation by a header of their own,
+  which the relay does not apply, so their models are refused by name and left out of the list.
+- A request that asks for no stream (`stream` false or absent) is answered with the upstream's whole response as
+  JSON. The upstream's content type says which it sent: a JSON body goes on as `application/json`, and its `status`
+  and `usage` are read once its last byte has passed (`ResponsesRelay.answered`). The ChatGPT backend takes streamed
+  requests only, and its refusal of any other comes back as it sent it.
+- A refusal of the upstream's own comes back with the upstream's status, its error body and the wait its
+  `Retry-After` named (`RelayAnswers`), since a Responses client branches on the status and the `code`. Two are not
+  passed on: a 401 and a 403 are about the login Splice holds, and a client told 401 would ask for its own key again.
+  Those, and every refusal Splice makes itself, carry the status and words every client of Splice gets. The
+  upstream's other reply headers do not come back with a refusal.
+- A request that names its weights (`X-Torad-Requested-Model-SHA256`) is a 400 and nothing is sent, on every
+  provider: a relayed answer goes on unread, so nothing could prove the weights.
 - The request is sent by the sender every turn of the provider uses (`UpstreamClient.post`), on a login Splice holds,
   after it takes a place in the provider's inflight gate, the spend budget's answer and a pooled login for its
   conversation (`prompt_cache_key`). It leaves a Requests row, the hour's rollup and the day's spend from the tokens
@@ -167,19 +181,29 @@ which Codex answers by asking its key command again; every other refusal is in t
   nothing sent. No setting maps one model name onto another (`[door.selector_aliases]` maps an old selector prefix to
   a provider), so a name Codex asks for on its own, such as the small model it titles a thread with, runs only where
   a signed-in provider lists it.
-- A relayed request has no hold, no move to another login after a refusal and no continuation. The client retries.
+- A relayed request has no hold, no move to another login after a refusal, no continuation and no limit on the wait
+  for its first output. The client retries. A client that hangs up ends the send, which gives the place in the gate
+  back; one that hangs up after the response's last event was answered, and is recorded so.
 
 `GET /gateway/v1/models` serves the door's list. With `client_version`, which Codex sends, it answers in Codex's
 list shape, `{"models":[…]}` (`CodexModelList`), a projection of the same catalog (`DoorCatalog`):
 
 - Only models the Responses route serves are listed, each under the one canonical id every list gives it.
-- Codex drops a list whole when one entry lacks a required field or carries a value it does not know, and then shows
-  only the models it ships, with no error. Every entry therefore carries all eleven required fields (`slug`,
-  `display_name`, `supported_reasoning_levels`, `shell_type`, `visibility`, `supported_in_api`, `priority`,
-  `support_verbosity`, `truncation_policy`, `experimental_supported_tools`, `base_instructions`), and a reasoning
-  level Codex does not name is left out.
+- Codex drops a list whole when one entry lacks a required field or carries a value it does not know in a field of
+  fixed values, and then shows only the models it ships, with no error. Every entry therefore carries all eleven
+  required fields (`slug`, `display_name`, `supported_reasoning_levels`, `shell_type`, `visibility`,
+  `supported_in_api`, `priority`, `support_verbosity`, `truncation_policy`, `experimental_supported_tools`,
+  `base_instructions`).
 - A provider whose own list is in this shape (the ChatGPT backend) has its row passed on, with its instructions; only
   the id, the name, the order and the visibility are the gateway's. Fill only what a row lacks.
+- Splice asks the ChatGPT backend for its list as a client newer than any, so a row can carry what an installed
+  Codex does not take. A passed row therefore loses the values that cost Codex 0.180.0 the list (`CodexRowValues`):
+  an unknown value in `shell_type`, `default_reasoning_summary`, `default_verbosity`, `apply_patch_tool_type`,
+  `web_search_tool_type` or `truncation_policy.mode`, an unreadable entry of `input_modalities` or `service_tiers`,
+  and a required field of the wrong type. A reasoning level gets a description where it has none. The table is what
+  0.180.0 answered to a list with one field changed at a time; add a value when Codex starts taking it.
+- A reasoning level Codex has no name for is kept: 0.180.0 takes any level name, and the provider that listed it
+  runs it.
 - Codex merges a served list into the list it ships, by id. Each model it ships is therefore listed with
   `visibility: "hide"`: as the model's own entry where a provider serves it under another id, bare otherwise. The
   shipped ids are a snapshot (`CODEX_SHIPPED_SLUGS`, from `codex debug models` of 0.180.0); update it when Codex ships a

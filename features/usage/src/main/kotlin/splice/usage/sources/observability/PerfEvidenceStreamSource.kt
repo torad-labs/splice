@@ -2,8 +2,8 @@ package splice.usage.sources.observability
 
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
+import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
-import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
@@ -26,6 +26,7 @@ internal class PerfEvidenceStreamSource(
     private val sinks: PerfEvidenceSinkSource?,
     coverage: PerfEvidenceCoverageSource,
     private val costs: PerfSourceCosts,
+    private val elapsed: ElapsedClock,
 ) {
     private val proofs = PerfEvidenceProofs(coverage, "perf_evidence_stream")
     private val inventory = PerfEvidenceInventory(directory)
@@ -36,7 +37,7 @@ internal class PerfEvidenceStreamSource(
             EVIDENCE_STREAM_RESERVE_BYTES,
             PerfWorkBudget.Kind.EVIDENCE_READ,
         ) ?: return unavailable(query, "evidence_memory_busy")
-        val started = MonoClock.nowMs()
+        val started = elapsed()
         var population: PerfEvidencePopulation? = null
         var scan: PerfEvidenceStreamScan? = null
         var retained = false
@@ -61,7 +62,7 @@ internal class PerfEvidenceStreamSource(
             costs.end(
                 scan?.scannedRows ?: 0L,
                 population?.work?.bytes ?: 0L,
-                (MonoClock.nowMs() - started).coerceAtLeast(0L),
+                (elapsed() - started).coerceAtLeast(0L),
             )
         }
     }

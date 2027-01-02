@@ -17,6 +17,7 @@ import splice.core.perf.observation.PerfLinks
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfStamp
+import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
@@ -33,6 +34,28 @@ import java.nio.file.StandardOpenOption
 /** Which bytes an evidence answer is read from, and what is left when reading them goes wrong. */
 class PerfEvidencePopulationTest {
     private val clock = WallClock { UNTIL }
+
+    @Test
+    fun `the scan deadline uses elapsed time and starts afresh for the next query`(@TempDir root: Path) {
+        StreamingEvidenceFixture(root).use { it.seed(2) }
+        var elapsedMs = 0L
+        val faults = object : DiskFaults() {
+            override fun opened(file: Path) {
+                if (segment(file)) elapsedMs = 10_001L
+            }
+        }
+        val directory = FaultyDisk(faults).path(root.resolve("evidence"))
+        val source = PerfEvidenceFileSource(directory, clock, elapsed = ElapsedClock { elapsedMs })
+        val route = PerfQueryRoute(PerfStores(), UNTIL)
+
+        val expired = summary(source)
+        assertTrue("cursor_work_limit" in route.issues(expired), expired.toString())
+        assertEquals("partial", JsonScalars.str(expired, "status"))
+
+        val next = summary(source)
+        assertFalse("cursor_work_limit" in route.issues(next), next.toString())
+        assertEquals("2", completions(next), next.toString())
+    }
 
     @Test
     fun `a segment replaced after its proof was checked is still answered from the checked bytes`(@TempDir root: Path) {

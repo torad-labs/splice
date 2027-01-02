@@ -285,6 +285,8 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
         val overlay = overlayEnv(launch())
         assertEquals(DOOR, overlay["ANTHROPIC_BASE_URL"])
         assertEquals("1", overlay["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"])
+        // The session says what each request is, so the gateway tells a side request from a conversation.
+        assertEquals("1", overlay["CLAUDE_CODE_GATEWAY_HINT_HEADERS"])
         assertEquals("1", overlay["DISABLE_LOGIN_COMMAND"])
         assertEquals("1", overlay["DISABLE_LOGOUT_COMMAND"])
         assertEquals("0", overlay["CLAUDE_CODE_AUTO_MODE_SERVER"])

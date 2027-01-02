@@ -27,6 +27,7 @@ public class GatewayMode {
     public fun settings(base: String, model: String?): Map<String, String> = buildMap {
         put(GATEWAY_BASE_URL, base)
         put(GATEWAY_DISCOVERY, "1")
+        put(GATEWAY_HINTS, "1")
         model?.let { put(DESKTOP_MODEL, it) }
     }
 
@@ -62,6 +63,12 @@ public class GatewayMode {
 public const val GATEWAY_BASE_URL: String = "ANTHROPIC_BASE_URL"
 public const val GATEWAY_TOKEN: String = "ANTHROPIC_AUTH_TOKEN"
 public const val GATEWAY_DISCOVERY: String = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"
+
+/** The switch that has a session say what each of its requests is (Claude Code's gateway hint headers, 2.1.273 and
+ *  later), which it sends to Anthropic's own address and to no other unless told: the gateway reads a request's class
+ *  to tell a side request with no tools from a conversation that has none (GatewayIntent). The headers carry fixed
+ *  words, tool names and durations, never prompt text, and the gateway sends none of them on to a provider. */
+public const val GATEWAY_HINTS: String = "CLAUDE_CODE_GATEWAY_HINT_HEADERS"
 
 /** The headers Claude Code adds to every request, one per line, where a launch names its client wall to the gateway. */
 public const val GATEWAY_HEADERS: String = "ANTHROPIC_CUSTOM_HEADERS"

@@ -19,6 +19,8 @@ import splice.core.budget.BudgetBlock
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
 import splice.core.client.AGENT_HEADER
+import splice.core.client.REQUEST_CLASS_AUXILIARY
+import splice.core.client.REQUEST_CLASS_HEADER
 import splice.core.turn.SpliceNotice
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
@@ -50,6 +52,21 @@ class LeftOutFieldsTest {
                 }
             }
             fields()
+        },
+    )
+
+    /** A request of Claude Code's with no tools, carrying the unknown field: a side request or a conversation with
+     *  every tool disabled, which its [headers] or its [system] instruction say, or nothing does. */
+    private fun sideRequest(
+        headers: Map<String, String> = emptyMap(),
+        system: String? = null,
+        session: String = SESSION,
+    ) = ClientRequest(
+        session = session,
+        headers = headers,
+        extra = buildJsonObject {
+            put(FIELD, 7)
+            system?.let { put("system", it) }
         },
     )
 
@@ -135,10 +152,10 @@ class LeftOutFieldsTest {
     fun `turns the person does not read carry no line and leave it for the one they do`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { responsesAnswer("answered") })
-            val head = listeners.responses()
+            val head = responses()
             val compaction = "Your task is to create a detailed summary of this conversation."
 
-            val side = head.client.send(turn().copy(extra = buildJsonObject { put(FIELD, 7) }))
+            val side = head.client.send(sideRequest(mapOf(REQUEST_CLASS_HEADER to REQUEST_CLASS_AUXILIARY)))
             val subagent = head.client.send(turn(headers = mapOf(AGENT_HEADER to "agent-1")))
             val whole = head.client.send(turn(stream = false))
             val compacted = head.client.send(
@@ -153,6 +170,57 @@ class LeftOutFieldsTest {
                 assertTrue(answer.notices.isEmpty() && FIELD !in answer.body, answer.describe())
             }
             assertTrue(head.client.send(turn()).saysLeftOut())
+        }
+    }
+
+    // Heads removal, gap 5. A head's listener read every request of Claude Code's with no tools as a side request, and
+    // the gateway only a title's or a tool summary's. Neither held against Claude Code 2.1.330 on its own wire: a
+    // prompt hook's check carries no tools and neither instruction, and a conversation started with every tool
+    // disabled carries no tools at all. The client says which a request is (its request class, one of the gateway
+    // hint headers a splice launch turns on), and the gateway takes its word.
+    @Test
+    fun `a request with no tools is a side request when Claude Code says so or its instruction does`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { responsesAnswer("answered") })
+            val head = responses()
+            val hook = "You are evaluating a hook in Claude Code. The user's text says what to check."
+            val title = "Generate a concise, sentence-case title (3-7 words) for this coding session."
+
+            val sides = listOf(
+                sideRequest(mapOf(REQUEST_CLASS_HEADER to REQUEST_CLASS_AUXILIARY)),
+                sideRequest(system = hook),
+                sideRequest(system = title),
+            ).map { head.client.send(it) }
+
+            sides.forEach { answer ->
+                assertEquals(200, answer.status, answer.describe())
+                assertTrue(answer.notices.isEmpty(), answer.describe())
+            }
+            assertTrue(head.client.send(turn()).saysLeftOut(), "the line waits for a turn the person reads")
+        }
+    }
+
+    @Test
+    fun `a conversation with every tool disabled reads the line`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { responsesAnswer("answered") })
+            val head = responses()
+
+            // What `claude --tools ""` sends: no tools, and with the hint headers on, its own word that it is main.
+            val said = head.client.send(sideRequest(mapOf(REQUEST_CLASS_HEADER to "main"), session = "said-main"))
+            val unsaid = head.client.send(sideRequest(session = "said-nothing"))
+            // Claude Code's word outranks an instruction that reads like a side request's.
+            val worded = head.client.send(
+                sideRequest(
+                    mapOf(REQUEST_CLASS_HEADER to "main"),
+                    system = "Generate a short title for this conversation.",
+                    session = "worded",
+                ),
+            )
+
+            listOf(said, unsaid, worded).forEach { assertTrue(it.saysLeftOut(), it.describe()) }
         }
     }
 

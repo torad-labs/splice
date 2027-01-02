@@ -144,11 +144,7 @@ public object ClientWire {
     ): WireAnswer = when (family) {
         ClientWire.Family.R -> resend(cause, at)
         // A request too large keeps its 413 wherever it is found, which 2.1.310 does not send again (http-413).
-        ClientWire.Family.P -> when {
-            tooLarge(cause) -> Kept.refusal(cause)
-            cause is FailureCause.Splice.WeightsUnproven -> WITHHELD
-            else -> STOPPED
-        }
+        ClientWire.Family.P -> permanent(cause)
         // H stops on a limit too far to wait for. The record shows 2.1.310 sends a 429 again even with x-should-retry
         // false (http-429-should-retry-false), so H takes P's status and its line names the true reset.
         ClientWire.Family.T, ClientWire.Family.H -> STOPPED
@@ -156,6 +152,12 @@ public object ClientWire {
         ClientWire.Family.CLIENT_LOGIN -> CLIENT_LOGIN_REFUSED
         ClientWire.Family.HELD_LOGIN -> HELD_LOGIN_REFUSED
         ClientWire.Family.KEPT -> Kept.answer(cause, at)
+    }
+
+    private fun permanent(cause: FailureCause): WireAnswer = when {
+        tooLarge(cause) -> Kept.refusal(cause)
+        cause is FailureCause.Splice.WeightsUnproven -> WITHHELD
+        else -> STOPPED
     }
 
     /** R before commit is today's eager preamble: the stream opens and an overloaded_error follows, which the client

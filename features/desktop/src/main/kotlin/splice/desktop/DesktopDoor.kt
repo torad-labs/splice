@@ -145,7 +145,8 @@ public class DesktopDoor(
 
     private suspend fun helperStep(call: ApplicationCall, caller: DoorCaller, ask: DoorAsk, cli: String?): Boolean {
         // A helper's step is splice's own answer, so a turn that names its weights goes on to its provider.
-        if (cli == null || caller !is DesktopCaller || REQUESTED_MODEL_HEADER in call.request.headers) return false
+        if (REQUESTED_MODEL_HEADER in call.request.headers) return false
+        if (cli == null || caller !is DesktopCaller) return false
         return helpers?.answer(call, ask, cli) == true
     }
 

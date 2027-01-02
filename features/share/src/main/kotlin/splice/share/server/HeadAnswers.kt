@@ -154,7 +154,12 @@ internal class HeadAnswers(
 
     /** Tells [call]'s client which weights were [served], and says why an answer the server [completed] is withheld.
      *  One it refused is no answer of any weights, and goes back as the server gave it. */
-    private fun unproven(call: ApplicationCall, served: ServedWeights, wait: ClientWait, completed: Boolean): Unproven? {
+    private fun unproven(
+        call: ApplicationCall,
+        served: ServedWeights,
+        wait: ClientWait,
+        completed: Boolean,
+    ): Unproven? {
         val rule = wait.stamps ?: return null
         call.response.headers.append(SERVED_MODEL_HEADER, served.header)
         if (rule.pin != null) log("[${speaker.tag}] ${rule.line(served)}\n")

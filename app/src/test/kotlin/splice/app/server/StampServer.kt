@@ -55,7 +55,7 @@ internal class StampServer(val name: String, val port: Int, digest: String) {
         val body = call.requestBody.use { String(it.readBytes()) }
         asked += StampAsked(call.requestHeaders[PIN_HEADER].orEmpty().toList(), body)
         // Headers are no evidence, whatever they say.
-        call.responseHeaders.add(SERVED_HEADER, ECHOED_DIGEST)
+        call.responseHeaders.add(SERVED_HEADER, echoedDigest)
         val refused = refuses
         when {
             refused != null -> whole(call, refused.first, refused.second)
@@ -79,7 +79,7 @@ internal class StampServer(val name: String, val port: Int, digest: String) {
     /** The ordinary stream's first event. */
     fun first(): String =
         """data: {${field()}"model":"$SHARED_ALIAS","choices":[{"index":0,"delta":{"role":"assistant"}}]}""" +
-        "\n\n"
+            "\n\n"
 
     private fun whole(call: HttpExchange, status: Int, json: String) {
         val bytes = json.toByteArray()
@@ -97,7 +97,7 @@ internal const val PIN_HEADER = "X-Torad-Requested-Model-SHA256"
 internal const val SERVED_HEADER = "X-Torad-Served-Model-SHA256"
 internal const val SHARED_ALIAS = "team-model"
 internal const val SECRET_WORD = "invented-words"
-internal val ECHOED_DIGEST = "d".repeat(64)
+internal val echoedDigest = "d".repeat(64)
 internal const val WORD_PIECE =
     "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"$SECRET_WORD\"}}]}\n\n"
 internal const val END_PIECE =

@@ -2,11 +2,11 @@
 // limit window and a model (final-design.md section 10), for every sentence SpliceLines composes.
 package splice.core.failure
 
+import kotlin.math.roundToLong
 import splice.core.util.LocalTimeText
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import kotlin.math.roundToLong
 
 /** Up to a minute and a half a stretch is said in seconds, up to an hour and a half in minutes, then in hours. */
 private const val MOST_SECONDS = 90L

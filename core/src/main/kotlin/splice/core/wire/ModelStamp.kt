@@ -103,10 +103,10 @@ public class ModelStamps {
     private fun read(element: JsonElement?): ServedWeights {
         val stamp = (element as? JsonObject)?.takeIf { it.keys == fields } ?: return ServedWeights.Unknown
         val generation = (stamp["generation"] as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toLongOrNull()
+            ?.takeIf { it >= 0 } ?: return ServedWeights.Unknown
         val stated = text(stamp, "execution") in executions && text(stamp, "weakest_basis") in bases
         val named = name.matches(text(stamp, "instance")) && digest.matches(text(stamp, "attestation"))
-        val model = text(stamp, "model").takeIf(digest::matches)
-        if (model == null || generation == null || generation < 0) return ServedWeights.Unknown
+        val model = text(stamp, "model").takeIf(digest::matches) ?: return ServedWeights.Unknown
         return if (stated && named) {
             ServedWeights.Reported(model, text(stamp, "instance"), generation)
         } else {

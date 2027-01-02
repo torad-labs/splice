@@ -55,7 +55,7 @@ internal class PendingSse(
     /** A frame from the model's side. A frame that is not the emitter's own ending, a relayed provider frame among
      *  them, still answers an overflow by its words (OverflowFrame). */
     suspend fun model(frame: String) {
-        if ((structural(frame) || stays(frame)) && output.stageModel(frame)) return
+        if (waits(frame) && output.stageModel(frame)) return
         settle(frame, OverflowFrame.body(frame)?.let(::overflowAnswer))
     }
 
@@ -131,8 +131,10 @@ internal class PendingSse(
 
     suspend fun detachForRecording(): Boolean = output.detachForRecording()
 
-    /** Whether a pinned turn's [frame] waits for its proof: every one but the error that ends it. */
-    private fun stays(frame: String): Boolean = pinned && !frame.startsWith("event: error\n")
+    /** Whether [frame] leaves the status undecided: a structural one, and every one of a pinned turn but the error that
+     *  ends it. */
+    private fun waits(frame: String): Boolean =
+        structural(frame) || pinned && !frame.startsWith("event: error\n")
 
     private fun structural(frame: String): Boolean =
         frame.startsWith("event: message_start\n") || frame.startsWith("event: ping\n")

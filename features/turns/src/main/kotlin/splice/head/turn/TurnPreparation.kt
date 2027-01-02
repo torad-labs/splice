@@ -167,7 +167,9 @@ internal class TurnPreparation(
             is DecodedRequest.TooLarge -> Materialized.TooLarge(decoded.limit)
             is DecodedRequest.Refused -> Materialized.Done(decoded.preparation)
             is DecodedRequest.Relayed -> Materialized.Done(Preparation.Relayed(decoded.answer))
-            is DecodedRequest.Ready -> Materialized.Done(preparedParsed(call, perf, decoded))
+            is DecodedRequest.Ready -> Materialized.Done(
+                pinRefusal(call)?.let { Preparation.Rejected(it, decoded.asked) } ?: preparedParsed(call, perf, decoded),
+            )
         }
 
     private fun preparedParsed(
@@ -181,8 +183,6 @@ internal class TurnPreparation(
         // A turn the server listener hands on to be answered with its notice alone (server mode, F9: a laptop older
         // than the server's minimum is told what to upgrade to), in the conversation, whatever model it asked.
         val notice = RelayHeaders.notice(call)
-        val pin = RelayHeaders.pin(call)
-        pinRefusal(pin, answeredHere = notice != null)?.let { return Preparation.Rejected(it, named) }
         if (notice != null) {
             perf.mark(PerfKeys.PARSE)
             deps.log("[${provider.key}] server notice answered locally (${who(named.sessionId)}no upstream turn)\n")
@@ -196,7 +196,7 @@ internal class TurnPreparation(
         }
         // Before anything reads the model: a refusal past here names the model the turn would have gone upstream as.
         // A turn that names its weights never goes on under another model, and is never answered by splice itself.
-        val pinned = pin != ModelPin.None
+        val pinned = RelayHeaders.pin(call) != ModelPin.None
         val parsed = if (pinned) received else guards.fallback(received, named.sessionId, RelayHeaders.of(call).door)
         val asked = named.copy(model = parsed.typed.model)
         val sessionId = asked.sessionId
@@ -212,15 +212,15 @@ internal class TurnPreparation(
     }
 
     /** Why a turn that names its weights is refused before it is sent: a name that is no digest, servers that do not say
-     *  which weights answer, or an answer that would be splice's own ([answeredHere]). */
-    private fun pinRefusal(pin: ModelPin, answeredHere: Boolean): FailureCause.Splice.Declined? {
-        val what = when {
-            pin == ModelPin.None -> return null
-            pin == ModelPin.Malformed -> RequestFeature.WEIGHTS_DIGEST
-            answeredHere || !provider.stampsModel -> RequestFeature.NAMED_WEIGHTS
-            else -> return null
+     *  which weights answer, or a notice that splice would answer with itself. */
+    private fun pinRefusal(call: ApplicationCall): FailureCause.Splice.Declined? {
+        val provable = provider.stampsModel && RelayHeaders.notice(call) == null
+        val what = when (RelayHeaders.pin(call)) {
+            ModelPin.None -> null
+            ModelPin.Malformed -> RequestFeature.WEIGHTS_DIGEST
+            is ModelPin.Pinned -> RequestFeature.NAMED_WEIGHTS.takeUnless { provable }
         }
-        return FailureCause.Splice.Declined(Decline.Untranslatable(what))
+        return what?.let { FailureCause.Splice.Declined(Decline.Untranslatable(it)) }
     }
 
     /** Why a turn that would run without [leftOut] is refused instead: only when the person turned that off. */

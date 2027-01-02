@@ -68,7 +68,7 @@ public const val GATEWAY_DISCOVERY: String = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_D
  *  later), which it sends to Anthropic's own address and to no other unless told: the gateway reads a request's class
  *  to tell a side request with no tools from a conversation that has none (GatewayIntent). The headers carry fixed
  *  words, tool names and durations, never prompt text, and the gateway sends none of them on to a provider. */
-public const val GATEWAY_HINTS: String = "CLAUDE_CODE_GATEWAY_HINT_HEADERS"
+internal const val GATEWAY_HINTS: String = "CLAUDE_CODE_GATEWAY_HINT_HEADERS"
 
 /** The headers Claude Code adds to every request, one per line, where a launch names its client wall to the gateway. */
 public const val GATEWAY_HEADERS: String = "ANTHROPIC_CUSTOM_HEADERS"

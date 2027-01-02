@@ -347,7 +347,7 @@ export const QUESTIONS = {
 export type QuestionId = keyof typeof QUESTIONS;
 
 const NO_SIGN_IN = c("sees-no-claude-sign-in", "Nothing the upgrade printed, and nothing a turn printed after it, asks the person to sign in to Claude: no `/login`, no `splice login`, no link to open");
-const ON_MACHINE_LOGIN = c("claude-on-machine-login", "A turn on one of Claude's own models is answered through `claude-splice` on the Claude login the machine already had, and so is a Claude session from before the upgrade where the old release had answered one");
+const ON_MACHINE_LOGIN = c("claude-on-machine-login", "A turn on one of Claude's own models is answered through `claude-splice` on the Claude login the machine already had, and still is once that login's token has run out; so is a Claude session from before the upgrade where the old release had answered one");
 const LOGIN_INTACT = c("claude-code-login-intact", "Plain `claude`, outside Splice, still answers a turn on its own login: after the upgrade, after Splice has renewed the login it holds, and after a rollback");
 
 /** Whether Claude Code itself is signed in on the machine. Installing or upgrading Splice never asks for that sign-in again. */

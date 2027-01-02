@@ -136,8 +136,8 @@ function onLogin(side: ClaudeSide, from: number): boolean {
   return side.seen.slice(from).some((seen) => seen.provider === "claude" && seen.path === "/v1/messages" && seen.status === 200 && seen.auth === "login");
 }
 
-/** Words that send a person to sign in to Claude. */
-const SIGN_IN = /\/login\b|splice login|sign in to claude|log in to claude|not (?:signed|logged) in|claude\.ai\/oauth|oauth\/authorize/i;
+/** Words that send a person to sign in to Claude: "Sign claude in again", "run /login", "not signed in", a link to authorize. */
+const SIGN_IN = /\/login\b|splice login|\b(?:sign|log) (?:(?:claude|it|yourself|back) )?in\b|\bnot (?:signed|logged) in\b|\b(?:signed|logged) out\b|claude\.ai\/oauth|oauth\/authorize/i;
 
 function missing(before: readonly string[], after: readonly string[], what: string): string[] {
   return before.filter((item) => !after.includes(item)).map((item) => `${what} ${item} is gone`);
@@ -266,18 +266,18 @@ async function scenario(row: Row, scene: Scene, machine: Machine, key: string, t
     const byClaude = onLogin(claude, from);
     const again = claude.seen.length;
     const resumedClaude = !claudeBefore || (await scene.turn(machine, { model: CLAUDE_MODEL, session: claudeSession, resume: true }) && onLogin(claude, again));
-    scene.check("claude-on-machine-login", [
-      ...(answered ? [] : [`${CLAUDE_MODEL} was not answered through claude-splice`]),
-      ...(answered && !byClaude ? ["the turn was answered, but not by Claude on the machine's login"] : []),
-      ...(resumedClaude ? [] : ["the Claude session from before the upgrade did not resume on the machine's login"]),
-    ]);
     if (!await scene.turn(machine, { own: true, model: CLAUDE_MODEL, session: ownSession, resume: true })) ownProblems.push("plain claude was not answered after the upgrade");
     // The login's hour passes. Whoever renews it, Splice or Claude Code, the other must still be signed in.
     scene.during("use Claude once the login's token has run out");
     claude.standIn.expire();
     const late = claude.seen.length;
     const lateAnswered = await scene.turn(machine, { model: CLAUDE_MODEL, session: randomUUID() }) && onLogin(claude, late);
-    scene.say(`  with the token run out, claude-splice ${lateAnswered ? "was answered" : "was not answered"}; the login had been renewed ${claude.standIn.renewals.length} time(s)`);
+    scene.check("claude-on-machine-login", [
+      ...(answered ? [] : [`${CLAUDE_MODEL} was not answered through claude-splice`]),
+      ...(answered && !byClaude ? ["the turn was answered, but not by Claude on the machine's login"] : []),
+      ...(resumedClaude ? [] : ["the Claude session from before the upgrade did not resume on the machine's login"]),
+      ...(lateAnswered ? [] : [`once the login's token had run out the turn was not answered (the login had been renewed ${claude.standIn.renewals.length} time(s))`]),
+    ]);
     if (!await scene.turn(machine, { own: true, model: CLAUDE_MODEL, session: randomUUID() })) {
       ownProblems.push(`plain claude was not answered once the login's token had run out (renewed ${claude.standIn.renewals.length} time(s))`);
     }
